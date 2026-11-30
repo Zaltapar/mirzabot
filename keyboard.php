@@ -1552,20 +1552,37 @@ $nowpayment_setting_keyboard = json_encode([
         [['text' => $textbotlang['keyboard']['backToGateways'], 'callback_data' => "paygwlist"]],
     ]
 ]);
-$paymentGateways = [
-    'card' => ['label' => $textbotlang['keyboard']['cartToCartGateway'], 'setting' => 'Cartstatus', 'on' => 'oncard', 'off' => 'offcard', 'keyboard' => $CartManage],
-    'plisio' => ['label' => 'Plisio', 'setting' => 'nowpaymentstatus', 'on' => 'onnowpayment', 'off' => 'offnowpayment', 'keyboard' => $NowPaymentsManage],
-    'nowpayment' => ['label' => 'NOWPayments', 'setting' => 'statusnowpayment', 'on' => '1', 'off' => '0', 'keyboard' => $nowpayment_setting_keyboard],
-    'iranpay1' => ['label' => $textbotlang['keyboard']['iranPay1Label'], 'setting' => 'statusSwapWallet', 'on' => 'onSwapinoBot', 'off' => 'offSwapinoBot', 'keyboard' => $Swapinokey],
-    'iranpay2' => ['label' => $textbotlang['keyboard']['iranPay2Label'], 'setting' => 'statustarnado', 'on' => 'onternado', 'off' => 'offternado', 'keyboard' => $trnado],
-    'iranpay4' => ['label' => $textbotlang['keyboard']['iranPay4Label'], 'setting' => 'statusiranpay4', 'on' => 'oniranpay4', 'off' => 'offiranpay4', 'keyboard' => $abangatewaykeyboard],
-    'iranpay3' => ['label' => $textbotlang['keyboard']['iranPay3Label'], 'setting' => 'statusiranpay3', 'on' => 'oniranpay3', 'off' => 'offiranpay3', 'keyboard' => $iranpaykeyboard],
-    'aqayepardakht' => ['label' => $textbotlang['keyboard']['aqayePardakhtGateway'], 'setting' => 'statusaqayepardakht', 'on' => 'onaqayepardakht', 'off' => 'offaqayepardakht', 'keyboard' => $aqayepardakht],
-    'zarinpal' => ['label' => $textbotlang['keyboard']['zarinPalGateway'], 'setting' => 'zarinpalstatus', 'on' => 'onzarinpal', 'off' => 'offzarinpal', 'keyboard' => $keyboardzarinpal],
-    'variza' => ['label' => $textbotlang['keyboard']['varizaGateway'], 'setting' => 'variza_status', 'on' => 'onvariza', 'off' => 'offvariza', 'keyboard' => $keyboardvariza],
-    'digi' => ['label' => $textbotlang['keyboard']['cryptoOfflinePayment'], 'setting' => 'digistatus', 'on' => 'ondigi', 'off' => 'offdigi', 'keyboard' => $tronnowpayments],
-    'star' => ['label' => 'Star Telegram', 'setting' => 'statusstar', 'on' => '1', 'off' => '0', 'keyboard' => $Startelegram],
+$paymentGatewayConfig = get_payment_gateways_config();
+$paymentGatewaySettings = [
+    'card' => ['config' => 'cart_to_offline', 'label' => $textbotlang['keyboard']['cartToCartGateway'], 'off' => 'offcard', 'keyboard' => $CartManage],
+    'plisio' => ['config' => 'plisio', 'label' => 'Plisio', 'off' => 'offnowpayment', 'keyboard' => $NowPaymentsManage],
+    'nowpayment' => ['config' => 'nowpayment', 'label' => 'NOWPayments', 'off' => '0', 'keyboard' => $nowpayment_setting_keyboard],
+    'iranpay1' => ['config' => 'iranpay1', 'label' => $textbotlang['keyboard']['iranPay1Label'], 'off' => 'offSwapinoBot', 'keyboard' => $Swapinokey],
+    'iranpay2' => ['config' => 'iranpay2', 'label' => $textbotlang['keyboard']['iranPay2Label'], 'off' => 'offternado', 'keyboard' => $trnado],
+    'iranpay4' => ['config' => 'iranpay4', 'label' => $textbotlang['keyboard']['iranPay4Label'], 'off' => 'offiranpay4', 'keyboard' => $abangatewaykeyboard],
+    'iranpay3' => ['config' => 'iranpay3', 'label' => $textbotlang['keyboard']['iranPay3Label'], 'off' => 'offiranpay3', 'keyboard' => $iranpaykeyboard],
+    'aqayepardakht' => ['config' => 'aqayepardakht', 'label' => $textbotlang['keyboard']['aqayePardakhtGateway'], 'off' => 'offaqayepardakht', 'keyboard' => $aqayepardakht],
+    'zarinpal' => ['config' => 'zarinpal', 'label' => $textbotlang['keyboard']['zarinPalGateway'], 'off' => 'offzarinpal', 'keyboard' => $keyboardzarinpal],
+    'variza' => ['config' => 'variza', 'label' => $textbotlang['keyboard']['varizaGateway'], 'off' => 'offvariza', 'keyboard' => $keyboardvariza],
+    'digi' => ['config' => 'digitaltron', 'label' => $textbotlang['keyboard']['cryptoOfflinePayment'], 'off' => 'offdigi', 'keyboard' => $tronnowpayments],
+    'star' => ['config' => 'startelegrams', 'label' => 'Star Telegram', 'off' => '0', 'keyboard' => $Startelegram],
 ];
+$paymentGateways = [];
+foreach ($paymentGatewaySettings as $menuKey => $gatewayMenu) {
+    $gatewayConfig = $paymentGatewayConfig[$gatewayMenu['config']] ?? null;
+    if (!is_array($gatewayConfig)) {
+        continue;
+    }
+    $paymentGateways[$menuKey] = [
+        'label' => $gatewayMenu['label'],
+        'setting' => $gatewayConfig['status_key'],
+        'on' => (string) $gatewayConfig['on_value'],
+        'off' => $gatewayMenu['off'],
+        'min_key' => $gatewayConfig['min_key'],
+        'max_key' => $gatewayConfig['max_key'],
+        'keyboard' => $gatewayMenu['keyboard'],
+    ];
+}
 function paymentGatewaysKeyboard()
 {
     global $paymentGateways, $textbotlang;
@@ -1575,6 +1592,11 @@ function paymentGatewaysKeyboard()
         $rows[] = [['text' => "$mark {$gateway['label']}", 'callback_data' => "paygw-$key"]];
     }
     $rows[] = [['text' => $textbotlang['keyboard']['gatewaysGeneralSettings'], 'callback_data' => "none"]];
+    $rows[] = [
+        ['text' => depositSettingsText('dailyLimit'), 'callback_data' => "dailydepositlimitaccount"],
+        ['text' => depositSettingsText('walletLimit'), 'callback_data' => "maxwalletbalanceaccount"],
+    ];
+    $rows[] = [['text' => depositSettingsText('autoConfirmMax'), 'callback_data' => "autoconfirmmaxaccount"]];
     $rows[] = [
         ['text' => $textbotlang['keyboard']['maxChargeBalance'], 'callback_data' => "maxbalanceaccount"],
         ['text' => $textbotlang['keyboard']['minChargeBalance'], 'callback_data' => "mainbalanceaccount"],
@@ -1710,6 +1732,50 @@ function agentSaleText(string $key): string
 {
     $labels = agentSaleLabels();
     return (string) ($labels[$key] ?? '');
+}
+
+/**
+ * Deposit admin labels with an English fallback for translations that do not
+ * define the group yet.
+ */
+function depositSettingsLabels(): array
+{
+    static $labels = null;
+    if ($labels !== null) {
+        return $labels;
+    }
+    global $textbotlang;
+    $labels = $textbotlang['Admin']['depositSettings'] ?? [];
+    if (!isset($labels['dailyLimit'])) {
+        $english = require __DIR__ . '/lang/en.php';
+        $labels = array_replace($english['Admin']['depositSettings'] ?? [], $labels);
+    }
+    return $labels;
+}
+
+function depositSettingsText(string $key): string
+{
+    $labels = depositSettingsLabels();
+    return (string) ($labels[$key] ?? '');
+}
+
+/**
+ * Role picker for a role-keyed deposit limit.
+ */
+function depositSettingsRoleKeyboard(string $settingName): string
+{
+    global $textbotlang;
+    $labels = depositSettingsLabels();
+    return json_encode([
+        'inline_keyboard' => [
+            [
+                ['text' => $textbotlang['keyboard']['usersGroupF'] ?? 'f', 'callback_data' => "depositrole_{$settingName}_f"],
+                ['text' => $textbotlang['keyboard']['usersGroupN'] ?? 'n', 'callback_data' => "depositrole_{$settingName}_n"],
+                ['text' => $textbotlang['keyboard']['usersGroupN2'] ?? 'n2', 'callback_data' => "depositrole_{$settingName}_n2"],
+            ],
+            [['text' => $labels['roleAll'] ?? 'All users', 'callback_data' => "depositrole_{$settingName}_allusers"]],
+        ],
+    ], JSON_UNESCAPED_UNICODE);
 }
 
 /**
