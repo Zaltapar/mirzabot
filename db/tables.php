@@ -36,4 +36,5 @@ return [
     'message_rules',
     'message_rule_sent',
     'import_request',
+    'BalanceLog',
 ];

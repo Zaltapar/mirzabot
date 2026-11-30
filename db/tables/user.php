@@ -72,5 +72,9 @@ return [
         ['low_balance_alert_sent', '0', 'TINYINT(1)'],
         ['terms_accepted', '0', 'VARCHAR(20)'],
         ['Processing_value_five', '', 'TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'],
+        ['minsaleagent', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
+        ['maxsaleagent', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
+        ['saleperiodagent', 'none', "VARCHAR(10) NOT NULL DEFAULT 'none'"],
+        ['salecapagent', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
     ],
 ];
