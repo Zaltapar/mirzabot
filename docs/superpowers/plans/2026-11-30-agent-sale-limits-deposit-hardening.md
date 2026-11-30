@@ -286,6 +286,8 @@ Expected: FAIL (missing file/function).
 
 - [ ] **Step 3: Implement `agent_sale_limits.php`**
 
+Add `require_once __DIR__ . '/lib/amounts.php';` at the top of `agent_sale_limits.php` so the file is self-contained when `vpnbot` later includes it directly.
+
 `agent_sale_limits_get`:
 - Use `$pdo ?: $GLOBALS['pdo']`.
 - `SELECT id, agent, minsaleagent, maxsaleagent, saleperiodagent, salecapagent FROM user WHERE id = ?`.
@@ -393,6 +395,7 @@ Expected: FAIL on missing definitions.
   Bind the override flag as an integer. If `rowCount() !== 1`: rollback if `$ownTx`, return `already`.
 - `SELECT Balance FROM user WHERE id=? FOR UPDATE`; capture before.
 - Re-check max wallet under lock (unless `$allowLimitOverride`); on failure roll back and set `held_limit` outside the transaction.
+- Even with `$allowLimitOverride`, refuse if `Balance + amount > 2147483647` because `user.Balance` is a 32-bit `INT`; return `overflow` and do not credit.
 - `addBalance($userId, $amount)`; capture after.
 - `log_balance_change($userId, $amount, $before, $after, 'deposit', '', '0', $paymentId)`.
 - Commit if `$ownTx`; on exception roll back and rethrow/return `error`.
@@ -407,6 +410,7 @@ Expected: FAIL on missing definitions.
   - `get_step_payment_buy`: require `Processing_value_one`; `SELECT id_invoice, id_user, payable_amount FROM invoice WHERE id_invoice=? AND id_user=?`; verify `intval(payable_amount) === $amount`.
   - `get_step_payment_service`: same for `service_other` (`id`, `id_user`, `payable_amount`).
   - Reject if missing/mismatch.
+- For `topup`: call `validate_topup_amount($userId, $amount)` and reject if not ok. This is defense in depth even though `index.php` validates before calling.
 - Generate `id_order` with the existing random-string pattern (read one gateway branch; use the same length/alphabet, e.g. `bin2hex(random_bytes(16))`).
 - Insert `Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,purpose)` with `time = date('Y/m/d H:i:s')`, status `Unpaid`.
 - For `order`, call `linkPaymentToOrder($id_order, $user)` and verify it updated exactly one row. Change `linkPaymentToOrder` to return `rowCount() > 0`; existing callers may ignore the return.
