@@ -1439,8 +1439,9 @@ function validate_topup_amount(string $userId, int $amount, string $methodKey = 
     $dailyRaw = is_array($dailyRow) ? ($dailyRow['ValuePay'] ?? null) : null;
     $dailyLimit = resolve_group_limit($dailyRaw, $role, 0) ?? 0;
     if ($dailyLimit > 0) {
+        $tehranNow = new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran'));
         [$dayStart, $dayEnd] = deposit_period_bounds('daily');
-        $recent = date('Y/m/d H:i:s', time() - 1800);
+        $recent = $tehranNow->modify('-30 minutes')->format('Y/m/d H:i:s');
         $sql = "SELECT COALESCE(SUM(CAST(REPLACE(price, ',', '') AS UNSIGNED)), 0)
             FROM Payment_report
             WHERE id_user = ?
@@ -1453,6 +1454,9 @@ function validate_topup_amount(string $userId, int $amount, string $methodKey = 
                   AND NOT EXISTS (SELECT 1 FROM service_other WHERE service_other.id_payment = Payment_report.id_order)
                 )
               )
+              AND (Payment_Method IS NULL OR Payment_Method NOT IN ('add balance by admin', 'low balance by admin'))
+              AND (refunded_at IS NULL OR refunded_at = '')
+              AND (reconciled IS NULL OR reconciled NOT IN ('held_limit', 'refunded', 'orphan'))
               AND (
                 payment_Status = 'paid'
                 OR (payment_Status IN ('Unpaid', 'waiting') AND time >= ?)
@@ -1495,6 +1499,30 @@ function validate_topup_amount(string $userId, int $amount, string $methodKey = 
     return ['ok' => true, 'code' => 'ok', 'message' => ''];
 }
 
+function hold_payment_for_review(string $paymentId, string $reason): string
+{
+    global $pdo;
+
+    try {
+        $hold = $pdo->prepare("UPDATE Payment_report SET reconciled='held_limit'
+            WHERE id_order = ?
+              AND (reconciled IS NULL OR reconciled='' OR reconciled='held_limit')
+              AND (refunded_at IS NULL OR refunded_at='')
+              AND payment_Status NOT IN ('reject','rejected','expire')");
+        $hold->execute([$paymentId]);
+        clearSelectCache('Payment_report');
+        $current = select("Payment_report", "reconciled", "id_order", $paymentId, "select", ['cache' => false]);
+        if (is_array($current) && ($current['reconciled'] ?? '') === 'delivered') {
+            return 'delivered';
+        }
+        notify_payment_held($paymentId, $reason);
+        return 'held_limit';
+    } catch (Throwable $e) {
+        error_log('hold_payment_for_review failed: ' . $e->getMessage() . '; payment=' . $paymentId . ' reason=' . $reason);
+        return 'error';
+    }
+}
+
 function credit_topup(string $paymentId, bool $allowLimitOverride = false): array
 {
     global $pdo;
@@ -1531,27 +1559,11 @@ function credit_topup(string $paymentId, bool $allowLimitOverride = false): arra
         return ['ok' => false, 'code' => 'invalid', 'message' => 'Invalid payment amount.'];
     }
 
-    $setHeldLimit = static function (string $reason) use ($pdo, $paymentId): string {
-        $hold = $pdo->prepare("UPDATE Payment_report SET reconciled='held_limit'
-            WHERE id_order = ?
-              AND (reconciled IS NULL OR reconciled='' OR reconciled='held_limit')
-              AND (refunded_at IS NULL OR refunded_at='')
-              AND payment_Status NOT IN ('reject','rejected','expire')");
-        $hold->execute([$paymentId]);
-        clearSelectCache('Payment_report');
-        $current = select("Payment_report", "reconciled", "id_order", $paymentId, "select", ['cache' => false]);
-        if (is_array($current) && ($current['reconciled'] ?? '') === 'delivered') {
-            return 'already';
-        }
-        notify_payment_held($paymentId, $reason);
-        return 'held_limit';
-    };
-
     if (!$allowLimitOverride) {
         $validation = validate_topup_amount($userId, $amount, '', $paymentId);
         if (!($validation['ok'] ?? false)) {
-            $holdState = $setHeldLimit((string) ($validation['message'] ?? ($validation['code'] ?? 'limit')));
-            if ($holdState === 'already') {
+            $holdState = hold_payment_for_review($paymentId, (string) ($validation['message'] ?? ($validation['code'] ?? 'limit')));
+            if ($holdState === 'delivered') {
                 return ['ok' => false, 'code' => 'already', 'message' => 'Payment has already been credited.'];
             }
             return $validation;
@@ -1616,6 +1628,10 @@ function credit_topup(string $paymentId, bool $allowLimitOverride = false): arra
 
         if ($after > 2147483647) {
             $rollback();
+            $holdState = hold_payment_for_review($paymentId, 'Balance overflow: credit would exceed the 32-bit wallet limit.');
+            if ($holdState === 'delivered') {
+                return ['ok' => false, 'code' => 'already', 'message' => 'Payment has already been credited.'];
+            }
             return ['ok' => false, 'code' => 'overflow', 'message' => 'Wallet balance limit exceeded.'];
         }
 
@@ -1628,8 +1644,8 @@ function credit_topup(string $paymentId, bool $allowLimitOverride = false): arra
             }
             if ($walletLimit > 0 && $after > $walletLimit) {
                 $rollback();
-                $holdState = $setHeldLimit('Wallet balance limit exceeded.');
-                if ($holdState === 'already') {
+                $holdState = hold_payment_for_review($paymentId, 'Wallet balance limit exceeded.');
+                if ($holdState === 'delivered') {
                     return ['ok' => false, 'code' => 'already', 'message' => 'Payment has already been credited.'];
                 }
                 return [
@@ -1719,11 +1735,14 @@ function create_payment_report(string $userId, int $amount, string $method, stri
             if ($orderId === '') {
                 return ['ok' => false, 'code' => 'order_not_found', 'message' => 'Order not found.'];
             }
-            $stmt = $pdo->prepare("SELECT id_invoice, id_user, payable_amount FROM invoice WHERE id_invoice = ? AND id_user = ? LIMIT 1");
+            $stmt = $pdo->prepare("SELECT id_invoice, id_user, payable_amount, Status FROM invoice WHERE id_invoice = ? AND id_user = ? LIMIT 1");
             $stmt->execute([$orderId, $userId]);
             $order = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!is_array($order)) {
                 return ['ok' => false, 'code' => 'order_not_found', 'message' => 'Order not found.'];
+            }
+            if (strcasecmp(trim((string) ($order['Status'] ?? '')), 'active') === 0) {
+                return ['ok' => false, 'code' => 'already_delivered', 'message' => 'Order has already been delivered.'];
             }
             if (intval($order['payable_amount'] ?? 0) !== $amount) {
                 return ['ok' => false, 'code' => 'amount_mismatch', 'message' => 'Payment amount does not match the order.'];
@@ -1733,11 +1752,14 @@ function create_payment_report(string $userId, int $amount, string $method, stri
             if ($orderId === '') {
                 return ['ok' => false, 'code' => 'order_not_found', 'message' => 'Order not found.'];
             }
-            $stmt = $pdo->prepare("SELECT id, id_user, payable_amount FROM service_other WHERE id = ? AND id_user = ? LIMIT 1");
+            $stmt = $pdo->prepare("SELECT id, id_user, payable_amount, status FROM service_other WHERE id = ? AND id_user = ? LIMIT 1");
             $stmt->execute([$orderId, $userId]);
             $order = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!is_array($order)) {
                 return ['ok' => false, 'code' => 'order_not_found', 'message' => 'Order not found.'];
+            }
+            if (strcasecmp(trim((string) ($order['status'] ?? '')), 'paid') === 0) {
+                return ['ok' => false, 'code' => 'already_delivered', 'message' => 'Order has already been delivered.'];
             }
             if (intval($order['payable_amount'] ?? 0) !== $amount) {
                 return ['ok' => false, 'code' => 'amount_mismatch', 'message' => 'Payment amount does not match the order.'];
@@ -1753,9 +1775,10 @@ function create_payment_report(string $userId, int $amount, string $method, stri
     }
 
     $idOrder = bin2hex(random_bytes(16));
+    $paymentTime = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
     $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,purpose) VALUES (?,?,?,?,?,?,?)");
     try {
-        $stmt->execute([$userId, $idOrder, date('Y/m/d H:i:s'), $amount, 'Unpaid', $method, $purpose]);
+        $stmt->execute([$userId, $idOrder, $paymentTime, $amount, 'Unpaid', $method, $purpose]);
     } catch (Throwable $e) {
         error_log('create_payment_report ' . $userId . ': ' . $e->getMessage());
         return ['ok' => false, 'code' => 'error', 'message' => 'Could not create the payment.'];
@@ -1907,6 +1930,7 @@ function notify_payment_held(string $paymentId, string $reason): void
             return;
         }
 
+        $sent = 0;
         foreach ($adminIds as $adminId) {
             $adminRow = select("admin", "rule", "id_admin", $adminId, "select");
             if (is_array($adminRow) && ($adminRow['rule'] ?? '') === 'support') {
@@ -1915,10 +1939,14 @@ function notify_payment_held(string $paymentId, string $reason): void
             try {
                 if (function_exists('sendmessage')) {
                     sendmessage($adminId, $text, null, 'HTML');
+                    $sent++;
                 }
             } catch (Throwable $e) {
                 error_log('notify_payment_held send failed for ' . $adminId . ': ' . $e->getMessage());
             }
+        }
+        if ($sent === 0) {
+            error_log('notify_payment_held: no administrator recipients; payment=' . $paymentId . ' user=' . $userId . ' amount=' . $amount . ' reason=' . $reason);
         }
     } catch (Throwable $e) {
         error_log('notify_payment_held failed: ' . $e->getMessage() . '; payment=' . $paymentId . ' reason=' . $reason);
@@ -1946,9 +1974,19 @@ function DirectPayment($order_id, $image = 'images.jpg')
         mirzaReportCriticalError('payment', 'order=' . $order_id . ' user=' . ($Payment_report['id_user'] ?? '') . ' not found in DirectPayment; nothing delivered');
         return ['ok' => false, 'code' => 'user_not_found', 'message' => 'User not found.'];
     }
+    if (trim((string) ($Payment_report['refunded_at'] ?? '')) !== '') {
+        return ['ok' => false, 'code' => 'already', 'message' => 'Payment was already refunded.'];
+    }
     $linkedOrder = paymentOrder($Payment_report['id_order']);
     $get_invoice = $linkedOrder['invoice'];
     $service_order = $linkedOrder['service'];
+
+    if (($get_invoice && $get_invoice['Status'] == "active") || (!$get_invoice && $service_order && $service_order['status'] == "paid")) {
+        addBalance($Balance_id['id'], intval($Payment_report['price']));
+        mirzaMarkPaymentRefunded($order_id);
+        sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format(intval($Payment_report['price']))), $keyboard, 'HTML');
+        return ['ok' => false, 'code' => 'already', 'message' => 'Payment was already delivered; amount refunded.'];
+    }
 
     $purpose = strtolower(trim((string) ($Payment_report['purpose'] ?? '')));
     if (!in_array($purpose, ['topup', 'order'], true)) {
@@ -1962,30 +2000,15 @@ function DirectPayment($order_id, $image = 'images.jpg')
             $expectedAmount = intval($service_order['payable_amount'] ?? 0);
         }
         if ($expectedAmount === null || $expectedAmount <= 0 || intval($Payment_report['price']) !== $expectedAmount) {
-            $hold = $pdo->prepare("UPDATE Payment_report SET reconciled='held_limit'
-                WHERE id_order = ?
-                  AND (reconciled IS NULL OR reconciled='' OR reconciled='held_limit')
-                  AND (refunded_at IS NULL OR refunded_at='')");
-            $hold->execute([$order_id]);
-            clearSelectCache('Payment_report');
-            if ($hold->rowCount() === 0) {
-                $current = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
-                if (is_array($current) && ($current['reconciled'] ?? '') === 'delivered') {
-                    return ['ok' => false, 'code' => 'already', 'message' => 'Payment has already been delivered.'];
-                }
-            }
             $reason = $expectedAmount === null ? 'linked order not found' : 'amount mismatch';
-            notify_payment_held($order_id, $reason);
+            $holdState = hold_payment_for_review($order_id, $reason);
+            if ($holdState === 'delivered') {
+                return ['ok' => false, 'code' => 'already', 'message' => 'Payment has already been delivered.'];
+            }
             return ['ok' => false, 'code' => 'amount_mismatch', 'message' => 'Payment amount does not match the linked order.'];
         }
     }
 
-    if (($get_invoice && $get_invoice['Status'] == "active") || (!$get_invoice && $service_order && $service_order['status'] == "paid")) {
-        addBalance($Balance_id['id'], intval($Payment_report['price']));
-        mirzaMarkPaymentRefunded($order_id);
-        sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format(intval($Payment_report['price']))), $keyboard, 'HTML');
-        return ['ok' => false, 'code' => 'already', 'message' => 'Payment was already delivered; amount refunded.'];
-    }
     $orderType = "topup";
     $orderPrice = 0;
     if ($get_invoice) {
@@ -1996,6 +2019,12 @@ function DirectPayment($order_id, $image = 'images.jpg')
         $orderPrice = intval($service_order['price']);
         $serviceParams = json_decode($service_order['value'] ?? '', true) ?: [];
         $nameloc = select("invoice", "*", "username", $service_order['username'], "select");
+    } elseif (is_array($service_order)) {
+        $holdState = hold_payment_for_review($order_id, 'unsupported_type');
+        if ($holdState === 'delivered') {
+            return ['ok' => false, 'code' => 'already', 'message' => 'Payment has already been delivered.'];
+        }
+        return ['ok' => false, 'code' => 'unsupported_type', 'message' => 'The linked service type is not supported for delivery.'];
     }
     if ($orderType != "topup") {
         $paidAmount = intval($Payment_report['price']);

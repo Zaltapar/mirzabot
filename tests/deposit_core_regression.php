@@ -106,6 +106,7 @@ $expectedFunctions = [
     'create_payment_report',
     'get_payment_gateways_config',
     'payment_method_enabled',
+    'hold_payment_for_review',
     'notify_payment_held',
 ];
 
@@ -139,9 +140,22 @@ foreach (['normalize_amount_input', 'deposit_limits_get', 'deposit_method_limits
 
 echo "\n== credit_topup ==\n";
 $credit = $bodies['credit_topup'];
-foreach (['inTransaction', 'FOR UPDATE', "reconciled='delivered'", 'held_limit', 'BalanceLog', 'log_balance_change(', 'validate_topup_amount', 'addBalance', '2147483647', 'notify_payment_held', 'already_closed'] as $needle) {
+foreach (['inTransaction', 'FOR UPDATE', "reconciled='delivered'", 'held_limit', 'BalanceLog', 'log_balance_change(', 'validate_topup_amount', 'addBalance', '2147483647', 'hold_payment_for_review', 'already_closed'] as $needle) {
     check("credit_topup contains {$needle}", strpos($credit, $needle) !== false);
 }
+
+echo "\n== hold_payment_for_review ==\n";
+$hold = $bodies['hold_payment_for_review'];
+foreach (["reconciled='held_limit'", 'refunded_at', 'notify_payment_held', 'error_log'] as $needle) {
+    check("hold_payment_for_review contains {$needle}", strpos($hold, $needle) !== false);
+}
+
+echo "\n== deposit window timezone and exclusions ==\n";
+foreach (["new DateTimeZone('Asia/Tehran')", "modify('-30 minutes')", "'add balance by admin'", "'low balance by admin'", 'refunded_at', "'held_limit'", "'refunded'", "'orphan'"] as $needle) {
+    check("validate_topup_amount excludes/uses {$needle}", strpos($validate, $needle) !== false);
+}
+check('validate_topup_amount does not use process-time date() cutoff', strpos($validate, "date('Y/m/d H:i:s', time() - 1800)") === false);
+check('create_payment_report writes Tehran time', strpos($bodies['create_payment_report'], "new DateTimeZone('Asia/Tehran')") !== false);
 
 echo "\n== log_balance_change ==\n";
 $logBalance = $bodies['log_balance_change'];
@@ -151,7 +165,7 @@ foreach (['BalanceLog', 'balance_before', 'balance_after', 'ref_id', 'actor_id']
 
 echo "\n== create_payment_report ==\n";
 $create = $bodies['create_payment_report'];
-foreach (['purpose', 'linkPaymentToOrder', 'payable_amount', 'validate_topup_amount', 'get_step_payment_buy', 'get_step_payment_service', 'bin2hex(random_bytes('] as $needle) {
+foreach (['purpose', 'linkPaymentToOrder', 'payable_amount', 'validate_topup_amount', 'get_step_payment_buy', 'get_step_payment_service', 'bin2hex(random_bytes(', 'already_delivered', "'active'", "'paid'"] as $needle) {
     check("create_payment_report uses {$needle}", strpos($create, $needle) !== false);
 }
 
@@ -207,7 +221,11 @@ echo "\n== DirectPayment ==\n";
 $direct = functionBody($source, 'DirectPayment');
 check('DirectPayment calls credit_topup', strpos($direct, 'credit_topup(') !== false);
 check('DirectPayment handles amount_mismatch', strpos($direct, 'amount_mismatch') !== false);
-check('DirectPayment sets held_limit on order mismatch', strpos($direct, 'held_limit') !== false);
+check('DirectPayment holds order mismatches for review', strpos($direct, 'hold_payment_for_review') !== false);
+check('DirectPayment holds unsupported service types', strpos($direct, 'unsupported_type') !== false);
+$deliveredPos = strpos($direct, 'Payment was already delivered; amount refunded.');
+$mismatchPos = strpos($direct, 'amount_mismatch');
+check('DirectPayment checks delivered state before mismatch', $deliveredPos !== false && $mismatchPos !== false && $deliveredPos < $mismatchPos);
 check('DirectPayment returns delivered status', strpos($direct, "'code' => 'delivered'") !== false);
 check('DirectPayment no longer credits top-ups directly', strpos($direct, 'addBalance($Payment_report[\'id_user\']') === false);
 
