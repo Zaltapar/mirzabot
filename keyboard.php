@@ -1676,3 +1676,64 @@ function keyboard_list_text($lang)
     $keyboard_text['inline_keyboard'][] = [['text' => $textbotlang['bottext']['btn_close'], 'callback_data' => 'bt_close']];
     return json_encode($keyboard_text);
 }
+
+/**
+ * Representative sale-limit labels with an English fallback for translations
+ * that do not define the group yet.
+ */
+function agentSaleLabels(): array
+{
+    static $labels = null;
+    if ($labels !== null) {
+        return $labels;
+    }
+    global $textbotlang;
+    $labels = $textbotlang['Admin']['agentSale'] ?? [];
+    if (!isset($labels['summary'])) {
+        $english = require __DIR__ . '/lang/en.php';
+        $labels = array_replace($english['Admin']['agentSale'] ?? [], $labels);
+    }
+    return $labels;
+}
+
+function agentSaleManageLabel(): string
+{
+    global $textbotlang;
+    return $textbotlang['keyboard']['agentSaleManage'] ?? '📊 Manage representative sales';
+}
+
+/**
+ * Inline submenu for a representative's sale limits.
+ */
+function agentSaleLimitsKeyboard(string $id_user): string
+{
+    global $textbotlang;
+    $labels = agentSaleLabels();
+    return json_encode([
+        'inline_keyboard' => [
+            [['text' => $labels['setMin'], 'callback_data' => "setminsale_" . $id_user]],
+            [['text' => $labels['setMax'], 'callback_data' => "setmaxsale_" . $id_user]],
+            [['text' => $labels['setPeriod'], 'callback_data' => "saleperiod_" . $id_user]],
+            [['text' => $labels['setCap'], 'callback_data' => "setsalecap_" . $id_user]],
+            [['text' => $labels['stats'], 'callback_data' => "agentsalestats_" . $id_user]],
+            [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $id_user]],
+        ],
+    ], JSON_UNESCAPED_UNICODE);
+}
+
+/**
+ * Inline period selector for a representative's sale limits.
+ */
+function agentSalePeriodKeyboard(string $id_user): string
+{
+    global $textbotlang;
+    $labels = agentSaleLabels();
+    return json_encode([
+        'inline_keyboard' => [
+            [['text' => $labels['periodNone'], 'callback_data' => "saleperiod_set_none_" . $id_user]],
+            [['text' => $labels['periodDaily'], 'callback_data' => "saleperiod_set_daily_" . $id_user]],
+            [['text' => $labels['periodMonthly'], 'callback_data' => "saleperiod_set_monthly_" . $id_user]],
+            [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $id_user]],
+        ],
+    ], JSON_UNESCAPED_UNICODE);
+}

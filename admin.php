@@ -52,6 +52,39 @@ function admin_period_stats($invFrom, $invTo, $soFrom, $soTo, $userFrom, $userTo
         'countuser_new' => (int) $stmt->fetchColumn(),
     ];
 }
+
+/**
+ * Render the representative sale-limit summary used in the manage-user view
+ * and in the dedicated submenu. Current turnover is read directly so the
+ * summary stays accurate even while no cap is configured yet.
+ */
+function admin_agent_sale_summary(string $repId, array $limits, ?PDO $pdo = null): string
+{
+    global $textbotlang;
+    $labels = agentSaleLabels();
+    $period = (string) ($limits['period'] ?? 'none');
+    $periodLabels = [
+        'none' => $labels['periodNone'],
+        'daily' => $labels['periodDaily'],
+        'monthly' => $labels['periodMonthly'],
+    ];
+    $min = (int) ($limits['min'] ?? 0);
+    $max = (int) ($limits['max'] ?? 0);
+    $cap = (int) ($limits['cap'] ?? 0);
+    $current = $period !== 'none' ? agent_sale_current_total($repId, $period, $pdo) : 0;
+    $capActive = $cap > 0 && $period !== 'none';
+
+    return sprintf(
+        $labels['summary'],
+        $min > 0 ? number_format($min) . ' ' . $labels['toman'] : $labels['unlimited'],
+        $max > 0 ? number_format($max) . ' ' . $labels['toman'] : $labels['unlimited'],
+        $periodLabels[$period] ?? $labels['periodNone'],
+        $cap > 0 ? number_format($cap) . ' ' . $labels['toman'] : $labels['unlimited'],
+        number_format($current),
+        $capActive ? number_format(max(0, $cap - $current)) . ' ' . $labels['toman'] : $labels['unlimited']
+    );
+}
+
 $textadmin = ["panel", "/panel", $textbotlang['Admin']['panelAdmin']];
 $text_panel_admin_login_template = sprintf($textbotlang['Admin']['report']['aboutBot'], $version);
 $aboutBotKeyboard = null;
@@ -2365,6 +2398,8 @@ elseif ($datain == "systemsms") {
     ];
     if ($user['agent'] == "n2")
         $keyboardmanage['inline_keyboard'][] = [['text' => $textbotlang['keyboard']['agentPurchaseCap'], 'callback_data' => "maxbuyagent_" . $id_user]];
+    if (in_array($user['agent'], ['n', 'n2'], true))
+        $keyboardmanage['inline_keyboard'][] = [['text' => agentSaleManageLabel(), 'callback_data' => "agentsale_" . $id_user]];
     if ($user['agent'] != "f") {
         $keyboardmanage['inline_keyboard'][] = [
             ['text' => $textbotlang['keyboard']['activateSalesBot'], 'callback_data' => "createbot_" . $id_user],
@@ -2437,6 +2472,9 @@ elseif ($datain == "systemsms") {
         $text_expie_agent = "";
     }
     $textinfouser = sprintf($textbotlang['Admin']['manageUser']['infoSummary'], $user['User_Status'], $user['username'], $id_user, $id_user, $user['codeInvitation'], $userjoin, $lastmessage, $user['limit_usertest'], $roll_Status, $user['number'], $user['agent'], $user['affiliatescount'], $user['affiliates'], $userverify, $showcart, $user['score'], $sumvolume['SUM(Volume)'], $text_expie_agent, $user['Balance'], $dayListSell['COUNT(*)'], $balanceall['SUM(price)'], $subbuyuser['SUM(price_product)'], $user['pricediscount'], $listhours, $suminvoicehours, $listmonth, $suminvoicemonth);
+    if (in_array($user['agent'], ['n', 'n2'], true)) {
+        $textinfouser .= "\n\n" . admin_agent_sale_summary($id_user, agent_sale_limits_get($id_user, $pdo), $pdo);
+    }
     if (isset($datain[0]) && $datain[0] == "u") {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
@@ -4361,6 +4399,150 @@ elseif ($datain == "systemsms") {
     }
     sendmessage($from_id, $textbotlang['Admin']['changesSaved'], $keyboardadmin, 'HTML');
     update("user", "maxbuyagent", $text, "id", $user['Processing_value']);
+    step('home', $from_id);
+} elseif (preg_match('/agentsale_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $id_user = $dataget[1];
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "Processing_value", $id_user, "id", $from_id);
+    sendmessage($from_id, admin_agent_sale_summary($id_user, $limits, $pdo), agentSaleLimitsKeyboard($id_user), 'HTML');
+    step('home', $from_id);
+} elseif (preg_match('/setminsale_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $id_user = $dataget[1];
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "Processing_value", $id_user, "id", $from_id);
+    sendmessage($from_id, $textbotlang['Admin']['agentSale']['askMin'], $backadmin, 'HTML');
+    step('getminsaleagent', $from_id);
+} elseif ($user['step'] == "getminsaleagent" && $adminrulecheck['rule'] == "administrator") {
+    $newMin = normalize_non_negative_amount($text);
+    if ($newMin === null) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['invalidAmount'], $backadmin, 'HTML');
+        return;
+    }
+    $limits = agent_sale_limits_get((string) $user['Processing_value'], $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    if ($newMin > 0 && $limits['max'] > 0 && $limits['max'] < $newMin) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['maxBelowMin'], $backadmin, 'HTML');
+        return;
+    }
+    update("user", "minsaleagent", $newMin, "id", $user['Processing_value']);
+    sendmessage($from_id, $textbotlang['Admin']['changesSaved'], $keyboardadmin, 'HTML');
+    step('home', $from_id);
+} elseif (preg_match('/setmaxsale_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $id_user = $dataget[1];
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "Processing_value", $id_user, "id", $from_id);
+    sendmessage($from_id, $textbotlang['Admin']['agentSale']['askMax'], $backadmin, 'HTML');
+    step('getmaxsaleagent', $from_id);
+} elseif ($user['step'] == "getmaxsaleagent" && $adminrulecheck['rule'] == "administrator") {
+    $newMax = normalize_non_negative_amount($text);
+    if ($newMax === null) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['invalidAmount'], $backadmin, 'HTML');
+        return;
+    }
+    $limits = agent_sale_limits_get((string) $user['Processing_value'], $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    if ($newMax > 0 && $limits['min'] > 0 && $newMax < $limits['min']) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['maxBelowMin'], $backadmin, 'HTML');
+        return;
+    }
+    update("user", "maxsaleagent", $newMax, "id", $user['Processing_value']);
+    sendmessage($from_id, $textbotlang['Admin']['changesSaved'], $keyboardadmin, 'HTML');
+    step('home', $from_id);
+} elseif (preg_match('/saleperiod_set_(none|daily|monthly)_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $period = $dataget[1];
+    $id_user = $dataget[2];
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "saleperiodagent", $period, "id", $id_user);
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    sendmessage(
+        $from_id,
+        $textbotlang['Admin']['agentSale']['periodSaved'] . "\n\n" . admin_agent_sale_summary($id_user, $limits, $pdo),
+        agentSaleLimitsKeyboard($id_user),
+        'HTML'
+    );
+    step('home', $from_id);
+} elseif (preg_match('/saleperiod_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $id_user = $dataget[1];
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "Processing_value", $id_user, "id", $from_id);
+    sendmessage($from_id, $textbotlang['Admin']['agentSale']['askPeriod'], agentSalePeriodKeyboard($id_user), 'HTML');
+    step('home', $from_id);
+} elseif (preg_match('/setsalecap_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $id_user = $dataget[1];
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "Processing_value", $id_user, "id", $from_id);
+    sendmessage($from_id, $textbotlang['Admin']['agentSale']['askCap'], $backadmin, 'HTML');
+    step('getsalecapagent', $from_id);
+} elseif ($user['step'] == "getsalecapagent" && $adminrulecheck['rule'] == "administrator") {
+    $newCap = normalize_non_negative_amount($text);
+    if ($newCap === null) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['invalidAmount'], $backadmin, 'HTML');
+        return;
+    }
+    $limits = agent_sale_limits_get((string) $user['Processing_value'], $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    $current = $limits['period'] !== 'none'
+        ? agent_sale_current_total((string) $user['Processing_value'], $limits['period'], $pdo)
+        : 0;
+    if ($limits['period'] !== 'none' && $newCap > 0 && $newCap < $current) {
+        sendmessage($from_id, sprintf($textbotlang['Admin']['agentSale']['capBelowCurrent'], number_format($current)), $backadmin, 'HTML');
+        return;
+    }
+    update("user", "salecapagent", $newCap, "id", $user['Processing_value']);
+    sendmessage($from_id, $textbotlang['Admin']['changesSaved'], $keyboardadmin, 'HTML');
+    step('home', $from_id);
+} elseif (preg_match('/agentsalestats_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $id_user = $dataget[1];
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, $textbotlang['Admin']['agentSale']['notAgent'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "Processing_value", $id_user, "id", $from_id);
+    sendmessage($from_id, admin_agent_sale_summary($id_user, $limits, $pdo), agentSaleLimitsKeyboard($id_user), 'HTML');
     step('home', $from_id);
 } elseif ($datain == "searchorder") {
     sendmessage($from_id, $textbotlang['Admin']['order']['viewOrderUsername'], $backadmin, 'HTML');
