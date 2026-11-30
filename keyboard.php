@@ -1703,6 +1703,16 @@ function agentSaleManageLabel(): string
 }
 
 /**
+ * Read one representative sale-limit label through the fallback accessor.
+ * Admin handlers must use this instead of reading $textbotlang directly.
+ */
+function agentSaleText(string $key): string
+{
+    $labels = agentSaleLabels();
+    return (string) ($labels[$key] ?? '');
+}
+
+/**
  * Inline submenu for a representative's sale limits.
  */
 function agentSaleLimitsKeyboard(string $id_user): string

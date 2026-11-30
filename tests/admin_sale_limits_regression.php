@@ -31,15 +31,35 @@ function check(string $name, bool $ok, string $detail = ''): void
 }
 
 /**
- * True when a single source line contains both needles. Admin callbacks are
- * one-line elseif conditions, so the administrator guard must sit on the same
- * line as the callback pattern.
+ * Return the source starting at the first occurrence of $needle.
  */
-function line_has_both(string $source, string $first, string $second): bool
+function branch_after(string $source, string $needle, int $length = 1800): string
+{
+    $pos = strpos($source, $needle);
+    if ($pos === false) {
+        return '';
+    }
+    return substr($source, $pos, $length);
+}
+
+/**
+ * True when a snippet starting at $needle contains $expected within $length.
+ */
+function snippet_contains(string $source, string $needle, string $expected, int $length = 500): bool
+{
+    $snippet = branch_after($source, $needle, $length);
+    return $snippet !== '' && strpos($snippet, $expected) !== false;
+}
+
+/**
+ * The administrator guard must sit on the exact one-line elseif that opens the
+ * handler branch, not merely somewhere in the file.
+ */
+function elseif_has_guard(string $source, string $needle): bool
 {
     foreach (explode("\n", $source) as $line) {
-        if (strpos($line, $first) !== false && strpos($line, $second) !== false) {
-            return true;
+        if (strpos($line, '} elseif') !== false && strpos($line, $needle) !== false) {
+            return strpos($line, '$adminrulecheck[\'rule\'] == "administrator"') !== false;
         }
     }
     return false;
@@ -52,72 +72,136 @@ foreach (['agentsale_', 'setminsale_', 'setmaxsale_', 'saleperiod_', 'setsalecap
 }
 
 check(
-    'manageuser keyboard adds agentsale_ for both representative roles',
-    strpos($admin, "\"agentsale_\" . \$id_user") !== false
-    && preg_match('/in_array\(\$user\[\'agent\'\],\s*\[\s*\'n\'\s*,\s*\'n2\'\s*\],\s*true\)/', $admin) === 1
+    'manageuser sale button is administrator-only',
+    snippet_contains(
+        $admin,
+        "in_array(\$user['agent'], ['n', 'n2'], true) && \$adminrulecheck['rule'] === 'administrator'",
+        'agentsale_',
+        300
+    )
 );
 
 check(
-    'manageuser text appends the representative sale summary',
-    strpos($admin, 'agent_sale_limits_get($id_user, $pdo)') !== false
+    'manageuser summary is administrator-only',
+    snippet_contains(
+        $admin,
+        "\$adminrulecheck['rule'] === 'administrator' && in_array(\$user['agent'], ['n', 'n2'], true)",
+        'admin_agent_sale_summary',
+        300
+    )
 );
 
-echo "\n== FSM steps and validation ==\n";
+echo "\n== FSM prompts and steps ==\n";
 
-foreach (['getminsaleagent', 'getmaxsaleagent', 'getsalecapagent'] as $step) {
-    check("admin.php contains {$step} step", strpos($admin, $step) !== false);
-}
+$minPrompt = branch_after($admin, "preg_match('/setminsale_(\\w+)/'", 900);
+check('min prompt uses the fallback askMin text', strpos($minPrompt, "agentSaleText('askMin')") !== false);
+check('min prompt sets the getminsaleagent step in context', strpos($minPrompt, "step('getminsaleagent', \$from_id)") !== false);
 
+$maxPrompt = branch_after($admin, "preg_match('/setmaxsale_(\\w+)/'", 900);
+check('max prompt uses the fallback askMax text', strpos($maxPrompt, "agentSaleText('askMax')") !== false);
+check('max prompt sets the getmaxsaleagent step in context', strpos($maxPrompt, "step('getmaxsaleagent', \$from_id)") !== false);
+
+$capPrompt = branch_after($admin, "preg_match('/setsalecap_(\\w+)/'", 900);
+check('cap prompt uses the fallback askCap text', strpos($capPrompt, "agentSaleText('askCap')") !== false);
+check('cap prompt sets the getsalecapagent step in context', strpos($capPrompt, "step('getsalecapagent', \$from_id)") !== false);
+
+$minStep = branch_after($admin, '$user[\'step\'] == "getminsaleagent"', 1800);
+check('min step rejects invalid amounts with the fallback text', strpos($minStep, "agentSaleText('invalidAmount')") !== false);
+check('min step rejects max below min with the fallback text', strpos($minStep, "agentSaleText('maxBelowMin')") !== false);
+check(
+    'min step persists minsaleagent',
+    strpos($minStep, 'update("user", "minsaleagent", $newMin, "id", $user[\'Processing_value\'])') !== false
+);
+
+$maxStep = branch_after($admin, '$user[\'step\'] == "getmaxsaleagent"', 1800);
+check('max step rejects invalid amounts with the fallback text', strpos($maxStep, "agentSaleText('invalidAmount')") !== false);
+check('max step rejects max below min with the fallback text', strpos($maxStep, "agentSaleText('maxBelowMin')") !== false);
+check(
+    'max step persists maxsaleagent',
+    strpos($maxStep, 'update("user", "maxsaleagent", $newMax, "id", $user[\'Processing_value\'])') !== false
+);
+
+$capStep = branch_after($admin, '$user[\'step\'] == "getsalecapagent"', 1800);
+check('cap step rejects invalid amounts with the fallback text', strpos($capStep, "agentSaleText('invalidAmount')") !== false);
+check('cap step rejects caps below current turnover with the fallback text', strpos($capStep, "agentSaleText('capBelowCurrent')") !== false);
+check(
+    'cap step persists salecapagent',
+    strpos($capStep, 'update("user", "salecapagent", $newCap, "id", $user[\'Processing_value\'])') !== false
+);
+
+echo "\n== period changes ==\n";
+
+$periodSet = branch_after($admin, "preg_match('/saleperiod_set_(none|daily|monthly)_(\\w+)/'", 2600);
+check('period menu uses the fallback askPeriod text', strpos(branch_after($admin, "preg_match('/saleperiod_(\\w+)/'", 900), "agentSaleText('askPeriod')") !== false);
+check(
+    'period change rejects a stored cap below the new period turnover',
+    strpos($periodSet, "if (\$period !== 'none' && \$limits['cap'] > 0)") !== false
+    && strpos($periodSet, 'agent_sale_current_total') !== false
+    && strpos($periodSet, "agentSaleText('capBelowCurrent')") !== false
+);
+check(
+    'period change persists saleperiodagent only after validation',
+    strpos($periodSet, 'update("user", "saleperiodagent", $period, "id", $id_user)') !== false
+);
+
+echo "\n== summary and validation ==\n";
+
+$summaryFn = branch_after($admin, 'function admin_agent_sale_summary', 1500);
+check('summary reuses the helper current turnover when a cap exists', strpos($summaryFn, "\$current = (int) (\$limits['current'] ?? 0);") !== false);
+check('summary only queries turnover when no cap is stored', strpos($summaryFn, "if (\$cap === 0 && \$period !== 'none')") !== false);
+check('summary no longer declares the unused textbotlang global', strpos($summaryFn, 'global $textbotlang;') === false);
 check(
     'min handler normalizes the amount',
     substr_count($admin, 'normalize_non_negative_amount($text)') >= 3,
     'expected normalization in min, max and cap handlers'
 );
 check(
-    'min/max cross validation rejects max below min',
-    strpos($admin, 'maxBelowMin') !== false
-);
-check(
-    'cap validation rejects caps below current period sales',
-    strpos($admin, 'capBelowCurrent') !== false
-);
-check(
-    'period handler persists saleperiodagent',
-    strpos($admin, '"saleperiodagent"') !== false || strpos($admin, "'saleperiodagent'") !== false
-);
-check(
-    'cap handler persists salecapagent',
-    strpos($admin, '"salecapagent"') !== false || strpos($admin, "'salecapagent'") !== false
-);
-check(
-    'admin summary helper renders current sales and remaining cap',
-    strpos($admin, 'admin_agent_sale_summary') !== false
-    && substr_count($admin, 'admin_agent_sale_summary(') >= 3
-);
-check(
     'phase-2 enforcement note is present',
     strpos($fa, 'اعمال در ربات فروش: فاز بعد') !== false
 );
 
+echo "\n== language fallback accessor ==\n";
+
+check('keyboard.php defines the agentSaleText fallback accessor', strpos($keyboard, 'function agentSaleText(') !== false);
+check(
+    'handlers never read Admin agentSale labels directly',
+    strpos($admin, "['Admin']['agentSale']") === false
+);
+check(
+    'handlers route prompts and errors through agentSaleText',
+    substr_count($admin, 'agentSaleText(') >= 15,
+    'expected every handler message to use the fallback accessor'
+);
+
 echo "\n== administrator-only handlers ==\n";
 
-$guarded = [
-    'agentsale_',
-    'setminsale_',
-    'setmaxsale_',
-    'saleperiod_',
-    'saleperiod_set_',
-    'setsalecap_',
-    'agentsalestats_',
-    'getminsaleagent',
-    'getmaxsaleagent',
-    'getsalecapagent',
+$guardedCallbacks = [
+    "preg_match('/agentsale_(\\w+)/'",
+    "preg_match('/setminsale_(\\w+)/'",
+    "preg_match('/setmaxsale_(\\w+)/'",
+    "preg_match('/saleperiod_(\\w+)/'",
+    "preg_match('/saleperiod_set_(none|daily|monthly)_(\\w+)/'",
+    "preg_match('/setsalecap_(\\w+)/'",
+    "preg_match('/agentsalestats_(\\w+)/'",
 ];
-foreach ($guarded as $handler) {
+foreach ($guardedCallbacks as $handler) {
     check(
-        "{$handler} is gated by administrator",
-        line_has_both($admin, $handler, '$adminrulecheck[\'rule\'] == "administrator"'),
-        'guard must be on the same elseif line'
+        "{$handler} elseif is gated by administrator",
+        elseif_has_guard($admin, $handler),
+        'guard must be on the exact elseif line'
+    );
+}
+
+$guardedSteps = [
+    '$user[\'step\'] == "getminsaleagent"',
+    '$user[\'step\'] == "getmaxsaleagent"',
+    '$user[\'step\'] == "getsalecapagent"',
+];
+foreach ($guardedSteps as $handler) {
+    check(
+        "{$handler} elseif is gated by administrator",
+        elseif_has_guard($admin, $handler),
+        'guard must be on the exact elseif line'
     );
 }
 
