@@ -1,6 +1,7 @@
 <?php
 require_once 'vendor/autoload.php';
 require 'config.php';
+require_once __DIR__ . '/lib/amounts.php';
 ini_set('error_log', 'error_log');
 
 use Endroid\QrCode\Builder\Builder;
