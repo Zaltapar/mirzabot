@@ -67,13 +67,32 @@ check('gateway branch block is extractable', $gateway !== '');
 
 check('gateway block has no raw Payment_report insert', strpos($gateway, 'INSERT INTO Payment_report') === false);
 check('gateway block never calls linkPaymentToOrder directly', strpos($gateway, 'linkPaymentToOrder') === false);
-check('gateway block routes payments through create_payment_report', substr_count($gateway, 'create_payment_report(') >= 12, 'count=' . substr_count($gateway, 'create_payment_report('));
+
+$purposeTernary = "\$purpose = in_array(\$user['step'], ['get_step_payment_buy', 'get_step_payment_service'], true) ? 'order' : 'topup';";
+check('purpose ternary maps order steps to order and get_step_payment to topup', substr_count($gateway, $purposeTernary) === 1);
+
+$createCall = "create_payment_report(\$from_id, \$amount, \$methodLabel, \$user['step'], \$purpose, \$user)";
+check('all 12 gateway payments use create_payment_report with normalized amount', substr_count($gateway, $createCall) === 12, 'count=' . substr_count($gateway, $createCall));
+check('no gateway payment passes raw Processing_value', strpos($gateway, "create_payment_report(\$from_id, \$user['Processing_value']") === false);
+
+check(
+    'gateway top-up validation uses normalized amount and method key',
+    substr_count($gateway, 'validate_topup_amount($from_id, $amount, $methodKey)') === 1
+);
+check(
+    'all 12 gateway order paths use deposit_method_limits_get',
+    substr_count($gateway, 'deposit_method_limits_get($methodKey, (string) $user[\'agent\'])') === 12,
+    'count=' . substr_count($gateway, 'deposit_method_limits_get($methodKey, (string) $user[\'agent\'])')
+);
+check(
+    'gateway block has no raw per-gateway min/max setting reads',
+    strpos($gateway, 'select("PaySetting", "ValuePay", "NamePay", "minbalance') === false
+    && strpos($gateway, 'select("PaySetting", "ValuePay", "NamePay", "maxbalance') === false
+    && strpos($gateway, "getPaySettingValue('minbalanceiranpay4'") === false
+    && strpos($gateway, "getPaySettingValue('maxbalanceiranpay4'") === false
+);
+check('all 12 gateways use the helper returned id_order', substr_count($gateway, "\$randomString = \$payment['id_order'];") === 12, 'count=' . substr_count($gateway, "\$randomString = \$payment['id_order'];"));
 check('gateway block checks payment_method_enabled', strpos($gateway, 'payment_method_enabled(') !== false);
-check('gateway block validates top-up amounts against method limits', strpos($gateway, 'validate_topup_amount(') !== false);
-check('gateway block derives an explicit purpose', strpos($gateway, '$purpose') !== false && strpos($gateway, "'order'") !== false && strpos($gateway, "'topup'") !== false);
-check('gateway block maps get_step_payment_buy to order purpose', strpos($gateway, "'get_step_payment_buy'") !== false);
-check('gateway block maps get_step_payment_service to order purpose', strpos($gateway, "'get_step_payment_service'") !== false);
-check('gateway block uses the helper returned id_order', strpos($gateway, "\$payment['id_order']") !== false);
 
 $expectedLabels = [
     'cart to cart',
@@ -93,6 +112,32 @@ foreach ($expectedLabels as $label) {
     check('gateway label preserved: ' . $label, strpos($gateway, '"' . $label . '"') !== false);
 }
 
+$gatewayBranches = [
+    'aqayepardakht' => ['} elseif ($datain == "aqayepardakht") {', '} elseif ($datain == "zarinpal") {', '$pay[\'status\'] != "success"'],
+    'zarinpal' => ['} elseif ($datain == "zarinpal") {', '} elseif ($datain == "variza") {', '$pay[\'data\'][\'code\'] != 100'],
+    'variza' => ['} elseif ($datain == "variza") {', '} elseif ($datain == "plisio") {', '!isset($pay[\'pay_url\'])'],
+    'plisio' => ['} elseif ($datain == "plisio") {', '} elseif ($datain == "nowpayment") {', 'isset($pay[\'message\'])'],
+    'nowpayment' => ['} elseif ($datain == "nowpayment") {', '} elseif ($datain == "iranpay1") {', '!isset($pay[\'id\'])'],
+    'iranpay1' => ['} elseif ($datain == "iranpay1") {', '} elseif ($datain == "iranpay2") {', '$pay[\'status\'] != "100"'],
+    'iranpay2' => ['} elseif ($datain == "iranpay2") {', '} elseif ($datain == "iranpay4") {', 'empty($cubepay[\'success\'])'],
+    'iranpay4' => ['} elseif ($datain == "iranpay4") {', '} elseif ($datain == "iranpay3") {', 'empty($pay[\'success\'])'],
+    'iranpay3' => ['} elseif ($datain == "iranpay3") {', '} elseif ($datain == "digitaltron") {', '!$paylink[\'success\']'],
+    'startelegrams' => ['} elseif ($datain == "startelegrams") {', "} elseif (preg_match('/^sendresidcart-(.*)/', \$datain, \$dataget)) {", '$straCreateLink[\'ok\'] == false'],
+];
+$expireUpdate = 'update("Payment_report", "payment_Status", "expire", "id_order", $randomString);';
+foreach ($gatewayBranches as $name => [$start, $end, $failureMarker]) {
+    $branch = sliceBetween($index, $start, $end);
+    check(
+        $name . ' failure branch expires its payment',
+        $branch !== '' && strpos($branch, $failureMarker) !== false && strpos($branch, $expireUpdate) !== false
+    );
+}
+check(
+    'exactly ten gateway failure branches expire their payment',
+    substr_count($gateway, $expireUpdate) === 10,
+    'count=' . substr_count($gateway, $expireUpdate)
+);
+
 check(
     'all five amount checkpoints call validate_topup_amount',
     substr_count($index, 'validate_topup_amount(') >= 5,
@@ -101,27 +146,36 @@ check(
 
 $changeLocation = sliceBetween(
     $index,
-    '$Balance_prim = $Pricechange - $user[\'Balance\'];',
-    'update("user", "Processing_value", $Balance_prim, "id", $from_id);'
+    '$gap = (int) round($Pricechange - $user[\'Balance\']);',
+    'Editmessagetext($from_id, $message_id, $textbotlang[\'users\'][\'sell\'][\'noCredit\'], $step_payment);'
 );
-check('change-location shortfall validates top-up amount', strpos($changeLocation, 'validate_topup_amount(') !== false);
+check('change-location shortfall computes an integer gap', strpos($changeLocation, '(int) round(') !== false);
+check('change-location shortfall rejects non-positive gaps', strpos($changeLocation, '$gap > 0') !== false);
+check('change-location shortfall validates top-up amount', strpos($changeLocation, 'validate_topup_amount($from_id, $gap)') !== false);
 check('change-location shortfall routes to Add_Balance', strpos($changeLocation, 'Add_Balance') !== false);
+check('change-location shortfall stores the integer gap', strpos($changeLocation, 'update("user", "Processing_value", $gap, "id", $from_id);') !== false);
 
 $bulkShortfall = sliceBetween(
     $index,
-    '$Balance_prims = $user[\'Balance\'] - $priceproduct;',
-    'update("user", "Processing_value", $Balance_prim, "id", $from_id);'
+    '$gap = (int) round($priceproduct - $user[\'Balance\']);',
+    'sendmessage($from_id, $textbotlang[\'users\'][\'sell\'][\'noCredit\'], $step_payment, \'HTML\');'
 );
-check('bulk-buy shortfall validates top-up amount', strpos($bulkShortfall, 'validate_topup_amount(') !== false);
+check('bulk-buy shortfall computes an integer gap', strpos($bulkShortfall, '(int) round(') !== false);
+check('bulk-buy shortfall rejects non-positive gaps', strpos($bulkShortfall, '$gap > 0') !== false);
+check('bulk-buy shortfall validates top-up amount', strpos($bulkShortfall, 'validate_topup_amount($from_id, $gap)') !== false);
 check('bulk-buy shortfall routes to Add_Balance', strpos($bulkShortfall, 'Add_Balance') !== false);
+check('bulk-buy shortfall stores the integer gap', strpos($bulkShortfall, 'update("user", "Processing_value", $gap, "id", $from_id);') !== false);
 
 $extraVolumeShortfall = sliceBetween(
     $index,
-    "} elseif (preg_match('/confirmaextras_(\\w+)/', \$datain, \$dataget)) {",
-    'update("user", "Processing_value", $Balance_prim, "id", $from_id);'
+    '$gap = (int) round($volume - $user[\'Balance\']);',
+    'sendmessage($from_id, $textbotlang[\'users\'][\'sell\'][\'noCredit\'], $step_payment, \'HTML\');'
 );
-check('extra-volume shortfall validates top-up amount', strpos($extraVolumeShortfall, 'validate_topup_amount(') !== false);
+check('extra-volume shortfall computes an integer gap', strpos($extraVolumeShortfall, '(int) round(') !== false);
+check('extra-volume shortfall rejects non-positive gaps', strpos($extraVolumeShortfall, '$gap > 0') !== false);
+check('extra-volume shortfall validates top-up amount', strpos($extraVolumeShortfall, 'validate_topup_amount($from_id, $gap)') !== false);
 check('extra-volume shortfall routes to Add_Balance', strpos($extraVolumeShortfall, 'Add_Balance') !== false);
+check('extra-volume shortfall stores the integer gap', strpos($extraVolumeShortfall, 'update("user", "Processing_value", $gap, "id", $from_id);') !== false);
 
 $getresid = sliceBetween(
     $index,

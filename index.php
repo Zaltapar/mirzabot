@@ -2602,8 +2602,10 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
             }
             if (intval($Pricechange) != 0) {
-                $Balance_prim = $Pricechange - $user['Balance'];
-                $topupcheck = validate_topup_amount($from_id, intval($Balance_prim));
+                $gap = (int) round($Pricechange - $user['Balance']);
+                $topupcheck = $gap > 0
+                    ? validate_topup_amount($from_id, $gap)
+                    : ['ok' => false, 'message' => $textbotlang['users']['Balance']['errorprice']];
                 if (!($topupcheck['ok'] ?? false)) {
                     $addBalanceKeyboard = json_encode([
                         'inline_keyboard' => [
@@ -2616,7 +2618,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                     step('home', $from_id);
                     return;
                 }
-                update("user", "Processing_value", $Balance_prim, "id", $from_id);
+                update("user", "Processing_value", $gap, "id", $from_id);
                 Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['noCredit'], $step_payment);
                 step('get_step_payment', $from_id);
                 return;
@@ -4925,11 +4927,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             step('getprice', $from_id);
             return;
         } else {
-            $Balance_prim = $priceproduct - $user['Balance'];
+            $gap = (int) round($priceproduct - $user['Balance']);
             $Balance_prims = $user['Balance'] - $priceproduct;
             if ($Balance_prims <= 1)
                 $Balance_prims = 0;
-            $topupcheck = validate_topup_amount($from_id, intval($Balance_prim));
+            $topupcheck = $gap > 0
+                ? validate_topup_amount($from_id, $gap)
+                : ['ok' => false, 'message' => $textbotlang['users']['Balance']['errorprice']];
             if (!($topupcheck['ok'] ?? false)) {
                 $addBalanceKeyboard = json_encode([
                     'inline_keyboard' => [
@@ -4942,7 +4946,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 step('home', $from_id);
                 return;
             }
-            update("user", "Processing_value", $Balance_prim, "id", $from_id);
+            update("user", "Processing_value", $gap, "id", $from_id);
             sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $step_payment, 'HTML');
             step('get_step_payment', $from_id);
             return;
@@ -5171,13 +5175,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
     }
     if ($datain == "cart_to_offline") {
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalancecart", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalancecart", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         $cardQuery = $pdo->prepare("SELECT * FROM card_number  ORDER BY RAND() LIMIT 1");
         $cardQuery->execute();
@@ -5263,13 +5268,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, $textbotlang['users']['Balance']['zarinpal'], null, 'HTML');
             return;
         }
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalanceaqayepardakht", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalanceaqayepardakht", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
@@ -5282,6 +5288,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $randomString = $payment['id_order'];
         $pay = createPayaqayepardakht($amount, $randomString);
         if ($pay['status'] != "success") {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = json_encode($pay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -5323,13 +5330,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, $textbotlang['users']['Balance']['zarinpal'], null, 'HTML');
             return;
         }
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalancezarinpal", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalancezarinpal", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
@@ -5342,6 +5350,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $randomString = $payment['id_order'];
         $pay = createPayZarinpal($amount, $randomString);
         if ($pay['data']['code'] != 100) {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = json_encode($pay['errors']);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -5384,13 +5393,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, $textbotlang['users']['Balance']['variza'], null, 'HTML');
             return;
         }
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalancevariza", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalancevariza", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
@@ -5403,6 +5413,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $randomString = $payment['id_order'];
         $pay = createPayVariza($amount, $randomString);
         if (!isset($pay['pay_url']) || empty($pay['pay_url'])) {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = isset($pay['error']) ? $pay['error'] : json_encode($pay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -5455,13 +5466,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, $textbotlang['users']['Balance']['nowpayments'], null, 'HTML');
             return;
         }
-        $mainbalanceplisio = select("PaySetting", "ValuePay", "NamePay", "minbalanceplisio", "select")['ValuePay'];
-        $maxbalanceplisio = select("PaySetting", "ValuePay", "NamePay", "maxbalanceplisio", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalanceplisio || $user['Processing_value'] > $maxbalanceplisio) {
-            $mainbalanceplisio = number_format($mainbalanceplisio);
-            $maxbalanceplisio = number_format($maxbalanceplisio);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalanceplisio, '{maxbalance}' => $maxbalanceplisio]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
@@ -5474,6 +5486,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $randomString = $payment['id_order'];
         $pay = plisio($randomString, $usdprice, $from_id);
         if (isset($pay['message'])) {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = $pay['message'];
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -5523,13 +5536,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $usd = $rates['USD'];
         $trxprice = $user['Processing_value'] / $trx;
         $usdprice = $user['Processing_value'] / $usd;
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalancenowpayment", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalancenowpayment", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
@@ -5542,6 +5556,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $randomString = $payment['id_order'];
         $pay = nowPayments('invoice', $usdprice, $randomString, 'TopUp - ' . $from_id);
         if (!isset($pay['id'])) {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = json_encode($pay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -5591,13 +5606,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $usd = $rates['USD'];
         $trxprice = round($user['Processing_value'] / $trx, 2);
         $usdprice = $user['Processing_value'] / $usd;
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalanceiranpay1", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalanceiranpay1", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
@@ -5610,6 +5626,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $randomString = $payment['id_order'];
         $pay = createInvoiceiranpay1($amount, $randomString);
         if ($pay['status'] != "100") {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = $pay['message'];
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -5648,26 +5665,28 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $message_id = sendmessage($from_id, $textnowpayments, $paymentkeyboard, 'HTML');
         updatePaymentMessageId($message_id, $randomString);
     } elseif ($datain == "iranpay2") {
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalanceiranpay2", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalanceiranpay2", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $paymentReport = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
-        if (!($paymentReport['ok'] ?? false)) {
-            sendmessage($from_id, (string) ($paymentReport['message'] ?? ''), null, 'HTML');
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
             step('home', $from_id);
             return;
         }
-        $randomString = $paymentReport['id_order'];
-        $payment = cubepay($randomString, $amount, $from_id);
-        if (empty($payment['success'])) {
-            $text_error = json_encode($payment);
+        $randomString = $payment['id_order'];
+        $cubepay = cubepay($randomString, $amount, $from_id);
+        if (empty($cubepay['success'])) {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
+            $text_error = json_encode($cubepay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
             $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink2'], $text_error, $from_id, $methodLabel, $username);
@@ -5684,7 +5703,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $payment['payment_link']]
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $cubepay['payment_link']]
                 ]
             ]
         ]);
@@ -5703,18 +5722,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         $message_id = sendmessage($from_id, $textnowpayments, $paymentkeyboard, 'HTML');
         updatePaymentMessageId($message_id, $randomString);
-        $cubepayCardText = cubepayCardDetailsText($payment);
+        $cubepayCardText = cubepayCardDetailsText($cubepay);
         if ($cubepayCardText !== null) {
             sendmessage($from_id, $cubepayCardText, null, 'HTML');
         }
     } elseif ($datain == "iranpay4") {
-        $mainbalance = getPaySettingValue('minbalanceiranpay4', '0');
-        $maxbalance = getPaySettingValue('maxbalanceiranpay4', '0');
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
 
         $dailylimit = intval(getPaySettingValue('dailylimitiranpay4', '0'));
@@ -5745,6 +5765,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
 
         $pay = createPayiranpay4($amount, $randomString);
         if (empty($pay['success']) || empty($pay['payment_link'])) {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = json_encode($pay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -5792,13 +5813,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $usd = $rates['USD'];
         $trxprice = $user['Processing_value'] / $trx;
         $usdprice = $user['Processing_value'] / $usd;
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalanceiranpay", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalanceiranpay", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], null, 'HTML');
@@ -5811,6 +5833,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $randomString = $payment['id_order'];
         $paylink = createInvoice($trxprice);
         if (!$paylink['success']) {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = $paylink['message'];
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -5864,13 +5887,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, $textbotlang['users']['Balance']['changeto'], null, 'HTML');
             return;
         }
-        $mainbalancedigitaltron = select("PaySetting", "ValuePay", "NamePay", "minbalancedigitaltron", "select")['ValuePay'];
-        $maxbalancedigitaltron = select("PaySetting", "ValuePay", "NamePay", "maxbalancedigitaltron", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalancedigitaltron || $user['Processing_value'] > $maxbalancedigitaltron) {
-            $mainbalance = number_format($mainbalancedigitaltron);
-            $maxbalance = number_format($maxbalancedigitaltron);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRangePlisio'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
@@ -5915,13 +5939,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $usdprice = round($user['Processing_value'] / $usd, 2);
         $starAmount = $usd * 0.016;
         $starAmount = intval($user['Processing_value'] / $starAmount);
-        $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalancestar", "select")['ValuePay'];
-        $maxbalance = select("PaySetting", "ValuePay", "NamePay", "maxbalancestar", "select")['ValuePay'];
-        if ($user['Processing_value'] < $mainbalance || $user['Processing_value'] > $maxbalance) {
-            $mainbalance = number_format($mainbalance);
-            $maxbalance = number_format($maxbalance);
-            sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
-            return;
+        if ($purpose === 'order') {
+            $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
+            if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
+                $mainbalance = number_format($orderlimits['min']);
+                $maxbalance = number_format($orderlimits['max']);
+                sendmessage($from_id, strtr($textbotlang['users']['Balance']['depositRange'], ['{mainbalance}' => $mainbalance, '{maxbalance}' => $maxbalance]), null, 'HTML');
+                return;
+            }
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
@@ -5946,6 +5971,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             ))
         ]);
         if ($straCreateLink['ok'] == false) {
+            update("Payment_report", "payment_Status", "expire", "id_order", $randomString);
             $text_error = json_encode($straCreateLink);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
@@ -6453,8 +6479,10 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 $volume = $volume - $result;
                 sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
             }
-            $Balance_prim = $volume - $user['Balance'];
-            $topupcheck = validate_topup_amount($from_id, intval($Balance_prim));
+            $gap = (int) round($volume - $user['Balance']);
+            $topupcheck = $gap > 0
+                ? validate_topup_amount($from_id, $gap)
+                : ['ok' => false, 'message' => $textbotlang['users']['Balance']['errorprice']];
             if (!($topupcheck['ok'] ?? false)) {
                 $addBalanceKeyboard = json_encode([
                     'inline_keyboard' => [
@@ -6467,7 +6495,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 step('home', $from_id);
                 return;
             }
-            update("user", "Processing_value", $Balance_prim, "id", $from_id);
+            update("user", "Processing_value", $gap, "id", $from_id);
             sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $step_payment, 'HTML');
             step('get_step_payment', $from_id);
             return;
