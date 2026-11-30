@@ -94,9 +94,9 @@ check('PaySetting seeds dailydepositlimit', strpos($paySetting, "'dailydepositli
 check('PaySetting seeds maxwalletbalance', strpos($paySetting, "'maxwalletbalance' => '{\"f\":\"0\",\"n\":\"0\",\"n2\":\"0\"}'") !== false);
 check('PaySetting seeds autoconfirmmax', strpos($paySetting, "'autoconfirmmax' => '0'") !== false);
 
-echo "\n== migration 019 ==\n";
-$migration = src('db/migrations/019_agent_sale_and_deposit_settings.php');
-check('migration 019 exists', $migration !== '');
+echo "\n== migration 020 ==\n";
+$migration = src('db/migrations/020_agent_sale_and_deposit_settings.php');
+check('migration 020 exists', $migration !== '');
 foreach ([
     'minbalance',
     'maxbalance',
@@ -110,7 +110,7 @@ foreach ([
     'idx_payreport_user_time',
     'idx_payreport_purpose',
 ] as $needle) {
-    check("migration 019 mentions {$needle}", strpos($migration, $needle) !== false);
+    check("migration 020 mentions {$needle}", strpos($migration, $needle) !== false);
 }
 
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
