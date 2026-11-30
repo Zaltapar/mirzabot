@@ -1,0 +1,215 @@
+<?php
+/**
+ * Static regression checks for the hardened deposit helpers in function.php.
+ * No DB required. Run from the repo root:
+ *
+ *   php tests/deposit_core_regression.php
+ */
+
+$repoRoot = dirname(__DIR__);
+$failures = 0;
+$passed = 0;
+
+function check(string $name, bool $ok, string $detail = ''): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+        echo "[PASS] {$name}\n";
+    } else {
+        $failures++;
+        echo "[FAIL] {$name}" . ($detail !== '' ? " -- {$detail}" : '') . "\n";
+    }
+}
+
+/**
+ * Return the full source body (including braces) of a named function.
+ * Token-based scanning keeps braces inside strings/comments out of the count.
+ */
+function functionBody(string $source, string $name): string
+{
+    $tokens = token_get_all($source);
+    $count = count($tokens);
+
+    for ($i = 0; $i < $count; $i++) {
+        if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_FUNCTION) {
+            continue;
+        }
+
+        $j = $i + 1;
+        while ($j < $count && is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE) {
+            $j++;
+        }
+        if ($j >= $count || !is_array($tokens[$j]) || $tokens[$j][0] !== T_STRING || $tokens[$j][1] !== $name) {
+            continue;
+        }
+
+        $k = $j + 1;
+        while ($k < $count && $tokens[$k] !== '{') {
+            $k++;
+        }
+        if ($k >= $count) {
+            return '';
+        }
+
+        $depth = 0;
+        $interpolation = 0;
+        $body = '';
+        for ($m = $k; $m < $count; $m++) {
+            $token = $tokens[$m];
+            $body .= is_array($token) ? $token[1] : $token;
+
+            // Braces inside "{$var}" are not code block delimiters.
+            if (is_array($token) && ($token[0] === T_CURLY_OPEN || $token[0] === T_DOLLAR_OPEN_CURLY_BRACES)) {
+                $interpolation++;
+                continue;
+            }
+            if ($token === '{') {
+                $depth++;
+            } elseif ($token === '}') {
+                if ($interpolation > 0) {
+                    $interpolation--;
+                    continue;
+                }
+                $depth--;
+                if ($depth === 0) {
+                    return $body;
+                }
+            }
+        }
+    }
+
+    return '';
+}
+
+$source = @file_get_contents($repoRoot . '/function.php');
+$source = $source === false ? '' : $source;
+
+function hasFunction(string $source, string $name): bool
+{
+    return preg_match('/function\s+' . preg_quote($name, '/') . '\s*\(/', $source) === 1;
+}
+
+function keyExists(string $body, string $key): bool
+{
+    return strpos($body, "'" . $key . "'") !== false || strpos($body, '"' . $key . '"') !== false;
+}
+
+echo "== helper definitions ==\n";
+
+$expectedFunctions = [
+    'deposit_limits_get',
+    'deposit_method_limits_get',
+    'validate_topup_amount',
+    'credit_topup',
+    'log_balance_change',
+    'create_payment_report',
+    'get_payment_gateways_config',
+    'payment_method_enabled',
+    'notify_payment_held',
+];
+
+foreach ($expectedFunctions as $functionName) {
+    check("{$functionName} is defined", hasFunction($source, $functionName));
+}
+
+$bodies = [];
+foreach ($expectedFunctions as $functionName) {
+    $bodies[$functionName] = functionBody($source, $functionName);
+    check("{$functionName} has a parseable body", $bodies[$functionName] !== '');
+}
+
+echo "\n== deposit_limits_get ==\n";
+$depositLimits = $bodies['deposit_limits_get'];
+foreach (['minbalance', 'maxbalance', 'resolve_group_limit', '20000', '1000000'] as $needle) {
+    check("deposit_limits_get uses {$needle}", strpos($depositLimits, $needle) !== false);
+}
+
+echo "\n== deposit_method_limits_get ==\n";
+$methodLimits = $bodies['deposit_method_limits_get'];
+foreach (['deposit_limits_get', 'minbalancecart', 'maxbalancecart', 'minbalanceplisio', 'maxbalanceplisio', 'minbalanceiranpay', 'maxbalanceiranpay', 'minbalancestar', 'maxbalancestar'] as $needle) {
+    check("deposit_method_limits_get uses {$needle}", strpos($methodLimits, $needle) !== false);
+}
+
+echo "\n== validate_topup_amount ==\n";
+$validate = $bodies['validate_topup_amount'];
+foreach (['normalize_amount_input', 'deposit_limits_get', 'deposit_method_limits_get', 'dailydepositlimit', 'maxwalletbalance', 'deposit_period_bounds', '2147483647', 'excludePaymentId'] as $needle) {
+    check("validate_topup_amount uses {$needle}", strpos($validate, $needle) !== false);
+}
+
+echo "\n== credit_topup ==\n";
+$credit = $bodies['credit_topup'];
+foreach (['inTransaction', 'FOR UPDATE', "reconciled='delivered'", 'held_limit', 'BalanceLog', 'log_balance_change(', 'validate_topup_amount', 'addBalance', '2147483647', 'notify_payment_held', 'already_closed'] as $needle) {
+    check("credit_topup contains {$needle}", strpos($credit, $needle) !== false);
+}
+
+echo "\n== log_balance_change ==\n";
+$logBalance = $bodies['log_balance_change'];
+foreach (['BalanceLog', 'balance_before', 'balance_after', 'ref_id', 'actor_id'] as $needle) {
+    check("log_balance_change uses {$needle}", strpos($logBalance, $needle) !== false);
+}
+
+echo "\n== create_payment_report ==\n";
+$create = $bodies['create_payment_report'];
+foreach (['purpose', 'linkPaymentToOrder', 'payable_amount', 'validate_topup_amount', 'get_step_payment_buy', 'get_step_payment_service', 'bin2hex(random_bytes('] as $needle) {
+    check("create_payment_report uses {$needle}", strpos($create, $needle) !== false);
+}
+
+echo "\n== linkPaymentToOrder return contract ==\n";
+$link = functionBody($source, 'linkPaymentToOrder');
+check('linkPaymentToOrder reports rowCount > 0', strpos($link, 'rowCount() > 0') !== false);
+
+echo "\n== gateway registry ==\n";
+$gateways = $bodies['get_payment_gateways_config'];
+$callbacks = [
+    'cart_to_offline',
+    'aqayepardakht',
+    'zarinpal',
+    'variza',
+    'plisio',
+    'nowpayment',
+    'iranpay1',
+    'iranpay2',
+    'iranpay3',
+    'iranpay4',
+    'digitaltron',
+    'startelegrams',
+];
+foreach ($callbacks as $callback) {
+    check("gateway registry contains {$callback}", keyExists($gateways, $callback));
+}
+foreach (['status_key', 'on_value', 'min_key', 'max_key', 'label'] as $key) {
+    check("gateway registry entries contain {$key}", keyExists($gateways, $key));
+}
+
+if (preg_match('/[\'"]iranpay3[\'"]\s*=>\s*\[(.*?)\]/s', $gateways, $iranpay3Match) === 1) {
+    $iranpay3 = $iranpay3Match[1];
+    check('iranpay3 uses minbalanceiranpay', keyExists($iranpay3, 'minbalanceiranpay'));
+    check('iranpay3 uses maxbalanceiranpay', keyExists($iranpay3, 'maxbalanceiranpay'));
+    check('iranpay3 avoids minbalanceiranpay3', strpos($iranpay3, 'minbalanceiranpay3') === false);
+} else {
+    check('iranpay3 registry entry is readable', false);
+}
+
+echo "\n== gateway status helper ==\n";
+$enabled = $bodies['payment_method_enabled'];
+foreach (['get_payment_gateways_config', 'status_key', 'on_value'] as $needle) {
+    check("payment_method_enabled uses {$needle}", strpos($enabled, $needle) !== false);
+}
+
+echo "\n== held-payment notification ==\n";
+$notify = $bodies['notify_payment_held'];
+foreach (['select("admin"', 'sendmessage', 'error_log'] as $needle) {
+    check("notify_payment_held uses {$needle}", strpos($notify, $needle) !== false);
+}
+
+echo "\n== DirectPayment ==\n";
+$direct = functionBody($source, 'DirectPayment');
+check('DirectPayment calls credit_topup', strpos($direct, 'credit_topup(') !== false);
+check('DirectPayment handles amount_mismatch', strpos($direct, 'amount_mismatch') !== false);
+check('DirectPayment sets held_limit on order mismatch', strpos($direct, 'held_limit') !== false);
+check('DirectPayment returns delivered status', strpos($direct, "'code' => 'delivered'") !== false);
+check('DirectPayment no longer credits top-ups directly', strpos($direct, 'addBalance($Payment_report[\'id_user\']') === false);
+
+echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
+exit($failures === 0 ? 0 : 1);
