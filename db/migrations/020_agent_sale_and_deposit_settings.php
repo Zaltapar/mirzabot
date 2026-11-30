@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/../../lib/amounts.php';
+
 return static function (PDO $pdo, Schema $schema): void {
     $run = static function (string $scope, string $sql) use ($pdo): void {
         try {
@@ -115,19 +117,13 @@ return static function (PDO $pdo, Schema $schema): void {
             $decoded = json_decode($raw, true);
             $data = is_array($decoded) ? $decoded : [];
             $fallback = $default;
-            if (is_int($decoded) || is_float($decoded)) {
-                $fallback = (string) $decoded;
-            } elseif (is_string($decoded)) {
-                $value = trim($decoded);
-                if ($value !== '') {
-                    $fallback = preg_match('/^[0-9]+$/D', $value) === 1 ? (string) (int) $value : $decoded;
-                }
-            } elseif ($decoded === null) {
-                // Plain legacy scalars such as "050000" are not valid JSON.
-                // Cast to int so leading zeros cannot lower the configured amount.
-                $value = trim($raw);
-                if ($value !== '' && preg_match('/^[0-9]+$/D', $value) === 1) {
-                    $fallback = (string) (int) $value;
+            if (!is_array($decoded)) {
+                // Normalize plain legacy scalars through the shared amount
+                // helper so Persian/Arabic digits and separators keep their
+                // configured value instead of dropping to the default.
+                $normalized = normalize_non_negative_amount($decoded === null ? $raw : $decoded);
+                if ($normalized !== null) {
+                    $fallback = (string) $normalized;
                 }
             }
             $changed = !is_array($decoded);

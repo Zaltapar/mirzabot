@@ -6,6 +6,8 @@
  *   php tests/schema_limits_regression.php
  */
 
+require_once __DIR__ . '/../lib/amounts.php';
+
 $repoRoot = dirname(__DIR__);
 $failures = 0;
 $passed = 0;
@@ -120,20 +122,24 @@ foreach ([
 }
 check('duplicate id_order scan uses prepare/execute', strpos($migration, '$stmt = $pdo->prepare("SELECT COUNT(*) FROM (SELECT `id_order`') !== false);
 
-echo "\n== legacy numeric scalar ==\n";
-$legacyRaw = '050000';
-$legacyDecoded = json_decode($legacyRaw, true);
-$legacyValue = trim($legacyRaw);
-$legacyFallback = ($legacyValue !== '' && preg_match('/^[0-9]+$/D', $legacyValue) === 1)
-    ? (string) (int) $legacyValue
-    : '20000';
-$legacyRoles = ['f' => $legacyFallback, 'n' => $legacyFallback, 'n2' => $legacyFallback];
-check('050000 is not valid JSON (legacy scalar premise)', $legacyDecoded === null);
-check('legacy 050000 normalizes to 50000, not the 20000 default', $legacyRoles === ['f' => '50000', 'n' => '50000', 'n2' => '50000'], json_encode($legacyRoles));
+echo "\n== legacy scalar normalization ==\n";
+$legacyScalars = [
+    '50000' => 50000,
+    '050000' => 50000,
+    '۵۰۰۰۰' => 50000,
+    '50,000' => 50000,
+];
+foreach ($legacyScalars as $legacyRaw => $expected) {
+    $legacyDecoded = json_decode((string) $legacyRaw, true);
+    $legacyScalar = $legacyDecoded === null ? (string) $legacyRaw : $legacyDecoded;
+    $legacyNormalized = normalize_non_negative_amount($legacyScalar);
+    check("legacy scalar {$legacyRaw} normalizes to {$expected}", $legacyNormalized === $expected, var_export($legacyNormalized, true));
+}
 $normalizeStart = strpos($migration, 'Normalize legacy scalar');
 $normalizeBlock = $normalizeStart === false ? '' : substr($migration, $normalizeStart, 2200);
-check('migration applies plain-digit fallback after decode failure', strpos($normalizeBlock, 'preg_match(\'/^[0-9]+$/D\', $value)') !== false);
-check('migration casts plain-digit fallback to int', strpos($normalizeBlock, '(string) (int) $value') !== false);
+check('migration loads the amounts helper', strpos($migration, "require_once __DIR__ . '/../../lib/amounts.php';") !== false);
+check('migration uses normalize_non_negative_amount for scalar values', strpos($normalizeBlock, 'normalize_non_negative_amount(') !== false);
+check('migration only defaults when helper returns null', strpos($normalizeBlock, 'if ($normalized !== null)') !== false);
 
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);
