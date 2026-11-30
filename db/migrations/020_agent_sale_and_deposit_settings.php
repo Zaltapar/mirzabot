@@ -57,7 +57,8 @@ return static function (PDO $pdo, Schema $schema): void {
         if (!$indexExists('Payment_report', 'uniq_payreport_order') && $columnExists('Payment_report', 'id_order')) {
             $duplicates = null;
             try {
-                $stmt = $pdo->query("SELECT COUNT(*) FROM (SELECT `id_order` FROM `Payment_report` WHERE `id_order` IS NOT NULL GROUP BY `id_order` HAVING COUNT(*) > 1) AS `duplicate_orders`");
+                $stmt = $pdo->prepare("SELECT COUNT(*) FROM (SELECT `id_order` FROM `Payment_report` WHERE `id_order` IS NOT NULL GROUP BY `id_order` HAVING COUNT(*) > 1) AS `duplicate_orders`");
+                $stmt->execute();
                 $duplicates = (int) $stmt->fetchColumn();
             } catch (Throwable $e) {
                 error_log("[db:migration:agent_sale_and_deposit_settings:payment_report:duplicates] " . $e->getMessage());
@@ -113,7 +114,22 @@ return static function (PDO $pdo, Schema $schema): void {
             }
             $decoded = json_decode($raw, true);
             $data = is_array($decoded) ? $decoded : [];
-            $fallback = (is_string($decoded) || is_int($decoded) || is_float($decoded)) ? (string) $decoded : $default;
+            $fallback = $default;
+            if (is_int($decoded) || is_float($decoded)) {
+                $fallback = (string) $decoded;
+            } elseif (is_string($decoded)) {
+                $value = trim($decoded);
+                if ($value !== '') {
+                    $fallback = preg_match('/^[0-9]+$/D', $value) === 1 ? (string) (int) $value : $decoded;
+                }
+            } elseif ($decoded === null) {
+                // Plain legacy scalars such as "050000" are not valid JSON.
+                // Cast to int so leading zeros cannot lower the configured amount.
+                $value = trim($raw);
+                if ($value !== '' && preg_match('/^[0-9]+$/D', $value) === 1) {
+                    $fallback = (string) (int) $value;
+                }
+            }
             $changed = !is_array($decoded);
             foreach (['f', 'n', 'n2'] as $key) {
                 if (!array_key_exists($key, $data)) {

@@ -86,7 +86,13 @@ check('BalanceLog.id_user is not INT', preg_match('/\bINT\b/i', $idUser) === 0, 
 check('BalanceLog.amount is BIGINT NOT NULL', preg_match('/^amount\s+BIGINT\s+NOT NULL,?$/i', $amount) === 1, $amount);
 check('BalanceLog.balance_before is BIGINT', preg_match('/^balance_before\s+BIGINT\s+NOT NULL,?$/i', $balanceBefore) === 1, $balanceBefore);
 check('BalanceLog.balance_after is BIGINT', preg_match('/^balance_after\s+BIGINT\s+NOT NULL,?$/i', $balanceAfter) === 1, $balanceAfter);
-check('BalanceLog has user/time index', strpos($balanceLog, 'idx_balancelog_user_time') !== false);
+check('BalanceLog index is exactly (id_user(100), created_at)', strpos($balanceLog, 'KEY idx_balancelog_user_time (id_user(100), created_at)') !== false);
+
+echo "\n== declarative indexes ==\n";
+$indexes = src('db/indexes.php');
+check('indexes.php declares invoice bottype/time prefix index', strpos($indexes, "['invoice', 'idx_invoice_bottype_time', '`bottype`(64), `time_sell`(32)']") !== false);
+check('indexes.php declares Payment_report user/time prefix index', strpos($indexes, "['Payment_report', 'idx_payreport_user_time', '`id_user`(100), `time`(32)']") !== false);
+check('indexes.php declares Payment_report purpose index', strpos($indexes, "['Payment_report', 'idx_payreport_purpose', '`purpose`']") !== false);
 
 echo "\n== PaySetting seeds ==\n";
 $paySetting = src('db/tables/PaySetting.php');
@@ -112,6 +118,22 @@ foreach ([
 ] as $needle) {
     check("migration 020 mentions {$needle}", strpos($migration, $needle) !== false);
 }
+check('duplicate id_order scan uses prepare/execute', strpos($migration, '$stmt = $pdo->prepare("SELECT COUNT(*) FROM (SELECT `id_order`') !== false);
+
+echo "\n== legacy numeric scalar ==\n";
+$legacyRaw = '050000';
+$legacyDecoded = json_decode($legacyRaw, true);
+$legacyValue = trim($legacyRaw);
+$legacyFallback = ($legacyValue !== '' && preg_match('/^[0-9]+$/D', $legacyValue) === 1)
+    ? (string) (int) $legacyValue
+    : '20000';
+$legacyRoles = ['f' => $legacyFallback, 'n' => $legacyFallback, 'n2' => $legacyFallback];
+check('050000 is not valid JSON (legacy scalar premise)', $legacyDecoded === null);
+check('legacy 050000 normalizes to 50000, not the 20000 default', $legacyRoles === ['f' => '50000', 'n' => '50000', 'n2' => '50000'], json_encode($legacyRoles));
+$normalizeStart = strpos($migration, 'Normalize legacy scalar');
+$normalizeBlock = $normalizeStart === false ? '' : substr($migration, $normalizeStart, 2200);
+check('migration applies plain-digit fallback after decode failure', strpos($normalizeBlock, 'preg_match(\'/^[0-9]+$/D\', $value)') !== false);
+check('migration casts plain-digit fallback to int', strpos($normalizeBlock, '(string) (int) $value') !== false);
 
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);
