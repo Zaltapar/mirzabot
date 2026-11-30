@@ -2603,6 +2603,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             if (intval($Pricechange) != 0) {
                 $Balance_prim = $Pricechange - $user['Balance'];
+                $topupcheck = validate_topup_amount($from_id, intval($Balance_prim));
+                if (!($topupcheck['ok'] ?? false)) {
+                    $addBalanceKeyboard = json_encode([
+                        'inline_keyboard' => [
+                            [
+                                ['text' => $textbotlang['textbot']['addBalance'], 'callback_data' => "Add_Balance"],
+                            ]
+                        ]
+                    ]);
+                    sendmessage($from_id, (string) ($topupcheck['message'] ?? ''), $addBalanceKeyboard, 'HTML');
+                    step('home', $from_id);
+                    return;
+                }
                 update("user", "Processing_value", $Balance_prim, "id", $from_id);
                 Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['noCredit'], $step_payment);
                 step('get_step_payment', $from_id);
@@ -4916,6 +4929,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $Balance_prims = $user['Balance'] - $priceproduct;
             if ($Balance_prims <= 1)
                 $Balance_prims = 0;
+            $topupcheck = validate_topup_amount($from_id, intval($Balance_prim));
+            if (!($topupcheck['ok'] ?? false)) {
+                $addBalanceKeyboard = json_encode([
+                    'inline_keyboard' => [
+                        [
+                            ['text' => $textbotlang['textbot']['addBalance'], 'callback_data' => "Add_Balance"],
+                        ]
+                    ]
+                ]);
+                sendmessage($from_id, (string) ($topupcheck['message'] ?? ''), $addBalanceKeyboard, 'HTML');
+                step('home', $from_id);
+                return;
+            }
             update("user", "Processing_value", $Balance_prim, "id", $from_id);
             sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $step_payment, 'HTML');
             step('get_step_payment', $from_id);
@@ -5046,8 +5072,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     if ($user['number'] == "none" && $setting['get_number'] == "onAuthenticationphone")
         return;
-    $minbalance = number_format(json_decode(select("PaySetting", "*", "NamePay", "minbalance", "select")['ValuePay'], true)[$user['agent']]);
-    $maxbalance = number_format(json_decode(select("PaySetting", "*", "NamePay", "maxbalance", "select")['ValuePay'], true)[$user['agent']]);
+    $depositlimits = deposit_limits_get((string) $user['agent']);
+    $minbalance = number_format($depositlimits['min']);
+    $maxbalance = number_format($depositlimits['max']);
     $bakinfos = json_encode([
         'inline_keyboard' => [
             [
@@ -5060,28 +5087,59 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     update("user", 'Processing_value', $message_id, "id", $from_id);
 } elseif ($user['step'] == "getprice") {
     deletemessage($from_id, $user['Processing_value']);
-    if (!is_numeric($text))
+    $amount = normalize_amount_input($text);
+    if ($amount === null)
         return sendmessage($from_id, $textbotlang['users']['Balance']['errorprice'], null, 'HTML');
-    $minbalance = json_decode(select("PaySetting", "*", "NamePay", "minbalance", "select")['ValuePay'], true)[$user['agent']];
-    $maxbalance = json_decode(select("PaySetting", "*", "NamePay", "maxbalance", "select")['ValuePay'], true)[$user['agent']];
-    $balancelast = $text;
-    if ($text > $maxbalance or $text < $minbalance) {
-        $minbalance = number_format($minbalance);
-        $maxbalance = number_format($maxbalance);
+    $depositlimits = deposit_limits_get((string) $user['agent']);
+    if ($amount < $depositlimits['min'] || ($depositlimits['max'] > 0 && $amount > $depositlimits['max'])) {
+        $minbalance = number_format($depositlimits['min']);
+        $maxbalance = number_format($depositlimits['max']);
         sendmessage($from_id, sprintf($textbotlang['users']['Balance']['amountRangeError'], $minbalance, $maxbalance), null, 'HTML');
+        return;
+    }
+    $topupcheck = validate_topup_amount($from_id, $amount);
+    if (!($topupcheck['ok'] ?? false)) {
+        sendmessage($from_id, (string) ($topupcheck['message'] ?? ''), null, 'HTML');
         return;
     }
     if ($user['Balance'] < 0 and intval($setting['Debtsettlement']) == 1) {
         $balancruser = abs($user['Balance']);
-        if ($text < $balancruser) {
+        if ($amount < $balancruser) {
             sendmessage($from_id, sprintf($textbotlang['users']['Balance']['debtRequired'], $balancruser), null, 'HTML');
             return;
         }
     }
-    update("user", "Processing_value", $balancelast, "id", $from_id);
+    update("user", "Processing_value", $amount, "id", $from_id);
     sendmessage($from_id, $textbotlang['users']['Balance']['selectPayment'], $step_payment, 'HTML');
     step('get_step_payment', $from_id);
-} elseif (in_array($user['step'], ["get_step_payment", "get_step_payment_buy", "get_step_payment_service"]) && in_array($datain, ["cart_to_offline", "aqayepardakht", "zarinpal", "variza", "plisio", "nowpayment", "iranpay1", "iranpay2", "iranpay4", "iranpay3", "digitaltron", "startelegrams"])) {
+} elseif (in_array($user['step'], ["get_step_payment", "get_step_payment_buy", "get_step_payment_service"], true) && in_array($datain, ["cart_to_offline", "aqayepardakht", "zarinpal", "variza", "plisio", "nowpayment", "iranpay1", "iranpay2", "iranpay4", "iranpay3", "digitaltron", "startelegrams"], true)) {
+    $allowed_payment_steps = ["get_step_payment", "get_step_payment_buy", "get_step_payment_service"];
+    if (!in_array($user['step'], $allowed_payment_steps, true)) {
+        sendmessage($from_id, $textbotlang['users']['sell']['restartFromStart'], $keyboard, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    if (!payment_method_enabled($datain)) {
+        sendmessage($from_id, $textbotlang['users']['featureUnavailable2'], $keyboard, 'HTML');
+        return;
+    }
+    $purpose = in_array($user['step'], ['get_step_payment_buy', 'get_step_payment_service'], true) ? 'order' : 'topup';
+    $methodKey = $datain;
+    $methodLabels = [
+        "cart_to_offline" => "cart to cart",
+        "aqayepardakht" => "aqayepardakht",
+        "zarinpal" => "zarinpal",
+        "variza" => "variza",
+        "plisio" => "plisio",
+        "nowpayment" => "nowpayment",
+        "iranpay1" => "Currency Rial 1",
+        "iranpay2" => "Currency Rial 2",
+        "iranpay4" => "AbanGateway",
+        "iranpay3" => "Currency Rial 3",
+        "digitaltron" => "arze digital offline",
+        "startelegrams" => "Star Telegram",
+    ];
+    $methodLabel = $methodLabels[$datain] ?? $datain;
     if ($user['step'] == "get_step_payment_buy") {
         $pending_order = select("invoice", "*", "id_invoice", $user['Processing_value_one'], "select");
         if ($pending_order == false || $pending_order['Status'] != "unpaid") {
@@ -5098,6 +5156,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             return;
         }
         $user['Processing_value'] = $pending_order['payable_amount'];
+    }
+    $amount = normalize_amount_input($user['Processing_value']);
+    if ($amount === null) {
+        sendmessage($from_id, $textbotlang['users']['Balance']['errorprice'], null, 'HTML');
+        return;
+    }
+    $user['Processing_value'] = $amount;
+    if ($purpose === 'topup') {
+        $topupcheck = validate_topup_amount($from_id, $amount, $methodKey);
+        if (!($topupcheck['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($topupcheck['message'] ?? ''), null, 'HTML');
+            return;
+        }
     }
     if ($datain == "cart_to_offline") {
         $mainbalance = select("PaySetting", "ValuePay", "NamePay", "minbalancecart", "select")['ValuePay'];
@@ -5140,13 +5211,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ];
         $price_copy = intval($user['Processing_value'] . "0");
         $textcart = strtr($textbotlang['textbot']['cart'], $replacements);
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "cart to cart";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
-        linkPaymentToOrder($randomString, $user);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
         deletemessage($from_id, $message_id);
         if ($setting['statuscopycart'] == "1") {
             $sendresidcart = json_encode([
@@ -5202,9 +5273,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
-        $pay = createPayaqayepardakht($user['Processing_value'], $randomString);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
+        $pay = createPayaqayepardakht($amount, $randomString);
         if ($pay['status'] != "success") {
             $text_error = json_encode($pay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
@@ -5220,11 +5296,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "aqayepardakht";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
-        linkPaymentToOrder($randomString, $user);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5262,8 +5333,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $randomString = bin2hex(random_bytes(5));
-        $pay = createPayZarinpal($user['Processing_value'], $randomString);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
+        $pay = createPayZarinpal($amount, $randomString);
         if ($pay['data']['code'] != 100) {
             $text_error = json_encode($pay['errors']);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
@@ -5279,12 +5356,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        $dateacc = date('Y/m/d H:i:s');
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,dec_not_confirmed) VALUES (?,?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "zarinpal";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['data']['authority']]);
-        linkPaymentToOrder($randomString, $user);
+        update("Payment_report", "dec_not_confirmed", $pay['data']['authority'], "id_order", $randomString);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5322,8 +5394,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $randomString = bin2hex(random_bytes(5));
-        $pay = createPayVariza($user['Processing_value'], $randomString);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
+        $pay = createPayVariza($amount, $randomString);
         if (!isset($pay['pay_url']) || empty($pay['pay_url'])) {
             $text_error = isset($pay['error']) ? $pay['error'] : json_encode($pay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
@@ -5339,12 +5417,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        $dateacc = date('Y/m/d H:i:s');
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,dec_not_confirmed) VALUES (?,?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "variza";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['slug'] ?? $randomString]);
-        linkPaymentToOrder($randomString, $user);
+        update("Payment_report", "dec_not_confirmed", $pay['slug'] ?? $randomString, "id_order", $randomString);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5392,13 +5465,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
         $pay = plisio($randomString, $usdprice, $from_id);
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,dec_not_confirmed) VALUES (?,?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "plisio";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['txn_id']]);
         if (isset($pay['message'])) {
             $text_error = $pay['message'];
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
@@ -5414,7 +5488,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        update("Payment_report", "dec_not_confirmed", $pay['txn_id'] ?? '', "id_order", $randomString);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5459,13 +5533,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
         $pay = nowPayments('invoice', $usdprice, $randomString, 'TopUp - ' . $from_id);
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,dec_not_confirmed) VALUES (?,?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "nowpayment";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['id']]);
         if (!isset($pay['id'])) {
             $text_error = json_encode($pay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
@@ -5481,7 +5556,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        update("Payment_report", "dec_not_confirmed", $pay['id'], "id_order", $randomString);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5526,18 +5601,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "Currency Rial 1";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
-        $pay = createInvoiceiranpay1($user['Processing_value'], $randomString);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
+        $pay = createInvoiceiranpay1($amount, $randomString);
         if ($pay['status'] != "100") {
             $text_error = $pay['message'];
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
-            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink'], $text_error, $from_id, $Payment_Method, $username);
+            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink'], $text_error, $from_id, $methodLabel, $username);
             if (strlen($setting['Channel_Report']) > 0) {
                 telegram('sendmessage', [
                     'chat_id' => $setting['Channel_Report'],
@@ -5548,7 +5624,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
         update("Payment_report", "dec_not_confirmed", $pay['Authority'], "id_order", $randomString);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
@@ -5583,18 +5658,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "Currency Rial 2";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
-        $payment = cubepay($randomString, $user['Processing_value'], $from_id);
+        $paymentReport = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($paymentReport['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($paymentReport['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $paymentReport['id_order'];
+        $payment = cubepay($randomString, $amount, $from_id);
         if (empty($payment['success'])) {
             $text_error = json_encode($payment);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
-            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink2'], $text_error, $from_id, $Payment_Method, $username);
+            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink2'], $text_error, $from_id, $methodLabel, $username);
             if (strlen($setting['Channel_Report']) > 0) {
                 telegram('sendmessage', [
                     'chat_id' => $setting['Channel_Report'],
@@ -5605,7 +5681,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5656,22 +5731,24 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
 
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
 
         // The row is written before the link is asked for. A confirmation that
         // arrives while the gateway is still answering finds an order to attach
         // itself to instead of being told it does not exist.
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?,?,?)");
-        $Payment_Method = "AbanGateway";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], "Unpaid", $Payment_Method]);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
 
-        $pay = createPayiranpay4($user['Processing_value'], $randomString);
+        $pay = createPayiranpay4($amount, $randomString);
         if (empty($pay['success']) || empty($pay['payment_link'])) {
             $text_error = json_encode($pay);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
-            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink3'], $text_error, $from_id, $Payment_Method, $username);
+            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink3'], $text_error, $from_id, $methodLabel, $username);
             if (strlen($setting['Channel_Report']) > 0) {
                 telegram('sendmessage', [
                     'chat_id' => $setting['Channel_Report'],
@@ -5682,7 +5759,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
 
         $pricetoman = number_format($user['Processing_value'], 0);
         $paymentkeyboard = json_encode([
@@ -5726,18 +5802,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], null, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "Currency Rial 3";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
         $paylink = createInvoice($trxprice);
         if (!$paylink['success']) {
             $text_error = $paylink['message'];
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
-            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink3'], $text_error, $from_id, $Payment_Method, $username);
+            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorPaymentLink3'], $text_error, $from_id, $methodLabel, $username);
             if (strlen($setting['Channel_Report']) > 0) {
                 telegram('sendmessage', [
                     'chat_id' => $setting['Channel_Report'],
@@ -5748,7 +5825,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
         update("Payment_report", "dec_not_confirmed", $paylink['data']['id'], "id_order", $randomString);
         $pricetoman = number_format($user['Processing_value'], 0);
         $paymentkeyboard = json_encode([
@@ -5798,13 +5874,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "arze digital offline";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
-        linkPaymentToOrder($randomString, $user);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
         $affilnecurrency = select("PaySetting", "*", "NamePay", "walletaddress", "select")['ValuePay'];
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
@@ -5849,12 +5925,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         deletemessage($from_id, $message_id);
         sendmessage($from_id, $textbotlang['users']['Balance']['linkpayments'], $keyboard, 'HTML');
-        $dateacc = date('Y/m/d H:i:s');
-        $randomString = bin2hex(random_bytes(5));
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?,?,?)");
-        $payment_Status = "Unpaid";
-        $Payment_Method = "Star Telegram";
-        $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
+        $payment = create_payment_report($from_id, $amount, $methodLabel, $user['step'], $purpose, $user);
+        if (!($payment['ok'] ?? false)) {
+            sendmessage($from_id, (string) ($payment['message'] ?? ''), null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $randomString = $payment['id_order'];
         $affilnecurrency = select("PaySetting", "*", "NamePay", "walletaddress", "select")['ValuePay'];
         $straCreateLink = telegram('createInvoiceLink', [
             'title' => "Buy for Price {$user['Processing_value']}",
@@ -5872,7 +5949,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $text_error = json_encode($straCreateLink);
             sendmessage($from_id, $textbotlang['users']['Balance']['errorLinkPayment'], $keyboard, 'HTML');
             step('home', $from_id);
-            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorStarInvoice'], $text_error, $from_id, $Payment_Method, $username);
+            $ErrorsLinkPayment = sprintf($textbotlang['Admin']['reportgroup']['errorStarInvoice'], $text_error, $from_id, $methodLabel, $username);
             if (strlen($setting['Channel_Report']) > 0) {
                 telegram('sendmessage', [
                     'chat_id' => $setting['Channel_Report'],
@@ -5883,7 +5960,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5908,18 +5984,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         updatePaymentMessageId($message_id, $randomString);
     }
 } elseif (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
-    $timefivemin = time() - 120;
-    $timefivemin = date('Y/m/d H:i:s', intval($timefivemin));
-    $sql = "SELECT * FROM Payment_report WHERE id_user = :from_id AND Payment_Method = 'cart to cart' AND at_updated > :timefivemin";
-    $stmt = $pdo->prepare($sql);
-    $stmt->bindParam(':from_id', $from_id, PDO::PARAM_STR);
-    $stmt->bindParam(':timefivemin', $timefivemin, PDO::PARAM_STR);
-    $stmt->execute();
-    $paymentcount = $stmt->rowCount();
-    if ($paymentcount != 0 and !in_array($from_id, $admin_ids)) {
-        sendmessage($from_id, $textbotlang['users']['Balance']['receiptCooldown'], null, 'HTML');
-        return;
-    }
     $payemntcheck = select("Payment_report", "*", "id_order", $dataget[1], "select");
     if (!is_array($payemntcheck) || (string) $payemntcheck['id_user'] !== (string) $from_id) {
         return;
@@ -5930,6 +5994,18 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     if ($payemntcheck['payment_Status'] == "expire") {
         sendmessage($from_id, $textbotlang['users']['Balance']['transactionExpired'], null, 'HTML');
+        return;
+    }
+    $timefivemin = time() - 120;
+    $timefivemin = date('Y/m/d H:i:s', intval($timefivemin));
+    $sql = "SELECT * FROM Payment_report WHERE id_user = :from_id AND Payment_Method = 'cart to cart' AND at_updated > :timefivemin";
+    $stmt = $pdo->prepare($sql);
+    $stmt->bindParam(':from_id', $from_id, PDO::PARAM_STR);
+    $stmt->bindParam(':timefivemin', $timefivemin, PDO::PARAM_STR);
+    $stmt->execute();
+    $paymentcount = $stmt->rowCount();
+    if ($paymentcount != 0 and !in_array($from_id, $admin_ids)) {
+        sendmessage($from_id, $textbotlang['users']['Balance']['receiptCooldown'], null, 'HTML');
         return;
     }
     deletemessage($from_id, $message_id);
@@ -5956,12 +6032,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
 } elseif ($user['step'] == "getresidcurrency") {
     $format_balance = number_format($user['Balance'], 0);
     step('home', $from_id);
-    $PaymentReport = select("Payment_report", "*", "id_order", $user['Processing_value'], "select");
-    $Paymentusercount = select("Payment_report", "*", "id_user", $PaymentReport['id_user'], "count");
-    if ($PaymentReport == false) {
+    $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? AND id_user = ? LIMIT 1");
+    $stmt->execute([$user['Processing_value'], $from_id]);
+    $PaymentReport = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($PaymentReport)) {
         sendmessage($from_id, $textbotlang['users']['Balance']['restartPurchaseOrPay'], $keyboard, 'HTML');
         return;
     }
+    $Paymentusercount = select("Payment_report", "*", "id_user", $PaymentReport['id_user'], "count");
     $Confirm_pay = json_encode([
         'inline_keyboard' => [
             [
@@ -6065,8 +6143,10 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     step('home', $from_id);
-    $PaymentReport = select("Payment_report", "*", "id_order", $user['Processing_value']);
-    if ($PaymentReport == false) {
+    $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? AND id_user = ? LIMIT 1");
+    $stmt->execute([$user['Processing_value'], $from_id]);
+    $PaymentReport = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($PaymentReport)) {
         sendmessage($from_id, $textbotlang['users']['infoFetchErrorRestart'], $keyboard, 'HTML');
         return;
     }
@@ -6374,6 +6454,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
             }
             $Balance_prim = $volume - $user['Balance'];
+            $topupcheck = validate_topup_amount($from_id, intval($Balance_prim));
+            if (!($topupcheck['ok'] ?? false)) {
+                $addBalanceKeyboard = json_encode([
+                    'inline_keyboard' => [
+                        [
+                            ['text' => $textbotlang['textbot']['addBalance'], 'callback_data' => "Add_Balance"],
+                        ]
+                    ]
+                ]);
+                sendmessage($from_id, (string) ($topupcheck['message'] ?? ''), $addBalanceKeyboard, 'HTML');
+                step('home', $from_id);
+                return;
+            }
             update("user", "Processing_value", $Balance_prim, "id", $from_id);
             sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $step_payment, 'HTML');
             step('get_step_payment', $from_id);
