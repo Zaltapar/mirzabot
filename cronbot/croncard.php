@@ -44,7 +44,15 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     if (empty($Payment_report['message_id'])) {
         continue;
     }
-    if ($autoconfirmmax > 0 && intval($Payment_report['price']) > $autoconfirmmax) {
+    $paymentAmount = normalize_amount_input($Payment_report['price'] ?? null);
+    if ($paymentAmount === null || $paymentAmount <= 0) {
+        mirzaReportCriticalError(
+            'croncard',
+            'order=' . $Payment_report['id_order'] . ' auto-confirm skipped: invalid payment amount ' . (string) ($Payment_report['price'] ?? '')
+        );
+        continue;
+    }
+    if ($autoconfirmmax > 0 && $paymentAmount > $autoconfirmmax) {
         continue;
     }
     $linkedOrder = paymentOrder($Payment_report['id_order']);
@@ -52,12 +60,12 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     $linkedService = $linkedOrder['service'];
     if (is_array($linkedInvoice) || is_array($linkedService)) {
         $expectedAmount = is_array($linkedInvoice)
-            ? intval($linkedInvoice['payable_amount'] ?? 0)
-            : intval($linkedService['payable_amount'] ?? 0);
-        if ($expectedAmount <= 0 || intval($Payment_report['price']) !== $expectedAmount) {
+            ? normalize_amount_input($linkedInvoice['payable_amount'] ?? null)
+            : normalize_amount_input($linkedService['payable_amount'] ?? null);
+        if ($expectedAmount === null || $expectedAmount <= 0 || $paymentAmount !== $expectedAmount) {
             mirzaReportCriticalError(
                 'croncard',
-                'order=' . $Payment_report['id_order'] . ' auto-confirm skipped: payment amount ' . intval($Payment_report['price']) . ' does not match linked order payable amount ' . $expectedAmount
+                'order=' . $Payment_report['id_order'] . ' auto-confirm skipped: payment amount ' . $paymentAmount . ' does not match linked order payable amount ' . ($expectedAmount === null ? 'invalid' : $expectedAmount)
             );
             continue;
         }

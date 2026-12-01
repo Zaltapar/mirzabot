@@ -3,8 +3,9 @@ require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth();
 
-$id = (int) ($_GET['id'] ?? 0);
-if (!$id) {
+$rawId = $_GET['id'] ?? '';
+$id = is_scalar($rawId) ? trim((string) $rawId) : '';
+if ($id === '' || !ctype_digit($id)) {
     header('Location: users.php');
     exit;
 }
@@ -27,20 +28,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($amount === null || $amount < 1000) {
             flash('error', $textbotlang['panel']['userMinAmountToman']);
         } else {
-            $adminRow = db_fetch($pdo, "SELECT id_admin FROM admin WHERE username = ?", [$_SESSION['admin_user'] ?? '']);
-            $actorId = is_array($adminRow) ? (string) ($adminRow['id_admin'] ?? '') : '';
-            if ($actorId === '') {
-                $actorId = '0';
-            }
             try {
                 $pdo->beginTransaction();
                 $lockedUser = db_fetch($pdo, "SELECT * FROM user WHERE id = ? FOR UPDATE", [$id]);
                 if (!$lockedUser) {
                     throw new RuntimeException('user not found');
                 }
+                $lockedUserId = trim((string) ($lockedUser['id'] ?? ''));
+                if ($lockedUserId === '') {
+                    throw new RuntimeException('user id missing');
+                }
+                $adminRow = db_fetch($pdo, "SELECT id_admin FROM admin WHERE username = ?", [$_SESSION['admin_user'] ?? '']);
+                $actorId = is_array($adminRow) ? (string) ($adminRow['id_admin'] ?? '') : '';
+                if ($actorId === '') {
+                    $actorId = '0';
+                }
                 $before = (int) ($lockedUser['Balance'] ?? 0);
                 if ($isDeduction) {
-                    if (!deductBalance($lockedUser, $amount)) {
+                    $minBalance = 0;
+                    if (($lockedUser['agent'] ?? '') === 'n2') {
+                        $negativeAllowance = intval($lockedUser['maxbuyagent'] ?? 0);
+                        if ($negativeAllowance > 0) {
+                            $minBalance = -$negativeAllowance;
+                        }
+                    }
+                    if ($before - $amount < $minBalance || !deductBalance($lockedUser, $amount)) {
                         $pdo->rollBack();
                         flash('error', $textbotlang['users']['Balance']['notEnoughBalance']);
                         header("Location: user.php?id=$id");
@@ -54,11 +66,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         header("Location: user.php?id=$id");
                         exit;
                     }
-                    addBalance($id, $amount);
+                    addBalance($lockedUserId, $amount);
                     $delta = $amount;
                 }
                 log_balance_change(
-                    (string) $id,
+                    $lockedUserId,
                     $delta,
                     $before,
                     $before + $delta,

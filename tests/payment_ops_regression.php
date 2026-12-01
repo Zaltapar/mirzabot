@@ -117,6 +117,22 @@ check(
     && strpos($croncard, "\$Payment_report['price']") !== false
 );
 check(
+    'croncard normalizes Payment_report.price once',
+    strpos($croncard, '$paymentAmount = normalize_amount_input($Payment_report[\'price\']') !== false
+);
+check(
+    'croncard fails closed on an invalid price',
+    strpos($croncard, '$paymentAmount === null || $paymentAmount <= 0') !== false
+);
+check(
+    'croncard no longer intvals Payment_report.price',
+    strpos($croncard, "intval(\$Payment_report['price'])") === false
+);
+check(
+    'croncard uses the normalized amount for cap, comparison, and report',
+    substr_count($croncard, '$paymentAmount') >= 5
+);
+check(
     'croncard keeps the atomic paid claim',
     strpos($croncard, "payment_Status = 'paid'") !== false
     && strpos($croncard, 'rowCount() === 0') !== false
@@ -147,6 +163,15 @@ check(
     'payment_reconcile top-up branch has no duplicate delivered claim',
     strpos($topupBranch, "reconciled = 'delivered'") === false
 );
+check(
+    'payment_reconcile normalizes the top-up amount once',
+    strpos($topupBranch, "normalize_amount_input(\$order['price']") !== false
+);
+check(
+    'payment_reconcile reports a delayed credit instead of a missing one',
+    strpos($topupBranch, 'credit was delayed') !== false
+    && strpos($topupBranch, 'was paid but never credited') === false
+);
 
 echo "\n== agent expiry reset ==\n";
 $expireagent = src('cronbot/expireagent.php');
@@ -172,6 +197,16 @@ check(
 check('api add_balance guards the 32-bit overflow', strpos($apiAddBalance, '2147483647') !== false);
 check('api add_balance uses addBalance', strpos($apiAddBalance, 'addBalance(') !== false);
 
+$apiIdHelper = functionBody($api, 'api_user_string_id');
+check('api string-id helper rejects non-scalars', strpos($apiIdHelper, 'is_scalar($data[\'chat_id\'])') !== false);
+check('api string-id helper trims to a string', strpos($apiIdHelper, 'trim((string) $data[\'chat_id\'])') !== false);
+check('api string-id helper requires digits', strpos($apiIdHelper, 'ctype_digit($userId)') !== false);
+check(
+    'api add_balance passes the chat id through as a string',
+    strpos($apiAddBalance, 'api_user_string_id($data)') !== false
+    && strpos($apiAddBalance, "intval(\$data['chat_id'])") === false
+);
+
 $repFields = ['minsaleagent', 'maxsaleagent', 'saleperiodagent', 'salecapagent'];
 $apiUser = functionBody($api, 'usr_user');
 $apiUsers = functionBody($api, 'usr_users');
@@ -185,6 +220,17 @@ check(
     'api agent-limit setter validates the sale period',
     strpos($apiSetLimits, "['none', 'daily', 'monthly']") !== false
     || strpos($apiSetLimits, '["none", "daily", "monthly"]') !== false
+);
+check(
+    'api agent-limit setter passes the chat id through as a string',
+    strpos($apiSetLimits, 'api_user_string_id($data)') !== false
+    && strpos($apiSetLimits, "intval(\$data['chat_id'])") === false
+);
+check(
+    'api agent-limit setter locks the user row in a transaction',
+    strpos($apiSetLimits, 'beginTransaction') !== false
+    && strpos($apiSetLimits, 'FOR UPDATE') !== false
+    && strpos($apiSetLimits, '$pdo->commit()') !== false
 );
 check(
     'api dispatches the agent-limit setter',
@@ -205,6 +251,44 @@ check(
     && strpos($panelUser, "'panel'") !== false
 );
 check('panel guards the 32-bit overflow', strpos($panelUser, '2147483647') !== false);
+check(
+    'panel keeps the page user id as a validated string',
+    strpos($panelUser, '$id = (int)') === false
+    && strpos($panelUser, 'ctype_digit($id)') !== false
+    && strpos($panelUser, 'is_scalar($rawId)') !== false
+);
+check(
+    'panel uses the locked user id for balance credit',
+    strpos($panelUser, '$lockedUserId = trim((string) ($lockedUser[\'id\'] ?? \'\'))') !== false
+    && strpos($panelUser, 'addBalance($lockedUserId, $amount)') !== false
+    && strpos($panelUser, 'addBalance($id, $amount)') === false
+);
+$panelLogPos = strpos($panelUser, 'log_balance_change(');
+$panelLockedIdPos = $panelLogPos === false ? false : strpos($panelUser, '$lockedUserId', $panelLogPos);
+check(
+    'panel logs the locked user id',
+    $panelLogPos !== false
+    && $panelLockedIdPos !== false
+    && ($panelLockedIdPos - $panelLogPos) < 80
+    && strpos($panelUser, '(string) $id') === false
+);
+check(
+    'panel guards the deduction lower bound explicitly',
+    strpos($panelUser, '$minBalance') !== false
+    && strpos($panelUser, '$before - $amount < $minBalance') !== false
+    && strpos($panelUser, 'if ($negativeAllowance > 0)') !== false
+);
+$panelTryPos = strpos($panelUser, 'try {');
+$panelActorPos = strpos($panelUser, '$adminRow = db_fetch');
+$panelCatchPos = strpos($panelUser, 'catch (Throwable $e)');
+check(
+    'panel resolves the admin actor inside the protected block',
+    $panelTryPos !== false
+    && $panelActorPos !== false
+    && $panelCatchPos !== false
+    && $panelTryPos < $panelActorPos
+    && $panelActorPos < $panelCatchPos
+);
 
 echo "\n== gateway cashback gating ==\n";
 $cashbackFiles = [

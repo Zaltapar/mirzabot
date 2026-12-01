@@ -66,8 +66,8 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
         continue;
     }
     if (!$invoice && !$service) {
-        $amount = intval($order['price']);
-        if ($amount <= 0 || intval($order['id_user']) <= 0) {
+        $amount = normalize_amount_input($order['price'] ?? null);
+        if ($amount === null || $amount <= 0 || intval($order['id_user']) <= 0) {
             $markDelivered('orphan', $orderId);
             continue;
         }
@@ -119,7 +119,7 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
         sendmessage($order['id_user'], sprintf($chargedText, number_format($amount), $orderId), null, 'HTML');
         mirzaReportCriticalError(
             'payment-reconcile',
-            'order=' . $orderId . ' was paid but never credited; added ' . $amount . ' to wallet of user ' . $order['id_user']
+            'order=' . $orderId . ' was paid earlier but the credit was delayed; reconciliation credited ' . $amount . ' to wallet of user ' . $order['id_user']
         );
         continue;
     }
