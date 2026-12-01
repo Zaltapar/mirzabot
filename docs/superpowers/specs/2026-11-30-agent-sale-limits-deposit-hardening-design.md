@@ -275,6 +275,27 @@ function resolve_group_limit(array $settings, string $key, string $role, ?int $d
      اگر `rowCount !== 1` → هیچ شارژی انجام نمی‌شود.
    - برای پرداخت‌های legacy یا موردی، ادمین می‌تواند با override و ثبت لاگ شارژ کند.
 
+#### نمودار جریان واریز و تسویه
+
+```mermaid
+flowchart TD
+    A[ورود مبلغ] --> B[نرمال‌سازی + حداقل/حداکثر نقش]
+    B -- نامعتبر --> R[رد با پیام محلی]
+    B -- معتبر --> C{نوع پرداخت}
+    C -- سفارش --> D[ثبت purpose=order + تطبیق payable_amount + لینک فوری]
+    C -- واریز --> E[ثبت purpose=topup + سقف روزانه/موجودی]
+    D --> F[درگاه یا رسید]
+    E --> F
+    F -- شکست --> X[payment_Status=expire]
+    F -- موفق --> G[DirectPayment]
+    G --> H{purpose}
+    H -- order --> I[تحویل سفارش؛ پرداخت تکراری → بازپرداخت]
+    H -- topup --> J[credit_topup: claim اتمی + FOR UPDATE + بازبینی روزانه]
+    J -- محدودیت --> K[reconciled=held_limit + هشدار ادمین]
+    J -- موفق --> L[addBalance + BalanceLog در یک تراکنش]
+    K --> M[override یا بازپرداخت ادمین]
+```
+
 #### تفکیک top-up از تسویهٔ سفارش
 
 - منبع اصلی: ستون `Payment_report.purpose` (`topup`/`order`).
