@@ -4863,6 +4863,7 @@ elseif ($datain == "systemsms") {
     ]);
     update("user", "agent", "f", "id", $id_user);
     update("user", "pricediscount", "0", "id", $id_user);
+    update("user", "maxbuyagent", "0", "id", $id_user);
     update("user", "expire", null, "id", $id_user);
     $stmt = $pdo->prepare("DELETE FROM Requestagent WHERE id = :mp7");
     $stmt->execute([':mp7' => $id_user]);

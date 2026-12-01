@@ -1344,7 +1344,6 @@ function deposit_limits_get(string $role): array
 
 function deposit_method_limits_get(string $methodKey, string $role): array
 {
-    $fallback = deposit_limits_get($role);
     $methodKey = strtolower(trim($methodKey));
 
     $map = [
@@ -1370,7 +1369,7 @@ function deposit_method_limits_get(string $methodKey, string $role): array
     ];
 
     if (!isset($map[$methodKey])) {
-        return $fallback;
+        return ['min' => 0, 'max' => 0];
     }
 
     [$minKey, $maxKey] = $map[$methodKey];
@@ -1379,41 +1378,92 @@ function deposit_method_limits_get(string $methodKey, string $role): array
     $min = is_array($minRow) ? normalize_non_negative_amount($minRow['ValuePay'] ?? null) : null;
     $max = is_array($maxRow) ? normalize_non_negative_amount($maxRow['ValuePay'] ?? null) : null;
 
+    // Return the raw per-gateway values. The global deposit min/max must not
+    // leak into order-linked payments: a customer paying for an existing order
+    // may legitimately owe less than the wallet top-up minimum.
     return [
-        'min' => ($min === null || $min === 0) ? $fallback['min'] : (int) $min,
-        'max' => ($max === null || $max === 0) ? $fallback['max'] : (int) $max,
+        'min' => $min === null ? 0 : (int) $min,
+        'max' => $max === null ? 0 : (int) $max,
     ];
 }
 
-function validate_topup_amount(string $userId, int $amount, string $methodKey = '', string $excludePaymentId = ''): array
+/**
+ * Resolve a language string from the active bot language, then the Persian
+ * defaults, and finally an English literal for standalone contexts.
+ */
+function deposit_message_lookup(array $path, string $englishFallback = ''): string
+{
+    $readPath = static function ($root, array $segments): ?string {
+        $value = $root;
+        foreach ($segments as $segment) {
+            if (!is_array($value) || !array_key_exists($segment, $value)) {
+                return null;
+            }
+            $value = $value[$segment];
+        }
+        return is_string($value) && trim($value) !== '' ? $value : null;
+    };
+
+    global $textbotlang;
+    $active = $readPath($textbotlang ?? null, $path);
+    if ($active !== null) {
+        return $active;
+    }
+
+    static $persianDefaults = null;
+    if ($persianDefaults === null) {
+        $loaded = @include __DIR__ . '/lang/fa.php';
+        $persianDefaults = is_array($loaded) ? $loaded : [];
+    }
+
+    return $readPath($persianDefaults, $path) ?? $englishFallback;
+}
+
+function deposit_message(string $key, array $args = [], string $englishFallback = ''): string
+{
+    $message = deposit_message_lookup(['users', 'Balance', 'depositErrors', $key], $englishFallback);
+    if ($args === []) {
+        return $message;
+    }
+    try {
+        return sprintf($message, ...$args);
+    } catch (Throwable $e) {
+        return $message;
+    }
+}
+
+function validate_topup_amount(string $userId, int $amount, string $methodKey = '', string $excludePaymentId = '', string $context = ''): array
 {
     global $pdo;
 
     $amount = normalize_amount_input($amount);
     if ($amount === null) {
-        return ['ok' => false, 'code' => 'invalid', 'message' => 'Invalid amount.'];
+        return ['ok' => false, 'code' => 'invalid', 'message' => deposit_message('invalidAmount', [], 'Invalid amount.')];
     }
 
     $user = select("user", "agent, Balance", "id", $userId, "select");
     if (!is_array($user)) {
-        return ['ok' => false, 'code' => 'user_not_found', 'message' => 'User not found.'];
+        return ['ok' => false, 'code' => 'user_not_found', 'message' => deposit_message('userNotFound', [], 'User not found.')];
     }
     $role = (string) ($user['agent'] ?? 'f');
     $balance = intval($user['Balance'] ?? 0);
 
     $limits = deposit_limits_get($role);
     if ($amount < $limits['min']) {
+        $shortfall = strtolower(trim($context)) === 'shortfall';
         return [
             'ok' => false,
             'code' => 'min',
-            'message' => sprintf('Amount must be at least %s.', number_format($limits['min'])),
+            'message' => $shortfall
+                ? deposit_message('shortfallMin', [number_format($limits['min'])], 'The amount needed to cover this order is below the minimum deposit of %s; please top up your wallet first.')
+                : deposit_message('min', [number_format($limits['min'])], 'Amount must be at least %s.'),
         ];
     }
     if ($limits['max'] > 0 && $amount > $limits['max']) {
         return [
             'ok' => false,
             'code' => 'max',
-            'message' => sprintf('Amount must not exceed %s.', number_format($limits['max'])),
+            'message' => deposit_message('max', [number_format($limits['max'])], 'Amount must not exceed %s.'),
         ];
     }
 
@@ -1423,14 +1473,14 @@ function validate_topup_amount(string $userId, int $amount, string $methodKey = 
             return [
                 'ok' => false,
                 'code' => 'min',
-                'message' => sprintf('Amount must be at least %s for this gateway.', number_format($methodLimits['min'])),
+                'message' => deposit_message('methodMin', [number_format($methodLimits['min'])], 'Amount must be at least %s for this gateway.'),
             ];
         }
         if ($methodLimits['max'] > 0 && $amount > $methodLimits['max']) {
             return [
                 'ok' => false,
                 'code' => 'max',
-                'message' => sprintf('Amount must not exceed %s for this gateway.', number_format($methodLimits['max'])),
+                'message' => deposit_message('methodMax', [number_format($methodLimits['max'])], 'Amount must not exceed %s for this gateway.'),
             ];
         }
     }
@@ -1473,7 +1523,7 @@ function validate_topup_amount(string $userId, int $amount, string $methodKey = 
             return [
                 'ok' => false,
                 'code' => 'daily_limit',
-                'message' => sprintf('Daily deposit limit exceeded; remaining today is %s.', number_format(max(0, $dailyLimit - $todaySum))),
+                'message' => deposit_message('dailyLimit', [number_format(max(0, $dailyLimit - $todaySum))], 'Daily deposit limit exceeded; remaining today is %s.'),
             ];
         }
     }
@@ -1488,12 +1538,12 @@ function validate_topup_amount(string $userId, int $amount, string $methodKey = 
         return [
             'ok' => false,
             'code' => 'wallet_limit',
-            'message' => sprintf('Wallet balance limit exceeded; the maximum is %s.', number_format($walletLimit)),
+            'message' => deposit_message('walletLimit', [number_format($walletLimit)], 'Wallet balance limit exceeded; the maximum is %s.'),
         ];
     }
 
     if ($balance + $amount > 2147483647) {
-        return ['ok' => false, 'code' => 'overflow', 'message' => 'Wallet balance limit exceeded.'];
+        return ['ok' => false, 'code' => 'overflow', 'message' => deposit_message('overflow', [], 'Wallet balance limit exceeded.')];
     }
 
     return ['ok' => true, 'code' => 'ok', 'message' => ''];
@@ -1527,7 +1577,7 @@ function credit_topup(string $paymentId, bool $allowLimitOverride = false): arra
 {
     global $pdo;
 
-    $payment = select("Payment_report", "*", "id_order", $paymentId, "select");
+    $payment = select("Payment_report", "*", "id_order", $paymentId, "select", ['cache' => false]);
     if (!is_array($payment)) {
         return ['ok' => false, 'code' => 'not_found', 'message' => 'Payment not found.'];
     }
@@ -1704,12 +1754,12 @@ function create_payment_report(string $userId, int $amount, string $method, stri
 
     $amount = normalize_amount_input($amount);
     if ($amount === null || $amount <= 0) {
-        return ['ok' => false, 'code' => 'invalid', 'message' => 'Invalid amount.'];
+        return ['ok' => false, 'code' => 'invalid', 'message' => deposit_message('invalidAmount', [], 'Invalid amount.')];
     }
 
     $userId = trim($userId);
     if ($userId === '') {
-        return ['ok' => false, 'code' => 'invalid_user', 'message' => 'User not found.'];
+        return ['ok' => false, 'code' => 'invalid_user', 'message' => deposit_message('userNotFound', [], 'User not found.')];
     }
     if ($user === []) {
         $userRow = select("user", "*", "id", $userId, "select");
@@ -1725,7 +1775,7 @@ function create_payment_report(string $userId, int $amount, string $method, stri
         $purpose = in_array($step, ['get_step_payment_buy', 'get_step_payment_service'], true) ? 'order' : 'topup';
     }
     if (!in_array($purpose, ['topup', 'order'], true)) {
-        return ['ok' => false, 'code' => 'invalid_purpose', 'message' => 'Invalid payment purpose.'];
+        return ['ok' => false, 'code' => 'invalid_purpose', 'message' => deposit_message('invalidPurpose', [], 'Invalid payment purpose.')];
     }
 
     $orderId = '';
@@ -1733,39 +1783,39 @@ function create_payment_report(string $userId, int $amount, string $method, stri
         if ($step === 'get_step_payment_buy') {
             $orderId = trim((string) ($user['Processing_value_one'] ?? ''));
             if ($orderId === '') {
-                return ['ok' => false, 'code' => 'order_not_found', 'message' => 'Order not found.'];
+                return ['ok' => false, 'code' => 'order_not_found', 'message' => deposit_message('orderNotFound', [], 'Order not found.')];
             }
             $stmt = $pdo->prepare("SELECT id_invoice, id_user, payable_amount, Status FROM invoice WHERE id_invoice = ? AND id_user = ? LIMIT 1");
             $stmt->execute([$orderId, $userId]);
             $order = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!is_array($order)) {
-                return ['ok' => false, 'code' => 'order_not_found', 'message' => 'Order not found.'];
+                return ['ok' => false, 'code' => 'order_not_found', 'message' => deposit_message('orderNotFound', [], 'Order not found.')];
             }
             if (strcasecmp(trim((string) ($order['Status'] ?? '')), 'active') === 0) {
-                return ['ok' => false, 'code' => 'already_delivered', 'message' => 'Order has already been delivered.'];
+                return ['ok' => false, 'code' => 'already_delivered', 'message' => deposit_message('alreadyDelivered', [], 'Order has already been delivered.')];
             }
             if (intval($order['payable_amount'] ?? 0) !== $amount) {
-                return ['ok' => false, 'code' => 'amount_mismatch', 'message' => 'Payment amount does not match the order.'];
+                return ['ok' => false, 'code' => 'amount_mismatch', 'message' => deposit_message('orderAmountMismatch', [], 'Payment amount does not match the order.')];
             }
         } elseif ($step === 'get_step_payment_service') {
             $orderId = trim((string) ($user['Processing_value_one'] ?? ''));
             if ($orderId === '') {
-                return ['ok' => false, 'code' => 'order_not_found', 'message' => 'Order not found.'];
+                return ['ok' => false, 'code' => 'order_not_found', 'message' => deposit_message('orderNotFound', [], 'Order not found.')];
             }
             $stmt = $pdo->prepare("SELECT id, id_user, payable_amount, status FROM service_other WHERE id = ? AND id_user = ? LIMIT 1");
             $stmt->execute([$orderId, $userId]);
             $order = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!is_array($order)) {
-                return ['ok' => false, 'code' => 'order_not_found', 'message' => 'Order not found.'];
+                return ['ok' => false, 'code' => 'order_not_found', 'message' => deposit_message('orderNotFound', [], 'Order not found.')];
             }
             if (strcasecmp(trim((string) ($order['status'] ?? '')), 'paid') === 0) {
-                return ['ok' => false, 'code' => 'already_delivered', 'message' => 'Order has already been delivered.'];
+                return ['ok' => false, 'code' => 'already_delivered', 'message' => deposit_message('alreadyDelivered', [], 'Order has already been delivered.')];
             }
             if (intval($order['payable_amount'] ?? 0) !== $amount) {
-                return ['ok' => false, 'code' => 'amount_mismatch', 'message' => 'Payment amount does not match the order.'];
+                return ['ok' => false, 'code' => 'amount_mismatch', 'message' => deposit_message('orderAmountMismatch', [], 'Payment amount does not match the order.')];
             }
         } else {
-            return ['ok' => false, 'code' => 'invalid_step', 'message' => 'Invalid order payment step.'];
+            return ['ok' => false, 'code' => 'invalid_step', 'message' => deposit_message('invalidStep', [], 'Invalid order payment step.')];
         }
     } else {
         $validation = validate_topup_amount($userId, $amount);
@@ -1781,7 +1831,7 @@ function create_payment_report(string $userId, int $amount, string $method, stri
         $stmt->execute([$userId, $idOrder, $paymentTime, $amount, 'Unpaid', $method, $purpose]);
     } catch (Throwable $e) {
         error_log('create_payment_report ' . $userId . ': ' . $e->getMessage());
-        return ['ok' => false, 'code' => 'error', 'message' => 'Could not create the payment.'];
+        return ['ok' => false, 'code' => 'error', 'message' => deposit_message('paymentCreateFailed', [], 'Could not create the payment.')];
     }
     clearSelectCache('Payment_report');
 
@@ -1796,7 +1846,7 @@ function create_payment_report(string $userId, int $amount, string $method, stri
         }
         if (!$linked) {
             update("Payment_report", "payment_Status", "expire", "id_order", $idOrder);
-            return ['ok' => false, 'code' => 'link_failed', 'message' => 'Could not link the payment to the order.'];
+            return ['ok' => false, 'code' => 'link_failed', 'message' => deposit_message('linkFailed', [], 'Could not link the payment to the order.')];
         }
     }
 
@@ -1924,6 +1974,36 @@ function notify_payment_held(string $paymentId, string $reason): void
             . 'Amount: ' . number_format($amount) . "\n"
             . 'Reason: ' . htmlspecialchars($reason, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
+        $status = strtolower(trim((string) (is_array($payment) ? ($payment['payment_Status'] ?? '') : '')));
+        $reconciled = strtolower(trim((string) (is_array($payment) ? ($payment['reconciled'] ?? '') : '')));
+        $method = strtolower(trim((string) (is_array($payment) ? ($payment['Payment_Method'] ?? '') : '')));
+        $recoverable = is_array($payment)
+            && !in_array($method, ['add balance by admin', 'low balance by admin'], true)
+            && trim((string) ($payment['refunded_at'] ?? '')) === ''
+            && !in_array($status, ['reject', 'rejected', 'expire'], true)
+            && !in_array($reconciled, ['delivered', 'manual', 'refunded', 'orphan'], true);
+
+        $purpose = strtolower(trim((string) (is_array($payment) ? ($payment['purpose'] ?? '') : '')));
+        if (!in_array($purpose, ['topup', 'order'], true)) {
+            $linkedOrder = is_array($payment) ? paymentOrder($paymentId) : ['invoice' => false, 'service' => false];
+            $purpose = (is_array($linkedOrder['invoice']) || is_array($linkedOrder['service'])) ? 'order' : 'topup';
+        }
+
+        $keyboardRows = [];
+        if ($recoverable && $purpose === 'topup') {
+            $keyboardRows[] = [[
+                'text' => deposit_message_lookup(['Admin', 'depositSettings', 'overrideDeposit'], 'Override deposit limit'),
+                'callback_data' => 'override_deposit_' . $paymentId,
+            ]];
+        }
+        if ($userId !== '') {
+            $keyboardRows[] = [[
+                'text' => deposit_message_lookup(['Admin', 'manageUser', 'manageUserBtn'], 'Manage user'),
+                'callback_data' => 'manageuser_' . $userId,
+            ]];
+        }
+        $keyboard = $keyboardRows === [] ? null : json_encode(['inline_keyboard' => $keyboardRows], JSON_UNESCAPED_UNICODE);
+
         $adminIds = select("admin", "id_admin", null, null, "FETCH_COLUMN");
         if (!is_array($adminIds) || $adminIds === []) {
             error_log('notify_payment_held: no admin ids; payment=' . $paymentId . ' user=' . $userId . ' reason=' . $reason);
@@ -1938,7 +2018,7 @@ function notify_payment_held(string $paymentId, string $reason): void
             }
             try {
                 if (function_exists('sendmessage')) {
-                    sendmessage($adminId, $text, null, 'HTML');
+                    sendmessage($adminId, $text, $keyboard, 'HTML');
                     $sent++;
                 }
             } catch (Throwable $e) {

@@ -151,6 +151,10 @@ check(
     strpos($croncard, "\$directPaymentResult = DirectPayment(") !== false
     && strpos($croncard, "if (\$deliveredOk &&") !== false
 );
+check(
+    'croncard gates the auto-confirm channel report on a delivered payment',
+    strpos($croncard, "if (\$deliveredOk && strlen(\$setting['Channel_Report']) > 0)") !== false
+);
 
 echo "\n== payment reconcile top-ups ==\n";
 $reconcile = src('cronbot/payment_reconcile.php');
@@ -199,6 +203,21 @@ check(
 );
 check('expireagent resets pricediscount', strpos($expireagent, "pricediscount = '0'") !== false);
 check('expireagent resets maxbuyagent', strpos($expireagent, "maxbuyagent = '0'") !== false);
+$admin = src('admin.php');
+$removeAgentBranch = segment(
+    $admin,
+    "preg_match('/removeagent_(\\w+)/'",
+    "preg_match('/addagent_(\\w+)/'",
+    1600
+);
+check('admin removeagent branch is extractable', $removeAgentBranch !== '');
+check(
+    'admin removeagent clears role, discount, purchase cap, and expiry like the cron',
+    strpos($removeAgentBranch, 'update("user", "agent", "f", "id", $id_user);') !== false
+    && strpos($removeAgentBranch, 'update("user", "pricediscount", "0", "id", $id_user);') !== false
+    && strpos($removeAgentBranch, 'update("user", "maxbuyagent", "0", "id", $id_user);') !== false
+    && strpos($removeAgentBranch, 'update("user", "expire", null, "id", $id_user);') !== false
+);
 
 echo "\n== API user endpoints ==\n";
 $api = src('api/users.php');

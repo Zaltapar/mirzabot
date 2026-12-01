@@ -88,6 +88,11 @@ check('helper filters sales with time_sell BETWEEN', strpos($source, 'time_sell 
 check('helper checks the agent role', strpos($source, "\$row['agent']") !== false);
 check('helper filters invoice Status IN', strpos($source, 'Status IN') !== false);
 check('helper does not CAST time_sell', preg_match('/\bCAST\s*\(/i', $source) !== 1);
+check(
+    'limits_get reports null remaining when no cap is active',
+    strpos($source, "\$capActive = \$period !== 'none' && \$cap > 0;") !== false
+    && strpos($source, '$capActive ? max(0, $cap - $current) : null') !== false
+);
 
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);

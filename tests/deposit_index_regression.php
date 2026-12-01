@@ -151,7 +151,7 @@ $changeLocation = sliceBetween(
 );
 check('change-location shortfall computes an integer gap', strpos($changeLocation, '(int) round(') !== false);
 check('change-location shortfall rejects non-positive gaps', strpos($changeLocation, '$gap > 0') !== false);
-check('change-location shortfall validates top-up amount', strpos($changeLocation, 'validate_topup_amount($from_id, $gap)') !== false);
+check('change-location shortfall validates top-up amount with shortfall context', strpos($changeLocation, "validate_topup_amount(\$from_id, \$gap, '', '', 'shortfall')") !== false);
 check('change-location shortfall routes to Add_Balance', strpos($changeLocation, 'Add_Balance') !== false);
 check('change-location shortfall stores the integer gap', strpos($changeLocation, 'update("user", "Processing_value", $gap, "id", $from_id);') !== false);
 
@@ -162,7 +162,7 @@ $bulkShortfall = sliceBetween(
 );
 check('bulk-buy shortfall computes an integer gap', strpos($bulkShortfall, '(int) round(') !== false);
 check('bulk-buy shortfall rejects non-positive gaps', strpos($bulkShortfall, '$gap > 0') !== false);
-check('bulk-buy shortfall validates top-up amount', strpos($bulkShortfall, 'validate_topup_amount($from_id, $gap)') !== false);
+check('bulk-buy shortfall validates top-up amount with shortfall context', strpos($bulkShortfall, "validate_topup_amount(\$from_id, \$gap, '', '', 'shortfall')") !== false);
 check('bulk-buy shortfall routes to Add_Balance', strpos($bulkShortfall, 'Add_Balance') !== false);
 check('bulk-buy shortfall stores the integer gap', strpos($bulkShortfall, 'update("user", "Processing_value", $gap, "id", $from_id);') !== false);
 
@@ -173,7 +173,7 @@ $extraVolumeShortfall = sliceBetween(
 );
 check('extra-volume shortfall computes an integer gap', strpos($extraVolumeShortfall, '(int) round(') !== false);
 check('extra-volume shortfall rejects non-positive gaps', strpos($extraVolumeShortfall, '$gap > 0') !== false);
-check('extra-volume shortfall validates top-up amount', strpos($extraVolumeShortfall, 'validate_topup_amount($from_id, $gap)') !== false);
+check('extra-volume shortfall validates top-up amount with shortfall context', strpos($extraVolumeShortfall, "validate_topup_amount(\$from_id, \$gap, '', '', 'shortfall')") !== false);
 check('extra-volume shortfall routes to Add_Balance', strpos($extraVolumeShortfall, 'Add_Balance') !== false);
 check('extra-volume shortfall stores the integer gap', strpos($extraVolumeShortfall, 'update("user", "Processing_value", $gap, "id", $from_id);') !== false);
 

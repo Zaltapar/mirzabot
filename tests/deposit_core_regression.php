@@ -108,6 +108,8 @@ $expectedFunctions = [
     'payment_method_enabled',
     'hold_payment_for_review',
     'notify_payment_held',
+    'deposit_message_lookup',
+    'deposit_message',
 ];
 
 foreach ($expectedFunctions as $functionName) {
@@ -128,9 +130,23 @@ foreach (['minbalance', 'maxbalance', 'resolve_group_limit', '20000', '1000000']
 
 echo "\n== deposit_method_limits_get ==\n";
 $methodLimits = $bodies['deposit_method_limits_get'];
-foreach (['deposit_limits_get', 'minbalancecart', 'maxbalancecart', 'minbalanceplisio', 'maxbalanceplisio', 'minbalanceiranpay', 'maxbalanceiranpay', 'minbalancestar', 'maxbalancestar'] as $needle) {
+foreach (['minbalancecart', 'maxbalancecart', 'minbalanceplisio', 'maxbalanceplisio', 'minbalanceiranpay', 'maxbalanceiranpay', 'minbalancestar', 'maxbalancestar'] as $needle) {
     check("deposit_method_limits_get uses {$needle}", strpos($methodLimits, $needle) !== false);
 }
+check(
+    'deposit_method_limits_get has no global fallback',
+    strpos($methodLimits, 'deposit_limits_get(') === false
+    && strpos($methodLimits, '$fallback') === false
+);
+check(
+    'deposit_method_limits_get returns raw zero values when unset',
+    strpos($methodLimits, "'min' => \$min === null ? 0 : (int) \$min") !== false
+    && strpos($methodLimits, "'max' => \$max === null ? 0 : (int) \$max") !== false
+);
+check(
+    'deposit_method_limits_get returns no limits for unknown methods',
+    strpos($methodLimits, "return ['min' => 0, 'max' => 0];") !== false
+);
 
 echo "\n== validate_topup_amount ==\n";
 $validate = $bodies['validate_topup_amount'];
@@ -138,11 +154,69 @@ foreach (['normalize_amount_input', 'deposit_limits_get', 'deposit_method_limits
     check("validate_topup_amount uses {$needle}", strpos($validate, $needle) !== false);
 }
 
+echo "\n== localized deposit messages ==\n";
+$faLang = require $repoRoot . '/lang/fa.php';
+$enLang = require $repoRoot . '/lang/en.php';
+$depositMessageKeys = [
+    'invalidAmount',
+    'userNotFound',
+    'min',
+    'max',
+    'methodMin',
+    'methodMax',
+    'dailyLimit',
+    'walletLimit',
+    'overflow',
+    'orderAmountMismatch',
+    'alreadyDelivered',
+    'paymentCreateFailed',
+    'orderNotFound',
+    'invalidPurpose',
+    'invalidStep',
+    'linkFailed',
+    'shortfallMin',
+];
+foreach ($depositMessageKeys as $messageKey) {
+    check(
+        "fa.php defines deposit error {$messageKey}",
+        isset($faLang['users']['Balance']['depositErrors'][$messageKey])
+        && $faLang['users']['Balance']['depositErrors'][$messageKey] !== ''
+    );
+    check(
+        "en.php defines deposit error {$messageKey}",
+        isset($enLang['users']['Balance']['depositErrors'][$messageKey])
+        && $enLang['users']['Balance']['depositErrors'][$messageKey] !== ''
+    );
+}
+check(
+    'validate_topup_amount routes every message through deposit_message',
+    substr_count($validate, 'deposit_message(') >= 7
+);
+check(
+    'validate_topup_amount has a dedicated shortfall message',
+    strpos($validate, "'shortfall'") !== false
+    && strpos($validate, "deposit_message('shortfallMin'") !== false
+);
+check(
+    'create_payment_report routes messages through deposit_message',
+    substr_count($bodies['create_payment_report'], 'deposit_message(') >= 8
+);
+check(
+    'deposit_message_lookup prefers the active language, then Persian, then English',
+    strpos($bodies['deposit_message_lookup'], 'global $textbotlang') !== false
+    && strpos($bodies['deposit_message_lookup'], "lang/fa.php") !== false
+    && strpos($bodies['deposit_message_lookup'], '$englishFallback') !== false
+);
+
 echo "\n== credit_topup ==\n";
 $credit = $bodies['credit_topup'];
 foreach (['inTransaction', 'FOR UPDATE', "reconciled='delivered'", 'held_limit', 'BalanceLog', 'log_balance_change(', 'validate_topup_amount', 'addBalance', '2147483647', 'hold_payment_for_review', 'already_closed'] as $needle) {
     check("credit_topup contains {$needle}", strpos($credit, $needle) !== false);
 }
+check(
+    'credit_topup bypasses the select cache for payment state',
+    strpos($credit, "select(\"Payment_report\", \"*\", \"id_order\", \$paymentId, \"select\", ['cache' => false])") !== false
+);
 
 echo "\n== hold_payment_for_review ==\n";
 $hold = $bodies['hold_payment_for_review'];
@@ -216,6 +290,23 @@ $notify = $bodies['notify_payment_held'];
 foreach (['select("admin"', 'sendmessage', 'error_log'] as $needle) {
     check("notify_payment_held uses {$needle}", strpos($notify, $needle) !== false);
 }
+foreach (['inline_keyboard', 'override_deposit_', 'manageuser_', 'json_encode', "['Admin', 'depositSettings', 'overrideDeposit']", "['Admin', 'manageUser', 'manageUserBtn']"] as $needle) {
+    check("notify_payment_held attaches {$needle}", strpos($notify, $needle) !== false);
+}
+check(
+    'notify_payment_held only offers override for recoverable top-ups',
+    strpos($notify, '$recoverable && $purpose === \'topup\'') !== false
+    && strpos($notify, "'add balance by admin'") !== false
+    && strpos($notify, "'low balance by admin'") !== false
+);
+check(
+    'notify_payment_held skips support recipients',
+    strpos($notify, "=== 'support'") !== false
+);
+check(
+    'notify_payment_held sends the inline keyboard',
+    strpos($notify, 'sendmessage($adminId, $text, $keyboard, \'HTML\')') !== false
+);
 
 echo "\n== DirectPayment ==\n";
 $direct = functionBody($source, 'DirectPayment');

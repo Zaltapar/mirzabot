@@ -2604,7 +2604,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             if (intval($Pricechange) != 0) {
                 $gap = (int) round($Pricechange - $user['Balance']);
                 $topupcheck = $gap > 0
-                    ? validate_topup_amount($from_id, $gap)
+                    ? validate_topup_amount($from_id, $gap, '', '', 'shortfall')
                     : ['ok' => false, 'message' => $textbotlang['users']['Balance']['errorprice']];
                 if (!($topupcheck['ok'] ?? false)) {
                     $addBalanceKeyboard = json_encode([
@@ -4932,7 +4932,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             if ($Balance_prims <= 1)
                 $Balance_prims = 0;
             $topupcheck = $gap > 0
-                ? validate_topup_amount($from_id, $gap)
+                ? validate_topup_amount($from_id, $gap, '', '', 'shortfall')
                 : ['ok' => false, 'message' => $textbotlang['users']['Balance']['errorprice']];
             if (!($topupcheck['ok'] ?? false)) {
                 $addBalanceKeyboard = json_encode([
@@ -6481,7 +6481,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             $gap = (int) round($volume - $user['Balance']);
             $topupcheck = $gap > 0
-                ? validate_topup_amount($from_id, $gap)
+                ? validate_topup_amount($from_id, $gap, '', '', 'shortfall')
                 : ['ok' => false, 'message' => $textbotlang['users']['Balance']['errorprice']];
             if (!($topupcheck['ok'] ?? false)) {
                 $addBalanceKeyboard = json_encode([

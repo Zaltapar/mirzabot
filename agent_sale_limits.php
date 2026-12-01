@@ -49,9 +49,8 @@ function agent_sale_limits_get(string $repId, ?PDO $pdo = null): array
     $min = (int) ($row['minsaleagent'] ?? 0);
     $max = (int) ($row['maxsaleagent'] ?? 0);
     $cap = (int) ($row['salecapagent'] ?? 0);
-    $current = ($period !== 'none' && $cap > 0)
-        ? agent_sale_current_total($repId, $period, $pdo)
-        : 0;
+    $capActive = $period !== 'none' && $cap > 0;
+    $current = $capActive ? agent_sale_current_total($repId, $period, $pdo) : 0;
 
     return [
         'is_agent' => true,
@@ -60,7 +59,8 @@ function agent_sale_limits_get(string $repId, ?PDO $pdo = null): array
         'period' => $period,
         'cap' => $cap,
         'current' => $current,
-        'remaining' => max(0, $cap - $current),
+        // Match agent_sale_evaluate: a dormant cap reports no remaining budget.
+        'remaining' => $capActive ? max(0, $cap - $current) : null,
     ];
 }
 
