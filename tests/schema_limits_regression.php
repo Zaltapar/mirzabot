@@ -122,6 +122,53 @@ foreach ([
 }
 check('duplicate id_order scan uses prepare/execute', strpos($migration, '$stmt = $pdo->prepare("SELECT COUNT(*) FROM (SELECT `id_order`') !== false);
 
+echo "\n== migration 005 PaySetting normalization ==\n";
+$migration005 = src('db/migrations/005_paysetting_defaults.php');
+check('migration 005 exists', $migration005 !== '');
+check(
+    'migration 005 loads the amounts helper',
+    strpos($migration005, "require_once __DIR__ . '/../../lib/amounts.php';") !== false
+);
+check(
+    'migration 005 normalizes both minbalance and maxbalance',
+    strpos($migration005, "foreach (['minbalance' => 20000, 'maxbalance' => 1000000]") !== false
+);
+check(
+    'migration 005 uses the shared group-limit normalizer',
+    strpos($migration005, 'normalize_group_limit_map($raw') !== false
+);
+check(
+    'migration 005 no longer keeps the isset(f) overwrite guard',
+    strpos($migration005, "isset(\$balance['f'])") === false
+);
+check(
+    'migration 005 keeps the urlpaymenttron cleanup',
+    strpos($migration005, "DELETE FROM PaySetting WHERE NamePay = 'urlpaymenttron'") !== false
+);
+
+$migration005Cases = [
+    '005 allusers-only preserves 50000' => ['{"allusers":"50000"}', 50000, 50000, 50000],
+    '005 explicit role beats allusers fallback' => ['{"f":"70000","allusers":"50000"}', 70000, 50000, 50000],
+    '005 Persian scalar preserves 50000' => ['۵۰۰۰۰', 50000, 50000, 50000],
+    '005 comma scalar preserves 50000' => ['50,000', 50000, 50000, 50000],
+];
+foreach ($migration005Cases as $label => [$raw, $expectedF, $expectedN, $expectedN2]) {
+    $map = normalize_group_limit_map($raw, ['f', 'n', 'n2'], 20000);
+    check(
+        $label,
+        ($map['f'] ?? null) === (string) $expectedF
+        && ($map['n'] ?? null) === (string) $expectedN
+        && ($map['n2'] ?? null) === (string) $expectedN2,
+        json_encode($map, JSON_UNESCAPED_UNICODE)
+    );
+}
+$migration005AllUsers = normalize_group_limit_map('{"f":"70000","allusers":"50000"}', ['f', 'n', 'n2'], 20000);
+check(
+    '005 preserves the allusers key after normalization',
+    ($migration005AllUsers['allusers'] ?? null) === '50000'
+    && ($migration005AllUsers['f'] ?? null) === '70000'
+);
+
 echo "\n== legacy scalar normalization ==\n";
 $legacyScalars = [
     '50000' => 50000,
