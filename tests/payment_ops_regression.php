@@ -108,6 +108,13 @@ echo "== croncard auto-confirm ==\n";
 $croncard = src('cronbot/croncard.php');
 check('croncard reads the autoconfirmmax setting', strpos($croncard, 'autoconfirmmax') !== false);
 check(
+    'croncard treats an invalid autoconfirmmax as skip, not unlimited',
+    strpos($croncard, '$autoconfirmmax = normalize_non_negative_amount($autoconfirmmaxRaw);') !== false
+    && strpos($croncard, 'if ($autoconfirmmax === null)') !== false
+    && strpos($croncard, 'auto-confirm skipped: invalid autoconfirmmax') !== false
+    && strpos($croncard, '?? 0;') === false
+);
+check(
     'croncard skips receipts without message_id',
     preg_match('/empty\(\s*\$Payment_report\[\s*[\'"]message_id[\'"]\s*\]\s*\)/', $croncard) === 1
 );
@@ -241,6 +248,22 @@ check(
     'api add_balance passes the chat id through as a string',
     strpos($apiAddBalance, 'api_user_string_id($data)') !== false
     && strpos($apiAddBalance, "intval(\$data['chat_id'])") === false
+);
+check(
+    'api user getter binds chat_id as a string',
+    strpos(functionBody($api, 'usr_user'), 'api_user_string_id($data)') !== false
+    && strpos(functionBody($api, 'usr_user'), "intval(\$data['chat_id'])") === false
+    && strpos(functionBody($api, 'usr_user'), 'PDO::PARAM_STR') !== false
+);
+check(
+    'api withdrawal binds chat_id as a string',
+    strpos(functionBody($api, 'usr_withdrawal'), 'api_user_string_id($data)') !== false
+    && strpos(functionBody($api, 'usr_withdrawal'), "intval(\$data['chat_id'])") === false
+);
+check(
+    'api set limit test binds chat_id as a string',
+    strpos(functionBody($api, 'usr_set_limit_test'), 'api_user_string_id($data)') !== false
+    && strpos(functionBody($api, 'usr_set_limit_test'), "intval(\$data['chat_id'])") === false
 );
 
 $repFields = ['minsaleagent', 'maxsaleagent', 'saleperiodagent', 'salecapagent'];

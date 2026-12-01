@@ -4353,6 +4353,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $priceproduct = $priceproduct - $result;
         sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
     }
+    // Wallet and invoice amounts are integer Toman. Round once here so the
+    // stored invoice, the shortfall, and payable_amount all use the same value.
+    $priceproduct = (int) max(0, round((float) $priceproduct));
     $notifctions = json_encode(array(
         'volume' => false,
         'time' => false,
@@ -4362,7 +4365,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $stmt->execute([$from_id, $randomString, $username_ac, $date, $marzban_list_get['name_panel'], $info_product['name_product'], $priceproduct, $info_product['Volume_constraint'], $info_product['Service_time'], $Status, $userdate['nameconfig'] ?? null, $user['affiliates'], $notifctions, $info_product['code_product'] ?? null]);
     if ($priceproduct > $user['Balance'] && $user['agent'] != "n2" && intval($priceproduct) != 0) {
         $marzbandirectpay = select("shopSetting", "*", "Namevalue", "statusdirectpabuy", "select")['value'];
-        $Balance_prim = $priceproduct - $user['Balance'];
+        $Balance_prim = (int) max(0, round($priceproduct - (float) $user['Balance']));
         if ($Balance_prim <= 1)
             $Balance_prim = 0;
         if ($marzbandirectpay == "offdirectbuy") {
@@ -5264,10 +5267,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ]);
         updatePaymentMessageId($message_id, $randomString);
     } elseif ($datain == "aqayepardakht") {
-        if ($user['Processing_value'] < 5000) {
-            sendmessage($from_id, $textbotlang['users']['Balance']['zarinpal'], null, 'HTML');
-            return;
-        }
         if ($purpose === 'order') {
             $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
             if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
@@ -5326,10 +5325,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $message_id = sendmessage($from_id, $textnowpayments, $paymentkeyboard, 'HTML');
         updatePaymentMessageId($message_id, $randomString);
     } elseif ($datain == "zarinpal") {
-        if ($user['Processing_value'] < 5000) {
-            sendmessage($from_id, $textbotlang['users']['Balance']['zarinpal'], null, 'HTML');
-            return;
-        }
         if ($purpose === 'order') {
             $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
             if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {
@@ -5389,10 +5384,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $message_id = sendmessage($from_id, $textnowpayments, $paymentkeyboard, 'HTML');
         updatePaymentMessageId($message_id, $randomString);
     } elseif ($datain == "variza") {
-        if ($user['Processing_value'] < 5000) {
-            sendmessage($from_id, $textbotlang['users']['Balance']['variza'], null, 'HTML');
-            return;
-        }
         if ($purpose === 'order') {
             $orderlimits = deposit_method_limits_get($methodKey, (string) $user['agent']);
             if ($amount < $orderlimits['min'] || ($orderlimits['max'] > 0 && $amount > $orderlimits['max'])) {

@@ -1319,11 +1319,89 @@ function paymentOrder($order_id): array
 function claimPaymentPaid($order_id)
 {
     global $pdo;
-    $stmt = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid' WHERE id_order = :id_order AND payment_Status <> 'paid'");
+    $stmt = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid'
+        WHERE id_order = :id_order
+          AND (reconciled IS NULL OR reconciled = '')
+          AND (refunded_at IS NULL OR refunded_at = '')
+          AND payment_Status NOT IN ('paid', 'reject', 'rejected', 'expire')");
     $stmt->bindValue(':id_order', $order_id);
     $stmt->execute();
     clearSelectCache('Payment_report');
-    return $stmt->rowCount() >= 1;
+    if ($stmt->rowCount() >= 1) {
+        return true;
+    }
+
+    // A gateway can report money for a row that was already rejected, expired,
+    // or refunded. Never let that row be pre-claimed as paid; flag it for
+    // manual review instead so the money is not silently credited or lost.
+    $row = select("Payment_report", "*", "id_order", $order_id, "select", ['cache' => false]);
+    if (is_array($row)) {
+        $status = strtolower(trim((string) ($row['payment_Status'] ?? '')));
+        $refundedAt = trim((string) ($row['refunded_at'] ?? ''));
+        $reconciled = strtolower(trim((string) ($row['reconciled'] ?? '')));
+        if ($refundedAt === ''
+            && in_array($status, ['reject', 'rejected', 'expire'], true)
+            && $reconciled !== 'delivered'
+        ) {
+            $hold = $pdo->prepare("UPDATE Payment_report SET reconciled = 'held_limit'
+                WHERE id_order = ?
+                  AND (refunded_at IS NULL OR refunded_at = '')
+                  AND (reconciled IS NULL OR reconciled = '' OR reconciled = 'held_limit')");
+            $hold->execute([$order_id]);
+            clearSelectCache('Payment_report');
+            if ($hold->rowCount() > 0) {
+                notify_payment_held($order_id, 'Gateway reported a payment for a closed row; manual review required.');
+            } else {
+                $heldRow = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
+                if (is_array($heldRow) && strtolower(trim((string) ($heldRow['reconciled'] ?? ''))) === 'held_limit') {
+                    notify_payment_held($order_id, 'Gateway reported another payment for a closed held row; manual review required.');
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Sum today's deposit rows for a user in Tehran time. The current payment is
+ * excluded so callers can re-check a payment that is already claimed in the
+ * same transaction.
+ */
+function deposit_daily_total(string $userId, string $excludePaymentId = ''): int
+{
+    global $pdo;
+
+    $tehranNow = new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran'));
+    [$dayStart, $dayEnd] = deposit_period_bounds('daily');
+    $recent = $tehranNow->modify('-30 minutes')->format('Y/m/d H:i:s');
+    $sql = "SELECT COALESCE(SUM(CAST(REPLACE(price, ',', '') AS UNSIGNED)), 0)
+        FROM Payment_report
+        WHERE id_user = ?
+          AND time BETWEEN ? AND ?
+          AND (
+            purpose = 'topup'
+            OR (
+              (purpose IS NULL OR purpose = '')
+              AND NOT EXISTS (SELECT 1 FROM invoice WHERE invoice.id_payment = Payment_report.id_order)
+              AND NOT EXISTS (SELECT 1 FROM service_other WHERE service_other.id_payment = Payment_report.id_order)
+            )
+          )
+          AND (Payment_Method IS NULL OR Payment_Method NOT IN ('add balance by admin', 'low balance by admin'))
+          AND (refunded_at IS NULL OR refunded_at = '')
+          AND (reconciled IS NULL OR reconciled NOT IN ('held_limit', 'refunded', 'orphan'))
+          AND (
+            payment_Status = 'paid'
+            OR (payment_Status IN ('Unpaid', 'waiting') AND time >= ?)
+          )";
+    $params = [$userId, $dayStart, $dayEnd, $recent];
+    if ($excludePaymentId !== '') {
+        $sql .= " AND id_order <> ?";
+        $params[] = $excludePaymentId;
+    }
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    return (int) $stmt->fetchColumn();
 }
 
 function deposit_limits_get(string $role): array
@@ -1388,8 +1466,12 @@ function deposit_method_limits_get(string $methodKey, string $role): array
 }
 
 /**
- * Resolve a language string from the active bot language, then the Persian
- * defaults, and finally an English literal for standalone contexts.
+ * Resolve a language string from the active bot language, then the English
+ * defaults, then the Persian defaults, and finally a literal fallback.
+ *
+ * English is tried before Persian for non-fa/en languages (and as a per-key
+ * merge for any language), so ar/ru/zh users never receive a Persian-only
+ * message just because the active language omitted a new key.
  */
 function deposit_message_lookup(array $path, string $englishFallback = ''): string
 {
@@ -1410,13 +1492,20 @@ function deposit_message_lookup(array $path, string $englishFallback = ''): stri
         return $active;
     }
 
+    static $englishDefaults = null;
     static $persianDefaults = null;
+    if ($englishDefaults === null) {
+        $loaded = @include __DIR__ . '/lang/en.php';
+        $englishDefaults = is_array($loaded) ? $loaded : [];
+    }
     if ($persianDefaults === null) {
         $loaded = @include __DIR__ . '/lang/fa.php';
         $persianDefaults = is_array($loaded) ? $loaded : [];
     }
 
-    return $readPath($persianDefaults, $path) ?? $englishFallback;
+    return $readPath($englishDefaults, $path)
+        ?? $readPath($persianDefaults, $path)
+        ?? $englishFallback;
 }
 
 function deposit_message(string $key, array $args = [], string $englishFallback = ''): string
@@ -1489,36 +1578,7 @@ function validate_topup_amount(string $userId, int $amount, string $methodKey = 
     $dailyRaw = is_array($dailyRow) ? ($dailyRow['ValuePay'] ?? null) : null;
     $dailyLimit = resolve_group_limit($dailyRaw, $role, 0) ?? 0;
     if ($dailyLimit > 0) {
-        $tehranNow = new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran'));
-        [$dayStart, $dayEnd] = deposit_period_bounds('daily');
-        $recent = $tehranNow->modify('-30 minutes')->format('Y/m/d H:i:s');
-        $sql = "SELECT COALESCE(SUM(CAST(REPLACE(price, ',', '') AS UNSIGNED)), 0)
-            FROM Payment_report
-            WHERE id_user = ?
-              AND time BETWEEN ? AND ?
-              AND (
-                purpose = 'topup'
-                OR (
-                  (purpose IS NULL OR purpose = '')
-                  AND NOT EXISTS (SELECT 1 FROM invoice WHERE invoice.id_payment = Payment_report.id_order)
-                  AND NOT EXISTS (SELECT 1 FROM service_other WHERE service_other.id_payment = Payment_report.id_order)
-                )
-              )
-              AND (Payment_Method IS NULL OR Payment_Method NOT IN ('add balance by admin', 'low balance by admin'))
-              AND (refunded_at IS NULL OR refunded_at = '')
-              AND (reconciled IS NULL OR reconciled NOT IN ('held_limit', 'refunded', 'orphan'))
-              AND (
-                payment_Status = 'paid'
-                OR (payment_Status IN ('Unpaid', 'waiting') AND time >= ?)
-              )";
-        $params = [$userId, $dayStart, $dayEnd, $recent];
-        if ($excludePaymentId !== '') {
-            $sql .= " AND id_order <> ?";
-            $params[] = $excludePaymentId;
-        }
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        $todaySum = (int) $stmt->fetchColumn();
+        $todaySum = deposit_daily_total($userId, $excludePaymentId);
         if ($todaySum + $amount > $dailyLimit) {
             return [
                 'ok' => false,
@@ -1686,6 +1746,28 @@ function credit_topup(string $paymentId, bool $allowLimitOverride = false): arra
         }
 
         if (!$allowLimitOverride) {
+            // Re-check the daily total after locking the user. The pre-claim
+            // validation runs before this lock, so two concurrent credits could
+            // both pass it; the user lock serializes this second check.
+            $dailyRow = select("PaySetting", "ValuePay", "NamePay", "dailydepositlimit", "select");
+            $dailyRaw = is_array($dailyRow) ? ($dailyRow['ValuePay'] ?? null) : null;
+            $dailyLimit = resolve_group_limit($dailyRaw, $role, 0) ?? 0;
+            if ($dailyLimit > 0) {
+                $todaySum = deposit_daily_total($userId, $paymentId);
+                if ($todaySum + $amount > $dailyLimit) {
+                    $rollback();
+                    $holdState = hold_payment_for_review($paymentId, 'Daily deposit limit exceeded after serializing credits.');
+                    if ($holdState === 'delivered') {
+                        return ['ok' => false, 'code' => 'already', 'message' => 'Payment has already been credited.'];
+                    }
+                    return [
+                        'ok' => false,
+                        'code' => 'daily_limit',
+                        'message' => deposit_message('dailyLimit', [number_format(max(0, $dailyLimit - $todaySum))], 'Daily deposit limit exceeded; remaining today is %s.'),
+                    ];
+                }
+            }
+
             $walletRow = select("PaySetting", "ValuePay", "NamePay", "maxwalletbalance", "select");
             $walletRaw = is_array($walletRow) ? ($walletRow['ValuePay'] ?? null) : null;
             $walletLimit = resolve_group_limit($walletRaw, $role, 0) ?? 0;
@@ -1744,7 +1826,7 @@ function log_balance_change(string $userId, int $amount, int $before, int $after
         $source,
         $reason === '' ? null : $reason,
         $refId === '' ? null : $refId,
-        date('Y-m-d H:i:s'),
+        (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y-m-d H:i:s'),
     ]);
 }
 
@@ -1966,7 +2048,8 @@ function notify_payment_held(string $paymentId, string $reason): void
     try {
         $payment = select("Payment_report", "*", "id_order", $paymentId, "select");
         $userId = is_array($payment) ? (string) ($payment['id_user'] ?? '') : '';
-        $amount = is_array($payment) ? intval($payment['price'] ?? 0) : 0;
+        $normalizedAmount = is_array($payment) ? normalize_non_negative_amount($payment['price'] ?? null) : null;
+        $amount = $normalizedAmount ?? 0;
 
         $text = "⚠️ <b>Payment held for review</b>\n"
             . 'Payment: <code>' . htmlspecialchars($paymentId, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</code>\n"
@@ -1990,10 +2073,22 @@ function notify_payment_held(string $paymentId, string $reason): void
         }
 
         $keyboardRows = [];
+        $administratorRows = [];
         if ($recoverable && $purpose === 'topup') {
-            $keyboardRows[] = [[
+            $administratorRows[] = [[
                 'text' => deposit_message_lookup(['Admin', 'depositSettings', 'overrideDeposit'], 'Override deposit limit'),
                 'callback_data' => 'override_deposit_' . $paymentId,
+            ]];
+        }
+        $refundableOrder = is_array($payment)
+            && $purpose === 'order'
+            && $reconciled === 'held_limit'
+            && $status === 'paid'
+            && trim((string) ($payment['refunded_at'] ?? '')) === '';
+        if ($refundableOrder) {
+            $administratorRows[] = [[
+                'text' => deposit_message_lookup(['Admin', 'depositSettings', 'refundHeldOrder'], 'Refund held order to wallet'),
+                'callback_data' => 'refund_held_order_' . $paymentId,
             ]];
         }
         if ($userId !== '') {
@@ -2002,7 +2097,9 @@ function notify_payment_held(string $paymentId, string $reason): void
                 'callback_data' => 'manageuser_' . $userId,
             ]];
         }
-        $keyboard = $keyboardRows === [] ? null : json_encode(['inline_keyboard' => $keyboardRows], JSON_UNESCAPED_UNICODE);
+        $administratorRows = array_merge($administratorRows, $keyboardRows);
+        $keyboard = $administratorRows === [] ? null : json_encode(['inline_keyboard' => $administratorRows], JSON_UNESCAPED_UNICODE);
+        $sellerKeyboard = $keyboardRows === [] ? null : json_encode(['inline_keyboard' => $keyboardRows], JSON_UNESCAPED_UNICODE);
 
         $adminIds = select("admin", "id_admin", null, null, "FETCH_COLUMN");
         if (!is_array($adminIds) || $adminIds === []) {
@@ -2013,12 +2110,16 @@ function notify_payment_held(string $paymentId, string $reason): void
         $sent = 0;
         foreach ($adminIds as $adminId) {
             $adminRow = select("admin", "rule", "id_admin", $adminId, "select");
-            if (is_array($adminRow) && ($adminRow['rule'] ?? '') === 'support') {
+            $adminRole = is_array($adminRow) ? (string) ($adminRow['rule'] ?? '') : '';
+            if ($adminRole === 'support') {
                 continue;
             }
+            // Administrator-only money actions (limit override, held-order
+            // refund) must not be shown to Seller/support recipients.
+            $recipientKeyboard = $adminRole === 'administrator' ? $keyboard : $sellerKeyboard;
             try {
                 if (function_exists('sendmessage')) {
-                    sendmessage($adminId, $text, $keyboard, 'HTML');
+                    sendmessage($adminId, $text, $recipientKeyboard, 'HTML');
                     $sent++;
                 }
             } catch (Throwable $e) {
@@ -4287,7 +4388,8 @@ function mirzaReportPaymentFailure(string $gateway, $orderId, \Throwable $error)
 function mirzaMarkPaymentRefunded($orderId): void
 {
     try {
-        update('Payment_report', 'refunded_at', date('Y/m/d H:i:s'), 'id_order', $orderId);
+        $refundedAt = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
+        update('Payment_report', 'refunded_at', $refundedAt, 'id_order', $orderId);
     } catch (\Throwable $e) {
         error_log('Could not mark payment ' . $orderId . ' as refunded: ' . $e->getMessage());
     }

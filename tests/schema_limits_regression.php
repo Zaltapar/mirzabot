@@ -135,11 +135,46 @@ foreach ($legacyScalars as $legacyRaw => $expected) {
     $legacyNormalized = normalize_non_negative_amount($legacyScalar);
     check("legacy scalar {$legacyRaw} normalizes to {$expected}", $legacyNormalized === $expected, var_export($legacyNormalized, true));
 }
-$normalizeStart = strpos($migration, 'Normalize legacy scalar');
+$normalizeStart = strpos($migration, 'Normalize legacy values');
 $normalizeBlock = $normalizeStart === false ? '' : substr($migration, $normalizeStart, 2200);
 check('migration loads the amounts helper', strpos($migration, "require_once __DIR__ . '/../../lib/amounts.php';") !== false);
-check('migration uses normalize_non_negative_amount for scalar values', strpos($normalizeBlock, 'normalize_non_negative_amount(') !== false);
-check('migration only defaults when helper returns null', strpos($normalizeBlock, 'if ($normalized !== null)') !== false);
+check('migration uses the shared group-limit normalizer', strpos($normalizeBlock, 'normalize_group_limit_map(') !== false);
+check(
+    'migration does not hardcode a fallback before checking allusers',
+    strpos($normalizeBlock, '$data[$key] = $fallback;') === false
+);
+
+echo "\n== allusers / partial-role migration fallback ==\n";
+$groupCases = [
+    'allusers only keeps 50000' => ['{"allusers":"50000"}', 50000, 50000, 50000],
+    'partial roles inherit the configured value' => ['{"f":"100000"}', 100000, 100000, 100000],
+    'partial roles preserve explicit values' => ['{"f":"30000","n":"50000"}', 30000, 50000, 30000],
+    'allusers fills missing roles before existing roles' => ['{"allusers":"70000","f":"30000"}', 30000, 70000, 70000],
+    'malformed json recovers the configured number' => ['{"f":"۵۰,۰۰۰"', 50000, 50000, 50000],
+    'scalar persian digits are preserved' => ['۵۰,۰۰۰', 50000, 50000, 50000],
+    'scalar comma amount is preserved' => ['50,000', 50000, 50000, 50000],
+    'zeros are meaningful limits' => ['{"allusers":"0","f":"50000"}', 50000, 0, 0],
+];
+foreach ($groupCases as $label => [$raw, $expectedF, $expectedN, $expectedN2]) {
+    $map = normalize_group_limit_map($raw, ['f', 'n', 'n2'], 20000);
+    check(
+        $label,
+        ($map['f'] ?? null) === (string) $expectedF
+        && ($map['n'] ?? null) === (string) $expectedN
+        && ($map['n2'] ?? null) === (string) $expectedN2,
+        json_encode($map, JSON_UNESCAPED_UNICODE)
+    );
+}
+$partial = normalize_group_limit_map('{"f":"100000"}', ['f', 'n', 'n2'], 20000);
+check(
+    'partial-role JSON never falls back to the 20000 default',
+    resolve_group_limit(json_encode($partial, JSON_UNESCAPED_UNICODE), 'n', 20000) === 100000
+);
+$allUsers = normalize_group_limit_map('{"allusers":"50000"}', ['f', 'n', 'n2'], 20000);
+check(
+    'allusers-only JSON resolves n to 50000',
+    resolve_group_limit(json_encode($allUsers, JSON_UNESCAPED_UNICODE), 'n', 20000) === 50000
+);
 
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);

@@ -81,40 +81,81 @@ foreach ($creditBranches as $label => $branchStart) {
     check($label . ' does not keep the Seller role', strpos(branch_segment($admin, $branchStart), '"Seller"') === false);
 }
 
-$manualCreditBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalancemanual"', 5000);
-$manualAddBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceusercurrent"', 3500);
-$manualDeductBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceuser"', 3500);
+$manualCreditBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalancemanual"', 2500);
+$manualReasonBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "manual_balance_reason"', 8000);
+$manualAddBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceusercurrent"', 1800);
+$manualDeductBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceuser"', 1800);
+$manualAddHelper = branch_segment($admin, 'function admin_manual_balance_add', 3500);
+$manualDeductHelper = branch_segment($admin, 'function admin_manual_balance_deduct', 3500);
+$manualCreditHelper = branch_segment($admin, 'function admin_manual_payment_credit', 4000);
+check(
+    'manual payment credit asks for a mandatory reason before applying',
+    strpos($manualCreditBranch, "manualReasonPrompt") !== false
+    && strpos($manualCreditBranch, "step('manual_balance_reason'") !== false
+    && strpos($manualCreditBranch, 'log_balance_change(') === false
+);
+check(
+    'direct balance add asks for a mandatory reason before applying',
+    strpos($manualAddBranch, 'manualReasonPrompt') !== false
+    && strpos($manualAddBranch, "step('manual_balance_reason'") !== false
+);
+check(
+    'direct balance deduction asks for a mandatory reason before applying',
+    strpos($manualDeductBranch, 'manualReasonPrompt') !== false
+    && strpos($manualDeductBranch, "step('manual_balance_reason'") !== false
+);
+check(
+    'manual reason step rejects empty input',
+    strpos($manualReasonBranch, '$reason === \'\'') !== false
+    && strpos($manualReasonBranch, "manualReasonRequired") !== false
+);
+check(
+    'manual reason step applies add, deduct, and payment actions',
+    strpos($manualReasonBranch, 'admin_manual_balance_add(') !== false
+    && strpos($manualReasonBranch, 'admin_manual_balance_deduct(') !== false
+    && strpos($manualReasonBranch, 'admin_manual_payment_credit(') !== false
+);
 check(
     'manual payment credit claims the payment status atomically',
-    strpos($manualCreditBranch, "SET payment_Status='paid', reconciled='manual'") !== false
-    && strpos($manualCreditBranch, 'rowCount()') !== false
+    strpos($manualCreditHelper, "SET payment_Status='paid', reconciled='manual'") !== false
+    && strpos($manualCreditHelper, 'rowCount()') !== false
 );
 check(
-    'manual payment credit writes a manual BalanceLog entry',
-    strpos($manualCreditBranch, 'log_balance_change(') !== false
-    && strpos($manualCreditBranch, "'manual'") !== false
+    'manual payment credit refuses delivered, refunded, or orphaned rows',
+    strpos($manualCreditHelper, "(reconciled IS NULL OR reconciled = '' OR reconciled = 'held_limit')") !== false
+    && strpos($manualCreditHelper, 'refunded_at') !== false
 );
-check('manual payment credit records a price difference reason', strpos($manualCreditBranch, 'manualCreditDiff') !== false);
+check(
+    'manual payment credit writes a manual BalanceLog entry with the reason',
+    strpos($manualCreditHelper, 'log_balance_change(') !== false
+    && strpos($manualCreditHelper, "'manual'") !== false
+    && strpos($manualCreditHelper, '$reason') !== false
+);
+check('manual payment credit records a price difference reason', strpos($manualReasonBranch, 'manualCreditDiff') !== false);
 check(
     'manual add inserts a reconciled manual row',
-    strpos($manualAddBranch, 'id_invoice,reconciled') !== false
-    && strpos($manualAddBranch, '$reconciled = "manual";') !== false
+    strpos($manualAddHelper, 'id_invoice,reconciled') !== false
+    && strpos($manualAddHelper, "'manual'") !== false
 );
 check(
     'manual deduction inserts a reconciled manual row',
-    strpos($manualDeductBranch, 'id_invoice,reconciled') !== false
-    && strpos($manualDeductBranch, '$reconciled = "manual";') !== false
+    strpos($manualDeductHelper, 'id_invoice,reconciled') !== false
+    && strpos($manualDeductHelper, "'manual'") !== false
 );
 check(
     'manual credit row is protected by the 32-bit overflow guard',
-    strpos($manualCreditBranch, '$before + $amount > 2147483647') !== false
+    strpos($manualCreditHelper, '$before + $amount > 2147483647') !== false
 );
 check(
     'manual add row is protected by the 32-bit overflow guard',
-    strpos($manualAddBranch, '$before + $amount > 2147483647') !== false
+    strpos($manualAddHelper, '$before + $amount > 2147483647') !== false
 );
 check('balance adjustments use addBalance', strpos($admin, 'addBalance(') !== false);
 check('balance adjustments use deductBalance', strpos($admin, 'deductBalance(') !== false);
+check(
+    'manual add and deduct buttons are administrator-only in manageuser',
+    preg_match('/if \(\$adminrulecheck\[\'rule\'\] === \'administrator\'\) \{\s*\$keyboardmanage\[\'inline_keyboard\'\]\[\] = \[\s*\[\'text\' => \$textbotlang\[\'Admin\'\]\[\'manageUser\'\]\[\'addBalanceUser\'\]/s', $admin) === 1
+);
 
 echo "\n== confirm payment delivery ==\n";
 $confirmBranch = branch_segment($admin, '} elseif (preg_match(\'/Confirm_pay_(\\w+)/\'', 7000);
@@ -145,6 +186,16 @@ check(
 check(
     'confirm flow has no catch-and-compensate credit',
     strpos($confirmBranch, 'addBalance($Payment_report[\'id_user\'], intval($Payment_report[\'price\']))') === false
+);
+check(
+    'Confirm_pay_ uses the tightened claimPaymentPaid predicate',
+    strpos($confirmBranch, 'claimPaymentPaid($order_id)') !== false
+    && strpos($confirmBranch, "payment_Status NOT IN ('paid', 'reject')") === false
+    && strpos($confirmBranch, 'refunded_at') !== false
+);
+check(
+    'Confirm_pay_ refuses refunded and expired rows before delivery',
+    strpos($confirmBranch, "['paid', 'reject', 'rejected', 'expire']") !== false
 );
 
 echo "\n== deposit override ==\n";
@@ -185,6 +236,57 @@ check(
 check(
     'order manual-review route no longer points at Confirm_pay_',
     strpos($overrideBranch, 'Confirm_pay_') === false
+);
+check(
+    'override button is limited to top-up payments',
+    strpos(branch_segment($admin, '} elseif (preg_match(\'/viewpaymentuser_(\\w+)/\'', 1600), '$paymentPurpose === \'topup\'') !== false
+);
+
+echo "\n== held order refund ==\n";
+$refundBranch = branch_segment($admin, '} elseif (preg_match(\'/refund_held_order_(\\w+)/\'', 5000);
+check('admin.php handles the refund_held_order_ callback', $refundBranch !== '');
+check(
+    'held order refund is administrator-only',
+    branch_has_admin_gate($admin, '} elseif (preg_match(\'/refund_held_order_(\\w+)/\'', 700)
+);
+check(
+    'held order refund claims reconciled held_limit atomically',
+    strpos($refundBranch, "reconciled = 'refunded'") !== false
+    && strpos($refundBranch, "AND reconciled = 'held_limit'") !== false
+    && strpos($refundBranch, 'rowCount() !== 1') !== false
+);
+check(
+    'held order refund requires a paid payment row and no prior refund',
+    strpos($refundBranch, "payment_Status = 'paid'") !== false
+    && strpos($refundBranch, 'refunded_at') !== false
+);
+check(
+    'held order refund refuses active or paid order rows',
+    strpos($refundBranch, 'refundHeldOrderActive') !== false
+);
+check(
+    'held order refund credits the wallet and writes a refund BalanceLog row',
+    strpos($refundBranch, 'addBalance($userId, $amount)') !== false
+    && strpos($refundBranch, "log_balance_change(\$userId, \$amount, \$before, \$before + \$amount, 'refund'") !== false
+);
+check(
+    'held order refund refuses an already active or paid order',
+    strpos($refundBranch, 'refundHeldOrderActive') !== false
+);
+$refundKeyboard = branch_segment($admin, 'function admin_payment_review_keyboard', 1800);
+check(
+    'payment review keyboard exposes the held order refund to administrators only',
+    strpos($refundKeyboard, "role === 'administrator'") !== false
+    && strpos($refundKeyboard, 'admin_payment_refundable($payment)') !== false
+    && strpos($refundKeyboard, 'refund_held_order_') !== false
+);
+$refundableHelper = branch_segment($admin, 'function admin_payment_refundable', 2000);
+check(
+    'refundable helper requires held_limit order purpose and open order',
+    strpos($refundableHelper, "'held_limit'") !== false
+    && strpos($refundableHelper, "'order'") !== false
+    && strpos($refundableHelper, "'active'") !== false
+    && strpos($refundableHelper, "'paid'") !== false
 );
 
 echo "\n== balance history ==\n";

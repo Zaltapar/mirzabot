@@ -72,21 +72,230 @@ function admin_deposit_override_recoverable(array $payment): bool
 }
 
 /**
+ * Resolve whether a payment is an order settlement or a wallet top-up.
+ */
+function admin_payment_purpose(array $payment): string
+{
+    $purpose = strtolower(trim((string) ($payment['purpose'] ?? '')));
+    if (in_array($purpose, ['topup', 'order'], true)) {
+        return $purpose;
+    }
+
+    $orderId = trim((string) ($payment['id_order'] ?? ''));
+    if ($orderId === '') {
+        return 'topup';
+    }
+    $linked = paymentOrder($orderId);
+    return (is_array($linked['invoice']) || is_array($linked['service'])) ? 'order' : 'topup';
+}
+
+/**
+ * A held order payment may be refunded only while the order is still undelivered
+ * and the payment row itself is open.
+ */
+function admin_payment_refundable(array $payment): bool
+{
+    if (admin_payment_purpose($payment) !== 'order') {
+        return false;
+    }
+    if (strtolower(trim((string) ($payment['reconciled'] ?? ''))) !== 'held_limit') {
+        return false;
+    }
+    if (trim((string) ($payment['refunded_at'] ?? '')) !== '') {
+        return false;
+    }
+    if (in_array(strtolower(trim((string) ($payment['payment_Status'] ?? ''))), ['reject', 'rejected', 'expire'], true)) {
+        return false;
+    }
+    if (strtolower(trim((string) ($payment['payment_Status'] ?? ''))) !== 'paid') {
+        return false;
+    }
+    $orderId = trim((string) ($payment['id_order'] ?? ''));
+    if ($orderId === '') {
+        return false;
+    }
+    $linked = paymentOrder($orderId);
+    if (is_array($linked['invoice']) && strtolower(trim((string) ($linked['invoice']['Status'] ?? ''))) === 'active') {
+        return false;
+    }
+    if (is_array($linked['service']) && strtolower(trim((string) ($linked['service']['status'] ?? ''))) === 'paid') {
+        return false;
+    }
+    return true;
+}
+
+/**
  * Non-destructive review actions for held or failed payments.
  */
-function admin_payment_review_keyboard(array $payment): ?string
+function admin_payment_review_keyboard(array $payment, ?string $role = null): ?string
 {
-    global $textbotlang;
+    global $textbotlang, $adminrulecheck;
     $userId = trim((string) ($payment['id_user'] ?? ''));
     if ($userId === '') {
         return null;
     }
-    return json_encode([
-        'inline_keyboard' => [
-            [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $userId]],
-            [['text' => $textbotlang['Admin']['manageUser']['viewPaymentUser'], 'callback_data' => "viewpaymentuser_" . $userId]],
-        ],
-    ], JSON_UNESCAPED_UNICODE);
+    if ($role === null) {
+        $adminRoleRow = is_array($adminrulecheck) ? $adminrulecheck : [];
+        $role = isset($adminRoleRow['rule']) ? (string) $adminRoleRow['rule'] : '';
+    }
+    $rows = [];
+    if ($role === 'administrator' && admin_payment_refundable($payment)) {
+        $rows[] = [[
+            'text' => depositSettingsText('refundHeldOrder'),
+            'callback_data' => 'refund_held_order_' . $payment['id_order'],
+        ]];
+    }
+    $rows[] = [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $userId]];
+    $rows[] = [['text' => $textbotlang['Admin']['manageUser']['viewPaymentUser'], 'callback_data' => "viewpaymentuser_" . $userId]];
+    return json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE);
+}
+
+/**
+ * Apply a direct administrator balance credit inside a locked transaction.
+ */
+function admin_manual_balance_add(string $targetId, int $amount, string $reason, string $actorId): array
+{
+    global $pdo;
+
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
+        $lock->execute([$targetId]);
+        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedUser)) {
+            throw new RuntimeException('manual balance target user not found');
+        }
+        $before = intval($lockedUser['Balance'] ?? 0);
+        if ($before + $amount > 2147483647) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'code' => 'overflow'];
+        }
+        $randomString = bin2hex(random_bytes(5));
+        $dateacc = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
+        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice,reconciled) VALUES (?,?,?,?,?,?,?,?)");
+        $stmt->execute([$targetId, $randomString, $dateacc, $amount, 'paid', 'add balance by admin', null, 'manual']);
+        addBalance($targetId, $amount);
+        $after = $before + $amount;
+        log_balance_change($targetId, $amount, $before, $after, 'manual', $reason, $actorId, $randomString);
+        if ($ownTx) {
+            $pdo->commit();
+        }
+        return ['ok' => true, 'code' => 'ok', 'after' => $after, 'ref' => $randomString];
+    } catch (Throwable $e) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('manual balance add failed: ' . $e->getMessage() . '; user=' . $targetId);
+        return ['ok' => false, 'code' => 'error'];
+    }
+}
+
+/**
+ * Apply a direct administrator balance deduction inside a locked transaction.
+ */
+function admin_manual_balance_deduct(string $targetId, int $amount, string $reason, string $actorId): array
+{
+    global $pdo;
+
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $lock = $pdo->prepare("SELECT * FROM user WHERE id = ? FOR UPDATE");
+        $lock->execute([$targetId]);
+        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedUser)) {
+            throw new RuntimeException('manual balance deduction target user not found');
+        }
+        $before = intval($lockedUser['Balance'] ?? 0);
+        if (!deductBalance($lockedUser, $amount)) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'code' => 'not_enough'];
+        }
+        $after = $before - $amount;
+        $randomString = bin2hex(random_bytes(5));
+        $dateacc = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
+        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice,reconciled) VALUES (?,?,?,?,?,?,?,?)");
+        $stmt->execute([$targetId, $randomString, $dateacc, $amount, 'paid', 'low balance by admin', null, 'manual']);
+        log_balance_change($targetId, -$amount, $before, $after, 'manual', $reason, $actorId, $randomString);
+        if ($ownTx) {
+            $pdo->commit();
+        }
+        return ['ok' => true, 'code' => 'ok', 'after' => $after, 'ref' => $randomString];
+    } catch (Throwable $e) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('manual balance deduction failed: ' . $e->getMessage() . '; user=' . $targetId);
+        return ['ok' => false, 'code' => 'error'];
+    }
+}
+
+/**
+ * Credit a manually reviewed payment with a mandatory administrator reason.
+ */
+function admin_manual_payment_credit(string $paymentId, int $amount, string $reason, string $actorId): array
+{
+    global $pdo;
+
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status='paid', reconciled='manual'
+            WHERE id_order = ?
+              AND (reconciled IS NULL OR reconciled = '' OR reconciled = 'held_limit')
+              AND payment_Status NOT IN ('paid', 'reject', 'rejected', 'expire')
+              AND (refunded_at IS NULL OR refunded_at = '')");
+        $claim->execute([$paymentId]);
+        clearSelectCache('Payment_report');
+        if ($claim->rowCount() !== 1) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'code' => 'already'];
+        }
+        $payment = select("Payment_report", "*", "id_order", $paymentId, "select", ['cache' => false]);
+        if (!is_array($payment)) {
+            throw new RuntimeException('manual credit payment disappeared');
+        }
+        $userId = (string) $payment['id_user'];
+        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
+        $lock->execute([$userId]);
+        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedUser)) {
+            throw new RuntimeException('manual credit target user not found');
+        }
+        $before = intval($lockedUser['Balance'] ?? 0);
+        if ($before + $amount > 2147483647) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'code' => 'overflow'];
+        }
+        addBalance($userId, $amount);
+        $after = $before + $amount;
+        log_balance_change($userId, $amount, $before, $after, 'manual', $reason, $actorId, $paymentId);
+        if ($ownTx) {
+            $pdo->commit();
+        }
+        return ['ok' => true, 'code' => 'ok', 'after' => $after, 'user_id' => $userId];
+    } catch (Throwable $e) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('manual deposit credit failed: ' . $e->getMessage() . '; payment=' . $paymentId);
+        return ['ok' => false, 'code' => 'error'];
+    }
 }
 
 /**
@@ -1984,7 +2193,8 @@ elseif ($datain == "systemsms") {
     }
     $format_price_cart = number_format($Payment_report['price']);
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($Payment_report['payment_Status'] == "paid" || $Payment_report['payment_Status'] == "reject") {
+    $paymentStatusLower = strtolower(trim((string) ($Payment_report['payment_Status'] ?? '')));
+    if (in_array($paymentStatusLower, ['paid', 'reject', 'rejected', 'expire'], true) || trim((string) ($Payment_report['refunded_at'] ?? '')) !== '') {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
             'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
@@ -1995,10 +2205,7 @@ elseif ($datain == "systemsms") {
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
-    $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid' WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject')");
-    $claim->execute([$order_id]);
-    clearSelectCache('Payment_report');
-    if ($claim->rowCount() === 0) {
+    if (!claimPaymentPaid($order_id)) {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
             'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
@@ -2514,7 +2721,6 @@ elseif ($datain == "systemsms") {
     $keyboardmanage = [
         'inline_keyboard' => [
             [['text' => $textbotlang['keyboard']['refreshInfoAlt'], 'callback_data' => "updateinfouser_" . $id_user],],
-            [['text' => $textbotlang['Admin']['manageUser']['addBalanceUser'], 'callback_data' => "addbalanceuser_" . $id_user], ['text' => $textbotlang['Admin']['manageUser']['lowBalanceUser'], 'callback_data' => "lowbalanceuser_" . $id_user],],
             [['text' => $textbotlang['Admin']['manageUser']['banUserList'], 'callback_data' => "banuserlist_" . $id_user], ['text' => $textbotlang['Admin']['manageUser']['unbanUserList'], 'callback_data' => "unbanuserr_" . $id_user]],
             [['text' => $textbotlang['Admin']['manageUser']['addagent'], 'callback_data' => "addagent_" . $id_user], ['text' => $textbotlang['Admin']['manageUser']['removeagent'], 'callback_data' => "removeagent_" . $id_user]],
             [['text' => $textbotlang['Admin']['manageUser']['confirmNumber'], 'callback_data' => "confirmnumber_" . $id_user]],
@@ -2535,6 +2741,10 @@ elseif ($datain == "systemsms") {
     if ($user['agent'] == "n2")
         $keyboardmanage['inline_keyboard'][] = [['text' => $textbotlang['keyboard']['agentPurchaseCap'], 'callback_data' => "maxbuyagent_" . $id_user]];
     if ($adminrulecheck['rule'] === 'administrator') {
+        $keyboardmanage['inline_keyboard'][] = [
+            ['text' => $textbotlang['Admin']['manageUser']['addBalanceUser'], 'callback_data' => "addbalanceuser_" . $id_user],
+            ['text' => $textbotlang['Admin']['manageUser']['lowBalanceUser'], 'callback_data' => "lowbalanceuser_" . $id_user],
+        ];
         $keyboardmanage['inline_keyboard'][] = [['text' => depositSettingsText('balanceHistory'), 'callback_data' => "balancelog_" . $id_user]];
     }
     if (in_array($user['agent'], ['n', 'n2'], true) && $adminrulecheck['rule'] === 'administrator')
@@ -3902,64 +4112,14 @@ elseif ($datain == "systemsms") {
         sendmessage($from_id, $textbotlang['Admin']['Balance']['maxAmountToman'], $backadmin, 'HTML');
         return;
     }
-    $dateacc = date('Y/m/d H:i:s');
-    $randomString = bin2hex(random_bytes(5));
-    $ownTx = !$pdo->inTransaction();
-    try {
-        if ($ownTx) {
-            $pdo->beginTransaction();
-        }
-        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
-        $lock->execute([$targetId]);
-        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($lockedUser)) {
-            throw new RuntimeException('manual balance target user not found');
-        }
-        $before = intval($lockedUser['Balance'] ?? 0);
-        if ($before + $amount > 2147483647) {
-            if ($ownTx) {
-                $pdo->rollBack();
-            }
-            sendmessage($from_id, depositSettingsText('balanceOverflow'), $keyboardadmin, 'HTML');
-            step('home', $from_id);
-            return;
-        }
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice,reconciled) VALUES (?,?,?,?,?,?,?,?)");
-        $payment_Status = "paid";
-        $Payment_Method = "add balance by admin";
-        $invoice = null;
-        $reconciled = "manual";
-        $stmt->execute([$targetId, $randomString, $dateacc, $amount, $payment_Status, $Payment_Method, $invoice, $reconciled]);
-        addBalance($targetId, $amount);
-        $after = $before + $amount;
-        log_balance_change($targetId, $amount, $before, $after, 'manual', '', (string) $from_id, $randomString);
-        if ($ownTx) {
-            $pdo->commit();
-        }
-    } catch (Throwable $e) {
-        if ($ownTx && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        error_log('manual balance add failed: ' . $e->getMessage() . '; user=' . $targetId);
-        sendmessage($from_id, depositSettingsText('manualBalanceFailed'), $keyboardadmin, 'HTML');
-        step('home', $from_id);
-        return;
-    }
-    sendmessage($from_id, $textbotlang['Admin']['manageUser']['addBalanced'], $keyboardadmin, 'html');
-    $heibalanceuser = number_format($amount, 0);
-    $textadd = sprintf($textbotlang['users']['Balance']['addedNotice'], $heibalanceuser);
-    sendmessage($targetId, $textadd, null, 'HTML');
-    step('home', $from_id);
-    $pricadd = number_format($amount);
-    if (strlen($setting['Channel_Report']) > 0) {
-        $textaddbalance = sprintf($textbotlang['Admin']['reportgroup']['balanceIncreased'], $username, $from_id, $targetId, $pricadd, number_format($after));
-        telegram('sendmessage', [
-            'chat_id' => $setting['Channel_Report'],
-            'message_thread_id' => $paymentreports,
-            'text' => $textaddbalance,
-            'parse_mode' => "HTML"
-        ]);
-    }
+    $context = json_encode([
+        'manual_action' => 'add',
+        'manual_target' => $targetId,
+        'manual_amount' => $amount,
+    ], JSON_UNESCAPED_UNICODE);
+    update("user", "Processing_value", $context, "id", $from_id);
+    sendmessage($from_id, depositSettingsText('manualReasonPrompt'), $backadmin, 'HTML');
+    step('manual_balance_reason', $from_id);
 } elseif (preg_match('/lowbalanceuser_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
     $iduser = $dataget[1];
     $targetUser = select("user", "*", "id", $iduser, "select");
@@ -3994,61 +4154,14 @@ elseif ($datain == "systemsms") {
         sendmessage($from_id, $textbotlang['Admin']['Balance']['maxAmountToman'], $backadmin, 'HTML');
         return;
     }
-    $dateacc = date('Y/m/d H:i:s');
-    $randomString = bin2hex(random_bytes(5));
-    $ownTx = !$pdo->inTransaction();
-    try {
-        if ($ownTx) {
-            $pdo->beginTransaction();
-        }
-        $lock = $pdo->prepare("SELECT * FROM user WHERE id = ? FOR UPDATE");
-        $lock->execute([$targetId]);
-        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($lockedUser)) {
-            throw new RuntimeException('manual balance deduction target user not found');
-        }
-        $before = intval($lockedUser['Balance'] ?? 0);
-        if (!deductBalance($lockedUser, $amount)) {
-            if ($ownTx) {
-                $pdo->rollBack();
-            }
-            sendmessage($from_id, depositSettingsText('notEnoughBalance'), $backadmin, 'HTML');
-            return;
-        }
-        $after = $before - $amount;
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice,reconciled) VALUES (?,?,?,?,?,?,?,?)");
-        $payment_Status = "paid";
-        $Payment_Method = "low balance by admin";
-        $invoice = null;
-        $reconciled = "manual";
-        $stmt->execute([$targetId, $randomString, $dateacc, $amount, $payment_Status, $Payment_Method, $invoice, $reconciled]);
-        log_balance_change($targetId, -$amount, $before, $after, 'manual', '', (string) $from_id, $randomString);
-        if ($ownTx) {
-            $pdo->commit();
-        }
-    } catch (Throwable $e) {
-        if ($ownTx && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        error_log('manual balance deduction failed: ' . $e->getMessage() . '; user=' . $targetId);
-        sendmessage($from_id, depositSettingsText('manualBalanceFailed'), $keyboardadmin, 'HTML');
-        step('home', $from_id);
-        return;
-    }
-    sendmessage($from_id, $textbotlang['Admin']['manageUser']['lowBalanced'], $keyboardadmin, 'html');
-    $lowbalanceuser = number_format($amount, 0);
-    $textkam = sprintf($textbotlang['users']['Balance']['deductedNotice2'], $lowbalanceuser);
-    sendmessage($targetId, $textkam, null, 'HTML');
-    step('home', $from_id);
-    if (strlen($setting['Channel_Report']) > 0) {
-        $textaddbalance = sprintf($textbotlang['Admin']['reportgroup']['balanceDecreased2'], $username, $from_id, $targetId, $amount, number_format($after));
-        telegram('sendmessage', [
-            'chat_id' => $setting['Channel_Report'],
-            'message_thread_id' => $paymentreports,
-            'text' => $textaddbalance,
-            'parse_mode' => "HTML"
-        ]);
-    }
+    $context = json_encode([
+        'manual_action' => 'deduct',
+        'manual_target' => $targetId,
+        'manual_amount' => $amount,
+    ], JSON_UNESCAPED_UNICODE);
+    update("user", "Processing_value", $context, "id", $from_id);
+    sendmessage($from_id, depositSettingsText('manualReasonPrompt'), $backadmin, 'HTML');
+    step('manual_balance_reason', $from_id);
 } elseif ((preg_match('/banuserlist_(\w+)/', $datain, $dataget) || preg_match('/blockuserfake_(\w+)/', $datain, $dataget))) {
     $iduser = $dataget[1];
     $userdata = select("user", "*", "id", $iduser, "select");
@@ -4145,8 +4258,12 @@ elseif ($datain == "systemsms") {
         $paymentKeyboard = null;
         if ($adminrulecheck['rule'] === 'administrator') {
             $paymentRows = [];
-            if (admin_deposit_override_recoverable($paymentUser)) {
+            $paymentPurpose = admin_payment_purpose($paymentUser);
+            if ($paymentPurpose === 'topup' && admin_deposit_override_recoverable($paymentUser)) {
                 $paymentRows[] = [['text' => depositSettingsText('overrideDeposit'), 'callback_data' => "override_deposit_" . $paymentUser['id_order']]];
+            }
+            if ($paymentPurpose === 'order' && admin_payment_refundable($paymentUser)) {
+                $paymentRows[] = [['text' => depositSettingsText('refundHeldOrder'), 'callback_data' => "refund_held_order_" . $paymentUser['id_order']]];
             }
             $paymentRows[] = [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $paymentUser['id_user']]];
             $paymentKeyboard = json_encode(['inline_keyboard' => $paymentRows], JSON_UNESCAPED_UNICODE);
@@ -4571,65 +4688,130 @@ elseif ($datain == "systemsms") {
         step('home', $from_id);
         return;
     }
-    $userId = (string) $Payment_report['id_user'];
-    $expectedAmount = normalize_non_negative_amount($Payment_report['price'] ?? null);
-    $reason = '';
-    if ($expectedAmount !== null && $amount !== $expectedAmount) {
-        $reason = sprintf(depositSettingsText('manualCreditDiff'), number_format($amount), number_format($expectedAmount));
-    }
-    $ownTx = !$pdo->inTransaction();
-    try {
-        if ($ownTx) {
-            $pdo->beginTransaction();
-        }
-        // Claim the payment atomically before touching the balance. This
-        // replaces the old read-then-write flow that two admins could both pass.
-        $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status='paid', reconciled='manual' WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject', 'rejected', 'expire') AND (refunded_at IS NULL OR refunded_at = '')");
-        $claim->execute([$id_order]);
-        clearSelectCache('Payment_report');
-        if ($claim->rowCount() !== 1) {
-            if ($ownTx) {
-                $pdo->rollBack();
-            }
-            sendmessage($from_id, $textbotlang['Admin']['Payment']['reviewedPayment'], $keyboardadmin, 'HTML');
-            step('home', $from_id);
-            return;
-        }
-        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
-        $lock->execute([$userId]);
-        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($lockedUser)) {
-            throw new RuntimeException('manual credit target user not found');
-        }
-        $before = intval($lockedUser['Balance'] ?? 0);
-        if ($before + $amount > 2147483647) {
-            if ($ownTx) {
-                $pdo->rollBack();
-            }
-            sendmessage($from_id, depositSettingsText('balanceOverflow'), $keyboardadmin, 'HTML');
-            step('home', $from_id);
-            return;
-        }
-        addBalance($userId, $amount);
-        $after = $before + $amount;
-        log_balance_change($userId, $amount, $before, $after, 'manual', $reason, (string) $from_id, $id_order);
-        if ($ownTx) {
-            $pdo->commit();
-        }
-    } catch (Throwable $e) {
-        if ($ownTx && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        error_log('manual deposit credit failed: ' . $e->getMessage() . '; payment=' . $id_order);
-        sendmessage($from_id, depositSettingsText('manualBalanceFailed'), $keyboardadmin, 'HTML');
+    $context = json_encode([
+        'manual_action' => 'payment',
+        'manual_target' => (string) $Payment_report['id_user'],
+        'manual_amount' => $amount,
+        'manual_payment' => $id_order,
+    ], JSON_UNESCAPED_UNICODE);
+    update("user", "Processing_value", $context, "id", $from_id);
+    sendmessage($from_id, depositSettingsText('manualReasonPrompt'), $backadmin, 'HTML');
+    step('manual_balance_reason', $from_id);
+} elseif ($user['step'] == "manual_balance_reason" && $adminrulecheck['rule'] == "administrator") {
+    $context = json_decode((string) ($user['Processing_value'] ?? ''), true);
+    $action = is_array($context) ? (string) ($context['manual_action'] ?? '') : '';
+    $targetId = is_array($context) ? trim((string) ($context['manual_target'] ?? '')) : '';
+    $amount = is_array($context) ? normalize_amount_input($context['manual_amount'] ?? null) : null;
+    $paymentId = is_array($context) ? trim((string) ($context['manual_payment'] ?? '')) : '';
+    if (!in_array($action, ['add', 'deduct', 'payment'], true) || $targetId === '' || $amount === null || ($action === 'payment' && $paymentId === '')) {
+        sendmessage($from_id, depositSettingsText('manualReasonInvalid'), $keyboardadmin, 'HTML');
         step('home', $from_id);
         return;
     }
+    $reason = trim((string) $text);
+    if ($reason === '') {
+        sendmessage($from_id, depositSettingsText('manualReasonRequired'), $backadmin, 'HTML');
+        return;
+    }
+    if (function_exists('mb_substr')) {
+        $reason = mb_substr($reason, 0, 255);
+    } else {
+        $reason = substr($reason, 0, 255);
+    }
+
+    $targetUser = select("user", "*", "id", $targetId, "select");
+    if (!is_array($targetUser)) {
+        sendmessage($from_id, $textbotlang['Admin']['notUser'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+
+    if ($action === 'add') {
+        $result = admin_manual_balance_add($targetId, $amount, $reason, (string) $from_id);
+        if (!($result['ok'] ?? false)) {
+            $failureKey = ($result['code'] ?? '') === 'overflow' ? 'balanceOverflow' : 'manualBalanceFailed';
+            sendmessage($from_id, depositSettingsText($failureKey), $keyboardadmin, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        sendmessage($from_id, $textbotlang['Admin']['manageUser']['addBalanced'], $keyboardadmin, 'html');
+        $heibalanceuser = number_format($amount, 0);
+        $textadd = sprintf($textbotlang['users']['Balance']['addedNotice'], $heibalanceuser);
+        sendmessage($targetId, $textadd, null, 'HTML');
+        step('home', $from_id);
+        $pricadd = number_format($amount);
+        if (strlen($setting['Channel_Report']) > 0) {
+            $textaddbalance = sprintf($textbotlang['Admin']['reportgroup']['balanceIncreased'], $username, $from_id, $targetId, $pricadd, number_format((int) ($result['after'] ?? 0)));
+            telegram('sendmessage', [
+                'chat_id' => $setting['Channel_Report'],
+                'message_thread_id' => $paymentreports,
+                'text' => $textaddbalance,
+                'parse_mode' => "HTML"
+            ]);
+        }
+        return;
+    }
+
+    if ($action === 'deduct') {
+        $result = admin_manual_balance_deduct($targetId, $amount, $reason, (string) $from_id);
+        if (!($result['ok'] ?? false)) {
+            $failureKey = ($result['code'] ?? '') === 'not_enough' ? 'notEnoughBalance' : 'manualBalanceFailed';
+            sendmessage($from_id, depositSettingsText($failureKey), $keyboardadmin, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        sendmessage($from_id, $textbotlang['Admin']['manageUser']['lowBalanced'], $keyboardadmin, 'html');
+        $lowbalanceuser = number_format($amount, 0);
+        $textkam = sprintf($textbotlang['users']['Balance']['deductedNotice2'], $lowbalanceuser);
+        sendmessage($targetId, $textkam, null, 'HTML');
+        step('home', $from_id);
+        if (strlen($setting['Channel_Report']) > 0) {
+            $textaddbalance = sprintf($textbotlang['Admin']['reportgroup']['balanceDecreased2'], $username, $from_id, $targetId, $amount, number_format((int) ($result['after'] ?? 0)));
+            telegram('sendmessage', [
+                'chat_id' => $setting['Channel_Report'],
+                'message_thread_id' => $paymentreports,
+                'text' => $textaddbalance,
+                'parse_mode' => "HTML"
+            ]);
+        }
+        return;
+    }
+
+    $payment = select("Payment_report", "*", "id_order", $paymentId, "select", ['cache' => false]);
+    if (!is_array($payment)) {
+        sendmessage($from_id, $textbotlang['keyboard']['transactionDeleted'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    $expectedAmount = normalize_non_negative_amount($payment['price'] ?? null);
+    $logReason = $reason;
+    if ($expectedAmount !== null && $amount !== $expectedAmount) {
+        // Put the amount mismatch first so it survives the 255-character clamp.
+        $logReason = trim(sprintf(depositSettingsText('manualCreditDiff'), number_format($amount), number_format($expectedAmount)) . ' | ' . $reason);
+    }
+    if (function_exists('mb_substr')) {
+        $logReason = mb_substr($logReason, 0, 255);
+    } else {
+        $logReason = substr($logReason, 0, 255);
+    }
+    $result = admin_manual_payment_credit($paymentId, $amount, $logReason, (string) $from_id);
+    if (!($result['ok'] ?? false)) {
+        if (($result['code'] ?? '') === 'already') {
+            sendmessage($from_id, $textbotlang['Admin']['Payment']['reviewedPayment'], $keyboardadmin, 'HTML');
+        } elseif (($result['code'] ?? '') === 'overflow') {
+            sendmessage($from_id, depositSettingsText('balanceOverflow'), $keyboardadmin, 'HTML');
+        } else {
+            sendmessage($from_id, depositSettingsText('manualBalanceFailed'), $keyboardadmin, 'HTML');
+        }
+        step('home', $from_id);
+        return;
+    }
+    $userId = (string) ($result['user_id'] ?? $payment['id_user']);
     sendmessage($from_id, $textbotlang['Admin']['Balance']['addBalanceUser'], $keyboardadmin, 'HTML');
     $balanceusers = number_format($amount, 0);
     $textadd = sprintf($textbotlang['users']['Balance']['addedNotice3'], $balanceusers);
     sendmessage($userId, $textadd, null, 'HTML');
-    $text_report = sprintf($textbotlang['Admin']['reportgroup']['balanceManualAdd'], $userId, $targetUser['username'], $Payment_report['price'], $amount);
+    $text_report = sprintf($textbotlang['Admin']['reportgroup']['balanceManualAdd'], $userId, $targetUser['username'], $payment['price'], $amount);
     if (strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [
             'chat_id' => $setting['Channel_Report'],
@@ -4638,6 +4820,102 @@ elseif ($datain == "systemsms") {
             'parse_mode' => "HTML"
         ]);
     }
+    step('home', $from_id);
+} elseif (preg_match('/refund_held_order_(\w+)/', $datain, $datagetr) && $adminrulecheck['rule'] == "administrator") {
+    $id_order = $datagetr[1];
+    $payment = select("Payment_report", "*", "id_order", $id_order, "select", ['cache' => false]);
+    if (!is_array($payment)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['keyboard']['transactionDeleted'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    $linkedOrder = paymentOrder($id_order);
+    if ($linkedOrder['invoice'] && strtolower(trim((string) ($linkedOrder['invoice']['Status'] ?? ''))) === 'active') {
+        sendmessage($from_id, depositSettingsText('refundHeldOrderActive'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    if ($linkedOrder['service'] && strtolower(trim((string) ($linkedOrder['service']['status'] ?? ''))) === 'paid') {
+        sendmessage($from_id, depositSettingsText('refundHeldOrderActive'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    if (!admin_payment_refundable($payment)) {
+        sendmessage($from_id, depositSettingsText('refundHeldUnavailable'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    $userId = trim((string) ($payment['id_user'] ?? ''));
+    $amount = normalize_amount_input($payment['price'] ?? null);
+    if ($userId === '' || $amount === null) {
+        sendmessage($from_id, depositSettingsText('refundHeldUnavailable'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $refundedAt = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
+        $claim = $pdo->prepare("UPDATE Payment_report SET reconciled = 'refunded', refunded_at = ?
+            WHERE id_order = ?
+              AND reconciled = 'held_limit'
+              AND (refunded_at IS NULL OR refunded_at = '')
+              AND payment_Status = 'paid'");
+        $claim->execute([$refundedAt, $id_order]);
+        clearSelectCache('Payment_report');
+        if ($claim->rowCount() !== 1) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            sendmessage($from_id, depositSettingsText('refundHeldUnavailable'), $keyboardadmin, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
+        $lock->execute([$userId]);
+        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedUser)) {
+            throw new RuntimeException('held order refund target user not found');
+        }
+        $before = intval($lockedUser['Balance'] ?? 0);
+        if ($before + $amount > 2147483647) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            sendmessage($from_id, depositSettingsText('balanceOverflow'), $keyboardadmin, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        addBalance($userId, $amount);
+        log_balance_change($userId, $amount, $before, $before + $amount, 'refund', 'Held order payment refunded by administrator', (string) $from_id, $id_order);
+        if ($ownTx) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('held order refund failed: ' . $e->getMessage() . '; payment=' . $id_order);
+        sendmessage($from_id, depositSettingsText('manualBalanceFailed'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+
+    $refundText = $textbotlang['paymentGateway']['deliveryFailedRefund']
+        ?? '⚠️ Your payment was received but the service could not be created. %s Toman was refunded to your wallet. You can try the purchase again.';
+    sendmessage($userId, sprintf($refundText, number_format($amount)), null, 'HTML');
+    sendmessage($from_id, sprintf(
+        depositSettingsText('refundHeldApplied'),
+        number_format($amount),
+        htmlspecialchars((string) $id_order, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+    ), $keyboardadmin, 'HTML');
     step('home', $from_id);
 } elseif (preg_match('/override_deposit_(\w+)/', $datain, $datagetr) && $adminrulecheck['rule'] == "administrator") {
     $id_order = $datagetr[1];

@@ -23,7 +23,15 @@ $list_Exceptions = is_string($list_Exceptions) ? json_decode($list_Exceptions, t
 if (!is_array($list_Exceptions)) {
     $list_Exceptions = [];
 }
-$autoconfirmmax = normalize_non_negative_amount(select("PaySetting", "ValuePay", "NamePay", "autoconfirmmax", "select")['ValuePay'] ?? null) ?? 0;
+$autoconfirmmaxRaw = select("PaySetting", "ValuePay", "NamePay", "autoconfirmmax", "select")['ValuePay'] ?? null;
+$autoconfirmmax = normalize_non_negative_amount($autoconfirmmaxRaw);
+if ($autoconfirmmax === null) {
+    mirzaReportCriticalError(
+        'croncard',
+        'auto-confirm skipped: invalid autoconfirmmax value ' . (string) $autoconfirmmaxRaw
+    );
+    return;
+}
 $timecheck = $setting['timeauto_not_verify'] * 60;
 $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE payment_Status = 'waiting' AND (Payment_Method = 'cart to cart' OR Payment_Method = 'arze digital offline') AND bottype IS NULL");
 $stmt->execute();

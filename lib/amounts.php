@@ -74,6 +74,117 @@ function normalize_non_negative_amount($value): ?int
 }
 
 /**
+ * Recover a single amount from a malformed legacy group setting.
+ *
+ * Legacy installations sometimes stored JSON with a missing brace or a plain
+ * label/value string. Only values that follow a ":" or "=" separator (or a
+ * standalone digit run) are considered so role keys such as "n2" are not
+ * mistaken for amounts.
+ */
+function group_limit_recover_amount($rawValue): ?int
+{
+    if (!is_string($rawValue)) {
+        return null;
+    }
+
+    $value = str_replace(
+        ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹',
+         '٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'],
+        ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+         '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'],
+        $rawValue
+    );
+
+    $separatorPattern = '/(?:[:=]\s*["\']?)([0-9][0-9,٬،\s]*)/u';
+    if (preg_match_all($separatorPattern, $value, $matches) > 0) {
+        foreach ($matches[1] as $candidate) {
+            $amount = normalize_non_negative_amount(trim($candidate));
+            if ($amount !== null) {
+                return $amount;
+            }
+        }
+    }
+
+    if (preg_match_all('/(?<![A-Za-z0-9_])[0-9][0-9,٬،\s]*/u', $value, $matches) > 0) {
+        foreach ($matches[0] as $candidate) {
+            $amount = normalize_non_negative_amount(trim($candidate));
+            if ($amount !== null) {
+                return $amount;
+            }
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Normalize a role-keyed group setting without lowering configured limits.
+ *
+ * Missing role keys derive from a valid "allusers" value first, then from the
+ * first valid existing role value, then from a scalar/malformed legacy amount,
+ * and only then from the supplied default. Existing valid role values are
+ * preserved.
+ */
+function normalize_group_limit_map($rawValue, array $roles = ['f', 'n', 'n2'], ?int $default = null): array
+{
+    $decoded = is_array($rawValue) ? $rawValue : null;
+    if (is_string($rawValue)) {
+        $json = json_decode($rawValue, true);
+        if (is_array($json)) {
+            $decoded = $json;
+        }
+    }
+
+    $map = is_array($decoded) ? $decoded : [];
+    $normalized = [];
+    foreach ($roles as $role) {
+        $normalized[$role] = null;
+        if (!array_key_exists($role, $map)) {
+            continue;
+        }
+        $limit = normalize_non_negative_amount($map[$role]);
+        if ($limit !== null) {
+            $normalized[$role] = $limit;
+        }
+    }
+
+    $fallback = null;
+    if (is_array($decoded)) {
+        if (array_key_exists('allusers', $decoded)) {
+            $fallback = normalize_non_negative_amount($decoded['allusers']);
+        }
+        if ($fallback === null) {
+            foreach ($roles as $role) {
+                if ($normalized[$role] !== null) {
+                    $fallback = $normalized[$role];
+                    break;
+                }
+            }
+        }
+    } else {
+        $fallback = normalize_non_negative_amount($rawValue);
+        if ($fallback === null) {
+            $fallback = group_limit_recover_amount($rawValue);
+        }
+    }
+    if ($fallback === null && $default !== null) {
+        $fallback = max(0, $default);
+    }
+
+    foreach ($roles as $role) {
+        if ($normalized[$role] !== null) {
+            $map[$role] = (string) $normalized[$role];
+            continue;
+        }
+        if ($fallback !== null) {
+            $map[$role] = (string) $fallback;
+        }
+    }
+
+    return $map;
+}
+
+/**
  * Resolve a role-specific limit from a group settings value.
  *
  * Group settings are stored either as a JSON object with role keys

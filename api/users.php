@@ -89,10 +89,11 @@ function usr_user(array $data, string $method): void
     if (!isset($data['chat_id']) || empty($data['chat_id'])) {
         sendJsonResponse(false, "chat_id empty", []);
     }
+    $userId = api_user_string_id($data);
 
     try {
         $stmt = $pdo->prepare("SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent,limitchangeloc,description_blocking,minsaleagent,maxsaleagent,saleperiodagent,salecapagent FROM user WHERE id = :user_id");
-        $stmt->bindValue(':user_id', intval($data['chat_id']), PDO::PARAM_INT);
+        $stmt->bindValue(':user_id', $userId, PDO::PARAM_STR);
         $stmt->execute();
         $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if (empty($users)) {
@@ -343,9 +344,10 @@ function usr_withdrawal(array $data, string $method): void
     if (!isset($data['chat_id']) || empty($data['chat_id'])) {
         sendJsonResponse(false, "user-id empty", [], 200);
     }
+    $userId = api_user_string_id($data);
     $amount = requireInt($data, 'amount', 1);
     $stmt = $pdo->prepare("UPDATE user SET Balance = Balance - :amount WHERE id = :user_id AND Balance >= :amount2");
-    $stmt->bindValue(':user_id', intval($data['chat_id']), PDO::PARAM_INT);
+    $stmt->bindValue(':user_id', $userId, PDO::PARAM_STR);
     $stmt->bindValue(':amount', $amount, PDO::PARAM_INT);
     $stmt->bindValue(':amount2', $amount, PDO::PARAM_INT);
     $stmt->execute();
@@ -354,7 +356,7 @@ function usr_withdrawal(array $data, string $method): void
         sendJsonResponse(false, "insufficient balance", [], 200);
     }
     $text_balance = sprintf($textbotlang['users']['Balance']['deducted'], $amount);
-    sendmessage($data['chat_id'], $text_balance, null, 'html');
+    sendmessage($userId, $text_balance, null, 'html');
     sendJsonResponse(true, "Successful");
 }
 
@@ -448,8 +450,9 @@ function usr_set_limit_test(array $data, string $method): void
     if (!isset($data['limit_test']) || empty($data['limit_test'])) {
         sendJsonResponse(false, "limit_test empty", [], 200);
     }
+    $userId = api_user_string_id($data);
     $stmt = $pdo->prepare("UPDATE user SET limit_usertest =  :limit_test WHERE id = :user_id");
-    $stmt->bindValue(':user_id', intval($data['chat_id']), PDO::PARAM_INT);
+    $stmt->bindValue(':user_id', $userId, PDO::PARAM_STR);
     $stmt->bindValue(':limit_test', intval($data['limit_test']), PDO::PARAM_INT);
     $stmt->execute();
     sendJsonResponse(true, "Successful");

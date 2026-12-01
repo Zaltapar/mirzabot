@@ -207,5 +207,28 @@ check(
     $ownerPos !== false && $statusPos !== false && $cooldownPos !== false && $ownerPos < $cooldownPos && $statusPos < $cooldownPos
 );
 
+echo "\n== direct-buy integer Toman ==\n";
+check(
+    'direct-buy price is rounded once before storage',
+    strpos($index, '$priceproduct = (int) max(0, round((float) $priceproduct));') !== false
+);
+check(
+    'direct-buy payable amount is integer Toman',
+    strpos($index, '$Balance_prim = (int) max(0, round($priceproduct - (float) $user[\'Balance\']));') !== false
+);
+$fractionalPrice = 19999.6;
+$roundedPrice = (int) max(0, round((float) $fractionalPrice));
+$fractionalBalance = 1000.4;
+$payable = (int) max(0, round($roundedPrice - (float) $fractionalBalance));
+check(
+    'fractional direct-buy price produces an integer payable amount',
+    $roundedPrice === 20000 && $payable === 19000,
+    "rounded={$roundedPrice} payable={$payable}"
+);
+check(
+    'aqayepardakht/zarinpal/variza no longer hardcode a 5000 order minimum',
+    strpos($gateway, "\$user['Processing_value'] < 5000") === false
+);
+
 echo "\n" . ($failures === 0 ? 'PASS' : 'FAIL') . " ({$passed} passed, {$failures} failed)\n";
 exit($failures === 0 ? 0 : 1);

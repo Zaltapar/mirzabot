@@ -106,8 +106,12 @@ return static function (PDO $pdo, Schema $schema): void {
         }
     }
 
-    // Normalize legacy scalar values into the role-keyed JSON shape expected by
-    // resolve_group_limit(), while preserving any existing role keys.
+    // Normalize legacy values into the role-keyed JSON shape expected by
+    // resolve_group_limit(), while preserving existing valid role values.
+    // Missing roles derive from allusers first, then an existing role, then a
+    // scalar/recoverable legacy amount, and only then the hardcoded default.
+    // This prevents a partial map such as {"allusers":"50000"} from silently
+    // lowering the effective minimum to the default.
     foreach (['minbalance' => '20000', 'maxbalance' => '1000000'] as $name => $default) {
         try {
             $raw = $fetchSetting($name);
@@ -115,30 +119,17 @@ return static function (PDO $pdo, Schema $schema): void {
                 continue;
             }
             $decoded = json_decode($raw, true);
-            $data = is_array($decoded) ? $decoded : [];
-            $fallback = $default;
-            if (!is_array($decoded)) {
-                // Normalize plain legacy scalars through the shared amount
-                // helper so Persian/Arabic digits and separators keep their
-                // configured value instead of dropping to the default.
-                $normalized = normalize_non_negative_amount($decoded === null ? $raw : $decoded);
-                if ($normalized !== null) {
-                    $fallback = (string) $normalized;
-                }
-            }
-            $changed = !is_array($decoded);
-            foreach (['f', 'n', 'n2'] as $key) {
-                if (!array_key_exists($key, $data)) {
-                    $data[$key] = $fallback;
-                    $changed = true;
-                }
-            }
-            if (!$changed) {
+            $current = is_array($decoded) ? $decoded : [];
+            $data = normalize_group_limit_map($raw, ['f', 'n', 'n2'], (int) $default);
+            if ($data === $current) {
                 continue;
             }
             $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if ($encoded === false) {
                 error_log("[db:migration:agent_sale_and_deposit_settings:normalize:$name] json_encode failed");
+                continue;
+            }
+            if ($encoded === $raw) {
                 continue;
             }
             $updateSetting->execute([$encoded, $name]);

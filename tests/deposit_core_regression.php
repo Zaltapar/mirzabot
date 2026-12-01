@@ -101,7 +101,9 @@ $expectedFunctions = [
     'deposit_limits_get',
     'deposit_method_limits_get',
     'validate_topup_amount',
+    'deposit_daily_total',
     'credit_topup',
+    'claimPaymentPaid',
     'log_balance_change',
     'create_payment_report',
     'get_payment_gateways_config',
@@ -150,9 +152,14 @@ check(
 
 echo "\n== validate_topup_amount ==\n";
 $validate = $bodies['validate_topup_amount'];
-foreach (['normalize_amount_input', 'deposit_limits_get', 'deposit_method_limits_get', 'dailydepositlimit', 'maxwalletbalance', 'deposit_period_bounds', '2147483647', 'excludePaymentId'] as $needle) {
+foreach (['normalize_amount_input', 'deposit_limits_get', 'deposit_method_limits_get', 'dailydepositlimit', 'maxwalletbalance', 'deposit_daily_total', '2147483647', 'excludePaymentId'] as $needle) {
     check("validate_topup_amount uses {$needle}", strpos($validate, $needle) !== false);
 }
+check(
+    'validate_topup_amount delegates the daily sum to deposit_daily_total',
+    strpos($validate, 'deposit_daily_total($userId, $excludePaymentId)') !== false
+    && strpos($validate, 'FROM Payment_report') === false
+);
 
 echo "\n== localized deposit messages ==\n";
 $faLang = require $repoRoot . '/lang/fa.php';
@@ -202,17 +209,61 @@ check(
     substr_count($bodies['create_payment_report'], 'deposit_message(') >= 8
 );
 check(
-    'deposit_message_lookup prefers the active language, then Persian, then English',
+    'deposit_message_lookup prefers the active language, then English, then Persian',
     strpos($bodies['deposit_message_lookup'], 'global $textbotlang') !== false
+    && strpos($bodies['deposit_message_lookup'], "lang/en.php") !== false
     && strpos($bodies['deposit_message_lookup'], "lang/fa.php") !== false
     && strpos($bodies['deposit_message_lookup'], '$englishFallback') !== false
 );
+$enPos = strpos($bodies['deposit_message_lookup'], '$readPath($englishDefaults');
+$faPos = strpos($bodies['deposit_message_lookup'], '$readPath($persianDefaults');
+check('English defaults are merged before Persian defaults', $enPos !== false && $faPos !== false && $enPos < $faPos);
 
 echo "\n== credit_topup ==\n";
 $credit = $bodies['credit_topup'];
-foreach (['inTransaction', 'FOR UPDATE', "reconciled='delivered'", 'held_limit', 'BalanceLog', 'log_balance_change(', 'validate_topup_amount', 'addBalance', '2147483647', 'hold_payment_for_review', 'already_closed'] as $needle) {
+foreach (['inTransaction', 'FOR UPDATE', "reconciled='delivered'", 'held_limit', 'BalanceLog', 'log_balance_change(', 'validate_topup_amount', 'addBalance', '2147483647', 'hold_payment_for_review', 'already_closed', 'deposit_daily_total'] as $needle) {
     check("credit_topup contains {$needle}", strpos($credit, $needle) !== false);
 }
+$lockPos = strpos($credit, 'SELECT Balance, agent FROM user WHERE id = ? FOR UPDATE');
+$dailyRecheckPos = strpos($credit, 'deposit_daily_total($userId, $paymentId)');
+$addBalancePos = strpos($credit, 'addBalance($userId, $amount);');
+check(
+    'credit_topup re-checks the daily total after locking the user',
+    $lockPos !== false && $dailyRecheckPos !== false && $addBalancePos !== false
+    && $lockPos < $dailyRecheckPos && $dailyRecheckPos < $addBalancePos
+);
+check(
+    'credit_topup keeps the wallet cap check under the same lock',
+    strpos($credit, 'maxwalletbalance') !== false
+    && $lockPos !== false
+    && strpos($credit, 'maxwalletbalance') > $lockPos
+);
+
+echo "\n== claimPaymentPaid ==\n";
+$claim = $bodies['claimPaymentPaid'];
+foreach (["payment_Status NOT IN ('paid', 'reject', 'rejected', 'expire')", 'refunded_at', "reconciled = ''", 'held_limit', 'notify_payment_held'] as $needle) {
+    check("claimPaymentPaid contains {$needle}", strpos($claim, $needle) !== false);
+}
+check(
+    'claimPaymentPaid does not pre-claim paid or closed rows',
+    strpos($claim, "payment_Status <> 'paid'") === false
+    && strpos($claim, "SET payment_Status = 'paid'") !== false
+);
+check(
+    'claimPaymentPaid routes closed rows to held_limit without overwriting terminal reconciled states',
+    strpos($claim, "(reconciled IS NULL OR reconciled = '' OR reconciled = 'held_limit')") !== false
+    && strpos($claim, "reconciled <> 'delivered'") === false
+);
+
+echo "\n== deposit_daily_total ==\n";
+$daily = $bodies['deposit_daily_total'];
+foreach (["DateTimeZone('Asia/Tehran')", 'deposit_period_bounds', 'excludePaymentId', "'held_limit'", "'refunded'", "'orphan'", 'payment_Status = \'paid\''] as $needle) {
+    check("deposit_daily_total uses {$needle}", strpos($daily, $needle) !== false);
+}
+check(
+    'deposit_daily_total excludes the current payment',
+    strpos($daily, 'id_order <> ?') !== false
+);
 check(
     'credit_topup bypasses the select cache for payment state',
     strpos($credit, "select(\"Payment_report\", \"*\", \"id_order\", \$paymentId, \"select\", ['cache' => false])") !== false
@@ -225,17 +276,29 @@ foreach (["reconciled='held_limit'", 'refunded_at', 'notify_payment_held', 'erro
 }
 
 echo "\n== deposit window timezone and exclusions ==\n";
+$dailyWindow = $bodies['deposit_daily_total'];
 foreach (["new DateTimeZone('Asia/Tehran')", "modify('-30 minutes')", "'add balance by admin'", "'low balance by admin'", 'refunded_at', "'held_limit'", "'refunded'", "'orphan'"] as $needle) {
-    check("validate_topup_amount excludes/uses {$needle}", strpos($validate, $needle) !== false);
+    check("deposit_daily_total excludes/uses {$needle}", strpos($dailyWindow, $needle) !== false);
 }
-check('validate_topup_amount does not use process-time date() cutoff', strpos($validate, "date('Y/m/d H:i:s', time() - 1800)") === false);
+check('deposit_daily_total does not use a process-time cutoff', strpos($dailyWindow, "date('Y/m/d H:i:s', time() - 1800)") === false);
+check('validate_topup_amount delegates the window to the daily helper', strpos($validate, 'FROM Payment_report') === false);
 check('create_payment_report writes Tehran time', strpos($bodies['create_payment_report'], "new DateTimeZone('Asia/Tehran')") !== false);
 
 echo "\n== log_balance_change ==\n";
 $logBalance = $bodies['log_balance_change'];
-foreach (['BalanceLog', 'balance_before', 'balance_after', 'ref_id', 'actor_id'] as $needle) {
+foreach (['BalanceLog', 'balance_before', 'balance_after', 'ref_id', 'actor_id', "DateTimeZone('Asia/Tehran')"] as $needle) {
     check("log_balance_change uses {$needle}", strpos($logBalance, $needle) !== false);
 }
+check(
+    'log_balance_change does not use process-time date()',
+    strpos($logBalance, "date('Y-m-d H:i:s')") === false
+);
+$markRefunded = functionBody($source, 'mirzaMarkPaymentRefunded');
+check(
+    'mirzaMarkPaymentRefunded writes Tehran time',
+    strpos($markRefunded, "DateTimeZone('Asia/Tehran')") !== false
+    && strpos($markRefunded, "date('Y/m/d H:i:s')") === false
+);
 
 echo "\n== create_payment_report ==\n";
 $create = $bodies['create_payment_report'];
@@ -290,7 +353,7 @@ $notify = $bodies['notify_payment_held'];
 foreach (['select("admin"', 'sendmessage', 'error_log'] as $needle) {
     check("notify_payment_held uses {$needle}", strpos($notify, $needle) !== false);
 }
-foreach (['inline_keyboard', 'override_deposit_', 'manageuser_', 'json_encode', "['Admin', 'depositSettings', 'overrideDeposit']", "['Admin', 'manageUser', 'manageUserBtn']"] as $needle) {
+foreach (['inline_keyboard', 'override_deposit_', 'refund_held_order_', 'manageuser_', 'json_encode', "['Admin', 'depositSettings', 'overrideDeposit']", "['Admin', 'depositSettings', 'refundHeldOrder']", "['Admin', 'manageUser', 'manageUserBtn']", 'normalize_non_negative_amount'] as $needle) {
     check("notify_payment_held attaches {$needle}", strpos($notify, $needle) !== false);
 }
 check(
@@ -300,12 +363,21 @@ check(
     && strpos($notify, "'low balance by admin'") !== false
 );
 check(
+    'notify_payment_held offers refunds only for held order payments',
+    strpos($notify, '$purpose === \'order\'') !== false
+    && strpos($notify, '$reconciled === \'held_limit\'') !== false
+);
+check(
     'notify_payment_held skips support recipients',
     strpos($notify, "=== 'support'") !== false
 );
 check(
-    'notify_payment_held sends the inline keyboard',
-    strpos($notify, 'sendmessage($adminId, $text, $keyboard, \'HTML\')') !== false
+    'notify_payment_held hides administrator money buttons from sellers',
+    strpos($notify, "\$adminRole === 'administrator' ? \$keyboard : \$sellerKeyboard") !== false
+);
+check(
+    'notify_payment_held sends the role-specific inline keyboard',
+    strpos($notify, 'sendmessage($adminId, $text, $recipientKeyboard, \'HTML\')') !== false
 );
 
 echo "\n== DirectPayment ==\n";
