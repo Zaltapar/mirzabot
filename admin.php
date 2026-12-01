@@ -27,8 +27,66 @@ function admin_deposit_group_save(string $settingName, string $role, int $amount
 {
     $row = select("PaySetting", "ValuePay", "NamePay", $settingName, "select");
     $values = admin_deposit_group_values(is_array($row) ? ($row['ValuePay'] ?? '') : '');
-    $values[$role] = $amount;
+    if ($role === 'allusers') {
+        // Seeded role keys otherwise take precedence over the allusers fallback.
+        foreach (['f', 'n', 'n2'] as $allRole) {
+            $values[$allRole] = $amount;
+        }
+        $values['allusers'] = $amount;
+    } else {
+        $values[$role] = $amount;
+    }
     update("PaySetting", "ValuePay", json_encode($values), "NamePay", $settingName);
+}
+
+function admin_deposit_is_manual_method($method): bool
+{
+    $method = strtolower(trim((string) $method));
+    return in_array($method, ['add balance by admin', 'low balance by admin'], true);
+}
+
+/**
+ * Only held-limit or non-terminal payments may use the wallet override. Manual
+ * balance-report rows and settled/refunded payments must never be credited again.
+ */
+function admin_deposit_override_recoverable(array $payment): bool
+{
+    if (admin_deposit_is_manual_method($payment['Payment_Method'] ?? '')) {
+        return false;
+    }
+    if (trim((string) ($payment['refunded_at'] ?? '')) !== '') {
+        return false;
+    }
+    $status = strtolower(trim((string) ($payment['payment_Status'] ?? '')));
+    $reconciled = strtolower(trim((string) ($payment['reconciled'] ?? '')));
+    if (in_array($status, ['reject', 'rejected', 'expire'], true)) {
+        return false;
+    }
+    if (in_array($reconciled, ['delivered', 'manual', 'refunded', 'orphan'], true)) {
+        return false;
+    }
+    if ($reconciled === 'held_limit') {
+        return true;
+    }
+    return in_array($status, ['unpaid', 'waiting'], true);
+}
+
+/**
+ * Non-destructive review actions for held or failed payments.
+ */
+function admin_payment_review_keyboard(array $payment): ?string
+{
+    global $textbotlang;
+    $userId = trim((string) ($payment['id_user'] ?? ''));
+    if ($userId === '') {
+        return null;
+    }
+    return json_encode([
+        'inline_keyboard' => [
+            [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $userId]],
+            [['text' => $textbotlang['Admin']['manageUser']['viewPaymentUser'], 'callback_data' => "viewpaymentuser_" . $userId]],
+        ],
+    ], JSON_UNESCAPED_UNICODE);
 }
 
 /**
@@ -1951,14 +2009,50 @@ elseif ($datain == "systemsms") {
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
-    $directPaymentResult = DirectPayment($order_id);
+    try {
+        $directPaymentResult = DirectPayment($order_id);
+    } catch (Throwable $directPaymentError) {
+        error_log('admin-card-confirm ' . $order_id . ': ' . $directPaymentError->getMessage());
+        if (!mirzaPaymentWasRefunded($order_id)) {
+            hold_payment_for_review($order_id, 'Admin confirmation failed: ' . $directPaymentError->getMessage());
+        }
+        $failureMessage = htmlspecialchars($directPaymentError->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $failureText = sprintf(
+            depositSettingsText('paymentFailedReview'),
+            htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+            $failureMessage
+        );
+        sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
+        return;
+    }
     $reconciledRow = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
     $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+    $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+    if (!$deliveredOk) {
+        if ($reconciledState !== 'held_limit' && !mirzaPaymentWasRefunded($order_id)) {
+            $holdState = hold_payment_for_review(
+                $order_id,
+                'Admin confirmation failed: ' . (string) ($directPaymentResult['message'] ?? ($directPaymentResult['code'] ?? 'unknown'))
+            );
+            if ($holdState === 'held_limit') {
+                $reconciledState = 'held_limit';
+            }
+        }
+        $failureText = $reconciledState === 'held_limit'
+            ? sprintf(depositSettingsText('paymentHeldReview'), htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'))
+            : sprintf(
+                depositSettingsText('paymentFailedReview'),
+                htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                htmlspecialchars((string) ($directPaymentResult['message'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+            );
+        sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
+        return;
+    }
     $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackcart", "select")['ValuePay'];
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
     // DirectPayment already handles credit_topup idempotency and held payments.
     // Only grant cashback for a delivery that actually completed.
-    if (($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit' && $pricecashback != "0" && !mirzaPaymentWasRefunded($order_id)) {
+    if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($order_id)) {
         $result = ($Payment_report['price'] * $pricecashback) / 100;
         addBalance($Balance_id['id'], $result);
         $pricecashback = number_format($pricecashback);
@@ -3822,11 +3916,20 @@ elseif ($datain == "systemsms") {
             throw new RuntimeException('manual balance target user not found');
         }
         $before = intval($lockedUser['Balance'] ?? 0);
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice) VALUES (?,?,?,?,?,?,?)");
+        if ($before + $amount > 2147483647) {
+            if ($ownTx) {
+                $pdo->rollBack();
+            }
+            sendmessage($from_id, depositSettingsText('balanceOverflow'), $keyboardadmin, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice,reconciled) VALUES (?,?,?,?,?,?,?,?)");
         $payment_Status = "paid";
         $Payment_Method = "add balance by admin";
         $invoice = null;
-        $stmt->execute([$targetId, $randomString, $dateacc, $amount, $payment_Status, $Payment_Method, $invoice]);
+        $reconciled = "manual";
+        $stmt->execute([$targetId, $randomString, $dateacc, $amount, $payment_Status, $Payment_Method, $invoice, $reconciled]);
         addBalance($targetId, $amount);
         $after = $before + $amount;
         log_balance_change($targetId, $amount, $before, $after, 'manual', '', (string) $from_id, $randomString);
@@ -3913,11 +4016,12 @@ elseif ($datain == "systemsms") {
             return;
         }
         $after = $before - $amount;
-        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice) VALUES (?,?,?,?,?,?,?)");
+        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice,reconciled) VALUES (?,?,?,?,?,?,?,?)");
         $payment_Status = "paid";
         $Payment_Method = "low balance by admin";
         $invoice = null;
-        $stmt->execute([$targetId, $randomString, $dateacc, $amount, $payment_Status, $Payment_Method, $invoice]);
+        $reconciled = "manual";
+        $stmt->execute([$targetId, $randomString, $dateacc, $amount, $payment_Status, $Payment_Method, $invoice, $reconciled]);
         log_balance_change($targetId, -$amount, $before, $after, 'manual', '', (string) $from_id, $randomString);
         if ($ownTx) {
             $pdo->commit();
@@ -4040,12 +4144,12 @@ elseif ($datain == "systemsms") {
         $text_order = sprintf($textbotlang['Admin']['Payment']['detailRow'], $paymentUser['id_order'], $paymentUser['id_user'], $paymentUser['price'], $paymentUser['payment_Status'], $paymentUser['Payment_Method'], $paymentUser['time']);
         $paymentKeyboard = null;
         if ($adminrulecheck['rule'] === 'administrator') {
-            $paymentKeyboard = json_encode([
-                'inline_keyboard' => [
-                    [['text' => depositSettingsText('overrideDeposit'), 'callback_data' => "override_deposit_" . $paymentUser['id_order']]],
-                    [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $paymentUser['id_user']]],
-                ],
-            ], JSON_UNESCAPED_UNICODE);
+            $paymentRows = [];
+            if (admin_deposit_override_recoverable($paymentUser)) {
+                $paymentRows[] = [['text' => depositSettingsText('overrideDeposit'), 'callback_data' => "override_deposit_" . $paymentUser['id_order']]];
+            }
+            $paymentRows[] = [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $paymentUser['id_user']]];
+            $paymentKeyboard = json_encode(['inline_keyboard' => $paymentRows], JSON_UNESCAPED_UNICODE);
         }
         sendmessage($from_id, $text_order, $paymentKeyboard, 'HTML');
     }
@@ -4099,8 +4203,8 @@ elseif ($datain == "systemsms") {
                 $reason
             );
         }
-        $historyText .= "\n" . depositSettingsText('balanceHistoryNote');
     }
+    $historyText .= "\n" . depositSettingsText('balanceHistoryNote');
     sendmessage($from_id, $historyText, $keyboardadmin, null);
     step('home', $from_id);
 } elseif (preg_match('/affiliates-(\w+)/', $datain, $dataget)) {
@@ -4498,6 +4602,14 @@ elseif ($datain == "systemsms") {
             throw new RuntimeException('manual credit target user not found');
         }
         $before = intval($lockedUser['Balance'] ?? 0);
+        if ($before + $amount > 2147483647) {
+            if ($ownTx) {
+                $pdo->rollBack();
+            }
+            sendmessage($from_id, depositSettingsText('balanceOverflow'), $keyboardadmin, 'HTML');
+            step('home', $from_id);
+            return;
+        }
         addBalance($userId, $amount);
         $after = $before + $amount;
         log_balance_change($userId, $amount, $before, $after, 'manual', $reason, (string) $from_id, $id_order);
@@ -4539,6 +4651,11 @@ elseif ($datain == "systemsms") {
         ));
         return;
     }
+    if (!admin_deposit_override_recoverable($Payment_report)) {
+        sendmessage($from_id, depositSettingsText('overrideNotRecoverable'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
     $targetUser = select("user", "*", "id", $Payment_report['id_user'], "select");
     if (!is_array($targetUser)) {
         sendmessage($from_id, $textbotlang['Admin']['notUser'], null, 'HTML');
@@ -4551,13 +4668,7 @@ elseif ($datain == "systemsms") {
         $purpose = (is_array($linkedOrder['invoice']) || is_array($linkedOrder['service'])) ? 'order' : 'topup';
     }
     if ($purpose !== 'topup') {
-        $manualReviewKeyboard = json_encode([
-            'inline_keyboard' => [
-                [['text' => $textbotlang['keyboard']['confirm'], 'callback_data' => "Confirm_pay_" . $id_order]],
-                [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $Payment_report['id_user']]],
-            ],
-        ], JSON_UNESCAPED_UNICODE);
-        sendmessage($from_id, sprintf(depositSettingsText('overrideOrderManual'), htmlspecialchars((string) $id_order, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')), $manualReviewKeyboard, 'HTML');
+        sendmessage($from_id, sprintf(depositSettingsText('overrideOrderManual'), htmlspecialchars((string) $id_order, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')), admin_payment_review_keyboard($Payment_report), 'HTML');
         step('home', $from_id);
         return;
     }
@@ -4599,6 +4710,11 @@ elseif ($datain == "systemsms") {
         step('home', $from_id);
         return;
     }
+    if (!admin_deposit_override_recoverable($Payment_report)) {
+        sendmessage($from_id, depositSettingsText('overrideNotRecoverable'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
     $targetUser = select("user", "*", "id", $Payment_report['id_user'], "select");
     if (!is_array($targetUser)) {
         sendmessage($from_id, $textbotlang['Admin']['notUser'], $keyboardadmin, 'HTML');
@@ -4611,13 +4727,7 @@ elseif ($datain == "systemsms") {
         $purpose = (is_array($linkedOrder['invoice']) || is_array($linkedOrder['service'])) ? 'order' : 'topup';
     }
     if ($purpose !== 'topup') {
-        $manualReviewKeyboard = json_encode([
-            'inline_keyboard' => [
-                [['text' => $textbotlang['keyboard']['confirm'], 'callback_data' => "Confirm_pay_" . $id_order]],
-                [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $Payment_report['id_user']]],
-            ],
-        ], JSON_UNESCAPED_UNICODE);
-        sendmessage($from_id, sprintf(depositSettingsText('overrideOrderManual'), htmlspecialchars((string) $id_order, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')), $manualReviewKeyboard, 'HTML');
+        sendmessage($from_id, sprintf(depositSettingsText('overrideOrderManual'), htmlspecialchars((string) $id_order, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')), admin_payment_review_keyboard($Payment_report), 'HTML');
         step('home', $from_id);
         return;
     }

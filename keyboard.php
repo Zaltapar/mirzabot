@@ -1746,10 +1746,8 @@ function depositSettingsLabels(): array
     }
     global $textbotlang;
     $labels = $textbotlang['Admin']['depositSettings'] ?? [];
-    if (!isset($labels['dailyLimit'])) {
-        $english = require __DIR__ . '/lang/en.php';
-        $labels = array_replace($english['Admin']['depositSettings'] ?? [], $labels);
-    }
+    $english = require __DIR__ . '/lang/en.php';
+    $labels = array_replace($english['Admin']['depositSettings'] ?? [], $labels);
     return $labels;
 }
 

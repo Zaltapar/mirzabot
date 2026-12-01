@@ -1711,8 +1711,14 @@ Number of products sold: %s
                         'overrideApplied' => '✅ Payment <code>%s</code> was approved with a limit override and %s Toman was added to the user balance.',
                         'overrideAlready' => 'ℹ️ This payment has already been settled.',
                         'overrideFailed' => '❌ The override did not complete: %s',
-                        'overrideOrderManual' => '⚠️ Payment <code>%s</code> belongs to an order and is not processed through the wallet limit override. Use the manual order review flow.',
-                        'balanceHistoryTitle' => "🧾 <b>Balance history</b>\n\n👤 User ID: <code>%s</code>\n⚜️ Username: @%s",
+                        'overrideOrderManual' => '⚠️ Payment <code>%s</code> belongs to an order and is not processed through the wallet limit override. Review it from user management or the user payment list.',
+                        'overrideNotRecoverable' => '❌ This payment cannot use the limit override: manual balance rows and settled or refunded payments must never be credited again.',
+                        'paymentHeldReview' => '⚠️ Payment <code>%s</code> was received but held for review. Use the deposit limit override for a wallet top-up, or user management for anything else.',
+                        'paymentFailedReview' => '❌ Payment <code>%s</code> was not delivered: %s
+
+Review it from user management or the user payment list.',
+                        'balanceOverflow' => '❌ The wallet balance would exceed the 2,147,483,647 limit.',
+                        'balanceHistoryTitle' => "🧾 Balance history\n\n👤 User ID: %s\n⚜️ Username: @%s",
                         'balanceHistoryEmpty' => '📭 No balance transactions were recorded for this user.',
                         'balanceHistoryRow' => "📅 %s\n💵 %s\n🏷 Source: %s\n👤 Actor: %s\n📝 Reason: %s\n➖➖➖➖➖",
                         'balanceHistoryNote' => 'ℹ️ Routine order deductions are not included in this history.',
