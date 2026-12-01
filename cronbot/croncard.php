@@ -23,6 +23,15 @@ $list_Exceptions = is_string($list_Exceptions) ? json_decode($list_Exceptions, t
 if (!is_array($list_Exceptions)) {
     $list_Exceptions = [];
 }
+$autoconfirmmaxRaw = select("PaySetting", "ValuePay", "NamePay", "autoconfirmmax", "select")['ValuePay'] ?? null;
+$autoconfirmmax = normalize_non_negative_amount($autoconfirmmaxRaw);
+if ($autoconfirmmax === null) {
+    mirzaReportCriticalError(
+        'croncard',
+        'auto-confirm skipped: invalid autoconfirmmax value ' . (string) $autoconfirmmaxRaw
+    );
+    return;
+}
 $timecheck = $setting['timeauto_not_verify'] * 60;
 $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE payment_Status = 'waiting' AND (Payment_Method = 'cart to cart' OR Payment_Method = 'arze digital offline') AND bottype IS NULL");
 $stmt->execute();
@@ -40,28 +49,60 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     if ($Payment_report['payment_Status'] == "paid") {
         continue;
     }
+    if (empty($Payment_report['message_id'])) {
+        continue;
+    }
+    $paymentAmount = normalize_amount_input($Payment_report['price'] ?? null);
+    if ($paymentAmount === null || $paymentAmount <= 0) {
+        mirzaReportCriticalError(
+            'croncard',
+            'order=' . $Payment_report['id_order'] . ' auto-confirm skipped: invalid payment amount ' . (string) ($Payment_report['price'] ?? '')
+        );
+        continue;
+    }
+    if ($autoconfirmmax > 0 && $paymentAmount > $autoconfirmmax) {
+        continue;
+    }
+    $linkedOrder = paymentOrder($Payment_report['id_order']);
+    $linkedInvoice = $linkedOrder['invoice'];
+    $linkedService = $linkedOrder['service'];
+    if (is_array($linkedInvoice) || is_array($linkedService)) {
+        $expectedAmount = is_array($linkedInvoice)
+            ? normalize_amount_input($linkedInvoice['payable_amount'] ?? null)
+            : normalize_amount_input($linkedService['payable_amount'] ?? null);
+        if ($expectedAmount === null || $expectedAmount <= 0 || $paymentAmount !== $expectedAmount) {
+            mirzaReportCriticalError(
+                'croncard',
+                'order=' . $Payment_report['id_order'] . ' auto-confirm skipped: payment amount ' . $paymentAmount . ' does not match linked order payable amount ' . ($expectedAmount === null ? 'invalid' : $expectedAmount)
+            );
+            continue;
+        }
+    }
     $stmtPaid = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', dec_not_confirmed = ? WHERE id_order = ? AND payment_Status = 'waiting'");
     $stmtPaid->execute([$textbotlang['common']['labels']['autoConfirmedByBot'], $Payment_report['id_order']]);
     clearSelectCache('Payment_report');
     if ($stmtPaid->rowCount() === 0)
         continue;
     try {
-        DirectPayment($Payment_report['id_order'], "../images.jpg");
+        $directPaymentResult = DirectPayment($Payment_report['id_order'], "../images.jpg");
     } catch (Throwable $directPaymentError) {
         mirzaReportPaymentFailure('croncard', $Payment_report['id_order'], $directPaymentError);
         continue;
     }
     $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackcart", "select")['ValuePay'];
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
-        $result = ($Payment_report['price'] * $pricecashback) / 100;
+    $reconciledRow = select("Payment_report", "reconciled", "id_order", $Payment_report['id_order'], "select", ['cache' => false]);
+    $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+    $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+    if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
+        $result = ($paymentAmount * $pricecashback) / 100;
         addBalance($Balance_id['id'], $result);
         $pricecashback = number_format($pricecashback);
         $text_report = sprintf($textbotlang['users']['Balance']['giftDeposit'], $result);
         sendmessage($Balance_id['id'], $text_report, null, 'HTML');
     }
-    $text_reportpayment = sprintf($textbotlang['Admin']['reportgroup']['newPaymentAutoConfirm'], $Balance_id['id'], $Payment_report['price'], $Payment_report['Payment_Method']);
-    if (strlen($setting['Channel_Report']) > 0) {
+    $text_reportpayment = sprintf($textbotlang['Admin']['reportgroup']['newPaymentAutoConfirm'], $Balance_id['id'], $paymentAmount, $Payment_report['Payment_Method']);
+    if ($deliveredOk && strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [
             'chat_id' => $setting['Channel_Report'],
             'message_thread_id' => $paymentreports,

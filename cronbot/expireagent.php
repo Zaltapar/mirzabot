@@ -15,7 +15,7 @@ $stmt->execute([':now' => time()]);
 while ($user = $stmt->fetch(PDO::FETCH_ASSOC)) {
     $textexpire = $textbotlang['users']['agent']['expiredNotice'];
     sendmessage($user['id'],$textexpire, null, 'HTML');
-    $stmtExpire = $pdo->prepare("UPDATE user SET agent = 'f', expire = NULL WHERE id = ?");
+    $stmtExpire = $pdo->prepare("UPDATE user SET agent = 'f', expire = NULL, pricediscount = '0', maxbuyagent = '0' WHERE id = ?");
     $stmtExpire->execute([$user['id']]);
     clearSelectCache('user');
     $textreport = sprintf($textbotlang['Admin']['reportgroup']['agentExpiredGroupChanged'], $user['id'], $user['username']);

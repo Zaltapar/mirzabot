@@ -94,6 +94,9 @@ $values = [
     'helpzarinpal' => '2',
     'helpnowpayment' => '2',
     'helpofflinearze' => '2',
+    'dailydepositlimit' => '{"f":"0","n":"0","n2":"0"}',
+    'maxwalletbalance' => '{"f":"0","n":"0","n2":"0"}',
+    'autoconfirmmax' => '0',
 ];
 
 $seed = [];

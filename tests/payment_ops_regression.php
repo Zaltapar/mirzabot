@@ -1,0 +1,391 @@
+<?php
+/**
+ * Static regression checks for Task 8: cron, API, panel, agent-expiry, and
+ * gateway cashback hardening.
+ *
+ * Every flow touched by this task needs a live MySQL/Telegram/panel
+ * environment, so this guard asserts the required source shape instead. Run
+ * from the repo root:
+ *
+ *   php tests/payment_ops_regression.php
+ */
+
+$repoRoot = dirname(__DIR__);
+$failures = 0;
+$passed = 0;
+
+function check(string $name, bool $ok, string $detail = ''): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+        echo "[PASS] {$name}\n";
+        return;
+    }
+    $failures++;
+    echo "[FAIL] {$name}" . ($detail !== '' ? " -- {$detail}" : '') . "\n";
+}
+
+function src(string $relativePath): string
+{
+    global $repoRoot;
+    $content = @file_get_contents($repoRoot . '/' . $relativePath);
+    return $content === false ? '' : $content;
+}
+
+/**
+ * Return the full source body (including braces) of a named function.
+ * Token-based scanning keeps braces inside strings/comments out of the count.
+ */
+function functionBody(string $source, string $name): string
+{
+    $tokens = token_get_all($source);
+    $count = count($tokens);
+
+    for ($i = 0; $i < $count; $i++) {
+        if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_FUNCTION) {
+            continue;
+        }
+
+        $j = $i + 1;
+        while ($j < $count && is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE) {
+            $j++;
+        }
+        if ($j >= $count || !is_array($tokens[$j]) || $tokens[$j][0] !== T_STRING || $tokens[$j][1] !== $name) {
+            continue;
+        }
+
+        $k = $j + 1;
+        while ($k < $count && $tokens[$k] !== '{') {
+            $k++;
+        }
+        if ($k >= $count) {
+            return '';
+        }
+
+        $depth = 0;
+        $interpolation = 0;
+        $body = '';
+        for ($m = $k; $m < $count; $m++) {
+            $token = $tokens[$m];
+            $body .= is_array($token) ? $token[1] : $token;
+
+            // Braces inside "{$var}" are not code block delimiters.
+            if (is_array($token) && ($token[0] === T_CURLY_OPEN || $token[0] === T_DOLLAR_OPEN_CURLY_BRACES)) {
+                $interpolation++;
+                continue;
+            }
+            if ($token === '{') {
+                $depth++;
+            } elseif ($token === '}') {
+                if ($interpolation > 0) {
+                    $interpolation--;
+                    continue;
+                }
+                $depth--;
+                if ($depth === 0) {
+                    return $body;
+                }
+            }
+        }
+    }
+
+    return '';
+}
+
+function segment(string $source, string $startNeedle, string $endNeedle, int $window = 4000): string
+{
+    $start = strpos($source, $startNeedle);
+    if ($start === false) {
+        return '';
+    }
+    $end = strpos($source, $endNeedle, $start + strlen($startNeedle));
+    $length = $end === false ? $window : $end - $start;
+    return substr($source, $start, $length);
+}
+
+echo "== croncard auto-confirm ==\n";
+$croncard = src('cronbot/croncard.php');
+check('croncard reads the autoconfirmmax setting', strpos($croncard, 'autoconfirmmax') !== false);
+check(
+    'croncard treats an invalid autoconfirmmax as skip, not unlimited',
+    strpos($croncard, '$autoconfirmmax = normalize_non_negative_amount($autoconfirmmaxRaw);') !== false
+    && strpos($croncard, 'if ($autoconfirmmax === null)') !== false
+    && strpos($croncard, 'auto-confirm skipped: invalid autoconfirmmax') !== false
+    && strpos($croncard, '?? 0;') === false
+);
+check(
+    'croncard skips receipts without message_id',
+    preg_match('/empty\(\s*\$Payment_report\[\s*[\'"]message_id[\'"]\s*\]\s*\)/', $croncard) === 1
+);
+check(
+    'croncard compares Payment_report.price with payable_amount',
+    strpos($croncard, 'payable_amount') !== false
+    && strpos($croncard, "\$Payment_report['price']") !== false
+);
+check(
+    'croncard normalizes Payment_report.price once',
+    strpos($croncard, '$paymentAmount = normalize_amount_input($Payment_report[\'price\']') !== false
+);
+check(
+    'croncard fails closed on an invalid price',
+    strpos($croncard, '$paymentAmount === null || $paymentAmount <= 0') !== false
+);
+check(
+    'croncard no longer intvals Payment_report.price',
+    strpos($croncard, "intval(\$Payment_report['price'])") === false
+);
+check(
+    'croncard uses the normalized amount for cap, comparison, and report',
+    substr_count($croncard, '$paymentAmount') >= 5
+);
+check(
+    'croncard uses the normalized amount for cashback',
+    strpos($croncard, '($paymentAmount * $pricecashback)') !== false
+    && strpos($croncard, "(\$Payment_report['price'] * \$pricecashback)") === false
+);
+check(
+    'croncard uses the normalized amount in the admin report',
+    strpos($croncard, "newPaymentAutoConfirm'], \$Balance_id['id'], \$paymentAmount,") !== false
+);
+check(
+    'croncard keeps the atomic paid claim',
+    strpos($croncard, "payment_Status = 'paid'") !== false
+    && strpos($croncard, 'rowCount() === 0') !== false
+);
+check(
+    'croncard gates cashback on a successful DirectPayment',
+    strpos($croncard, "\$directPaymentResult = DirectPayment(") !== false
+    && strpos($croncard, "if (\$deliveredOk &&") !== false
+);
+check(
+    'croncard gates the auto-confirm channel report on a delivered payment',
+    strpos($croncard, "if (\$deliveredOk && strlen(\$setting['Channel_Report']) > 0)") !== false
+);
+
+echo "\n== payment reconcile top-ups ==\n";
+$reconcile = src('cronbot/payment_reconcile.php');
+$topupBranch = segment(
+    $reconcile,
+    'if (!$invoice && !$service) {',
+    "if (\$invoice && \$invoiceStatus === 'unpaid') {"
+);
+check('payment_reconcile top-up branch is present', $topupBranch !== '');
+check(
+    'payment_reconcile top-up branch calls credit_topup',
+    strpos($topupBranch, "credit_topup(\$order['id_order'])") !== false
+);
+check(
+    'payment_reconcile top-up branch has no manual addBalance credit',
+    strpos($topupBranch, 'addBalance(') === false
+);
+check(
+    'payment_reconcile top-up branch has no duplicate delivered claim',
+    strpos($topupBranch, "reconciled = 'delivered'") === false
+);
+check(
+    'payment_reconcile normalizes the top-up amount once',
+    strpos($topupBranch, "normalize_amount_input(\$order['price']") !== false
+);
+check(
+    'payment_reconcile reports a delayed credit instead of a missing one',
+    strpos($topupBranch, 'credit was delayed') !== false
+    && strpos($topupBranch, 'was paid but never credited') === false
+);
+check(
+    'payment_reconcile normalizes every credit/refund amount',
+    substr_count($reconcile, "normalize_amount_input(\$order['price']") >= 3
+);
+check(
+    'payment_reconcile no longer intvals order prices',
+    strpos($reconcile, "intval(\$order['price'])") === false
+);
+
+echo "\n== agent expiry reset ==\n";
+$expireagent = src('cronbot/expireagent.php');
+check(
+    'expireagent resets role and expiry',
+    strpos($expireagent, "agent = 'f'") !== false
+    && strpos($expireagent, 'expire = NULL') !== false
+);
+check('expireagent resets pricediscount', strpos($expireagent, "pricediscount = '0'") !== false);
+check('expireagent resets maxbuyagent', strpos($expireagent, "maxbuyagent = '0'") !== false);
+$admin = src('admin.php');
+$removeAgentBranch = segment(
+    $admin,
+    "preg_match('/removeagent_(\\w+)/'",
+    "preg_match('/addagent_(\\w+)/'",
+    1600
+);
+check('admin removeagent branch is extractable', $removeAgentBranch !== '');
+check(
+    'admin removeagent clears role, discount, purchase cap, and expiry like the cron',
+    strpos($removeAgentBranch, 'update("user", "agent", "f", "id", $id_user);') !== false
+    && strpos($removeAgentBranch, 'update("user", "pricediscount", "0", "id", $id_user);') !== false
+    && strpos($removeAgentBranch, 'update("user", "maxbuyagent", "0", "id", $id_user);') !== false
+    && strpos($removeAgentBranch, 'update("user", "expire", null, "id", $id_user);') !== false
+);
+
+echo "\n== API user endpoints ==\n";
+$api = src('api/users.php');
+$apiAddBalance = functionBody($api, 'usr_add_balance');
+check('api usr_add_balance is defined', $apiAddBalance !== '');
+check('api add_balance normalizes the amount', strpos($apiAddBalance, 'normalize_amount_input') !== false);
+check(
+    'api add_balance writes an api BalanceLog row with actor 0',
+    strpos($apiAddBalance, "'api'") !== false
+    && strpos($apiAddBalance, "'0'") !== false
+    && strpos($apiAddBalance, 'log_balance_change') !== false
+);
+check('api add_balance guards the 32-bit overflow', strpos($apiAddBalance, '2147483647') !== false);
+check('api add_balance uses addBalance', strpos($apiAddBalance, 'addBalance(') !== false);
+
+$apiIdHelper = functionBody($api, 'api_user_string_id');
+check('api string-id helper rejects non-scalars', strpos($apiIdHelper, 'is_scalar($data[\'chat_id\'])') !== false);
+check('api string-id helper trims to a string', strpos($apiIdHelper, 'trim((string) $data[\'chat_id\'])') !== false);
+check('api string-id helper requires digits', strpos($apiIdHelper, 'ctype_digit($userId)') !== false);
+check(
+    'api add_balance passes the chat id through as a string',
+    strpos($apiAddBalance, 'api_user_string_id($data)') !== false
+    && strpos($apiAddBalance, "intval(\$data['chat_id'])") === false
+);
+check(
+    'api user getter binds chat_id as a string',
+    strpos(functionBody($api, 'usr_user'), 'api_user_string_id($data)') !== false
+    && strpos(functionBody($api, 'usr_user'), "intval(\$data['chat_id'])") === false
+    && strpos(functionBody($api, 'usr_user'), 'PDO::PARAM_STR') !== false
+);
+check(
+    'api withdrawal binds chat_id as a string',
+    strpos(functionBody($api, 'usr_withdrawal'), 'api_user_string_id($data)') !== false
+    && strpos(functionBody($api, 'usr_withdrawal'), "intval(\$data['chat_id'])") === false
+);
+check(
+    'api set limit test binds chat_id as a string',
+    strpos(functionBody($api, 'usr_set_limit_test'), 'api_user_string_id($data)') !== false
+    && strpos(functionBody($api, 'usr_set_limit_test'), "intval(\$data['chat_id'])") === false
+);
+
+$repFields = ['minsaleagent', 'maxsaleagent', 'saleperiodagent', 'salecapagent'];
+$apiUser = functionBody($api, 'usr_user');
+$apiUsers = functionBody($api, 'usr_users');
+$apiSetLimits = functionBody($api, 'usr_set_agent_limits');
+foreach ($repFields as $field) {
+    check("api user getter exposes {$field}", strpos($apiUser, $field) !== false);
+    check("api users list exposes {$field}", strpos($apiUsers, $field) !== false);
+    check("api agent-limit setter writes {$field}", strpos($apiSetLimits, $field) !== false);
+}
+check(
+    'api agent-limit setter validates the sale period',
+    strpos($apiSetLimits, "['none', 'daily', 'monthly']") !== false
+    || strpos($apiSetLimits, '["none", "daily", "monthly"]') !== false
+);
+check(
+    'api agent-limit setter passes the chat id through as a string',
+    strpos($apiSetLimits, 'api_user_string_id($data)') !== false
+    && strpos($apiSetLimits, "intval(\$data['chat_id'])") === false
+);
+check(
+    'api agent-limit setter locks the user row in a transaction',
+    strpos($apiSetLimits, 'beginTransaction') !== false
+    && strpos($apiSetLimits, 'FOR UPDATE') !== false
+    && strpos($apiSetLimits, '$pdo->commit()') !== false
+);
+check(
+    'api dispatches the agent-limit setter',
+    strpos($api, "'set_agent_limits' => usr_set_agent_limits") !== false
+);
+
+echo "\n== panel user balance ==\n";
+$panelUser = src('panel/user.php');
+check('panel normalizes balance changes', strpos($panelUser, 'normalize_amount_input') !== false);
+check(
+    'panel uses addBalance and deductBalance',
+    strpos($panelUser, 'addBalance(') !== false
+    && strpos($panelUser, 'deductBalance(') !== false
+);
+check(
+    'panel logs balance changes with source panel',
+    strpos($panelUser, 'log_balance_change') !== false
+    && strpos($panelUser, "'panel'") !== false
+);
+check('panel guards the 32-bit overflow', strpos($panelUser, '2147483647') !== false);
+check(
+    'panel keeps the page user id as a validated string',
+    strpos($panelUser, '$id = (int)') === false
+    && strpos($panelUser, 'ctype_digit($id)') !== false
+    && strpos($panelUser, 'is_scalar($rawId)') !== false
+);
+check(
+    'panel uses the locked user id for balance credit',
+    strpos($panelUser, '$lockedUserId = trim((string) ($lockedUser[\'id\'] ?? \'\'))') !== false
+    && strpos($panelUser, 'addBalance($lockedUserId, $amount)') !== false
+    && strpos($panelUser, 'addBalance($id, $amount)') === false
+);
+$panelLogPos = strpos($panelUser, 'log_balance_change(');
+$panelLockedIdPos = $panelLogPos === false ? false : strpos($panelUser, '$lockedUserId', $panelLogPos);
+check(
+    'panel logs the locked user id',
+    $panelLogPos !== false
+    && $panelLockedIdPos !== false
+    && ($panelLockedIdPos - $panelLogPos) < 80
+    && strpos($panelUser, '(string) $id') === false
+);
+check(
+    'panel aligns the deduction floor with deductBalance semantics',
+    strpos($panelUser, "=== 'n2'") !== false
+    && strpos($panelUser, '$minBalance = $negativeAllowance > 0 ? -$negativeAllowance : -2147483648;') !== false
+    && strpos($panelUser, '$minBalance = 0;') !== false
+    && strpos($panelUser, '$before - $amount < $minBalance') !== false
+);
+$panelTryPos = strpos($panelUser, 'try {');
+$panelActorPos = strpos($panelUser, '$adminRow = db_fetch');
+$panelCatchPos = strpos($panelUser, 'catch (Throwable $e)');
+check(
+    'panel resolves the admin actor inside the protected block',
+    $panelTryPos !== false
+    && $panelActorPos !== false
+    && $panelCatchPos !== false
+    && $panelTryPos < $panelActorPos
+    && $panelActorPos < $panelCatchPos
+);
+
+echo "\n== gateway cashback gating ==\n";
+$cashbackFiles = [
+    'cronbot/croncard.php',
+    'cronbot/iranpay1.php',
+    'cronbot/plisio.php',
+    'payment/nowpayment.php',
+    'payment/iranpay1.php',
+    'payment/iranpay2.php',
+    'payment/iranpay4.php',
+    'payment/zarinpal.php',
+    'payment/aqayepardakht.php',
+    'payment/variza_webhook.php',
+    'index.php',
+];
+$gateLine = "\$deliveredOk = (\$directPaymentResult['ok'] ?? false) && \$reconciledState !== 'held_limit';";
+foreach ($cashbackFiles as $relativePath) {
+    $source = src($relativePath);
+    check(
+        "{$relativePath} captures the DirectPayment result",
+        strpos($source, '$directPaymentResult = DirectPayment(') !== false
+    );
+    check(
+        "{$relativePath} skips cashback for held_limit payments",
+        strpos($source, $gateLine) !== false
+    );
+    check(
+        "{$relativePath} applies cashback only when delivered",
+        strpos($source, 'if ($deliveredOk &&') !== false
+    );
+}
+
+echo "\n";
+if ($failures > 0) {
+    echo "FAILURES: {$failures}\n";
+    exit(1);
+}
+
+echo "PASS: {$passed} checks\n";
+exit(0);

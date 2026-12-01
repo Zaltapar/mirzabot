@@ -183,16 +183,19 @@ if (!claimPaymentPaid($Payment_report['id_order']))
     return;
 $textbotlang = languagechange();
 try {
-    DirectPayment($data_order_id, "../images.jpg");
+    $directPaymentResult = DirectPayment($data_order_id, "../images.jpg");
 } catch (Throwable $directPaymentError) {
     mirzaReportPaymentFailure('iranpay2', $data_order_id, $directPaymentError);
     return;
 }
 $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackiranpay2", "select")['ValuePay'];
 $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-if ($pricecashback != "0" && !mirzaPaymentWasRefunded($data_order_id)) {
+$reconciledRow = select("Payment_report", "reconciled", "id_order", $data_order_id, "select", ['cache' => false]);
+$reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+$deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($data_order_id)) {
     $result_cashback = ($Payment_report['price'] * $pricecashback) / 100;
-        addBalance($Balance_id['id'], $result_cashback);
+    addBalance($Balance_id['id'], $result_cashback);
     $pricecashback = number_format($pricecashback);
     $text_report = sprintf($textbotlang['paymentGateway']['giftReport'], $result_cashback);
     sendmessage($Balance_id['id'], $text_report, null, 'HTML');

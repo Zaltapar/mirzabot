@@ -66,8 +66,8 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
         continue;
     }
     if (!$invoice && !$service) {
-        $amount = intval($order['price']);
-        if ($amount <= 0 || intval($order['id_user']) <= 0) {
+        $amount = normalize_amount_input($order['price'] ?? null);
+        if ($amount === null || $amount <= 0 || intval($order['id_user']) <= 0) {
             $markDelivered('orphan', $orderId);
             continue;
         }
@@ -99,23 +99,19 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
             continue;
         }
         try {
-            $pdo->beginTransaction();
-            $claim = $pdo->prepare(
-                "UPDATE Payment_report SET reconciled = 'delivered'
-                 WHERE id_order = ? AND (reconciled IS NULL OR reconciled = '')"
-            );
-            $claim->execute([$orderId]);
-            if ($claim->rowCount() !== 1) {
-                $pdo->rollBack();
+            $credit = credit_topup($order['id_order']);
+        } catch (Throwable $e) {
+            mirzaReportCriticalError('payment-reconcile', 'order=' . $orderId . ' top-up credit failed: ' . $e->getMessage());
+            continue;
+        }
+        if (!($credit['ok'] ?? false)) {
+            if (($credit['code'] ?? '') === 'already') {
                 continue;
             }
-            addBalance($order['id_user'], $amount);
-            $pdo->commit();
-        } catch (Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            mirzaReportCriticalError('payment-reconcile', 'order=' . $orderId . ' top-up credit failed: ' . $e->getMessage());
+            mirzaReportCriticalError(
+                'payment-reconcile',
+                'order=' . $orderId . ' top-up was paid but credit_topup refused it: ' . (string) ($credit['message'] ?? ($credit['code'] ?? 'unknown')) . '; manual review needed'
+            );
             continue;
         }
         $chargedText = $textbotlang['users']['Balance']['chargedThanks']
@@ -123,7 +119,7 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
         sendmessage($order['id_user'], sprintf($chargedText, number_format($amount), $orderId), null, 'HTML');
         mirzaReportCriticalError(
             'payment-reconcile',
-            'order=' . $orderId . ' was paid but never credited; added ' . $amount . ' to wallet of user ' . $order['id_user']
+            'order=' . $orderId . ' was paid earlier but the credit was delayed; reconciliation credited ' . $amount . ' to wallet of user ' . $order['id_user']
         );
         continue;
     }
@@ -159,8 +155,8 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
             continue;
         }
 
-        $amount = intval($order['price']);
-        if ($amount <= 0 || intval($order['id_user']) <= 0) {
+        $amount = normalize_amount_input($order['price'] ?? null);
+        if ($amount === null || $amount <= 0 || intval($order['id_user']) <= 0) {
             $markDelivered('manual', $orderId);
             mirzaReportCriticalError('payment-reconcile', 'order=' . $orderId . ' paid but has invalid amount/user; manual review needed');
             continue;
@@ -201,8 +197,8 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
         $serviceUsername = (string) ($service['username'] ?? '');
         $hostInvoice = $invoice ?: select("invoice", "*", "username", $serviceUsername, "select");
         $panelLocation = $hostInvoice ? ($hostInvoice['Service_location'] ?? null) : null;
-        $amount = intval($order['price']);
-        if ($amount <= 0 || intval($order['id_user']) <= 0) {
+        $amount = normalize_amount_input($order['price'] ?? null);
+        if ($amount === null || $amount <= 0 || intval($order['id_user']) <= 0) {
             $markDelivered('manual', $orderId);
             mirzaReportCriticalError('payment-reconcile', 'order=' . $orderId . ' paid but has invalid amount/user; manual review needed');
             continue;

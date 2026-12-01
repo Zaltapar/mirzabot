@@ -97,7 +97,7 @@ if (!claimPaymentPaid($order_id)) {
 }
 
 try {
-    DirectPayment($order_id, "../images.jpg");
+    $directPaymentResult = DirectPayment($order_id, "../images.jpg");
 } catch (Throwable $error) {
     mirzaReportPaymentFailure('iranpay4', $order_id, $error);
     iranpay4_finish(false, $failedTitle, 'پرداخت تایید شد ولی تحویل سرویس خطا داد. با پشتیبانی تماس بگیرید.');
@@ -113,7 +113,10 @@ $statement->execute();
 $buyer = select("user", "*", "id", $payment['id_user'], "select");
 
 $cashback = intval(getPaySettingValue('chashbackiranpay4', '0'));
-if ($cashback > 0 && $buyer && !mirzaPaymentWasRefunded($order_id)) {
+$reconciledRow = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
+$reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+$deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+if ($deliveredOk && $cashback > 0 && $buyer && !mirzaPaymentWasRefunded($order_id)) {
     $reward = intval($price * $cashback / 100);
     if ($reward > 0) {
         addBalance($payment['id_user'], $reward);
