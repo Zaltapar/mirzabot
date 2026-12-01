@@ -50,7 +50,7 @@ while ($Payment_report = ($list_service)->fetch(PDO::FETCH_ASSOC)) {
         if (!claimPaymentPaid($Payment_report['id_order']))
             continue;
         try {
-            DirectPayment($Payment_report['id_order'], "../images.jpg");
+            $directPaymentResult = DirectPayment($Payment_report['id_order'], "../images.jpg");
         } catch (Throwable $directPaymentError) {
             mirzaReportPaymentFailure('plisio-cron', $Payment_report['id_order'], $directPaymentError);
             continue;
@@ -60,7 +60,10 @@ while ($Payment_report = ($list_service)->fetch(PDO::FETCH_ASSOC)) {
         $__q18->bindValue(1, $Payment_report['id_user'], PDO::PARAM_STR);
         $__q18->execute();
         $Balance_id = $__q18->fetch(PDO::FETCH_ASSOC);
-        if ($pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
+        $reconciledRow = select("Payment_report", "reconciled", "id_order", $Payment_report['id_order'], "select", ['cache' => false]);
+        $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+        $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+        if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
             $result = ($Payment_report['price'] * $pricecashback) / 100;
             addBalance($Balance_id['id'], $result);
             $pricecashback = number_format($pricecashback);

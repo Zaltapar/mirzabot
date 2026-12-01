@@ -65,7 +65,7 @@ if ($StatusPayment == 100) {
         if (claimPaymentPaid($invoice_id)) {
             $textbotlang = languagechange();
             try {
-                DirectPayment($invoice_id, "../images.jpg");
+                $directPaymentResult = DirectPayment($invoice_id, "../images.jpg");
             } catch (Throwable $directPaymentError) {
                 mirzaReportPaymentFailure('iranpay1', $invoice_id, $directPaymentError);
                 mirzaPaymentFailurePage(
@@ -76,9 +76,12 @@ if ($StatusPayment == 100) {
             }
             $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackiranpay1", "select")['ValuePay'];
             $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-            if ($pricecashback != "0" && !mirzaPaymentWasRefunded($invoice_id)) {
+            $reconciledRow = select("Payment_report", "reconciled", "id_order", $invoice_id, "select", ['cache' => false]);
+            $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+            $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+            if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($invoice_id)) {
                 $result = ($Payment_report['price'] * $pricecashback) / 100;
-        addBalance($Balance_id['id'], $result);
+                addBalance($Balance_id['id'], $result);
                 $pricecashback = number_format($pricecashback);
                 $text_report = sprintf($textbotlang['paymentGateway']['giftReport'], $result);
                 sendmessage($Balance_id['id'], $text_report, null, 'HTML');

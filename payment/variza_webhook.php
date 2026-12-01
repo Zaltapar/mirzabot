@@ -106,15 +106,18 @@ if (!claimPaymentPaid($order_id)) {
 }
 
 try {
-    DirectPayment($order_id, __DIR__ . "/../images.jpg");
+    $directPaymentResult = DirectPayment($order_id, __DIR__ . "/../images.jpg");
 } catch (Throwable $e) {
     mirzaReportPaymentFailure('variza', $order_id, $e);
     variza_webhook_respond(500, 'delivery failed');
 }
 
-// Cashback like every other gateway.
+// Cashback like every other gateway, only for a delivered payment.
 $cashback = intval(getPaySettingValue('chashbackvariza', '0'));
-if ($cashback > 0 && !mirzaPaymentWasRefunded($order_id)) {
+$reconciledRow = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
+$reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+$deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+if ($deliveredOk && $cashback > 0 && !mirzaPaymentWasRefunded($order_id)) {
     $buyer = select("user", "*", "id", $payment['id_user'], "select");
     if ($buyer) {
         $reward = intval($billed * $cashback / 100);

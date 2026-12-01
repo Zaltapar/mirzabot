@@ -58,7 +58,7 @@ if (is_object($result) && $result->code == "1") {
     if(claimPaymentPaid($invoice_id)){
     $textbotlang = languagechange();
     try {
-        DirectPayment($invoice_id,"../images.jpg");
+        $directPaymentResult = DirectPayment($invoice_id,"../images.jpg");
     } catch (Throwable $directPaymentError) {
         mirzaReportPaymentFailure('aqayepardakht', $invoice_id, $directPaymentError);
         mirzaPaymentFailurePage(
@@ -72,7 +72,10 @@ if (is_object($result) && $result->code == "1") {
     $__q16->bindValue(1, $Payment_report['id_user'], PDO::PARAM_STR);
     $__q16->execute();
     $Balance_id = $__q16->fetch(PDO::FETCH_ASSOC);
-    if($pricecashback != "0" && !mirzaPaymentWasRefunded($invoice_id)){
+    $reconciledRow = select("Payment_report", "reconciled", "id_order", $invoice_id, "select", ['cache' => false]);
+    $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+    $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+    if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($invoice_id)) {
         $result = ($Payment_report['price'] * $pricecashback) / 100;
         addBalance($Balance_id['id'], $result);
         $pricecashback =  number_format($pricecashback);

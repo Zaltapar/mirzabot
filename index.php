@@ -7108,7 +7108,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     update("Payment_report", "dec_not_confirmed", $Payment_report['dec_not_confirmed'] . json_encode($update['message']['successful_payment']), "id_order", $Payment_report['id_order']);
     try {
-        DirectPayment($Payment_report['id_order']);
+        $directPaymentResult = DirectPayment($Payment_report['id_order']);
     } catch (Throwable $directPaymentError) {
         mirzaReportPaymentFailure('telegram-stars', $Payment_report['id_order'], $directPaymentError);
         $deliveryFailedText = $textbotlang['paymentGateway']['deliveryFailed'] ?? 'Your payment was received but the service could not be created. The amount will be refunded to your wallet.';
@@ -7117,7 +7117,10 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackstar", "select")['ValuePay'];
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
+    $reconciledRow = select("Payment_report", "reconciled", "id_order", $Payment_report['id_order'], "select", ['cache' => false]);
+    $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+    $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+    if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
         $result = ($Payment_report['price'] * $pricecashback) / 100;
         addBalance($Balance_id['id'], $result);
         $text_report = sprintf($textbotlang['users']['Discount']['gift-deposit'], $result);

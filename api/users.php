@@ -41,7 +41,7 @@ function usr_users(array $data, string $method): void
         $stmt->execute([':id_user' => $search, ':username' => $search] + $agentParams);
         $totalUsers = (int) $stmt->fetchColumn();
         $totalPages = (int) ceil($totalUsers / $limit);
-        $query = "SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent FROM user WHERE (id  LIKE CONCAT('%', :user_id, '%') OR username  LIKE CONCAT('%', :username, '%')) $agent_type ORDER BY register DESC,Balance DESC LIMIT :limit OFFSET :offset";
+        $query = "SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent,minsaleagent,maxsaleagent,saleperiodagent,salecapagent FROM user WHERE (id  LIKE CONCAT('%', :user_id, '%') OR username  LIKE CONCAT('%', :username, '%')) $agent_type ORDER BY register DESC,Balance DESC LIMIT :limit OFFSET :offset";
         $stmt = $pdo->prepare($query);
         $stmt->bindValue(':username', $q, PDO::PARAM_STR);
         $stmt->bindValue(':user_id', $q, PDO::PARAM_STR);
@@ -79,7 +79,7 @@ function usr_user(array $data, string $method): void
     }
 
     try {
-        $stmt = $pdo->prepare("SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent,limitchangeloc,description_blocking FROM user WHERE id = :user_id");
+        $stmt = $pdo->prepare("SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent,limitchangeloc,description_blocking,minsaleagent,maxsaleagent,saleperiodagent,salecapagent FROM user WHERE id = :user_id");
         $stmt->bindValue(':user_id', intval($data['chat_id']), PDO::PARAM_INT);
         $stmt->execute();
         $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -289,11 +289,37 @@ function usr_add_balance(array $data, string $method): void
     if (!isset($data['chat_id']) || empty($data['chat_id'])) {
         sendJsonResponse(false, "user-id empty", [], 200);
     }
-    $amount = requireInt($data, 'amount', 1);
-    $stmt = $pdo->prepare("UPDATE user SET Balance = Balance + :amount WHERE id = :user_id");
-    $stmt->bindValue(':user_id', intval($data['chat_id']), PDO::PARAM_INT);
-    $stmt->bindValue(':amount', $amount, PDO::PARAM_INT);
-    $stmt->execute();
+    $amount = normalize_amount_input($data['amount'] ?? null);
+    if ($amount === null || $amount <= 0) {
+        sendJsonResponse(false, "amount invalid", [], 200);
+    }
+    $userId = intval($data['chat_id']);
+
+    try {
+        $pdo->beginTransaction();
+        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
+        $lock->execute([$userId]);
+        $userRow = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($userRow)) {
+            $pdo->rollBack();
+            sendJsonResponse(false, "user not found", [], 200);
+        }
+        $before = intval($userRow['Balance'] ?? 0);
+        if ($before + $amount > 2147483647) {
+            $pdo->rollBack();
+            sendJsonResponse(false, "balance limit exceeded", [], 200);
+        }
+        addBalance($userId, $amount);
+        log_balance_change((string) $userId, $amount, $before, $before + $amount, 'api', 'API balance credit', '0');
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log("API add_balance failed for user {$userId}: " . $e->getMessage());
+        sendJsonResponse(false, "An error occurred while adding balance", [], 500);
+    }
+
     $text_balance = sprintf($textbotlang['users']['Balance']['added'], $amount);
     sendmessage($data['chat_id'], $text_balance, null, 'html');
     sendJsonResponse(true, "Successful");
@@ -750,6 +776,81 @@ function usr_SetLimitChangeLocation(array $data, string $method): void
     sendJsonResponse(true, "Successful");
 }
 
+function usr_set_agent_limits(array $data, string $method): void
+{
+    global $pdo;
+
+    validateMethod('POST', $method);
+
+    if (!isset($data['chat_id']) || empty($data['chat_id'])) {
+        sendJsonResponse(false, "user-id empty", [], 200);
+    }
+    $userId = intval($data['chat_id']);
+    $user = select("user", "*", "id", $userId, "select");
+    if (!is_array($user)) {
+        sendJsonResponse(false, "user not found", [], 200);
+    }
+    if (!in_array((string) ($user['agent'] ?? ''), ['n', 'n2'], true)) {
+        sendJsonResponse(false, "user is not an agent", [], 200);
+    }
+
+    $current = agent_sale_limits_get((string) $userId, $pdo);
+    $limits = [
+        'minsaleagent' => (int) ($current['min'] ?? 0),
+        'maxsaleagent' => (int) ($current['max'] ?? 0),
+        'saleperiodagent' => (string) ($current['period'] ?? 'none'),
+        'salecapagent' => (int) ($current['cap'] ?? 0),
+    ];
+
+    $provided = false;
+    foreach (['minsaleagent', 'maxsaleagent', 'saleperiodagent', 'salecapagent'] as $field) {
+        if (!array_key_exists($field, $data)) {
+            continue;
+        }
+        if ($field === 'saleperiodagent') {
+            $period = strtolower(trim((string) $data[$field]));
+            if (!in_array($period, ['none', 'daily', 'monthly'], true)) {
+                sendJsonResponse(false, "saleperiodagent invalid", [], 200);
+            }
+            $limits[$field] = $period;
+            $provided = true;
+            continue;
+        }
+        $value = normalize_non_negative_amount($data[$field]);
+        if ($value === null || $value > 2147483647) {
+            sendJsonResponse(false, "{$field} invalid", [], 200);
+        }
+        $limits[$field] = $value;
+        $provided = true;
+    }
+    if (!$provided) {
+        sendJsonResponse(false, "no agent limits provided", [], 200);
+    }
+
+    if ($limits['minsaleagent'] > 0 && $limits['maxsaleagent'] > 0 && $limits['maxsaleagent'] < $limits['minsaleagent']) {
+        sendJsonResponse(false, "maxsaleagent is below minsaleagent", [], 200);
+    }
+    if ($limits['saleperiodagent'] !== 'none' && $limits['salecapagent'] > 0) {
+        $currentForPeriod = agent_sale_current_total((string) $userId, $limits['saleperiodagent'], $pdo);
+        if ($limits['salecapagent'] < $currentForPeriod) {
+            sendJsonResponse(false, "salecapagent is below the current period turnover", [], 200);
+        }
+    }
+
+    $stmt = $pdo->prepare(
+        "UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ? WHERE id = ?"
+    );
+    $stmt->execute([
+        $limits['minsaleagent'],
+        $limits['maxsaleagent'],
+        $limits['saleperiodagent'],
+        $limits['salecapagent'],
+        $userId,
+    ]);
+    clearSelectCache('user');
+    sendJsonResponse(true, "Successful");
+}
+
 match ($action) {
     'users' => usr_users($data, $method),
     'user' => usr_user($data, $method),
@@ -780,6 +881,7 @@ match ($action) {
     "set_price_time_agent_bot" => usr_set_price_time_agent_bot($data, $method),
     "SetPanelAgentShow" => usr_SetPanelAgentShow($data, $method),
     "SetLimitChangeLocation" => usr_SetLimitChangeLocation($data, $method),
+    'set_agent_limits' => usr_set_agent_limits($data, $method),
     default => sendJsonResponse(false, "Action Invalid"),
 };
 

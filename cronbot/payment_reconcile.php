@@ -99,23 +99,19 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
             continue;
         }
         try {
-            $pdo->beginTransaction();
-            $claim = $pdo->prepare(
-                "UPDATE Payment_report SET reconciled = 'delivered'
-                 WHERE id_order = ? AND (reconciled IS NULL OR reconciled = '')"
-            );
-            $claim->execute([$orderId]);
-            if ($claim->rowCount() !== 1) {
-                $pdo->rollBack();
+            $credit = credit_topup($order['id_order']);
+        } catch (Throwable $e) {
+            mirzaReportCriticalError('payment-reconcile', 'order=' . $orderId . ' top-up credit failed: ' . $e->getMessage());
+            continue;
+        }
+        if (!($credit['ok'] ?? false)) {
+            if (($credit['code'] ?? '') === 'already') {
                 continue;
             }
-            addBalance($order['id_user'], $amount);
-            $pdo->commit();
-        } catch (Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            mirzaReportCriticalError('payment-reconcile', 'order=' . $orderId . ' top-up credit failed: ' . $e->getMessage());
+            mirzaReportCriticalError(
+                'payment-reconcile',
+                'order=' . $orderId . ' top-up was paid but credit_topup refused it: ' . (string) ($credit['message'] ?? ($credit['code'] ?? 'unknown')) . '; manual review needed'
+            );
             continue;
         }
         $chargedText = $textbotlang['users']['Balance']['chargedThanks']

@@ -21,16 +21,19 @@ if (isset($data['payment_status']) && $data['payment_status'] == "finished") {
         if (!claimPaymentPaid($Payment_report['id_order']))
             return;
         try {
-            DirectPayment($Payment_report['id_order'], "../images.jpg");
+            $directPaymentResult = DirectPayment($Payment_report['id_order'], "../images.jpg");
         } catch (Throwable $directPaymentError) {
             mirzaReportPaymentFailure('nowpayment', $Payment_report['id_order'], $directPaymentError);
             return;
         }
         $pricecashback = select("PaySetting", "ValuePay", "NamePay", "cashbacknowpayment", "select")['ValuePay'];
         $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-        if ($pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
+        $reconciledRow = select("Payment_report", "reconciled", "id_order", $Payment_report['id_order'], "select", ['cache' => false]);
+        $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+        $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+        if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
             $result = ($Payment_report['price'] * $pricecashback) / 100;
-        addBalance($Balance_id['id'], $result);
+            addBalance($Balance_id['id'], $result);
             $pricecashback = number_format($pricecashback);
             $text_report = sprintf($textbotlang['paymentGateway']['giftReport'], $result);
             sendmessage($Balance_id['id'], $text_report, null, 'HTML');

@@ -21,12 +21,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'add_balance') {
-        $amount = (int) ($_POST['amount'] ?? 0);
-        if ($amount >= 1000) {
-            db_query($pdo, "UPDATE user SET Balance = Balance + ? WHERE id = ?", [$amount, $id]);
-            flash('success', number_format($amount) . $textbotlang['panel']['userBalanceAddedSuffix']);
-        } else {
+        $rawAmount = trim((string) ($_POST['amount'] ?? ''));
+        $isDeduction = str_starts_with($rawAmount, '-');
+        $amount = normalize_amount_input(ltrim($rawAmount, '+-'));
+        if ($amount === null || $amount < 1000) {
             flash('error', $textbotlang['panel']['userMinAmountToman']);
+        } else {
+            $adminRow = db_fetch($pdo, "SELECT id_admin FROM admin WHERE username = ?", [$_SESSION['admin_user'] ?? '']);
+            $actorId = is_array($adminRow) ? (string) ($adminRow['id_admin'] ?? '') : '';
+            if ($actorId === '') {
+                $actorId = '0';
+            }
+            try {
+                $pdo->beginTransaction();
+                $lockedUser = db_fetch($pdo, "SELECT * FROM user WHERE id = ? FOR UPDATE", [$id]);
+                if (!$lockedUser) {
+                    throw new RuntimeException('user not found');
+                }
+                $before = (int) ($lockedUser['Balance'] ?? 0);
+                if ($isDeduction) {
+                    if (!deductBalance($lockedUser, $amount)) {
+                        $pdo->rollBack();
+                        flash('error', $textbotlang['users']['Balance']['notEnoughBalance']);
+                        header("Location: user.php?id=$id");
+                        exit;
+                    }
+                    $delta = -$amount;
+                } else {
+                    if ($before + $amount > 2147483647) {
+                        $pdo->rollBack();
+                        flash('error', $textbotlang['Admin']['depositSettings']['balanceOverflow']);
+                        header("Location: user.php?id=$id");
+                        exit;
+                    }
+                    addBalance($id, $amount);
+                    $delta = $amount;
+                }
+                log_balance_change(
+                    (string) $id,
+                    $delta,
+                    $before,
+                    $before + $delta,
+                    'panel',
+                    $isDeduction ? 'Panel balance deduction' : 'Panel balance credit',
+                    $actorId
+                );
+                $pdo->commit();
+                if ($isDeduction) {
+                    flash('success', sprintf($textbotlang['users']['Balance']['deducted'], number_format($amount)));
+                } else {
+                    flash('success', number_format($amount) . $textbotlang['panel']['userBalanceAddedSuffix']);
+                }
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                error_log('panel balance change failed for user ' . $id . ': ' . $e->getMessage());
+                flash('error', $textbotlang['Admin']['depositSettings']['manualBalanceFailed']);
+            }
         }
     } elseif ($action === 'set_role') {
         $newRole = $_POST['new_role'] ?? 'f';
@@ -462,7 +514,7 @@ include __DIR__ . '/inc/layout_head.php';
                 <input type="hidden" name="action" value="add_balance">
                 <div class="field">
                     <label><?= $textbotlang['panel']['userDetailUser'] ?></label>
-                    <input type="number" name="amount" class="input" placeholder="<?= htmlspecialchars($textbotlang['panel']['userAmountPlaceholder']) ?>" min="1000" required>
+                    <input type="number" name="amount" class="input" placeholder="<?= htmlspecialchars($textbotlang['panel']['userAmountPlaceholder']) ?>" step="1" required>
                     <span class="field-hint"><?= $textbotlang['panel']['userDetailAmount'] ?> <strong><?= number_format($balance) ?> <?= $textbotlang['panel']['userDetailMethod'] ?></strong></span>
                 </div>
             </div>

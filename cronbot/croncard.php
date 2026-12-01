@@ -23,6 +23,7 @@ $list_Exceptions = is_string($list_Exceptions) ? json_decode($list_Exceptions, t
 if (!is_array($list_Exceptions)) {
     $list_Exceptions = [];
 }
+$autoconfirmmax = normalize_non_negative_amount(select("PaySetting", "ValuePay", "NamePay", "autoconfirmmax", "select")['ValuePay'] ?? null) ?? 0;
 $timecheck = $setting['timeauto_not_verify'] * 60;
 $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE payment_Status = 'waiting' AND (Payment_Method = 'cart to cart' OR Payment_Method = 'arze digital offline') AND bottype IS NULL");
 $stmt->execute();
@@ -40,20 +41,44 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     if ($Payment_report['payment_Status'] == "paid") {
         continue;
     }
+    if (empty($Payment_report['message_id'])) {
+        continue;
+    }
+    if ($autoconfirmmax > 0 && intval($Payment_report['price']) > $autoconfirmmax) {
+        continue;
+    }
+    $linkedOrder = paymentOrder($Payment_report['id_order']);
+    $linkedInvoice = $linkedOrder['invoice'];
+    $linkedService = $linkedOrder['service'];
+    if (is_array($linkedInvoice) || is_array($linkedService)) {
+        $expectedAmount = is_array($linkedInvoice)
+            ? intval($linkedInvoice['payable_amount'] ?? 0)
+            : intval($linkedService['payable_amount'] ?? 0);
+        if ($expectedAmount <= 0 || intval($Payment_report['price']) !== $expectedAmount) {
+            mirzaReportCriticalError(
+                'croncard',
+                'order=' . $Payment_report['id_order'] . ' auto-confirm skipped: payment amount ' . intval($Payment_report['price']) . ' does not match linked order payable amount ' . $expectedAmount
+            );
+            continue;
+        }
+    }
     $stmtPaid = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', dec_not_confirmed = ? WHERE id_order = ? AND payment_Status = 'waiting'");
     $stmtPaid->execute([$textbotlang['common']['labels']['autoConfirmedByBot'], $Payment_report['id_order']]);
     clearSelectCache('Payment_report');
     if ($stmtPaid->rowCount() === 0)
         continue;
     try {
-        DirectPayment($Payment_report['id_order'], "../images.jpg");
+        $directPaymentResult = DirectPayment($Payment_report['id_order'], "../images.jpg");
     } catch (Throwable $directPaymentError) {
         mirzaReportPaymentFailure('croncard', $Payment_report['id_order'], $directPaymentError);
         continue;
     }
     $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackcart", "select")['ValuePay'];
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
+    $reconciledRow = select("Payment_report", "reconciled", "id_order", $Payment_report['id_order'], "select", ['cache' => false]);
+    $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+    $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+    if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($Payment_report['id_order'])) {
         $result = ($Payment_report['price'] * $pricecashback) / 100;
         addBalance($Balance_id['id'], $result);
         $pricecashback = number_format($pricecashback);
