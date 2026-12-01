@@ -155,8 +155,8 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
             continue;
         }
 
-        $amount = intval($order['price']);
-        if ($amount <= 0 || intval($order['id_user']) <= 0) {
+        $amount = normalize_amount_input($order['price'] ?? null);
+        if ($amount === null || $amount <= 0 || intval($order['id_user']) <= 0) {
             $markDelivered('manual', $orderId);
             mirzaReportCriticalError('payment-reconcile', 'order=' . $orderId . ' paid but has invalid amount/user; manual review needed');
             continue;
@@ -197,8 +197,8 @@ while ($order = $stmt->fetch(PDO::FETCH_ASSOC)) {
         $serviceUsername = (string) ($service['username'] ?? '');
         $hostInvoice = $invoice ?: select("invoice", "*", "username", $serviceUsername, "select");
         $panelLocation = $hostInvoice ? ($hostInvoice['Service_location'] ?? null) : null;
-        $amount = intval($order['price']);
-        if ($amount <= 0 || intval($order['id_user']) <= 0) {
+        $amount = normalize_amount_input($order['price'] ?? null);
+        if ($amount === null || $amount <= 0 || intval($order['id_user']) <= 0) {
             $markDelivered('manual', $orderId);
             mirzaReportCriticalError('payment-reconcile', 'order=' . $orderId . ' paid but has invalid amount/user; manual review needed');
             continue;

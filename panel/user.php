@@ -45,12 +45,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $before = (int) ($lockedUser['Balance'] ?? 0);
                 if ($isDeduction) {
-                    $minBalance = 0;
                     if (($lockedUser['agent'] ?? '') === 'n2') {
                         $negativeAllowance = intval($lockedUser['maxbuyagent'] ?? 0);
-                        if ($negativeAllowance > 0) {
-                            $minBalance = -$negativeAllowance;
-                        }
+                        // Match deductBalance(): 0 means no policy floor, but the
+                        // signed INT wallet column still needs an explicit
+                        // underflow guard.
+                        $minBalance = $negativeAllowance > 0 ? -$negativeAllowance : -2147483648;
+                    } else {
+                        $minBalance = 0;
                     }
                     if ($before - $amount < $minBalance || !deductBalance($lockedUser, $amount)) {
                         $pdo->rollBack();

@@ -133,6 +133,15 @@ check(
     substr_count($croncard, '$paymentAmount') >= 5
 );
 check(
+    'croncard uses the normalized amount for cashback',
+    strpos($croncard, '($paymentAmount * $pricecashback)') !== false
+    && strpos($croncard, "(\$Payment_report['price'] * \$pricecashback)") === false
+);
+check(
+    'croncard uses the normalized amount in the admin report',
+    strpos($croncard, "newPaymentAutoConfirm'], \$Balance_id['id'], \$paymentAmount,") !== false
+);
+check(
     'croncard keeps the atomic paid claim',
     strpos($croncard, "payment_Status = 'paid'") !== false
     && strpos($croncard, 'rowCount() === 0') !== false
@@ -171,6 +180,14 @@ check(
     'payment_reconcile reports a delayed credit instead of a missing one',
     strpos($topupBranch, 'credit was delayed') !== false
     && strpos($topupBranch, 'was paid but never credited') === false
+);
+check(
+    'payment_reconcile normalizes every credit/refund amount',
+    substr_count($reconcile, "normalize_amount_input(\$order['price']") >= 3
+);
+check(
+    'payment_reconcile no longer intvals order prices',
+    strpos($reconcile, "intval(\$order['price'])") === false
 );
 
 echo "\n== agent expiry reset ==\n";
@@ -273,10 +290,11 @@ check(
     && strpos($panelUser, '(string) $id') === false
 );
 check(
-    'panel guards the deduction lower bound explicitly',
-    strpos($panelUser, '$minBalance') !== false
+    'panel aligns the deduction floor with deductBalance semantics',
+    strpos($panelUser, "=== 'n2'") !== false
+    && strpos($panelUser, '$minBalance = $negativeAllowance > 0 ? -$negativeAllowance : -2147483648;') !== false
+    && strpos($panelUser, '$minBalance = 0;') !== false
     && strpos($panelUser, '$before - $amount < $minBalance') !== false
-    && strpos($panelUser, 'if ($negativeAllowance > 0)') !== false
 );
 $panelTryPos = strpos($panelUser, 'try {');
 $panelActorPos = strpos($panelUser, '$adminRow = db_fetch');
