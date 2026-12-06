@@ -1006,6 +1006,23 @@ function mini_purchase(array $data, string $method): void
         ));
         return;
     }
+    // Hard gates: admin-configured requirements must be satisfied before any
+    // balance is debited or anything is created on the panel. Each gate only
+    // applies when the admin actually configured it.
+    if (trim((string) ($setting['terms_text'] ?? '')) !== '' && (string) ($user_info['terms_accepted'] ?? '') !== '1') {
+        echo json_encode(['status' => false, 'msg' => 'terms_required', 'obj' => []]);
+        return;
+    }
+    $requiredChannels = select("channels", "link", null, null, "FETCH_COLUMN");
+    if (is_array($requiredChannels) && count($requiredChannels) > 0 && (string) ($user_info['joinchannel'] ?? '') !== 'active') {
+        echo json_encode(['status' => false, 'msg' => 'channel_required', 'obj' => []]);
+        return;
+    }
+    $purchaseFeatures = json_decode((string) ($setting['miniapp_features'] ?? ''), true);
+    if (is_array($purchaseFeatures) && isset($purchaseFeatures['purchase']) && !$purchaseFeatures['purchase']) {
+        echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
+        return;
+    }
     if (intval($user_info['pricediscount']) != 0) {
         $result = ($product['price_product'] * $user_info['pricediscount']) / 100;
         $product['price_product'] = $product['price_product'] - $result;
@@ -1515,11 +1532,34 @@ function mini_service_toggle(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
         return;
     }
+    // Only user-owned active/disabled services may be toggled. Anything else
+    // (admin suspension, removal, failed or unpaid orders) is terminal here.
+    $invoiceStatus = strtolower(trim((string) ($invoice['Status'] ?? '')));
+    $terminalStatuses = ['disablebyadmin', 'removebyadmin', 'removebyuser', 'removetime', 'failed', 'unsuccessful', 'unpaid'];
+    if (!in_array($invoiceStatus, ['active', 'disabled'], true) || in_array($invoiceStatus, $terminalStatuses, true)) {
+        echo json_encode(['status' => false, 'msg' => 'service_not_toggleable', 'obj' => []]);
+        return;
+    }
     $panelName = (string) $invoice['Service_location'];
     $live = panelUserCached($panelName, $username, 20, true);
-    $current = $live['status'] ?? '';
+    $current = strtolower(trim((string) (is_array($live) ? ($live['status'] ?? '') : '')));
     if (!in_array($current, ['active', 'disabled'], true)) {
-        echo json_encode(['status' => false, 'msg' => "Service cannot be toggled in its current state", 'obj' => []]);
+        echo json_encode(['status' => false, 'msg' => 'service_not_toggleable', 'obj' => []]);
+        return;
+    }
+    // Expired or exhausted services are not toggleable; their lifecycle jobs
+    // own them. Service_time 0 and data_limit 0 both mean unlimited.
+    $serviceTime = (int) ($invoice['Service_time'] ?? 0);
+    $timeSell = (int) ($invoice['time_sell'] ?? 0);
+    $expiresAt = $timeSell + $serviceTime * 86400;
+    if ($serviceTime > 0 && $timeSell > 0 && $expiresAt < time()) {
+        echo json_encode(['status' => false, 'msg' => 'service_not_toggleable', 'obj' => []]);
+        return;
+    }
+    $dataLimit = is_numeric($live['data_limit'] ?? null) ? (float) $live['data_limit'] : 0;
+    $usedTraffic = is_numeric($live['used_traffic'] ?? null) ? (float) $live['used_traffic'] : 0;
+    if ($dataLimit > 0 && max($dataLimit - $usedTraffic, 0) <= 0) {
+        echo json_encode(['status' => false, 'msg' => 'service_not_toggleable', 'obj' => []]);
         return;
     }
     $target = $enabled ? 'active' : 'disabled';
@@ -1530,7 +1570,7 @@ function mini_service_toggle(array $data, string $method): void
     $res = $ManagePanel->Change_status($username, $panelName);
     $ok = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
     if ($ok) {
-        update("invoice", "Status", $target === 'disabled' ? 'disablebyadmin' : 'active', "id_invoice", $invoice['id_invoice']);
+        update("invoice", "Status", $target, "id_invoice", $invoice['id_invoice']);
         bustPanelDataCache($panelName, $username);
     }
     http_response_code($ok ? 200 : 502);

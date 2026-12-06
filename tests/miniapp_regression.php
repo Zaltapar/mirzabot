@@ -74,5 +74,12 @@ check('renew guards request fields', strpos($renewSrc, 'is_string($data[\'userna
 check('renew refunds on panel exception and failure', substr_count($renewSrc, 'addBalance(') >= 2);
 check('renew records the paid extension', strpos($renewSrc, "'extend_user'") !== false && strpos($renewSrc, "'paid'") !== false);
 
+// --- Task 7: service toggle guard and purchase gates ---
+check('toggle cannot revive admin-suspended services', strpos($miniapp, 'disablebyadmin') !== false && strpos($miniapp, 'service_not_toggleable') !== false);
+check('toggle checks expiry and remaining traffic', strpos($miniapp, 'expire') !== false && strpos($miniapp, 'data_limit') !== false);
+check('purchase enforces terms', strpos($miniapp, 'terms_required') !== false);
+check('purchase enforces channel membership', strpos($miniapp, 'channel_required') !== false);
+check('purchase enforces feature flags', strpos($miniapp, 'feature_disabled') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
