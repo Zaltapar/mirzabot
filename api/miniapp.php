@@ -104,12 +104,13 @@ $errorreport = topicId('errorreport');
 $porsantreport = topicId('porsantreport');
 $buyreport = topicId('buyreport');
 $action = $data['actions'] ?? '';
+$auditAction = is_scalar($action) ? (string) $action : '';
 
 // One audit row per authenticated action. logApiRequest() strips
 // Authorization/token/cookie from the headers it stores, and only the
 // method and user id are recorded as payload.
 try {
-    logApiRequest($headers, ['method' => $method, 'user_id' => (string) $usercheck['id']], (string) $action);
+    logApiRequest($headers, ['method' => $method, 'user_id' => (string) $usercheck['id']], $auditAction);
 } catch (Throwable $e) {
     error_log('miniapp audit log: ' . $e->getMessage());
 }
@@ -808,6 +809,42 @@ function mini_custom_price(array $data, string $method): void
     }
 }
 
+function mini_idempotency_key(array $data): string
+{
+    $key = $_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? ($data['idempotency_key'] ?? '');
+    $key = is_scalar($key) ? trim((string) $key) : '';
+    return preg_match('/^[A-Za-z0-9._:-]{8,128}$/', $key) ? $key : '';
+}
+
+function mini_idempotency_claim(PDO $pdo, string $userId, string $action, string $key): array
+{
+    if ($key === '') {
+        return ['state' => 'new', 'response' => null];
+    }
+    $hash = hash('sha256', $userId . '|' . $action . '|' . $key);
+    $stmt = $pdo->prepare("SELECT response FROM idempotency_keys WHERE idem_hash = ? LIMIT 1");
+    $stmt->execute([$hash]);
+    $stored = $stmt->fetchColumn();
+    return $stored === false ? ['state' => 'new', 'response' => null] : ['state' => 'replay', 'response' => (string) $stored];
+}
+
+function mini_idempotency_store(PDO $pdo, string $userId, string $action, string $key, string $response): void
+{
+    if ($key === '') {
+        return;
+    }
+    $hash = hash('sha256', $userId . '|' . $action . '|' . $key);
+    try {
+        $stmt = $pdo->prepare("INSERT INTO idempotency_keys (idem_hash, user_id, action, response, created_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE response = response");
+        $stmt->execute([$hash, $userId, $action, $response, time()]);
+        if (random_int(1, 20) === 1) {
+            $pdo->prepare("DELETE FROM idempotency_keys WHERE created_at < ?")->execute([time() - 86400]);
+        }
+    } catch (Throwable $e) {
+        error_log('idempotency store: ' . $e->getMessage());
+    }
+}
+
 function mini_purchase(array $data, string $method): void
 {
     global $pdo, $setting, $textbotlang, $ManagePanel, $errorreport, $porsantreport, $buyreport, $usercheck;
@@ -819,9 +856,25 @@ function mini_purchase(array $data, string $method): void
         ]);
         return;
     }
+    $idemKey = mini_idempotency_key($data);
+    $idem = mini_idempotency_claim($pdo, (string) $data['user_id'], 'purchase', $idemKey);
+    if ($idem['state'] === 'replay') {
+        echo $idem['response'];
+        return;
+    }
+    // Only definitive outcomes are stored: a retry must be able to retry
+    // transient failures (panel errors, exceptions) but never re-buy.
+    $idemReply = function (array $payload) use ($pdo, $data, $idemKey): void {
+        $responseJson = json_encode($payload);
+        if ($responseJson === false) {
+            return;
+        }
+        echo $responseJson;
+        mini_idempotency_store($pdo, (string) $data['user_id'], 'purchase', $idemKey, $responseJson);
+    };
     if (!empty($data['custom_username']) && !preg_match('~(?!_)^[a-z][a-z\d_]{2,32}(?<!_)$~i', (string) $data['custom_username'])) {
         http_response_code(400);
-        echo json_encode(array(
+        $idemReply(array(
             'status' => false,
             'msg' => strip_tags($textbotlang['users']['invalidusername'])
         ));
@@ -880,7 +933,7 @@ function mini_purchase(array $data, string $method): void
             }
             if ($blocked) {
                 http_response_code(403);
-                echo json_encode(array(
+                $idemReply(array(
                     'status' => false,
                     'msg' => $textbotlang['users']['sell']['productNotFound']
                 ));
@@ -891,7 +944,7 @@ function mini_purchase(array $data, string $method): void
         $agentKey = $user_info['agent'];
         if (intval(panelAgentValue($panel['customvolume'], $agentKey)) !== 1 || $panel['type'] == "Manualsale") {
             http_response_code(403);
-            echo json_encode(array(
+            $idemReply(array(
                 'status' => false,
                 'msg' => $textbotlang['users']['sell']['invalidVolumeRestart']
             ));
@@ -907,7 +960,7 @@ function mini_purchase(array $data, string $method): void
         if (!is_array($customsrvice) || !isset($customsrvice['traffic_gb'], $customsrvice['time_days'])
             || !is_numeric($customsrvice['traffic_gb']) || !is_numeric($customsrvice['time_days'])) {
             http_response_code(500);
-            echo json_encode(array(
+            $idemReply(array(
                 'status' => false,
                 'msg' => $textbotlang['users']['sell']['invalidVolumeRestart']
             ));
@@ -924,7 +977,7 @@ function mini_purchase(array $data, string $method): void
         );
         if (intval($product['Volume_constraint']) > $maxvolume or intval($product['Volume_constraint']) < $mainvolume) {
             http_response_code(500);
-            echo json_encode(array(
+            $idemReply(array(
                 'status' => false,
                 'msg' => $textbotlang['users']['sell']['invalidVolumeRestart']
             ));
@@ -932,7 +985,7 @@ function mini_purchase(array $data, string $method): void
         }
         if (intval($product['Service_time']) > $maxtime or intval($product['Service_time']) < $maintime) {
             http_response_code(500);
-            echo json_encode(array(
+            $idemReply(array(
                 'status' => false,
                 'msg' => $textbotlang['users']['sell']['invalidTimeRestart']
             ));
@@ -940,7 +993,7 @@ function mini_purchase(array $data, string $method): void
         }
         if ($product['price_product'] <= 0) {
             http_response_code(403);
-            echo json_encode(array(
+            $idemReply(array(
                 'status' => false,
                 'msg' => $textbotlang['users']['sell']['invalidVolumeRestart']
             ));
@@ -949,7 +1002,7 @@ function mini_purchase(array $data, string $method): void
     }
     if (empty($product)) {
         http_response_code(500);
-        echo json_encode(array(
+        $idemReply(array(
             'status' => false,
             'msg' => $textbotlang['users']['sell']['productNotFound']
         ));
@@ -975,7 +1028,7 @@ function mini_purchase(array $data, string $method): void
         $stmt->execute([':price' => $price_product, ':id' => $user_info['id'], ':price_check' => $price_product, ':min_balance' => $min_balance]);
         if ($stmt->rowCount() === 0) {
             http_response_code(500);
-            echo json_encode(array(
+            $idemReply(array(
                 'status' => false,
                 'msg' => $error_msg
             ));
@@ -1194,7 +1247,7 @@ function mini_purchase(array $data, string $method): void
             'reply_markup' => $Response
         ]);
     }
-    echo json_encode(array(
+    $responseJson = json_encode(array(
         'success' => true,
         "message" => "ok",
         "order_id" => $randomString,
@@ -1205,6 +1258,10 @@ function mini_purchase(array $data, string $method): void
             "expire" => $datetimestep
         )
     ));
+    echo $responseJson;
+    if ($responseJson !== false) {
+        mini_idempotency_store($pdo, (string) $data['user_id'], 'purchase', $idemKey, $responseJson);
+    }
 }
 
 function mini_owns_service(string $user_id, string $username): ?array

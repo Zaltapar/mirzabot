@@ -31,6 +31,9 @@ check('rate limiter cleans old windows', strpos($rate, 'DELETE FROM rate_limits'
 check('miniapp enforces token expiry', strpos($miniapp, 'token_expires_at') !== false);
 check('miniapp has a logout action', strpos($miniapp, "'logout'") !== false && strpos($miniapp, 'mini_logout(') !== false);
 check('miniapp writes an audit log entry', strpos($miniapp, 'logApiRequest(') !== false);
+check('purchase uses an idempotency key', strpos($miniapp, 'Idempotency-Key') !== false || strpos($miniapp, 'idempotency_key') !== false);
+check('idempotency stores responses', strpos($miniapp, 'INSERT INTO idempotency_keys') !== false);
+check('idempotency replays stored responses', strpos($miniapp, 'idem_hash') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
