@@ -26,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $admin = select("admin", "*", "username", $username, "select");
 
-    $dummyHash = '$2y$10$dummy.hash.for.timing.attack.prevention.xxxxxxxxxxxxxxxx';
+    $dummyHash = '$2y$12$a8NXQB8CCTe97AwMVJ3mv.BJ9aY4W1Fn8qv0EdGItTjjBNs5WOvUC';
     $storedHash = $admin ? (string) $admin['password'] : $dummyHash;
 
     $isCorrect = false;
@@ -45,6 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       }
       clear_login_rate($ip);
       session_regenerate_id(true);
+      $_SESSION['csrf'] = bin2hex(random_bytes(32));
       $_SESSION['admin_user'] = $admin['username'];
       $_SESSION['login_time'] = time();
       flash('success', $textbotlang['panel']['loginWelcomeBack'] . $admin['username']);

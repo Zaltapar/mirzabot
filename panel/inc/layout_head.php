@@ -153,10 +153,15 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
             <span class="nav-icon"><?= icon('settings') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutProfileMenuLabel'] ?></span>
           </a>
-          <a href="logout.php" class="nav-item" title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>">
-            <span class="nav-icon"><?= icon('logout') ?></span><span
-              class="nav-label"><?= $textbotlang['panel']['layoutNotificationsLabel'] ?></span>
-          </a>
+          <form method="POST" action="logout.php" style="margin:0">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <button type="submit" class="nav-item"
+              style="width:100%;background:none;border:0;font-family:inherit;text-align:inherit"
+              title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>">
+              <span class="nav-icon"><?= icon('logout') ?></span><span
+                class="nav-label"><?= $textbotlang['panel']['layoutNotificationsLabel'] ?></span>
+            </button>
+          </form>
         </div>
       </nav>
       <div class="sidebar-foot">
@@ -184,8 +189,11 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
         <div class="topbar-tools">
           <a href="settings.php" class="icon-btn"
             title="<?= $textbotlang['panel']['layoutPageTitleSettings'] ?>"><?= icon('settings', 16) ?></a>
-          <a href="logout.php" class="icon-btn"
-            title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>"><?= icon('logout', 16) ?></a>
+          <form method="POST" action="logout.php" style="margin:0;display:inline-flex">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <button type="submit" class="icon-btn" style="padding:0"
+              title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>"><?= icon('logout', 16) ?></button>
+          </form>
         </div>
       </header>
       <main class="content">

@@ -58,26 +58,43 @@ function move_display_order(PDO $pdo, string $table, int $id, int $position): vo
         }
     }
 }
+function auth_denied_response(): void
+{
+    $accept = strtolower($_SERVER['HTTP_ACCEPT'] ?? '');
+    $requestedWith = strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '');
+    $contentType = strtolower($_SERVER['CONTENT_TYPE'] ?? '');
+    $wantsJson = str_contains($accept, 'application/json')
+        || $requestedWith === 'xmlhttprequest'
+        || str_contains($contentType, 'application/json');
+
+    if ($wantsJson) {
+        http_response_code(401);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'error' => 'unauthenticated']);
+        exit;
+    }
+
+    header('Location: login.php');
+    exit;
+}
+
 function require_auth(): void
 {
     if (session_status() === PHP_SESSION_NONE)
         session_start();
     global $pdo;
     if (empty($_SESSION['admin_user'])) {
-        header('Location: login.php');
-        exit;
+        auth_denied_response();
     }
     try {
         $admin = db_fetch($pdo, "SELECT id_admin, rule FROM admin WHERE username = ?", [$_SESSION['admin_user']]);
         if (!$admin || $admin['rule'] !== 'administrator') {
             session_destroy();
-            header('Location: login.php');
-            exit;
+            auth_denied_response();
         }
     } catch (Exception $e) {
         session_destroy();
-        header('Location: login.php');
-        exit;
+        auth_denied_response();
     }
 }
 
@@ -93,14 +110,14 @@ function csrf_token(): string
 
 function csrf_check_value(string $token): bool
 {
-    return hash_equals($_SESSION['csrf'] ?? '', $token);
+    $expected = $_SESSION['csrf'] ?? '';
+    return $expected !== '' && $token !== '' && hash_equals($expected, $token);
 }
 
 function csrf_check_post(): void
 {
     global $textbotlang;
-    $token = $_POST['_csrf'] ?? '';
-    if (!hash_equals($_SESSION['csrf'] ?? '', $token)) {
+    if (!csrf_check_value($_POST['_csrf'] ?? '')) {
         http_response_code(403);
         die($textbotlang['panel']['configInvalidRequest']);
     }
@@ -109,8 +126,7 @@ function csrf_check_post(): void
 function csrf_check_get(): void
 {
     global $textbotlang;
-    $token = $_GET['_csrf'] ?? '';
-    if (!hash_equals($_SESSION['csrf'] ?? '', $token)) {
+    if (!csrf_check_value($_GET['_csrf'] ?? '')) {
         http_response_code(403);
         die($textbotlang['panel']['configInvalidRequest']);
     }
