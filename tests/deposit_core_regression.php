@@ -315,10 +315,19 @@ $create = $bodies['create_payment_report'];
 foreach (['purpose', 'linkPaymentToOrder', 'payable_amount', 'validate_topup_amount', 'get_step_payment_buy', 'get_step_payment_service', 'bin2hex(random_bytes(', 'already_delivered', "'active'", "'paid'"] as $needle) {
     check("create_payment_report uses {$needle}", strpos($create, $needle) !== false);
 }
+foreach (['beginTransaction()', 'rollBack()', 'commit()', 'FOR UPDATE'] as $needle) {
+    check("create_payment_report order branch uses {$needle}", strpos($create, $needle) !== false);
+}
+check('create_payment_report rechecks invoice row before insert/link', strpos($create, 'SELECT id_invoice, id_user, payable_amount, Status, id_payment FROM invoice') !== false);
+check('create_payment_report rechecks service row before insert/link', strpos($create, 'SELECT id, id_user, payable_amount, status, id_payment FROM service_other') !== false);
 
 echo "\n== linkPaymentToOrder return contract ==\n";
 $link = functionBody($source, 'linkPaymentToOrder');
 check('linkPaymentToOrder reports rowCount > 0', strpos($link, 'rowCount() > 0') !== false);
+check('linkPaymentToOrder read-back confirms existing link when rowCount is 0', strpos($link, "select(\"invoice\", \"id_payment\"") !== false && strpos($link, "select(\"service_other\", \"id_payment\"") !== false);
+check('linkPaymentToOrder read-back uses cache-bypass', substr_count($link, "'cache' => false") >= 2);
+check('linkPaymentToOrder only returns true on actual link match', strpos($link, "=== \$orderId") !== false);
+check('linkPaymentToOrder keeps step(home) on success', strpos($link, "step('home', \$userId)") !== false);
 
 echo "\n== gateway registry ==\n";
 $gateways = $bodies['get_payment_gateways_config'];

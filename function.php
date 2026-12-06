@@ -1293,19 +1293,49 @@ function cancelPendingGatewayOrders($id_user): void
 function linkPaymentToOrder(string $order_id, $user): bool
 {
     global $pdo;
+    $orderId = trim((string) $order_id);
+    $step = (string) ($user['step'] ?? '');
+    $processingValue = $user['Processing_value_one'] ?? null;
+    $userId = $user['id'] ?? null;
+    if ($orderId === '' || $processingValue === null || $processingValue === '') {
+        return false;
+    }
+
     $linked = false;
-    if (($user['step'] ?? '') == "get_step_payment_buy") {
-        $stmt = $pdo->prepare("UPDATE invoice SET id_payment = ? WHERE id_invoice = ?");
-        $stmt->execute([$order_id, $user['Processing_value_one']]);
+    if ($step === "get_step_payment_buy") {
+        if ($userId !== null && $userId !== '') {
+            $stmt = $pdo->prepare("UPDATE invoice SET id_payment = ? WHERE id_invoice = ? AND id_user = ?");
+            $stmt->execute([$orderId, $processingValue, $userId]);
+        } else {
+            $stmt = $pdo->prepare("UPDATE invoice SET id_payment = ? WHERE id_invoice = ?");
+            $stmt->execute([$orderId, $processingValue]);
+        }
         $linked = $stmt->rowCount() > 0;
         clearSelectCache('invoice');
-        step('home', $user['id']);
-    } elseif (($user['step'] ?? '') == "get_step_payment_service") {
-        $stmt = $pdo->prepare("UPDATE service_other SET id_payment = ? WHERE id = ?");
-        $stmt->execute([$order_id, $user['Processing_value_one']]);
+        if (!$linked) {
+            $row = select("invoice", "id_payment", "id_invoice", $processingValue, "select", ['cache' => false]);
+            $linked = is_array($row) && (string) ($row['id_payment'] ?? '') === $orderId;
+        }
+        if ($linked && $userId !== null && $userId !== '') {
+            step('home', $userId);
+        }
+    } elseif ($step === "get_step_payment_service") {
+        if ($userId !== null && $userId !== '') {
+            $stmt = $pdo->prepare("UPDATE service_other SET id_payment = ? WHERE id = ? AND id_user = ?");
+            $stmt->execute([$orderId, $processingValue, $userId]);
+        } else {
+            $stmt = $pdo->prepare("UPDATE service_other SET id_payment = ? WHERE id = ?");
+            $stmt->execute([$orderId, $processingValue]);
+        }
         $linked = $stmt->rowCount() > 0;
         clearSelectCache('service_other');
-        step('home', $user['id']);
+        if (!$linked) {
+            $row = select("service_other", "id_payment", "id", $processingValue, "select", ['cache' => false]);
+            $linked = is_array($row) && (string) ($row['id_payment'] ?? '') === $orderId;
+        }
+        if ($linked && $userId !== null && $userId !== '') {
+            step('home', $userId);
+        }
     }
     return $linked;
 }
@@ -1915,6 +1945,94 @@ function create_payment_report(string $userId, int $amount, string $method, stri
 
     $idOrder = bin2hex(random_bytes(16));
     $paymentTime = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
+
+    if ($purpose === 'order') {
+        $useTx = false;
+        try {
+            if (!$pdo->inTransaction()) {
+                $pdo->beginTransaction();
+                $useTx = true;
+            }
+
+            if ($step === 'get_step_payment_buy') {
+                $stmt = $pdo->prepare("SELECT id_invoice, id_user, payable_amount, Status, id_payment FROM invoice WHERE id_invoice = ? AND id_user = ? LIMIT 1 FOR UPDATE");
+                $stmt->execute([$orderId, $userId]);
+                $order = $stmt->fetch(PDO::FETCH_ASSOC);
+                if (!is_array($order)) {
+                    if ($useTx && $pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    return ['ok' => false, 'code' => 'order_not_found', 'message' => deposit_message('orderNotFound', [], 'Order not found.')];
+                }
+                if (strcasecmp(trim((string) ($order['Status'] ?? '')), 'active') === 0) {
+                    if ($useTx && $pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    return ['ok' => false, 'code' => 'already_delivered', 'message' => deposit_message('alreadyDelivered', [], 'Order has already been delivered.')];
+                }
+                if (intval($order['payable_amount'] ?? 0) !== $amount) {
+                    if ($useTx && $pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    return ['ok' => false, 'code' => 'amount_mismatch', 'message' => deposit_message('orderAmountMismatch', [], 'Payment amount does not match the order.')];
+                }
+            } else {
+                $stmt = $pdo->prepare("SELECT id, id_user, payable_amount, status, id_payment FROM service_other WHERE id = ? AND id_user = ? LIMIT 1 FOR UPDATE");
+                $stmt->execute([$orderId, $userId]);
+                $order = $stmt->fetch(PDO::FETCH_ASSOC);
+                if (!is_array($order)) {
+                    if ($useTx && $pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    return ['ok' => false, 'code' => 'order_not_found', 'message' => deposit_message('orderNotFound', [], 'Order not found.')];
+                }
+                if (strcasecmp(trim((string) ($order['status'] ?? '')), 'paid') === 0) {
+                    if ($useTx && $pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    return ['ok' => false, 'code' => 'already_delivered', 'message' => deposit_message('alreadyDelivered', [], 'Order has already been delivered.')];
+                }
+                if (intval($order['payable_amount'] ?? 0) !== $amount) {
+                    if ($useTx && $pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    return ['ok' => false, 'code' => 'amount_mismatch', 'message' => deposit_message('orderAmountMismatch', [], 'Payment amount does not match the order.')];
+                }
+            }
+
+            $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,purpose) VALUES (?,?,?,?,?,?,?)");
+            $stmt->execute([$userId, $idOrder, $paymentTime, $amount, 'Unpaid', $method, $purpose]);
+            clearSelectCache('Payment_report');
+
+            $user['step'] = $step;
+            $user['Processing_value_one'] = $orderId;
+            try {
+                $linked = linkPaymentToOrder($idOrder, $user);
+            } catch (Throwable $e) {
+                error_log('create_payment_report link ' . $idOrder . ': ' . $e->getMessage());
+                $linked = false;
+            }
+            if (!$linked) {
+                if ($useTx && $pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                return ['ok' => false, 'code' => 'link_failed', 'message' => deposit_message('linkFailed', [], 'Could not link the payment to the order.')];
+            }
+
+            if ($useTx && $pdo->inTransaction()) {
+                $pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($useTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('create_payment_report ' . $userId . ': ' . $e->getMessage());
+            return ['ok' => false, 'code' => 'error', 'message' => deposit_message('paymentCreateFailed', [], 'Could not create the payment.')];
+        }
+
+        return ['ok' => true, 'code' => 'ok', 'id_order' => $idOrder, 'message' => ''];
+    }
+
     $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,purpose) VALUES (?,?,?,?,?,?,?)");
     try {
         $stmt->execute([$userId, $idOrder, $paymentTime, $amount, 'Unpaid', $method, $purpose]);
@@ -1923,21 +2041,6 @@ function create_payment_report(string $userId, int $amount, string $method, stri
         return ['ok' => false, 'code' => 'error', 'message' => deposit_message('paymentCreateFailed', [], 'Could not create the payment.')];
     }
     clearSelectCache('Payment_report');
-
-    if ($purpose === 'order') {
-        $user['step'] = $step;
-        $user['Processing_value_one'] = $orderId;
-        try {
-            $linked = linkPaymentToOrder($idOrder, $user);
-        } catch (Throwable $e) {
-            error_log('create_payment_report link ' . $idOrder . ': ' . $e->getMessage());
-            $linked = false;
-        }
-        if (!$linked) {
-            update("Payment_report", "payment_Status", "expire", "id_order", $idOrder);
-            return ['ok' => false, 'code' => 'link_failed', 'message' => deposit_message('linkFailed', [], 'Could not link the payment to the order.')];
-        }
-    }
 
     return ['ok' => true, 'code' => 'ok', 'id_order' => $idOrder, 'message' => ''];
 }
