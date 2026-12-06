@@ -17,6 +17,7 @@ $root = dirname(__DIR__);
 $page = file_get_contents($root . '/panel/keyboard.php');
 $bundle = file_get_contents($root . '/panel/js/sort_keyboard.js');
 $settingDefinitionPath = $root . '/db/tables/setting.php';
+$apiKeyboard = file_get_contents($root . '/api/keyboard.php');
 
 $failures = [];
 function check(string $description, bool $condition): void
@@ -93,6 +94,36 @@ foreach ($defaultRows as $row) {
 check('shared default resets a non-empty keyboard', count($defaultRows) > 0);
 check('shared default includes the text_importsub button', in_array('text_importsub', $defaultTexts, true));
 check('shared default keeps text_importsub on its own row', $importSubRow);
+
+/* ------------------------------------------------------------------ *
+ * 2b. API palette and label map expose text_importsub
+ * ------------------------------------------------------------------ */
+
+$listStart = strpos($apiKeyboard, '$list_keyboard = [');
+$listEnd = $listStart === false ? false : strpos($apiKeyboard, '];', $listStart);
+$listBlock = ($listStart === false || $listEnd === false)
+    ? ''
+    : substr($apiKeyboard, $listStart, $listEnd - $listStart);
+
+$mapStart = strpos($apiKeyboard, "\$textbotlang['textbot'] = [");
+$mapEnd = $mapStart === false ? false : strpos($apiKeyboard, '];', $mapStart);
+$mapBlock = ($mapStart === false || $mapEnd === false)
+    ? ''
+    : substr($apiKeyboard, $mapStart, $mapEnd - $mapStart);
+
+check('API palette block located', $listBlock !== '');
+check('API keylist exposes text_importsub', strpos($listBlock, "'text_importsub'") !== false);
+check('API label map block located', $mapBlock !== '');
+check(
+    'API label map exposes text_importsub via importSub',
+    strpos($mapBlock, "'text_importsub' => \$textbotlang['textbot']['importSub']") !== false
+);
+check(
+    'API response shape keeps keylist, userlist and text',
+    strpos($apiKeyboard, "'keylist' => \$keyboard") !== false
+    && strpos($apiKeyboard, "'userlist' => \$keyboardmain['keyboard']") !== false
+    && strpos($apiKeyboard, "'text' => array_map('customEmojiLabelText'") !== false
+);
 
 /* ------------------------------------------------------------------ *
  * 3. Save POST advertises XHR + JSON
