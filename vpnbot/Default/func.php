@@ -18,18 +18,92 @@ function readJsonFileIfExists($path, $default = [])
 function DirectPaymentbot($order_id,$image = 'images.jpg'){
     global $pdo,$ManagePanel,$textbotlang,$keyboardextendfnished,$keyboard,$Confirm_pay,$from_id,$message_id,$datatextbot;
     $setting = select("setting", "*");
-    $Payment_report = select("Payment_report", "*", "id_order", $order_id,"select");
+    $Payment_report = select("Payment_report", "*", "id_order", $order_id,"select", ['cache' => false]);
+    if (!is_array($Payment_report)) {
+        mirzaReportCriticalError('vpnbot_payment', 'order=' . $order_id . ' not found in DirectPaymentbot');
+        return ['ok' => false, 'code' => 'not_found'];
+    }
     $format_price_cart = number_format($Payment_report['price']);
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'],"select");
-    $Balance_id['Balance'] = json_decode(file_get_contents("data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json"),true)['Balance'];
-    update("user","Processing_value","0", "id",$Balance_id['id']);
-    update("user","Processing_value_one","0", "id",$Balance_id['id']);
-    update("user","Processing_value_tow","0", "id",$Balance_id['id']);
-    update("user","Processing_value_four","0", "id",$Balance_id['id']);
-        $Balance_confrim = intval($Balance_id['Balance']) + intval($Payment_report['price']);
-        $userbalance = json_decode(file_get_contents("data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json"),true);
-        $userbalance['Balance'] = $Balance_confrim;
-        file_put_contents("data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json",json_encode($userbalance));
+    if (!is_array($Balance_id)) {
+        mirzaReportCriticalError('vpnbot_payment', 'order=' . $order_id . ' user=' . $Payment_report['id_user'] . ' not found in DirectPaymentbot');
+        return ['ok' => false, 'code' => 'user_not_found'];
+    }
+    $balanceFile = "data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json";
+    if (!is_file($balanceFile)) {
+        mirzaReportCriticalError('vpnbot_payment', 'order=' . $order_id . ' balance file missing: ' . $balanceFile);
+        return ['ok' => false, 'code' => 'balance_missing'];
+    }
+    $balanceHandle = @fopen($balanceFile, 'c+');
+    if ($balanceHandle === false) {
+        mirzaReportCriticalError('vpnbot_payment', 'order=' . $order_id . ' balance file open failed: ' . $balanceFile);
+        return ['ok' => false, 'code' => 'balance_open_failed'];
+    }
+    $balanceWritten = false;
+    $balanceWriteError = '';
+    $lockAcquired = false;
+    $Balance_confrim = 0;
+    try {
+        if (!flock($balanceHandle, LOCK_EX)) {
+            $balanceWriteError = 'flock failed';
+        } else {
+            $lockAcquired = true;
+            $rawBalance = stream_get_contents($balanceHandle);
+            if ($rawBalance === false || trim($rawBalance) === '') {
+                $balanceWriteError = 'balance file empty or unreadable';
+            } else {
+                $userbalance = json_decode($rawBalance, true);
+                if (!is_array($userbalance)) {
+                    $balanceWriteError = 'balance file is not valid JSON';
+                } else {
+                    if (!array_key_exists('Balance', $userbalance)) {
+                        $userbalance['Balance'] = 0;
+                    }
+                    $Balance_confrim = intval($userbalance['Balance']) + intval($Payment_report['price']);
+                    $userbalance['Balance'] = $Balance_confrim;
+                    $encodedBalance = json_encode($userbalance);
+                    if ($encodedBalance === false) {
+                        $balanceWriteError = 'balance encode failed';
+                    } elseif (!rewind($balanceHandle) || !ftruncate($balanceHandle, 0)) {
+                        $balanceWriteError = 'balance file truncate failed';
+                    } else {
+                        $writtenBytes = fwrite($balanceHandle, $encodedBalance);
+                        if ($writtenBytes === false || $writtenBytes !== strlen($encodedBalance) || !fflush($balanceHandle)) {
+                            $balanceWriteError = 'balance file write failed';
+                        } else {
+                            $balanceWritten = true;
+                        }
+                    }
+                    if (!$balanceWritten) {
+                        // Best effort: put the original wallet contents back so a
+                        // failed credit does not destroy an existing balance.
+                        @rewind($balanceHandle);
+                        @ftruncate($balanceHandle, 0);
+                        @fwrite($balanceHandle, $rawBalance);
+                        @fflush($balanceHandle);
+                    }
+                }
+            }
+        }
+    } catch (Throwable $balanceError) {
+        $balanceWriteError = $balanceError->getMessage();
+    } finally {
+        if ($lockAcquired) {
+            flock($balanceHandle, LOCK_UN);
+        }
+        fclose($balanceHandle);
+    }
+    if (!$balanceWritten) {
+        mirzaReportCriticalError('vpnbot_payment', 'order=' . $order_id . ' balance write failed: ' . $balanceWriteError . '; payment must not stay paid');
+        return ['ok' => false, 'code' => 'balance_write_failed'];
+    }
+    // The caller already claimed the payment as paid. A failure after the
+    // balance commit must not make the caller retry and double-credit it.
+    try {
+        update("user","Processing_value","0", "id",$Balance_id['id']);
+        update("user","Processing_value_one","0", "id",$Balance_id['id']);
+        update("user","Processing_value_tow","0", "id",$Balance_id['id']);
+        update("user","Processing_value_four","0", "id",$Balance_id['id']);
         update("Payment_report","payment_Status","paid","id_order",$Payment_report['id_order']);
         $Payment_report['price'] = number_format($Payment_report['price'], 0);
         $format_price_cart = $Payment_report['price'];
@@ -46,6 +120,10 @@ function DirectPaymentbot($order_id,$image = 'images.jpg'){
         sendmessage($Payment_report['id_user'], "💎 کاربر گرامی مبلغ {$Payment_report['price']} تومان به کیف پول شما واریز گردید با تشکراز پرداخت شما.
                 
 🛒 کد پیگیری شما: {$Payment_report['id_order']}", null, 'HTML');
+    } catch (Throwable $postCreditError) {
+        mirzaReportCriticalError('vpnbot_payment', 'order=' . $order_id . ' credited but post-credit step failed: ' . $postCreditError->getMessage());
+    }
+    return ['ok' => true, 'balance' => $Balance_confrim];
 }
 function channel_check($id_channel){
     global $from_id;
