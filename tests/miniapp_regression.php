@@ -34,6 +34,17 @@ check('miniapp writes an audit log entry', strpos($miniapp, 'logApiRequest(') !=
 check('purchase uses an idempotency key', strpos($miniapp, 'Idempotency-Key') !== false || strpos($miniapp, 'idempotency_key') !== false);
 check('idempotency stores responses', strpos($miniapp, 'INSERT INTO idempotency_keys') !== false);
 check('idempotency replays stored responses', strpos($miniapp, 'idem_hash') !== false);
+$claimStart = strpos($miniapp, 'function mini_idempotency_claim');
+$claimEnd = strpos($miniapp, 'function mini_idempotency_store');
+$claimSrc = ($claimStart !== false && $claimEnd !== false && $claimEnd > $claimStart) ? substr($miniapp, $claimStart, $claimEnd - $claimStart) : '';
+check('idempotency claim tolerates a missing table', strpos($claimSrc, 'try {') !== false && strpos($claimSrc, 'catch (Throwable') !== false);
+$purchaseStart = strpos($miniapp, 'function mini_purchase');
+$purchaseEnd = strpos($miniapp, 'function mini_owns_service');
+$purchaseSrc = ($purchaseStart !== false && $purchaseEnd !== false && $purchaseEnd > $purchaseStart) ? substr($miniapp, $purchaseStart, $purchaseEnd - $purchaseStart) : '';
+check('only a successful purchase is stored', substr_count($purchaseSrc, 'mini_idempotency_store($pdo,') === 1);
+$replayPos = strpos($miniapp, "'state'] === 'replay'");
+$replaySrc = $replayPos === false ? '' : substr($miniapp, $replayPos, 250);
+check('idempotent replay returns HTTP 200 with the stored body', strpos($replaySrc, 'http_response_code(200)') !== false && strpos($replaySrc, '$idem[\'response\']') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
