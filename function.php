@@ -469,11 +469,46 @@ function update($table, $field, $newValue, $whereField = null, $whereValue = nul
     if (!isset($user['step'])) {
         $user['step'] = '';
     }
-    $sensitiveFields = ['password', 'token', 'password_panel', 'secret_code', 'datelogin'];
-    $logValue = in_array(strtolower((string) $field), $sensitiveFields, true)
-        ? '[redacted]'
-        : (is_scalar($valueToStore) ? $valueToStore : json_encode($valueToStore, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-    $logss = "{$table}_{$field}_{$logValue}_{$whereField}_{$whereValue}_{$user['step']}_$date";
+    $sensitiveFields = [
+        'password',
+        'token',
+        'bot_token',
+        'password_panel',
+        'secret_code',
+        'secret',
+        'webhook_secret',
+        'api_key',
+        'apikey',
+        'private_key',
+        'hash',
+        'auth',
+        'authorization',
+        'datelogin',
+    ];
+    $isSensitiveLogField = static function ($name) use ($sensitiveFields) {
+        $normalisedName = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', (string) $name));
+        if ($normalisedName === '') {
+            return false;
+        }
+        foreach ($sensitiveFields as $sensitiveField) {
+            if ($normalisedName === strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $sensitiveField))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    $formatLogValue = static function ($value) {
+        if ($value === null) {
+            return '';
+        }
+        return is_scalar($value)
+            ? (string) $value
+            : (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    };
+    $redactLogValues = $isSensitiveLogField($field) || $isSensitiveLogField($whereField);
+    $logValue = $redactLogValues ? '[redacted]' : $formatLogValue($valueToStore);
+    $logWhereValue = $redactLogValues ? '[redacted]' : $formatLogValue($whereValue);
+    $logss = "{$table}_{$field}_{$logValue}_{$whereField}_{$logWhereValue}_{$user['step']}_$date";
     if ($field != "message_count" && $field != "last_message_time") {
         $logDir = __DIR__ . '/storage';
         if (is_dir($logDir) || @mkdir($logDir, 0775, true)) {
