@@ -149,6 +149,16 @@ check(
     'deposit_method_limits_get returns no limits for unknown methods',
     strpos($methodLimits, "return ['min' => 0, 'max' => 0];") !== false
 );
+check(
+    'deposit_method_limits_get resolves cart-to-card min by role with scalar fallback',
+    strpos($methodLimits, 'if ($minKey === \'minbalancecart\')') !== false
+    && strpos($methodLimits, 'resolve_group_limit($minRaw, $role, null)') !== false
+);
+check(
+    'deposit_method_limits_get keeps non-cart min/max scalar (no global min/max leak)',
+    strpos($methodLimits, 'normalize_non_negative_amount($minRaw)') !== false
+    && strpos($methodLimits, 'normalize_non_negative_amount($maxRaw)') !== false
+);
 
 echo "\n== validate_topup_amount ==\n";
 $validate = $bodies['validate_topup_amount'];

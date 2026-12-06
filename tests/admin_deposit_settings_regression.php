@@ -66,6 +66,21 @@ check(
     && strpos($groupSaveBranch, "['f', 'n', 'n2']") !== false
     && strpos($groupSaveBranch, '$values[$allRole] = $amount;') !== false
 );
+check(
+    'minbalancecart uses role picker flow (not scalar save)',
+    strpos($admin, "depositSettingsRoleKeyboard('minbalancecart')") !== false
+    && strpos($admin, "depositrole_(dailydepositlimit|maxwalletbalance|minbalancecart)") !== false
+);
+check(
+    'deposit_limit_amount accepts minbalancecart and saves via admin_deposit_group_save',
+    strpos($admin, "['dailydepositlimit', 'maxwalletbalance', 'minbalancecart']") !== false
+    && strpos($admin, "admin_deposit_group_save(\$settingName, \$role, \$amount);") !== false
+);
+check(
+    'old scalar getmaincart minbalancecart step is removed',
+    strpos($admin, "step(\"getmaincart\"") === false
+    && strpos($admin, "step('getmaincart'") === false
+);
 
 echo "\n== manual credit permissions ==\n";
 $creditBranches = [

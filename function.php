@@ -1453,8 +1453,15 @@ function deposit_method_limits_get(string $methodKey, string $role): array
     [$minKey, $maxKey] = $map[$methodKey];
     $minRow = select("PaySetting", "ValuePay", "NamePay", $minKey, "select");
     $maxRow = select("PaySetting", "ValuePay", "NamePay", $maxKey, "select");
-    $min = is_array($minRow) ? normalize_non_negative_amount($minRow['ValuePay'] ?? null) : null;
-    $max = is_array($maxRow) ? normalize_non_negative_amount($maxRow['ValuePay'] ?? null) : null;
+    $minRaw = is_array($minRow) ? ($minRow['ValuePay'] ?? null) : null;
+    $maxRaw = is_array($maxRow) ? ($maxRow['ValuePay'] ?? null) : null;
+    if ($minKey === 'minbalancecart') {
+        // Card-to-card minimum is per-role (f/n/n2/allusers) with scalar fallback.
+        $min = resolve_group_limit($minRaw, $role, null);
+    } else {
+        $min = normalize_non_negative_amount($minRaw);
+    }
+    $max = normalize_non_negative_amount($maxRaw);
 
     // Return the raw per-gateway values. The global deposit min/max must not
     // leak into order-linked payments: a customer paying for an existing order

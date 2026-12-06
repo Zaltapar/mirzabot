@@ -1717,6 +1717,7 @@ Number of products sold: %s
                         'roleAll' => '👥 All users',
                         'askDaily' => '📌 Send the daily deposit limit in Toman. 0 means no limit.',
                         'askWallet' => '📌 Send the wallet balance limit in Toman. 0 means no limit. The maximum allowed is 2,147,483,647.',
+                        'askMinCart' => '📌 Send the minimum card-to-card amount in Toman. 0 means no limit.',
                         'askAutoConfirm' => '📌 Send the receipt amount cap for automatic confirmation in Toman. 0 means no limit.',
                         'saved' => '✅ Saved.',
                         'invalidAmount' => '❌ Invalid value. Send a whole number of zero or greater.',

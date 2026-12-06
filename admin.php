@@ -461,7 +461,7 @@ $backmenu_register([
 ], $change_product);
 $backmenu_register([
     "CartDirect", "changecard", "getnamecard", "getcardremove", "showcardallusers",
-    "getcashcart", "gethelpcart", "getlistidcart", "getmaincart", "getmaxcart", "gettimeauto"
+    "getcashcart", "gethelpcart", "getlistidcart", "getmaxcart", "gettimeauto"
 ], $CartManage);
 $backmenu_register(["getidExceptio", "getidExceptioremove"], $Exception_auto_cart_keyboard);
 $backmenu_register(["apiternado", "getcashiranpay2", "getfeeiranpay2", "getmaaxiranpay2", "getmainiranpay2", "helpiranpay2"], $trnado);
@@ -5035,18 +5035,24 @@ elseif ($datain == "systemsms") {
     sendmessage($from_id, depositSettingsText('rolePicker'), depositSettingsRoleKeyboard('dailydepositlimit'), 'HTML');
 } elseif ($datain == "maxwalletbalanceaccount" && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, depositSettingsText('rolePicker'), depositSettingsRoleKeyboard('maxwalletbalance'), 'HTML');
-} elseif (preg_match('/^depositrole_(dailydepositlimit|maxwalletbalance)_(f|n|n2|allusers)$/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+} elseif (preg_match('/^depositrole_(dailydepositlimit|maxwalletbalance|minbalancecart)_(f|n|n2|allusers)$/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
     $settingName = $dataget[1];
     $role = $dataget[2];
     update("user", "Processing_value", json_encode(['deposit_setting' => $settingName, 'deposit_role' => $role]), "id", $from_id);
-    $askKey = $settingName === 'dailydepositlimit' ? 'askDaily' : 'askWallet';
+    if ($settingName === 'dailydepositlimit') {
+        $askKey = 'askDaily';
+    } elseif ($settingName === 'maxwalletbalance') {
+        $askKey = 'askWallet';
+    } else {
+        $askKey = 'askMinCart';
+    }
     sendmessage($from_id, depositSettingsText($askKey), $backadmin, 'HTML');
     step('deposit_limit_amount', $from_id);
 } elseif ($user['step'] == "deposit_limit_amount" && $adminrulecheck['rule'] == "administrator") {
     $context = json_decode((string) ($user['Processing_value'] ?? ''), true);
     $settingName = is_array($context) ? (string) ($context['deposit_setting'] ?? '') : '';
     $role = is_array($context) ? (string) ($context['deposit_role'] ?? '') : '';
-    if (!in_array($settingName, ['dailydepositlimit', 'maxwalletbalance'], true) || !in_array($role, ['f', 'n', 'n2', 'allusers'], true)) {
+    if (!in_array($settingName, ['dailydepositlimit', 'maxwalletbalance', 'minbalancecart'], true) || !in_array($role, ['f', 'n', 'n2', 'allusers'], true)) {
         sendmessage($from_id, depositSettingsText('roleInvalid'), $keyboardadmin, 'HTML');
         step('home', $from_id);
         return;
@@ -7501,13 +7507,8 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     clearSelectCache('product');
     sendmessage($from_id, $textbotlang['Admin']['price']['appliedToAll'], $shopkeyboard, 'HTML');
     step("home", $from_id);
-} elseif ($text == $textbotlang['keyboard']['minAmountCartToCart']) {
-    sendmessage($from_id, $textbotlang['Admin']['Balance']['askMinDeposit'], $backadmin, 'HTML');
-    step("getmaincart", $from_id);
-} elseif ($user['step'] == "getmaincart") {
-    sendmessage($from_id, $textbotlang['Admin']['Balance']['minDepositSaved'], $CartManage, 'HTML');
-    step("home", $from_id);
-    update("PaySetting", "ValuePay", $text, "NamePay", "minbalancecart");
+} elseif ($text == $textbotlang['keyboard']['minAmountCartToCart'] && $adminrulecheck['rule'] == "administrator") {
+    sendmessage($from_id, depositSettingsText('rolePicker'), depositSettingsRoleKeyboard('minbalancecart'), 'HTML');
 } elseif ($text == $textbotlang['keyboard']['maxAmountCartToCart']) {
     sendmessage($from_id, $textbotlang['Admin']['Balance']['askMaxDeposit'], $backadmin, 'HTML');
     step("getmaxcart", $from_id);
