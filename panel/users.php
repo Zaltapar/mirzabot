@@ -11,7 +11,6 @@ if ($status === 'active') {
 $role = $_GET['role'] ?? '';
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 25;
-$offset = ($page - 1) * $perPage;
 
 $where = [];
 $params = [];
@@ -35,14 +34,21 @@ $whereSQL = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
 try {
     $total = db_count($pdo, "SELECT COUNT(*) FROM user $whereSQL", $params);
-    $users = db_fetchAll($pdo, "SELECT * FROM user $whereSQL ORDER BY register DESC LIMIT $perPage OFFSET $offset", $params);
 } catch (Exception $e) {
     $total = 0;
-    $users = [];
     error_log('users.php: ' . $e->getMessage());
 }
 
 $totalPages = max(1, (int) ceil($total / $perPage));
+$page = min($page, max(1, $totalPages));
+$offset = ($page - 1) * $perPage;
+
+try {
+    $users = db_fetchAll($pdo, "SELECT * FROM user $whereSQL ORDER BY register DESC LIMIT $perPage OFFSET $offset", $params);
+} catch (Exception $e) {
+    $users = [];
+    error_log('users.php: ' . $e->getMessage());
+}
 
 $blockedCount = 0;
 $agentCount = 0;
@@ -97,7 +103,9 @@ include __DIR__ . '/inc/layout_head.php';
                 <?= icon('search', 15) ?>
                 <input type="text" name="q" placeholder="<?= $textbotlang['panel']['usersSearchUserPlaceholder'] ?>"
                     value="<?= htmlspecialchars($search) ?>" autocomplete="off">
-                <button type="button" class="search-clear">✕</button>
+                <button type="submit" class="search-clear"
+                    aria-label="<?= htmlspecialchars($textbotlang['panel']['usersAllStatuses']) ?>"
+                    onclick="this.form.elements.q.value=''">✕</button>
                 <button type="submit" class="search-btn"><?= $textbotlang['panel']['usersAllGroups'] ?></button>
             </div>
 
@@ -149,6 +157,7 @@ include __DIR__ . '/inc/layout_head.php';
                         $uname = $u['username'] ?? '';
                         if ($uname === 'none')
                             $uname = '';
+                        $confirmName = $name !== '' ? $name : '#' . $u['id'];
                         ?>
                         <tr>
                             <td class="cf"><?= $i++ ?></td>
@@ -191,13 +200,13 @@ include __DIR__ . '/inc/layout_head.php';
                                     <?php if ($isBlocked): ?>
                                         <a href="user_action.php?action=unblock&id=<?= (int) $u['id'] ?>&_csrf=<?= csrf_token() ?>&back=users.php"
                                             class="btn btn-ok btn-sm btn-icon" title="<?= htmlspecialchars($textbotlang['panel']['usersUnblockBtn']) ?>"
-                                            data-confirm="<?= htmlspecialchars(sprintf($textbotlang['panel']['usersConfirmUnblockUser'], $name, $u['id'])) ?>">
+                                            data-confirm="<?= htmlspecialchars(sprintf($textbotlang['panel']['usersConfirmUnblockUser'], $confirmName)) ?>">
                                             <?= icon('check', 13) ?>
                                         </a>
                                     <?php else: ?>
                                         <a href="user_action.php?action=block&id=<?= (int) $u['id'] ?>&_csrf=<?= csrf_token() ?>&back=users.php"
                                             class="btn btn-no btn-sm btn-icon" title="<?= htmlspecialchars($textbotlang['panel']['usersBlockBtn']) ?>"
-                                            data-confirm="<?= htmlspecialchars(sprintf($textbotlang['panel']['usersConfirmBlockUser'], $name, $u['id'])) ?>">
+                                            data-confirm="<?= htmlspecialchars(sprintf($textbotlang['panel']['usersConfirmBlockUser'], $confirmName)) ?>">
                                             <?= icon('block', 13) ?>
                                         </a>
                                     <?php endif; ?>
@@ -227,5 +236,4 @@ include __DIR__ . '/inc/layout_head.php';
     </div>
 </div>
 
-<script src="js/users.js"></script>
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>
