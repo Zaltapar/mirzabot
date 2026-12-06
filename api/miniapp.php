@@ -1276,6 +1276,230 @@ function mini_owns_service(string $user_id, string $username): ?array
     return $row === false ? null : $row;
 }
 
+function mini_renew(array $data, string $method): void
+{
+    global $pdo, $textbotlang, $ManagePanel, $usercheck;
+
+    if ($method !== "POST") {
+        echo json_encode(['status' => false, 'msg' => "Method invalid; must be POST", 'obj' => []]);
+        return;
+    }
+    $username = isset($data['username']) && is_string($data['username']) ? trim($data['username']) : '';
+    if ($username === '') {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Username invalid", 'obj' => []]);
+        return;
+    }
+    $productId = '';
+    if (isset($data['product_id'])) {
+        if (!is_string($data['product_id'])) {
+            http_response_code(400);
+            echo json_encode(['status' => false, 'msg' => "Product invalid", 'obj' => []]);
+            return;
+        }
+        $productId = trim($data['product_id']);
+    }
+    $customService = null;
+    if (isset($data['custom_service'])) {
+        $rawCustom = $data['custom_service'];
+        if (!is_array($rawCustom) || !isset($rawCustom['volume_gb'], $rawCustom['time_days'])
+            || !is_numeric($rawCustom['volume_gb']) || !is_numeric($rawCustom['time_days'])) {
+            http_response_code(400);
+            echo json_encode(['status' => false, 'msg' => "Custom service invalid", 'obj' => []]);
+            return;
+        }
+        $customService = [
+            'volume_gb' => (int) $rawCustom['volume_gb'],
+            'time_days' => (int) $rawCustom['time_days'],
+        ];
+        if ($customService['volume_gb'] < 0 || $customService['time_days'] < 0) {
+            http_response_code(400);
+            echo json_encode(['status' => false, 'msg' => "Custom service invalid", 'obj' => []]);
+            return;
+        }
+    }
+    if ($productId === '' && $customService === null) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Product required", 'obj' => []]);
+        return;
+    }
+
+    $invoice = mini_owns_service((string) $usercheck['id'], $username);
+    if (!$invoice) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    if (!in_array((string) ($invoice['Status'] ?? ''), ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true)) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => "Service cannot be renewed in its current state", 'obj' => []]);
+        return;
+    }
+    $panelName = (string) $invoice['Service_location'];
+    $panel = select("marzban_panel", "*", "name_panel", $panelName, "select");
+    if (!$panel) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Panel Not Found", 'obj' => []]);
+        return;
+    }
+    $hiddenUsers = json_decode((string) ($panel['hide_user'] ?? ''), true);
+    if (($panel['status'] ?? '') != "active" || ($panel['type'] ?? '') == "Manualsale" || (is_array($hiddenUsers) && in_array($usercheck['id'], $hiddenUsers))) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => "Panel unavailable", 'obj' => []]);
+        return;
+    }
+    if (($panel['status_extend'] ?? '') == "off_extend") {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Extend is not supported for this service", 'obj' => []]);
+        return;
+    }
+
+    $agentKey = (string) $usercheck['agent'];
+    $product = null;
+    if ($customService !== null) {
+        if (intval(panelAgentValue($panel['customvolume'], $agentKey)) !== 1) {
+            http_response_code(403);
+            echo json_encode(['status' => false, 'msg' => $textbotlang['users']['sell']['invalidVolumeRestart'] ?? 'Invalid volume', 'obj' => []]);
+            return;
+        }
+        $mainvolume = panelAgentValue($panel['mainvolume'], $agentKey);
+        $maxvolume = panelAgentValue($panel['maxvolume'], $agentKey);
+        $maintime = panelAgentValue($panel['maintime'], $agentKey);
+        $maxtime = panelAgentValue($panel['maxtime'], $agentKey);
+        $customPriceVolume = panelAgentValue($panel['pricecustomvolume'], $agentKey);
+        $customPriceTime = panelAgentValue($panel['pricecustomtime'], $agentKey);
+        if ($customService['volume_gb'] > intval($maxvolume) || $customService['volume_gb'] < intval($mainvolume)) {
+            http_response_code(400);
+            echo json_encode(['status' => false, 'msg' => $textbotlang['users']['sell']['invalidVolumeRestart'] ?? 'Invalid volume', 'obj' => []]);
+            return;
+        }
+        if ($customService['time_days'] > intval($maxtime) || $customService['time_days'] < intval($maintime)) {
+            http_response_code(400);
+            echo json_encode(['status' => false, 'msg' => $textbotlang['users']['sell']['invalidTimeRestart'] ?? 'Invalid time', 'obj' => []]);
+            return;
+        }
+        $price = ($customService['volume_gb'] * $customPriceVolume) + ($customService['time_days'] * $customPriceTime);
+        if ($price <= 0) {
+            http_response_code(400);
+            echo json_encode(['status' => false, 'msg' => $textbotlang['users']['sell']['invalidVolumeRestart'] ?? 'Invalid volume', 'obj' => []]);
+            return;
+        }
+        $product = [
+            'code_product' => 'customvolume',
+            'name_product' => $textbotlang['users']['customSellVolume']['title'] ?? 'Custom volume',
+            'Volume_constraint' => $customService['volume_gb'],
+            'Service_time' => $customService['time_days'],
+            'price_product' => $price,
+            'note' => '',
+        ];
+    } else {
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :location OR Location = '/all') AND agent = :agent AND code_product = :code_product AND one_buy_status = '0'");
+        $stmt->execute([
+            ':location' => $panelName,
+            ':agent' => $agentKey,
+            ':code_product' => $productId,
+        ]);
+        $product = $stmt->fetch(PDO::FETCH_ASSOC);
+    }
+    if (!is_array($product)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => $textbotlang['users']['sell']['productNotFound'] ?? 'Product not found', 'obj' => []]);
+        return;
+    }
+    if ($customService === null) {
+        $hidePanel = json_decode((string) ($product['hide_panel'] ?? ''), true);
+        if (is_array($hidePanel) && in_array($panelName, $hidePanel)) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => $textbotlang['users']['sell']['productNotFound'] ?? 'Product not found', 'obj' => []]);
+            return;
+        }
+    }
+    $price = max(0, (float) $product['price_product']);
+    if (intval($usercheck['pricediscount']) != 0) {
+        $price = max(0, $price - ($price * (float) $usercheck['pricediscount']) / 100);
+    }
+
+    $panelUser = panelUserCached($panelName, $username, 30);
+    if (!is_array($panelUser) || ($panelUser['status'] ?? '') === 'Unsuccessful') {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => "Service data unavailable", 'obj' => []]);
+        return;
+    }
+
+    if (!deductBalance($usercheck, $price)) {
+        $shortfall = max(0, $price - (float) ($usercheck['Balance'] ?? 0));
+        http_response_code(402);
+        echo json_encode([
+            'status' => false,
+            'msg' => 'insufficient_balance',
+            'obj' => ['shortfall' => $shortfall, 'code' => 'insufficient_balance'],
+        ]);
+        return;
+    }
+
+    try {
+        $extend = $ManagePanel->extend($panel['Methodextend'] ?? '', $product['Volume_constraint'], $product['Service_time'], $username, $product['code_product'], $panel['code_panel']);
+    } catch (Throwable $e) {
+        addBalance($usercheck['id'], $price);
+        error_log("mini renew extend failed for {$username}: " . $e->getMessage());
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => "Renewal failed", 'obj' => ['username' => $username, 'refunded' => true]]);
+        return;
+    }
+    if (!is_array($extend) || ($extend['status'] ?? false) == false) {
+        addBalance($usercheck['id'], $price);
+        $panelMsg = 'operation failed';
+        if (is_array($extend) && isset($extend['msg'])) {
+            $panelMsg = is_scalar($extend['msg']) ? trim(strip_tags((string) $extend['msg'])) : 'operation failed';
+        }
+        if ($panelMsg === '') {
+            $panelMsg = 'operation failed';
+        }
+        error_log("mini renew panel failure for {$username}: {$panelMsg}");
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => mb_substr($panelMsg, 0, 300), 'obj' => ['username' => $username, 'refunded' => true]]);
+        return;
+    }
+
+    bustPanelDataCache($panelName, $username);
+    $stmt = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (:id_user, :username, :value, :type, :time, :price, :output, :status)");
+    $stmt->execute([
+        ':id_user' => $usercheck['id'],
+        ':username' => $username,
+        ':value' => json_encode([
+            'volumebuy' => $product['Volume_constraint'],
+            'Service_time' => $product['Service_time'],
+            'oldvolume' => $panelUser['data_limit'] ?? 0,
+            'oldtime' => $panelUser['expire'] ?? 0,
+            'code_product' => $product['code_product'],
+        ]),
+        ':type' => 'extend_user',
+        ':time' => date('Y/m/d H:i:s'),
+        ':price' => $price,
+        ':output' => json_encode($extend),
+        ':status' => 'paid',
+    ]);
+    update("invoice", "Status", "active", "id_invoice", $invoice['id_invoice']);
+    if (isset($textbotlang['common']['labels']['testService2']) && ($invoice['name_product'] ?? '') == $textbotlang['common']['labels']['testService2']) {
+        update("invoice", "name_product", $product['name_product'], "id_invoice", $invoice['id_invoice']);
+        update("invoice", "price_product", $product['price_product'], "id_invoice", $invoice['id_invoice']);
+    }
+
+    $fresh = panelUserCached($panelName, $username, 30, true);
+    $expire = 0;
+    if (is_array($fresh) && is_numeric($fresh['expire'] ?? null)) {
+        $expire = (int) $fresh['expire'];
+    } elseif (is_numeric($extend['expire'] ?? null)) {
+        $expire = (int) $extend['expire'];
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Renewed',
+        'obj' => ['username' => $username, 'expire' => $expire, 'price' => $price],
+    ]);
+}
+
 function mini_service_toggle(array $data, string $method): void
 {
     global $pdo, $ManagePanel, $textbotlang;
@@ -1768,6 +1992,7 @@ match ($action) {
     'services' => mini_services($data, $method),
     'custom_price' => mini_custom_price($data, $method),
     'purchase' => mini_purchase($data, $method),
+    'renew' => mini_renew($data, $method),
     'service_toggle' => mini_service_toggle($data, $method),
     'edit_note' => mini_edit_note($data, $method),
     'report_issue' => mini_report_issue($data, $method),

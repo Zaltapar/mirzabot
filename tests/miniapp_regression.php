@@ -63,5 +63,16 @@ $historyEnd = strpos($miniapp, 'match ($action)');
 $historySrc = ($historyStart !== false && $historyEnd !== false && $historyEnd > $historyStart) ? substr($miniapp, $historyStart, $historyEnd - $historyStart) : '';
 check('payment history is scoped to the authenticated user', strpos($historySrc, 'id_user = ?') !== false && strpos($historySrc, '$usercheck') !== false);
 
+// --- Task 6: renew reusing the extend flow ---
+check('miniapp exposes renew', strpos($miniapp, 'mini_renew(') !== false && strpos($miniapp, "'renew'") !== false);
+check('renew reuses the extend flow', strpos($miniapp, '->extend(') !== false && strpos($miniapp, 'deductBalance(') !== false);
+check('renew refunds when the panel fails', strpos($miniapp, 'addBalance(') !== false);
+$renewStart = strpos($miniapp, 'function mini_renew');
+$renewEnd = strpos($miniapp, 'function mini_service_toggle');
+$renewSrc = ($renewStart !== false && $renewEnd !== false && $renewEnd > $renewStart) ? substr($miniapp, $renewStart, $renewEnd - $renewStart) : '';
+check('renew guards request fields', strpos($renewSrc, 'is_string($data[\'username\'])') !== false && strpos($renewSrc, 'is_numeric($rawCustom[\'volume_gb\'])') !== false);
+check('renew refunds on panel exception and failure', substr_count($renewSrc, 'addBalance(') >= 2);
+check('renew records the paid extension', strpos($renewSrc, "'extend_user'") !== false && strpos($renewSrc, "'paid'") !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
