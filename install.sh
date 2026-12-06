@@ -789,8 +789,13 @@ _dot() {
 _sec() { printf "\n  ${C_KEY}▌${CR} ${C_TITLE}%s${CR}\n" "$1"; _rule; }
 _kv()  { printf "    ${C_DIM}%-11s${CR}${C_BORDER}:${CR} %b${CR}\n" "$1" "$2"; }
 
-# Read the installed version from the source 'version' file
-get_installed_version() {
+# Normalize a version string for comparison/display (strip leading 'v')
+normalize_version() {
+    local v="$1"
+    v="${v#v}"
+    v="${v#V}"
+    printf '%s' "$v"
+}
     if [ -f "$BOT_DIR_DEFAULT/version" ]; then
         tr -d ' \t\r\n' < "$BOT_DIR_DEFAULT/version"
     else
@@ -941,22 +946,24 @@ get_server_ip() {
 
 # ── Dashboard sections ───────────────────────────────────────
 version_section() {
-    local inst latest
+    local inst latest inst_norm latest_norm
     inst=$(get_installed_version)
     latest=$(get_latest_version)
+    inst_norm=$(normalize_version "$inst")
+    latest_norm=$(normalize_version "$latest")
     _sec "Version"
     if [ -n "$inst" ]; then
-        _kv "Installed" "$(_dot ok) ${C_OK}${inst}${CR}"
+        _kv "Installed" "$(_dot ok) ${C_OK}${inst_norm}${CR}"
     else
         _kv "Installed" "$(_dot bad) ${C_BAD}not installed${CR}"
     fi
     if [ -n "$latest" ]; then
-        if [ -n "$inst" ] && [ "$inst" = "$latest" ]; then
-            _kv "Latest" "$(_dot ok) ${C_OK}${latest}${CR} ${C_DIM}(up to date)${CR}"
+        if [ -n "$inst" ] && [ "$inst_norm" = "$latest_norm" ]; then
+            _kv "Latest" "$(_dot ok) ${C_OK}${latest_norm}${CR} ${C_DIM}(up to date)${CR}"
         elif [ -n "$inst" ]; then
-            _kv "Latest" "$(_dot warn) ${C_WARN}${latest}${CR} ${C_WARN}(update available!)${CR}"
+            _kv "Latest" "$(_dot warn) ${C_WARN}${latest_norm}${CR} ${C_WARN}(update available!)${CR}"
         else
-            _kv "Latest" "$(_dot warn) ${C_DIM}${latest}${CR}"
+            _kv "Latest" "$(_dot warn) ${C_DIM}${latest_norm}${CR}"
         fi
     else
         _kv "Latest" "$(_dot warn) ${C_DIM}unknown (offline)${CR}"
@@ -1781,13 +1788,15 @@ function run_health_check() {
     fi
 
     # ── Version freshness ──
-    local inst latest
+    local inst latest inst_norm latest_norm
     inst=$(get_installed_version)
     latest=$(get_latest_version)
-    if [ -n "$inst" ] && [ -n "$latest" ] && [ "$inst" = "$latest" ]; then
-        _kv "Version" "$(_dot ok) ${C_OK}${inst} (latest)${CR}"
+    inst_norm=$(normalize_version "$inst")
+    latest_norm=$(normalize_version "$latest")
+    if [ -n "$inst" ] && [ -n "$latest" ] && [ "$inst_norm" = "$latest_norm" ]; then
+        _kv "Version" "$(_dot ok) ${C_OK}${inst_norm} (latest)${CR}"
     elif [ -n "$inst" ] && [ -n "$latest" ]; then
-        _kv "Version" "$(_dot warn) ${C_WARN}${inst} → ${latest} available (menu 2)${CR}"
+        _kv "Version" "$(_dot warn) ${C_WARN}${inst_norm} → ${latest_norm} available (menu 2)${CR}"
         warn=$((warn+1))
     else
         _kv "Version" "$(_dot warn) ${C_WARN}installed=${inst:-unknown} latest=${latest:-offline}${CR}"
