@@ -37,6 +37,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
   $pid = (int) ($_POST['edit_id'] ?? 0);
   $name = trim($_POST['name_product'] ?? '');
   if ($pid && $name !== '') {
+    if (db_count($pdo, "SELECT COUNT(*) FROM product WHERE name_product = ? AND id <> ?", [$name, $pid])) {
+      flash('error', $textbotlang['panel']['productNameExists']);
+      header('Location: product.php');
+      exit;
+    }
     try {
       $pdo->beginTransaction();
       db_query(

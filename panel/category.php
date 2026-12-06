@@ -32,8 +32,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
   $cid = (int) ($_POST['edit_id'] ?? 0);
   $remark = trim($_POST['remark'] ?? '');
   if ($cid && $remark !== '') {
+    if (db_count($pdo, "SELECT COUNT(*) FROM category WHERE remark = ? AND id <> ?", [$remark, $cid])) {
+      flash('error', $textbotlang['panel']['categoryNameExists']);
+      header('Location: category.php');
+      exit;
+    }
     try {
       $pdo->beginTransaction();
+      $current = db_fetch($pdo, "SELECT remark FROM category WHERE id = ? FOR UPDATE", [$cid]);
+      if ($current !== null && ($current['remark'] ?? '') !== $remark) {
+        db_query($pdo, "UPDATE product SET category = ? WHERE BINARY category = ?", [$remark, $current['remark']]);
+      }
       db_query($pdo, "UPDATE category SET remark=? WHERE id=?", [$remark, $cid]);
       if (isset($_POST['position'])) {
         move_display_order($pdo, 'category', $cid, (int) $_POST['position']);
@@ -53,8 +62,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
 
 if (isset($_GET['delete'])) {
   csrf_check_get();
-  db_query($pdo, "DELETE FROM category WHERE id = ?", [(int) $_GET['delete']]);
-  flash('success', $textbotlang['panel']['categoryDeleted']);
+  $cid = (int) $_GET['delete'];
+  try {
+    $pdo->beginTransaction();
+    $category = db_fetch($pdo, "SELECT remark FROM category WHERE id = ? FOR UPDATE", [$cid]);
+    if ($category !== null && db_count($pdo, "SELECT COUNT(*) FROM product WHERE BINARY category = ?", [$category['remark']])) {
+      $pdo->rollBack();
+      flash('error', $textbotlang['panel']['categoryInUse'] ?? 'Cannot delete this category because it is assigned to one or more products.');
+    } else {
+      db_query($pdo, "DELETE FROM category WHERE id = ?", [$cid]);
+      $pdo->commit();
+      flash('success', $textbotlang['panel']['categoryDeleted']);
+    }
+  } catch (Exception $e) {
+    if ($pdo->inTransaction()) {
+      $pdo->rollBack();
+    }
+    flash('error', $textbotlang['panel']['productErrorPrefix'] . $e->getMessage());
+  }
   header('Location: category.php');
   exit;
 }

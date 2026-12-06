@@ -4,7 +4,29 @@ window.openEditModal = function (p) {
     document.getElementById('edit_price').value = p.price_product || '';
     document.getElementById('edit_volume').value = p.Volume_constraint || '';
     document.getElementById('edit_time').value = p.Service_time || '';
-    document.getElementById('edit_cat').value = p.category || '';
+    var catSelect = document.getElementById('edit_cat');
+    if (catSelect) {
+        var category = p.category || '';
+        var staleOption = catSelect.querySelector('option[data-stale-category="1"]');
+        if (staleOption) {
+            staleOption.parentNode.removeChild(staleOption);
+        }
+        var categoryFound = false;
+        for (var c = 0; c < catSelect.options.length; c++) {
+            if (catSelect.options[c].value === category) {
+                categoryFound = true;
+                break;
+            }
+        }
+        if (category !== '' && !categoryFound) {
+            var option = document.createElement('option');
+            option.value = category;
+            option.textContent = category;
+            option.setAttribute('data-stale-category', '1');
+            catSelect.appendChild(option);
+        }
+        catSelect.value = category;
+    }
     document.getElementById('edit_agent').value = p.agent || '';
     document.getElementById('edit_note').value = p.note || '';
     document.getElementById('edit_limit_ip').value = p.limit_ip || 0;
