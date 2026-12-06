@@ -505,7 +505,17 @@ function update($table, $field, $newValue, $whereField = null, $whereValue = nul
             ? (string) $value
             : (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     };
-    $redactLogValues = $isSensitiveLogField($field) || $isSensitiveLogField($whereField);
+    $isPaySettingValueLog = strcasecmp((string) $table, 'PaySetting') === 0
+        && strcasecmp((string) $field, 'ValuePay') === 0;
+    $whereValueIsSensitiveSetting = false;
+    $normalisedWhereValue = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $formatLogValue($whereValue)));
+    foreach (['webhooksecret', 'apikey', 'secret', 'token'] as $sensitiveWhereValueNeedle) {
+        if ($normalisedWhereValue !== '' && strpos($normalisedWhereValue, $sensitiveWhereValueNeedle) !== false) {
+            $whereValueIsSensitiveSetting = true;
+            break;
+        }
+    }
+    $redactLogValues = $isPaySettingValueLog || $whereValueIsSensitiveSetting || $isSensitiveLogField($field) || $isSensitiveLogField($whereField);
     $logValue = $redactLogValues ? '[redacted]' : $formatLogValue($valueToStore);
     $logWhereValue = $redactLogValues ? '[redacted]' : $formatLogValue($whereValue);
     $logss = "{$table}_{$field}_{$logValue}_{$whereField}_{$logWhereValue}_{$user['step']}_$date";
@@ -2335,7 +2345,24 @@ function DirectPayment($order_id, $image = 'images.jpg')
     $get_invoice = $linkedOrder['invoice'];
     $service_order = $linkedOrder['service'];
 
-    if (($get_invoice && $get_invoice['Status'] == "active") || (!$get_invoice && $service_order && $service_order['status'] == "paid")) {
+    $invoiceStatus = is_array($get_invoice) ? strtolower(trim((string) ($get_invoice['Status'] ?? ''))) : '';
+    $serviceStatus = is_array($service_order) ? strtolower(trim((string) ($service_order['status'] ?? ''))) : '';
+    $linkedStatuses = [];
+    if ($invoiceStatus !== '') {
+        $linkedStatuses[] = $invoiceStatus;
+    }
+    if ($serviceStatus !== '') {
+        $linkedStatuses[] = $serviceStatus;
+    }
+    $terminalStatuses = ['removebyadmin', 'removebyuser', 'disablebyadmin', 'disabled', 'failed', 'removetime'];
+    foreach ($linkedStatuses as $linkedStatus) {
+        if (in_array($linkedStatus, $terminalStatuses, true)) {
+            mirzaReportCriticalError('payment', 'order=' . $order_id . ' linked order status=' . $linkedStatus . ' is terminal; delivery refused');
+            return ['ok' => false, 'code' => 'order_closed', 'message' => 'The linked order is closed and cannot be delivered.'];
+        }
+    }
+
+    if (($get_invoice && $invoiceStatus === 'active') || (!$get_invoice && $serviceStatus === 'paid')) {
         addBalance($Balance_id['id'], intval($Payment_report['price']));
         mirzaMarkPaymentRefunded($order_id);
         sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format(intval($Payment_report['price']))), $keyboard, 'HTML');
@@ -2379,6 +2406,21 @@ function DirectPayment($order_id, $image = 'images.jpg')
             return ['ok' => false, 'code' => 'already', 'message' => 'Payment has already been delivered.'];
         }
         return ['ok' => false, 'code' => 'unsupported_type', 'message' => 'The linked service type is not supported for delivery.'];
+    }
+    if (in_array($orderType, ['extend_user', 'extra_user', 'extra_time_user'], true)) {
+        $claimService = $pdo->prepare("UPDATE service_other SET status = 'paid' WHERE id = ? AND status = 'unpaid'");
+        $claimService->execute([$service_order['id']]);
+        clearSelectCache('service_other');
+        if ($claimService->rowCount() !== 1) {
+            return ['ok' => false, 'code' => 'already', 'message' => 'The order was already processed.'];
+        }
+        $revertServiceClaim = static function () use ($pdo, $service_order): void {
+            // The claim is written before the panel call so concurrent webhooks
+            // cannot deliver twice. If the panel call throws, release the claim
+            // so reconciliation can still recover or refund the order.
+            $pdo->prepare("UPDATE service_other SET status = 'unpaid' WHERE id = ? AND status = 'paid'")->execute([$service_order['id']]);
+            clearSelectCache('service_other');
+        };
     }
     if ($orderType != "topup") {
         $paidAmount = intval($Payment_report['price']);
@@ -2457,7 +2499,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
             'type' => 'buy'
         );
         $invoiceStatusBefore = $get_invoice['Status'] ?? null;
-        $claimInvoice = $pdo->prepare("UPDATE invoice SET Status = 'active' WHERE id_invoice = ? AND Status <> 'active'");
+        $claimInvoice = $pdo->prepare("UPDATE invoice SET Status = 'active' WHERE id_invoice = ? AND Status = 'unpaid'");
         $claimInvoice->execute([$get_invoice['id_invoice']]);
         clearSelectCache('invoice');
         if ($claimInvoice->rowCount() === 0) {
@@ -2680,7 +2722,12 @@ function DirectPayment($order_id, $image = 'images.jpg')
             if (is_array($nameloc) && !empty($nameloc['id_invoice'])) { update("invoice", "price_product", $prodcut['price_product'], "id_invoice", $nameloc['id_invoice']); }
         }
         $extendUsername = is_array($nameloc) ? ($nameloc['username'] ?? $service_order['username']) : $service_order['username'];
-        $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $extendUsername, $prodcut['code_product'], $marzban_list_get['code_panel']);
+        try {
+            $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $extendUsername, $prodcut['code_product'], $marzban_list_get['code_panel']);
+        } catch (Throwable $e) {
+            $revertServiceClaim();
+            throw $e;
+        }
         if (!is_array($extend) || ($extend['status'] ?? false) == false) {
             update("service_other", "output", json_encode($extend), "id", $service_order['id']);
             update("service_other", "status", "failed", "id", $service_order['id']);
@@ -2777,7 +2824,12 @@ function DirectPayment($order_id, $image = 'images.jpg')
         $usernamepanel = $service_order['username'];
         $volume = $serviceParams['volume_value'] ?? 0;
         $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-        $extra_volume = $ManagePanel->extra_volume($nameloc['username'], $marzban_list_get['code_panel'], $volume);
+        try {
+            $extra_volume = $ManagePanel->extra_volume($nameloc['username'], $marzban_list_get['code_panel'], $volume);
+        } catch (Throwable $e) {
+            $revertServiceClaim();
+            throw $e;
+        }
         if (!is_array($extra_volume) || ($extra_volume['status'] ?? false) == false) {
             update("service_other", "output", json_encode($extra_volume), "id", $service_order['id']);
             update("service_other", "status", "failed", "id", $service_order['id']);
@@ -2839,7 +2891,12 @@ function DirectPayment($order_id, $image = 'images.jpg')
         $usernamepanel = $service_order['username'];
         $tmieextra = $serviceParams['day'] ?? 0;
         $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-        $extra_time = $ManagePanel->extra_time($nameloc['username'], $marzban_list_get['code_panel'], $tmieextra);
+        try {
+            $extra_time = $ManagePanel->extra_time($nameloc['username'], $marzban_list_get['code_panel'], $tmieextra);
+        } catch (Throwable $e) {
+            $revertServiceClaim();
+            throw $e;
+        }
         if (!is_array($extra_time) || ($extra_time['status'] ?? false) == false) {
             update("service_other", "output", json_encode($extra_time), "id", $service_order['id']);
             update("service_other", "status", "failed", "id", $service_order['id']);

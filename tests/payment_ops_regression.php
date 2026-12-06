@@ -412,6 +412,174 @@ foreach ($cashbackFiles as $relativePath) {
     );
 }
 
+echo "\n== receipt reopening guards ==\n";
+$indexSource = src('index.php');
+$sendCartBranch = segment(
+    $indexSource,
+    'preg_match(\'/^sendresidcart-(.*)/\'',
+    'preg_match(\'/^sendresidarze-(.*)/\''
+);
+$sendArzeBranch = segment(
+    $indexSource,
+    'preg_match(\'/^sendresidarze-(.*)/\'',
+    '} elseif ($user[\'step\'] == "getresidcurrency") {'
+);
+$getResidBranch = segment(
+    $indexSource,
+    '} elseif ($user[\'step\'] == "getresidcurrency") {',
+    '} elseif ($user[\'step\'] == "cart_to_cart_user") {'
+);
+$cartToCartBranch = segment(
+    $indexSource,
+    '} elseif ($user[\'step\'] == "cart_to_cart_user") {',
+    '} elseif ($datain == "Discount") {'
+);
+check('sendresidcart branch is extractable', $sendCartBranch !== '');
+check('sendresidarze branch is extractable', $sendArzeBranch !== '');
+check('getresidcurrency branch is extractable', $getResidBranch !== '');
+check('cart_to_cart_user branch is extractable', $cartToCartBranch !== '');
+$terminalStatusCheck = 'in_array($paymentStatus, [\'paid\', \'reject\', \'rejected\', \'expire\'], true)';
+$normalisePaymentStatus = '$paymentStatus = strtolower(trim((string) ($payemntcheck[\'payment_Status\'] ?? \'\')));';
+foreach (['sendresidcart' => $sendCartBranch, 'sendresidarze' => $sendArzeBranch] as $branchName => $branch) {
+    check(
+        "{$branchName} normalizes the payment status",
+        strpos($branch, $normalisePaymentStatus) !== false
+    );
+    check(
+        "{$branchName} blocks paid, reject, rejected, and expire receipts",
+        strpos($branch, $terminalStatusCheck) !== false
+    );
+}
+check(
+    'sendresidcart keeps the paid and expire user notices',
+    strpos($sendCartBranch, '$textbotlang[\'users\'][\'Balance\'][\'alreadyConfirmed\']') !== false
+    && strpos($sendCartBranch, '$textbotlang[\'users\'][\'Balance\'][\'transactionExpired\']') !== false
+);
+check(
+    'sendresidarze keeps the paid and expire user notices',
+    strpos($sendArzeBranch, '$textbotlang[\'users\'][\'Balance\'][\'alreadyConfirmed\']') !== false
+    && strpos($sendArzeBranch, '$textbotlang[\'users\'][\'Balance\'][\'transactionExpired\']') !== false
+);
+
+$receiptClaimSql = 'UPDATE Payment_report SET payment_Status=\'waiting\', at_updated=? WHERE id_order=? AND id_user=? AND payment_Status NOT IN (\'paid\',\'reject\',\'rejected\',\'expire\')';
+check(
+    'receipt claims use the terminal-status guarded atomic update',
+    substr_count($indexSource, $receiptClaimSql) >= 2
+);
+$receiptValidation = '$hasReceipt = !empty($photo) || trim((string) $text) !== \'\';';
+$getResidValidationPos = strpos($getResidBranch, $receiptValidation);
+$getResidClaimPos = strpos($getResidBranch, $receiptClaimSql);
+$getResidNotifyPos = strpos($getResidBranch, 'foreach ($admin_ids as $notifyAdmin)');
+check(
+    'getresidcurrency requires a photo or non-empty text before claiming',
+    $getResidValidationPos !== false
+    && $getResidClaimPos !== false
+    && $getResidValidationPos < $getResidClaimPos
+);
+check(
+    'getresidcurrency claims the receipt before notifying admins',
+    $getResidClaimPos !== false
+    && $getResidNotifyPos !== false
+    && $getResidClaimPos < $getResidNotifyPos
+);
+$getResidClaimBlock = $getResidClaimPos === false ? '' : substr($getResidBranch, $getResidClaimPos, 1400);
+check(
+    'getresidcurrency refuses a lost claim without notifying admins',
+    strpos($getResidClaimBlock, 'rowCount() !== 1') !== false
+    && strpos($getResidClaimBlock, 'return;') !== false
+);
+$cartClaimPos = strpos($cartToCartBranch, $receiptClaimSql);
+$cartNotifyPos = strpos($cartToCartBranch, 'foreach ($admin_ids as $notifyAdmin)');
+check(
+    'cart_to_cart_user claims the receipt before notifying admins',
+    $cartClaimPos !== false
+    && $cartNotifyPos !== false
+    && $cartClaimPos < $cartNotifyPos
+);
+$cartClaimBlock = $cartClaimPos === false ? '' : substr($cartToCartBranch, $cartClaimPos, 1400);
+check(
+    'cart_to_cart_user refuses a lost claim without notifying admins',
+    strpos($cartClaimBlock, 'rowCount() !== 1') !== false
+    && strpos($cartClaimBlock, 'return;') !== false
+);
+check(
+    'cart_to_cart_user keeps the one-receipt-image guard',
+    strpos($cartToCartBranch, 'if (!$photo or isset($update[\'message\'][\'media_group_id\']))') !== false
+);
+
+echo "\n== bottype filtering in payment reconcile ==\n";
+$paidSelection = segment(
+    $reconcile,
+    'SELECT * FROM Payment_report',
+    '$stmt->execute',
+    1200
+);
+check(
+    'payment_reconcile excludes agent-bot payments from the paid selection',
+    strpos($paidSelection, "AND (bottype IS NULL OR bottype = '')") !== false
+);
+check(
+    'the bottype filter stays on the paid reconciliation query',
+    strpos($paidSelection, "payment_Status = 'paid'") !== false
+    && strpos($paidSelection, "AND (bottype IS NULL OR bottype = '')") !== false
+);
+
+echo "\n== DirectPayment unpaid-only claims ==\n";
+$functionSource = src('function.php');
+$directPaymentBody = functionBody($functionSource, 'DirectPayment');
+check('DirectPayment is extractable', $directPaymentBody !== '');
+check(
+    'DirectPayment claims only unpaid invoices',
+    strpos($directPaymentBody, "UPDATE invoice SET Status = 'active' WHERE id_invoice = ? AND Status = 'unpaid'") !== false
+);
+check(
+    'DirectPayment no longer reactivates any non-active invoice',
+    strpos($directPaymentBody, "Status <> 'active'") === false
+);
+check(
+    'DirectPayment claims only unpaid service_other orders',
+    strpos($directPaymentBody, "UPDATE service_other SET status = 'paid' WHERE id = ? AND status = 'unpaid'") !== false
+);
+$serviceClaimPos = strpos($directPaymentBody, "UPDATE service_other SET status = 'paid' WHERE id = ? AND status = 'unpaid'");
+$serviceClaimBlock = $serviceClaimPos === false ? '' : substr($directPaymentBody, $serviceClaimPos, 400);
+check(
+    'DirectPayment refuses a lost service_other claim',
+    strpos($serviceClaimBlock, 'rowCount() !== 1') !== false
+    && strpos($serviceClaimBlock, 'return') !== false
+);
+check(
+    'DirectPayment releases the service claim when a panel call throws',
+    strpos($directPaymentBody, '$revertServiceClaim = static function ()') !== false
+    && substr_count($directPaymentBody, '$revertServiceClaim();') >= 3
+    && strpos($directPaymentBody, "UPDATE service_other SET status = 'unpaid' WHERE id = ? AND status = 'paid'") !== false
+);
+$terminalListPos = strpos($directPaymentBody, '$terminalStatuses');
+$terminalListBlock = $terminalListPos === false ? '' : substr($directPaymentBody, $terminalListPos, 400);
+$missingTerminal = [];
+foreach (['removebyadmin', 'removebyuser', 'disablebyadmin', 'disabled', 'failed', 'removetime'] as $terminalStatus) {
+    if (strpos(strtolower($terminalListBlock), $terminalStatus) === false) {
+        $missingTerminal[] = $terminalStatus;
+    }
+}
+check(
+    'DirectPayment explicitly rejects terminal order statuses',
+    $missingTerminal === [],
+    'missing=' . implode(',', $missingTerminal)
+);
+check(
+    'DirectPayment returns a clear closed-order result without refunding',
+    strpos($directPaymentBody, "code' => 'order_closed'") !== false
+    && strpos($directPaymentBody, 'cannot be delivered') !== false
+);
+$terminalCheckPos = strpos($directPaymentBody, '$terminalStatuses');
+$alreadyRefundPos = strpos($directPaymentBody, 'addBalance($Balance_id[\'id\'], intval($Payment_report[\'price\']))');
+check(
+    'terminal orders are rejected before the already-delivered refund path',
+    $terminalCheckPos !== false
+    && $alreadyRefundPos !== false
+    && $terminalCheckPos < $alreadyRefundPos
+);
+
 echo "\n";
 if ($failures > 0) {
     echo "FAILURES: {$failures}\n";

@@ -193,6 +193,59 @@ if ($updateFunction === '' || strpos($updateFunction, $tmpLogDir) === false) {
         'line=' . $line
     );
 
+    // PaySetting.ValuePay holds gateway keys and webhook secrets: it must always
+    // be redacted even when the setting name in WHERE looks harmless.
+    $resetLog();
+    update('PaySetting', 'ValuePay', 'dummy-gateway-key-xi', 'NamePay', 'walletaddress');
+    $line = $readLog();
+    check(
+        'PaySetting.ValuePay always redacts the logged value and WHERE value',
+        strpos($line, 'PaySetting_ValuePay_[redacted]_NamePay_[redacted]_regression_') !== false
+        && strpos($line, 'dummy-gateway-key-xi') === false,
+        'line=' . $line
+    );
+
+    // The WHERE value may be the setting name; sensitive names must redact the
+    // whole line even when the SET field itself is not sensitive.
+    $resetLog();
+    update('PaySetting', 'status', 'dummy-status-omicron', 'NamePay', 'webhook_secret');
+    $line = $readLog();
+    check(
+        'sensitive setting name in WHERE redacts the log line',
+        strpos($line, 'PaySetting_status_[redacted]_NamePay_[redacted]_regression_') !== false
+        && strpos($line, 'dummy-status-omicron') === false,
+        'line=' . $line
+    );
+
+    $sensitiveWhereNames = [
+        ['panel_api_key', 'dummy-status-pi', 'api_key'],
+        ['service_secret', 'dummy-status-rho', 'secret'],
+        ['bot_token', 'dummy-status-sigma', 'token'],
+    ];
+    foreach ($sensitiveWhereNames as [$whereName, $value, $label]) {
+        $resetLog();
+        update('PaySetting', 'status', $value, 'NamePay', $whereName);
+        $line = $readLog();
+        check(
+            "sensitive setting name containing {$label} is redacted",
+            strpos($line, 'PaySetting_status_[redacted]_NamePay_[redacted]_regression_') !== false
+            && strpos($line, $value) === false,
+            'line=' . $line
+        );
+    }
+
+    // Array WHERE payloads are JSON-formatted for the log, but a sensitive
+    // setting name inside them must still redact the line.
+    $resetLog();
+    update('PaySetting', 'status', 'dummy-status-tau', 'NamePay', ['setting' => 'webhook_secret']);
+    $line = $readLog();
+    check(
+        'array WHERE value containing a sensitive setting name is redacted',
+        strpos($line, 'PaySetting_status_[redacted]_NamePay_[redacted]_regression_') !== false
+        && strpos($line, 'webhook_secret') === false,
+        'line=' . $line
+    );
+
     // Non-sensitive fields stay readable (no over-redaction).
     $resetLog();
     update('botsaz', 'status', 'dummy-status-iota', 'username', 'dummy-username-kappa');
@@ -230,6 +283,12 @@ if ($updateFunction === '' || strpos($updateFunction, $tmpLogDir) === false) {
         ['bot_token', 'dummy-token-value-gamma', 'username', 'dummy-username-delta'],
         ['status', 'dummy-status-epsilon', 'api_key', 'dummy-api-key-zeta'],
         ['status', 'dummy-status-eta', 'webhookSecret', 'dummy-secret-theta'],
+        ['ValuePay', 'dummy-gateway-key-xi', 'NamePay', 'walletaddress'],
+        ['status', 'dummy-status-omicron', 'NamePay', 'webhook_secret'],
+        ['status', 'dummy-status-pi', 'NamePay', 'panel_api_key'],
+        ['status', 'dummy-status-rho', 'NamePay', 'service_secret'],
+        ['status', 'dummy-status-sigma', 'NamePay', 'bot_token'],
+        ['status', 'dummy-status-tau', 'NamePay', ['setting' => 'webhook_secret']],
         ['status', 'dummy-status-iota', 'username', 'dummy-username-kappa'],
         ['status', 'dummy-status-lambda', null, null],
         ['status', 'dummy-status-mu', 'username', ['nested' => 'dummy-array-nu']],

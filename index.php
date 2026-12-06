@@ -6005,12 +6005,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if (!is_array($payemntcheck) || (string) $payemntcheck['id_user'] !== (string) $from_id) {
         return;
     }
-    if ($payemntcheck['payment_Status'] == "paid") {
-        sendmessage($from_id, $textbotlang['users']['Balance']['alreadyConfirmed'], null, 'HTML');
-        return;
-    }
-    if ($payemntcheck['payment_Status'] == "expire") {
-        sendmessage($from_id, $textbotlang['users']['Balance']['transactionExpired'], null, 'HTML');
+    $paymentStatus = strtolower(trim((string) ($payemntcheck['payment_Status'] ?? '')));
+    if (in_array($paymentStatus, ['paid', 'reject', 'rejected', 'expire'], true)) {
+        if ($paymentStatus === 'paid') {
+            sendmessage($from_id, $textbotlang['users']['Balance']['alreadyConfirmed'], null, 'HTML');
+        } elseif ($paymentStatus === 'expire') {
+            sendmessage($from_id, $textbotlang['users']['Balance']['transactionExpired'], null, 'HTML');
+        } else {
+            sendmessage($from_id, $textbotlang['users']['importSub']['alreadyReviewed'] ?? 'This receipt has already been reviewed.', null, 'HTML');
+        }
         return;
     }
     $timefivemin = time() - 120;
@@ -6034,12 +6037,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if (!is_array($payemntcheck) || (string) $payemntcheck['id_user'] !== (string) $from_id) {
         return;
     }
-    if ($payemntcheck['payment_Status'] == "paid") {
-        sendmessage($from_id, $textbotlang['users']['Balance']['alreadyConfirmed'], null, 'HTML');
-        return;
-    }
-    if ($payemntcheck['payment_Status'] == "expire") {
-        sendmessage($from_id, $textbotlang['users']['Balance']['transactionExpired'], null, 'HTML');
+    $paymentStatus = strtolower(trim((string) ($payemntcheck['payment_Status'] ?? '')));
+    if (in_array($paymentStatus, ['paid', 'reject', 'rejected', 'expire'], true)) {
+        if ($paymentStatus === 'paid') {
+            sendmessage($from_id, $textbotlang['users']['Balance']['alreadyConfirmed'], null, 'HTML');
+        } elseif ($paymentStatus === 'expire') {
+            sendmessage($from_id, $textbotlang['users']['Balance']['transactionExpired'], null, 'HTML');
+        } else {
+            sendmessage($from_id, $textbotlang['users']['importSub']['alreadyReviewed'] ?? 'This receipt has already been reviewed.', null, 'HTML');
+        }
         return;
     }
     deletemessage($from_id, $message_id);
@@ -6047,6 +6053,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     step('getresidcurrency', $from_id);
     update("user", "Processing_value", $dataget[1], "id", $from_id);
 } elseif ($user['step'] == "getresidcurrency") {
+    $hasReceipt = !empty($photo) || trim((string) $text) !== '';
+    if (!$hasReceipt) {
+        sendmessage($from_id, $textbotlang['users']['Balance']['askReceiptOrTron'], $backuser, 'HTML');
+        return;
+    }
     $format_balance = number_format($user['Balance'], 0);
     step('home', $from_id);
     $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? AND id_user = ? LIMIT 1");
@@ -6054,6 +6065,22 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $PaymentReport = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!is_array($PaymentReport)) {
         sendmessage($from_id, $textbotlang['users']['Balance']['restartPurchaseOrPay'], $keyboard, 'HTML');
+        return;
+    }
+    $dateacc = date('Y/m/d H:i:s');
+    $claimStatus = $pdo->prepare("UPDATE Payment_report SET payment_Status='waiting', at_updated=? WHERE id_order=? AND id_user=? AND payment_Status NOT IN ('paid','reject','rejected','expire')");
+    $claimStatus->execute([$dateacc, $PaymentReport['id_order'], $from_id]);
+    clearSelectCache('Payment_report');
+    if ($claimStatus->rowCount() !== 1) {
+        $currentRow = select("Payment_report", "payment_Status", "id_order", $PaymentReport['id_order'], "select", ['cache' => false]);
+        $currentStatus = strtolower(trim((string) (is_array($currentRow) ? ($currentRow['payment_Status'] ?? '') : '')));
+        if ($currentStatus === 'paid') {
+            sendmessage($from_id, $textbotlang['users']['Balance']['alreadyConfirmed'], $keyboard, 'HTML');
+        } elseif ($currentStatus === 'expire') {
+            sendmessage($from_id, $textbotlang['users']['Balance']['transactionExpired'], $keyboard, 'HTML');
+        } else {
+            sendmessage($from_id, $textbotlang['users']['importSub']['alreadyReviewed'] ?? 'This receipt has already been reviewed.', $keyboard, 'HTML');
+        }
         return;
     }
     $Paymentusercount = select("Payment_report", "*", "id_user", $PaymentReport['id_user'], "count");
@@ -6149,10 +6176,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     } else {
         sendmessage($from_id, $textbotlang['users']['Balance']['sendReceipt'], $keyboard, 'HTML');
     }
-    update("Payment_report", "payment_Status", "waiting", "id_order", $PaymentReport['id_order']);
     update("Payment_report", "dec_not_confirmed", "$text $caption", "id_order", $PaymentReport['id_order']);
-    $dateacc = date('Y/m/d H:i:s');
-    update("Payment_report", "at_updated", $dateacc, "id_order", $PaymentReport['id_order']);
 } elseif ($user['step'] == "cart_to_cart_user") {
     $format_balance = number_format($user['Balance'], 0);
     if (!$photo or isset($update['message']['media_group_id'])) {
@@ -6165,6 +6189,22 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $PaymentReport = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!is_array($PaymentReport)) {
         sendmessage($from_id, $textbotlang['users']['infoFetchErrorRestart'], $keyboard, 'HTML');
+        return;
+    }
+    $dateacc = date('Y/m/d H:i:s');
+    $claimStatus = $pdo->prepare("UPDATE Payment_report SET payment_Status='waiting', at_updated=? WHERE id_order=? AND id_user=? AND payment_Status NOT IN ('paid','reject','rejected','expire')");
+    $claimStatus->execute([$dateacc, $PaymentReport['id_order'], $from_id]);
+    clearSelectCache('Payment_report');
+    if ($claimStatus->rowCount() !== 1) {
+        $currentRow = select("Payment_report", "payment_Status", "id_order", $PaymentReport['id_order'], "select", ['cache' => false]);
+        $currentStatus = strtolower(trim((string) (is_array($currentRow) ? ($currentRow['payment_Status'] ?? '') : '')));
+        if ($currentStatus === 'paid') {
+            sendmessage($from_id, $textbotlang['users']['Balance']['alreadyConfirmed'], $keyboard, 'HTML');
+        } elseif ($currentStatus === 'expire') {
+            sendmessage($from_id, $textbotlang['users']['Balance']['transactionExpired'], $keyboard, 'HTML');
+        } else {
+            sendmessage($from_id, $textbotlang['users']['importSub']['alreadyReviewed'] ?? 'This receipt has already been reviewed.', $keyboard, 'HTML');
+        }
         return;
     }
     $Confirm_pay = json_encode([
@@ -6257,9 +6297,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ]);
         sendmessage($notifyAdmin, $textsendrasid, $Confirm_pay, 'HTML');
     }
-    update("Payment_report", "payment_Status", "waiting", "id_order", $PaymentReport['id_order']);
-    $dateacc = date('Y/m/d H:i:s');
-    update("Payment_report", "at_updated", $dateacc, "id_order", $PaymentReport['id_order']);
 } elseif ($datain == "Discount") {
     $bakinfos = json_encode([
         'inline_keyboard' => [

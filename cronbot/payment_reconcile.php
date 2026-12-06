@@ -33,6 +33,7 @@ $stmt = $pdo->prepare(
        AND time < :cutoff
        AND time > :since
        AND Payment_Method NOT IN ('add balance by admin', 'low balance by admin')
+       AND (bottype IS NULL OR bottype = '')
        AND (reconciled IS NULL OR reconciled = '')
      ORDER BY id DESC
      LIMIT 20"

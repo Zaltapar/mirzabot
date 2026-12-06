@@ -200,10 +200,10 @@ $sendresidcart = sliceBetween(
 );
 check('sendresidcart handler is extractable', $sendresidcart !== '');
 $ownerPos = strpos($sendresidcart, "id_user'] !== (string) \$from_id");
-$statusPos = strpos($sendresidcart, "payment_Status'] == \"paid\"");
+$statusPos = strpos($sendresidcart, "in_array(\$paymentStatus, ['paid', 'reject', 'rejected', 'expire'], true)");
 $cooldownPos = strpos($sendresidcart, '$timefivemin = time() - 120;');
 check(
-    'sendresidcart verifies ownership and status before the cooldown',
+    'sendresidcart verifies ownership and terminal status before the cooldown',
     $ownerPos !== false && $statusPos !== false && $cooldownPos !== false && $ownerPos < $cooldownPos && $statusPos < $cooldownPos
 );
 
