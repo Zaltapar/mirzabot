@@ -1373,19 +1373,24 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
-v1.4.4
-- Fix: card-to-card order payments no longer fail with "payment connection
-  to order failed". The id_payment column is now widened correctly by
-  dropping its foreign key first, so order payment linking works.
-- Fix: card-to-card order payments now fall back to linking by order ID when
-  the stored order owner differs, and log diagnostics if linking still fails.
-- Feature: card-to-card minimum deposit can be configured separately for
-  user groups (f / n / n2 / allusers).
-- Fix: discount/promo code creation no longer returns "invalid input" when
-  pressing a preset expiry button (e.g. 1 week) during the time-selection step.
-- Fix: mirza CLI version check now treats "1.4.0" and "v1.4.0" as the same
-  version, avoiding false "update available" notices.
+        1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.5.0
+- Security: panel API TLS certificate verification is now enabled by default
+  (set $request_ssl_verify = false only for self-signed panels).
+- Security: sensitive payment/webhook secrets are redacted from update logs.
+- Security: panel CSRF empty-token bypass fixed; logout is POST + CSRF;
+  expired panel sessions return JSON 401 for XHR instead of false success.
+- Security: destructive manage-user admin actions are now administrator-only.
+- Fix: rejected card receipts can no longer be reopened and auto-confirmed.
+- Fix: agent-bot payments are excluded from main-bot reconciliation/admin flows.
+- Fix: direct delivery refuses removed/refunded/terminal orders.
+- Fix: agent-bot payment confirmation is atomic and verifies wallet writes.
+- Fix: agent expiry and autoextend use atomic claims to prevent double charges.
+- Fix: representative sale limits are now enforced in the sales bot.
+- Fix: panel status filters, profile stats, pagination, escaping, category/product
+  consistency, and keyboard editor paths/import-sub palette.
+- Fix: card-to-card linking, per-group minimum deposit, and promo preset buttons
+  from the previous releases.
 NOTES
             ;;
         1.2) cat <<'NOTES'
