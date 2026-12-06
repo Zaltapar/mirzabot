@@ -66,6 +66,17 @@ if (!$usercheck || !is_string($usercheck['token']) || !hash_equals($usercheck['t
     ]);
     return;
 }
+// NULL/0 expiry means a legacy token from before the migration: keep it valid.
+$tokenExpiresAt = (int) ($usercheck['token_expires_at'] ?? 0);
+if ($tokenExpiresAt > 0 && $tokenExpiresAt <= time()) {
+    http_response_code(403);
+    echo json_encode([
+        'status' => false,
+        'msg' => "Token expired",
+        'obj' => [],
+    ]);
+    return;
+}
 $data['user_id'] = $usercheck['id'];
 if ($method !== "GET") {
     $userLock = $pdo->prepare("SELECT GET_LOCK(?, 0)");
@@ -93,6 +104,15 @@ $errorreport = topicId('errorreport');
 $porsantreport = topicId('porsantreport');
 $buyreport = topicId('buyreport');
 $action = $data['actions'] ?? '';
+
+// One audit row per authenticated action. logApiRequest() strips
+// Authorization/token/cookie from the headers it stores, and only the
+// method and user id are recorded as payload.
+try {
+    logApiRequest($headers, ['method' => $method, 'user_id' => (string) $usercheck['id']], (string) $action);
+} catch (Throwable $e) {
+    error_log('miniapp audit log: ' . $e->getMessage());
+}
 
 function mini_invoices(array $data, string $method): void
 {
@@ -1557,6 +1577,18 @@ function mini_usertest(array $data, string $method): void
     ]);
 }
 
+function mini_logout(array $data, string $method): void
+{
+    global $pdo, $usercheck;
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST']);
+        return;
+    }
+    $stmt = $pdo->prepare("UPDATE user SET token = NULL, token_expires_at = NULL WHERE id = ?");
+    $stmt->execute([$usercheck['id']]);
+    echo json_encode(['status' => true, 'msg' => 'Logged out', 'obj' => []]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -1578,6 +1610,7 @@ match ($action) {
     'terms' => mini_terms($data, $method),
     'terms_accept' => mini_terms_accept($data, $method),
     'usertest' => mini_usertest($data, $method),
+    'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
 

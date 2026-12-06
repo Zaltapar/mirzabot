@@ -18,9 +18,19 @@ check('verify uses the shared rate limiter', strpos($verify, 'rate_limit_check('
 check('verify rate-limits by telegram id and ip', strpos($verify, "'verify'") !== false && strpos($verify, "'verify_ip'") !== false);
 check('verify rejects future auth_date with skew', strpos($verify, 'auth_date') !== false && strpos($verify, '60') !== false);
 check('token rotation is conditional', strpos($verify, 'token_expires_at') !== false && strpos($verify, "IS NULL OR") !== false);
-check('token is re-read after rotation', strpos($verify, "select('user'") !== false || strpos($verify, 'select("user"') !== false);
+$verifyReRead = false;
+foreach (explode("\n", $verify) as $verifyLine) {
+    if (strpos($verifyLine, "select('user'") !== false && strpos($verifyLine, "'cache' => false") !== false) {
+        $verifyReRead = true;
+        break;
+    }
+}
+check('token is re-read after rotation', $verifyReRead);
 check('rate limiter hashes identifiers', strpos($rate, 'hash(') !== false);
 check('rate limiter cleans old windows', strpos($rate, 'DELETE FROM rate_limits') !== false);
+check('miniapp enforces token expiry', strpos($miniapp, 'token_expires_at') !== false);
+check('miniapp has a logout action', strpos($miniapp, "'logout'") !== false && strpos($miniapp, 'mini_logout(') !== false);
+check('miniapp writes an audit log entry', strpos($miniapp, 'logApiRequest(') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
