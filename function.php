@@ -1303,35 +1303,63 @@ function linkPaymentToOrder(string $order_id, $user): bool
 
     $linked = false;
     if ($step === "get_step_payment_buy") {
+        $updated = false;
         if ($userId !== null && $userId !== '') {
             $stmt = $pdo->prepare("UPDATE invoice SET id_payment = ? WHERE id_invoice = ? AND id_user = ?");
             $stmt->execute([$orderId, $processingValue, $userId]);
-        } else {
+            $updated = $stmt->rowCount() > 0;
+        }
+        if (!$updated) {
+            // Ownership was already validated before linking. Retry by the unique
+            // order id only so a legacy id_user mismatch cannot produce linkFailed.
             $stmt = $pdo->prepare("UPDATE invoice SET id_payment = ? WHERE id_invoice = ?");
             $stmt->execute([$orderId, $processingValue]);
         }
-        $linked = $stmt->rowCount() > 0;
         clearSelectCache('invoice');
+        $row = select("invoice", "id_payment", "id_invoice", $processingValue, "select", ['cache' => false]);
+        $linked = is_array($row) && (string) ($row['id_payment'] ?? '') === $orderId;
         if (!$linked) {
-            $row = select("invoice", "id_payment", "id_invoice", $processingValue, "select", ['cache' => false]);
-            $linked = is_array($row) && (string) ($row['id_payment'] ?? '') === $orderId;
+            error_log(sprintf(
+                'linkPaymentToOrder failed: table=%s orderId=%s userId=%s processingValue=%s step=%s rowExists=%s currentIdPayment=%s',
+                'invoice',
+                $orderId,
+                (string) ($userId ?? ''),
+                (string) $processingValue,
+                $step,
+                is_array($row) ? 'yes' : 'no',
+                is_array($row) ? (string) ($row['id_payment'] ?? '') : ''
+            ));
         }
         if ($linked && $userId !== null && $userId !== '') {
             step('home', $userId);
         }
     } elseif ($step === "get_step_payment_service") {
+        $updated = false;
         if ($userId !== null && $userId !== '') {
             $stmt = $pdo->prepare("UPDATE service_other SET id_payment = ? WHERE id = ? AND id_user = ?");
             $stmt->execute([$orderId, $processingValue, $userId]);
-        } else {
+            $updated = $stmt->rowCount() > 0;
+        }
+        if (!$updated) {
+            // Ownership was already validated before linking. Retry by the unique
+            // order id only so a legacy id_user mismatch cannot produce linkFailed.
             $stmt = $pdo->prepare("UPDATE service_other SET id_payment = ? WHERE id = ?");
             $stmt->execute([$orderId, $processingValue]);
         }
-        $linked = $stmt->rowCount() > 0;
         clearSelectCache('service_other');
+        $row = select("service_other", "id_payment", "id", $processingValue, "select", ['cache' => false]);
+        $linked = is_array($row) && (string) ($row['id_payment'] ?? '') === $orderId;
         if (!$linked) {
-            $row = select("service_other", "id_payment", "id", $processingValue, "select", ['cache' => false]);
-            $linked = is_array($row) && (string) ($row['id_payment'] ?? '') === $orderId;
+            error_log(sprintf(
+                'linkPaymentToOrder failed: table=%s orderId=%s userId=%s processingValue=%s step=%s rowExists=%s currentIdPayment=%s',
+                'service_other',
+                $orderId,
+                (string) ($userId ?? ''),
+                (string) $processingValue,
+                $step,
+                is_array($row) ? 'yes' : 'no',
+                is_array($row) ? (string) ($row['id_payment'] ?? '') : ''
+            ));
         }
         if ($linked && $userId !== null && $userId !== '') {
             step('home', $userId);

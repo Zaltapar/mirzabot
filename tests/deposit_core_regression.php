@@ -324,9 +324,39 @@ check('create_payment_report rechecks service row before insert/link', strpos($c
 echo "\n== linkPaymentToOrder return contract ==\n";
 $link = functionBody($source, 'linkPaymentToOrder');
 check('linkPaymentToOrder reports rowCount > 0', strpos($link, 'rowCount() > 0') !== false);
-check('linkPaymentToOrder read-back confirms existing link when rowCount is 0', strpos($link, "select(\"invoice\", \"id_payment\"") !== false && strpos($link, "select(\"service_other\", \"id_payment\"") !== false);
+check(
+    'linkPaymentToOrder tries the id_user-guarded update first',
+    strpos($link, 'UPDATE invoice SET id_payment = ? WHERE id_invoice = ? AND id_user = ?') !== false
+    && strpos($link, 'UPDATE service_other SET id_payment = ? WHERE id = ? AND id_user = ?') !== false
+);
+$invoiceGuarded = strpos($link, 'UPDATE invoice SET id_payment = ? WHERE id_invoice = ? AND id_user = ?');
+$invoiceFallback = strpos($link, 'UPDATE invoice SET id_payment = ? WHERE id_invoice = ?"');
+$invoiceReadBack = strpos($link, 'select("invoice", "id_payment"');
+check(
+    'linkPaymentToOrder falls back to invoice update without id_user, then reads back',
+    $invoiceGuarded !== false && $invoiceFallback !== false && $invoiceReadBack !== false
+    && $invoiceGuarded < $invoiceFallback && $invoiceFallback < $invoiceReadBack
+);
+$serviceGuarded = strpos($link, 'UPDATE service_other SET id_payment = ? WHERE id = ? AND id_user = ?');
+$serviceFallback = strpos($link, 'UPDATE service_other SET id_payment = ? WHERE id = ?"');
+$serviceReadBack = strpos($link, 'select("service_other", "id_payment"');
+check(
+    'linkPaymentToOrder falls back to service update without id_user, then reads back',
+    $serviceGuarded !== false && $serviceFallback !== false && $serviceReadBack !== false
+    && $serviceGuarded < $serviceFallback && $serviceFallback < $serviceReadBack
+);
+check('linkPaymentToOrder retries only when the guarded update misses', substr_count($link, 'if (!$updated)') >= 2);
+check('linkPaymentToOrder read-back confirms the link by order id', strpos($link, "select(\"invoice\", \"id_payment\"") !== false && strpos($link, "select(\"service_other\", \"id_payment\"") !== false);
 check('linkPaymentToOrder read-back uses cache-bypass', substr_count($link, "'cache' => false") >= 2);
 check('linkPaymentToOrder only returns true on actual link match', strpos($link, "=== \$orderId") !== false);
+check(
+    'linkPaymentToOrder logs final failures with order diagnostics',
+    strpos($link, 'error_log(sprintf(') !== false
+    && strpos($link, 'linkPaymentToOrder failed: table=%s orderId=%s userId=%s processingValue=%s step=%s rowExists=%s currentIdPayment=%s') !== false
+);
+foreach (['table=', 'orderId=', 'userId=', 'processingValue=', 'step=', 'rowExists=', 'currentIdPayment='] as $needle) {
+    check("linkPaymentToOrder failure log includes {$needle}", strpos($link, $needle) !== false);
+}
 check('linkPaymentToOrder keeps step(home) on success', strpos($link, "step('home', \$userId)") !== false);
 
 echo "\n== gateway registry ==\n";
