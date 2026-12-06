@@ -4441,7 +4441,7 @@ elseif ($datain == "systemsms") {
     savedata("save", "agent", $dataget[1]);
     Editmessagetext($from_id, $message_id, $textbotlang['Admin']['Discount']['askActiveHours'], $discountTimePresetKeyboard);
     step('gettimediscount', $from_id);
-} elseif ($user['step'] == "gettimediscount") {
+} elseif ($user['step'] == "gettimediscount" && ($datain ?? '') === '') {
     if (!ctype_digit($text)) {
         editFlowMessage($textbotlang['common']['invalidInput'], $discountCodeFlowKeyboard);
         return;
