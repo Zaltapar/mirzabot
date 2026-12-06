@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../function.php';
+require_once __DIR__ . '/../lib/rate_limit.php';
 require_once __DIR__ . '/utils.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -108,6 +109,9 @@ function validate_telegram_init_data($rawData, string $botToken): array
     $authDate = isset($initData['auth_date']) ? (int) $initData['auth_date'] : 0;
     if ($authDate <= 0) {
         throw new RuntimeException('Telegram init data is missing auth_date');
+    }
+    if ($authDate > time() + 60) {
+        throw new RuntimeException('Telegram init data is from the future');
     }
     if (time() - $authDate > 86400) {
         throw new RuntimeException('Telegram init data has expired');
@@ -257,18 +261,37 @@ if (!$userRecord) {
     ]);
 }
 
-try {
-    $randomString = bin2hex(random_bytes(20));
-} catch (Exception $exception) {
-    error_log('Failed to generate random token: ' . $exception->getMessage());
-    respond_json(500, [
-        'status' => false,
-        'msg' => 'Failed to generate session token',
-        'token' => null,
-    ]);
+$idLimit = rate_limit_check($pdo, 'verify', 'id:' . $userId, 10, 300);
+$ipLimit = rate_limit_check($pdo, 'verify_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 30, 300);
+if (!$idLimit['allowed'] || !$ipLimit['allowed']) {
+    respond_json(429, ['status' => false, 'msg' => 'Too many verification attempts', 'retry_after' => max($idLimit['retry_after'], $ipLimit['retry_after'])]);
 }
+rate_limit_cleanup($pdo);
 
-update('user', 'token', $randomString, 'id', $userId);
+$tokenTtl = 43200; // 12 hours
+$existing = select('user', 'token, token_expires_at', 'id', $userId, 'select');
+$currentToken = is_array($existing) ? (string) ($existing['token'] ?? '') : '';
+$currentExpiry = is_array($existing) ? (int) ($existing['token_expires_at'] ?? 0) : 0;
+if ($currentToken === '' || $currentExpiry <= time()) {
+    try {
+        $randomString = bin2hex(random_bytes(20));
+    } catch (Exception $exception) {
+        error_log('Failed to generate random token: ' . $exception->getMessage());
+        respond_json(500, [
+            'status' => false,
+            'msg' => 'Failed to generate session token',
+            'token' => null,
+        ]);
+    }
+    $expiresAt = time() + $tokenTtl;
+    $rotate = $pdo->prepare("UPDATE user SET token = ?, token_expires_at = ? WHERE id = ? AND (token IS NULL OR token = '' OR token_expires_at IS NULL OR token_expires_at <= ?)");
+    $rotate->execute([$randomString, $expiresAt, $userId, time()]);
+}
+$fresh = select('user', 'token', 'id', $userId, 'select', ['cache' => false]);
+$randomString = (string) (is_array($fresh) ? ($fresh['token'] ?? '') : '');
+if ($randomString === '') {
+    respond_json(500, ['status' => false, 'msg' => 'Could not issue a token']);
+}
 
 respond_json(200, [
     'status' => true,
