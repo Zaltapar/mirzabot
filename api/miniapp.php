@@ -1647,6 +1647,117 @@ function mini_logout(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Logged out', 'obj' => []]);
 }
 
+function mini_wallet_topup(array $data, string $method): void
+{
+    global $pdo, $usercheck, $usernamebot;
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST']);
+        return;
+    }
+    $rawAmount = $data['amount'] ?? null;
+    $methodKey = $data['method'] ?? null;
+    if (!is_string($methodKey) || !in_array($methodKey, ['cart_to_offline', 'zarinpal', 'aqayepardakht', 'variza'], true)) {
+        echo json_encode(['status' => false, 'msg' => 'Unsupported payment method', 'obj' => []]);
+        return;
+    }
+    if (is_int($rawAmount)) {
+        $amount = $rawAmount;
+    } elseif (is_string($rawAmount) && ctype_digit($rawAmount)) {
+        $amount = (int) $rawAmount;
+    } else {
+        $amount = 0;
+    }
+    if ($amount <= 0) {
+        echo json_encode(['status' => false, 'msg' => 'Invalid amount', 'obj' => []]);
+        return;
+    }
+    if (!payment_method_enabled($methodKey)) {
+        echo json_encode(['status' => false, 'msg' => 'Payment method is disabled', 'obj' => []]);
+        return;
+    }
+    $validation = validate_topup_amount((string) $usercheck['id'], $amount, $methodKey, '', 'miniapp');
+    if (!($validation['ok'] ?? false)) {
+        echo json_encode(['status' => false, 'msg' => (string) ($validation['message'] ?? 'Invalid amount'), 'obj' => []]);
+        return;
+    }
+    $labels = ['cart_to_offline' => 'cart to cart', 'zarinpal' => 'zarinpal', 'aqayepardakht' => 'aqayepardakht', 'variza' => 'variza'];
+    $payment = create_payment_report((string) $usercheck['id'], $amount, $labels[$methodKey], 'get_step_payment', 'topup', $usercheck);
+    if (!($payment['ok'] ?? false) || empty($payment['id_order'])) {
+        echo json_encode(['status' => false, 'msg' => (string) ($payment['message'] ?? 'Payment failed'), 'obj' => []]);
+        return;
+    }
+    $orderId = (string) $payment['id_order'];
+    $obj = ['order_id' => $orderId, 'method' => $methodKey];
+
+    if ($methodKey === 'cart_to_offline') {
+        $stmt = $pdo->prepare("SELECT cardnumber, namecard FROM card_number ORDER BY RAND() LIMIT 1");
+        $stmt->execute();
+        $card = $stmt->fetch(PDO::FETCH_ASSOC);
+        $obj['card_number'] = is_array($card) ? (string) ($card['cardnumber'] ?? '') : '';
+        $obj['card_name'] = is_array($card) ? (string) ($card['namecard'] ?? '') : '';
+        $obj['receipt_url'] = 'https://t.me/' . ltrim((string) $usernamebot, '@');
+        echo json_encode(['status' => true, 'msg' => 'Send the receipt in the bot chat', 'obj' => $obj]);
+        return;
+    }
+
+    // Each gateway helper returns its provider's native payload, so reuse the
+    // exact keys the main bot already consumes in index.php instead of
+    // inventing a shared shape.
+    $paymentUrl = '';
+    if ($methodKey === 'zarinpal') {
+        $gateway = createPayZarinpal($amount, $orderId);
+        $gatewayData = is_array($gateway) && is_array($gateway['data'] ?? null) ? $gateway['data'] : [];
+        $authority = (string) ($gatewayData['authority'] ?? '');
+        if ((int) ($gatewayData['code'] ?? 0) === 100 && $authority !== '') {
+            $paymentUrl = 'https://www.zarinpal.com/pg/StartPay/' . $authority;
+            // payment/zarinpal.php looks the order up by this authority.
+            $stmt = $pdo->prepare("UPDATE Payment_report SET dec_not_confirmed = ? WHERE id_order = ?");
+            $stmt->execute([$authority, $orderId]);
+        }
+    } elseif ($methodKey === 'aqayepardakht') {
+        $gateway = createPayaqayepardakht($amount, $orderId);
+        $transId = is_array($gateway) ? (string) ($gateway['transid'] ?? '') : '';
+        if (is_array($gateway) && ($gateway['status'] ?? '') === 'success' && $transId !== '') {
+            $paymentUrl = 'https://panel.aqayepardakht.ir/startpay/' . $transId;
+        }
+    } else {
+        $gateway = createPayVariza($amount, $orderId);
+        if (is_array($gateway) && !empty($gateway['pay_url'])) {
+            $paymentUrl = (string) $gateway['pay_url'];
+            $stmt = $pdo->prepare("UPDATE Payment_report SET dec_not_confirmed = ? WHERE id_order = ?");
+            $stmt->execute([(string) ($gateway['slug'] ?? $orderId), $orderId]);
+        }
+    }
+    if ($paymentUrl === '') {
+        // Same as the main bot: an unusable payment link expires the report.
+        $stmt = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'expire' WHERE id_order = ?");
+        $stmt->execute([$orderId]);
+        echo json_encode(['status' => false, 'msg' => 'Could not create the payment link', 'obj' => []]);
+        return;
+    }
+    $obj['payment_url'] = $paymentUrl;
+    echo json_encode(['status' => true, 'msg' => 'Pay in your browser', 'obj' => $obj]);
+}
+
+function mini_payment_history(array $data, string $method): void
+{
+    global $pdo, $usercheck;
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $userId = $usercheck['id'] ?? null;
+    if (!is_scalar($userId) || (string) $userId === '') {
+        echo json_encode(['status' => false, 'msg' => 'User invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare("SELECT id_order, price, Payment_Method, payment_Status, time, reconciled, refunded_at
+        FROM Payment_report WHERE id_user = ? AND (bottype IS NULL OR bottype = '') ORDER BY id DESC LIMIT 20");
+    $stmt->execute([(string) $userId]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => is_array($rows) ? $rows : []]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -1668,6 +1779,8 @@ match ($action) {
     'terms' => mini_terms($data, $method),
     'terms_accept' => mini_terms_accept($data, $method),
     'usertest' => mini_usertest($data, $method),
+    'wallet_topup' => mini_wallet_topup($data, $method),
+    'payment_history' => mini_payment_history($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

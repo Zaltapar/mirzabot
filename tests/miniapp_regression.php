@@ -46,5 +46,22 @@ $replayPos = strpos($miniapp, "'state'] === 'replay'");
 $replaySrc = $replayPos === false ? '' : substr($miniapp, $replayPos, 250);
 check('idempotent replay returns HTTP 200 with the stored body', strpos($replaySrc, 'http_response_code(200)') !== false && strpos($replaySrc, '$idem[\'response\']') !== false);
 
+// --- Task 5: wallet top-up and payment history ---
+check('miniapp exposes wallet_topup', strpos($miniapp, 'mini_wallet_topup(') !== false && strpos($miniapp, "'wallet_topup'") !== false);
+check('miniapp exposes payment_history', strpos($miniapp, 'mini_payment_history(') !== false);
+check('wallet topup validates amount and method', strpos($miniapp, 'validate_topup_amount(') !== false && strpos($miniapp, 'payment_method_enabled(') !== false);
+check('wallet topup reuses gateway creators', strpos($miniapp, 'createPayZarinpal(') !== false && strpos($miniapp, 'createPayaqayepardakht(') !== false);
+$topupStart = strpos($miniapp, 'function mini_wallet_topup');
+$topupEnd = strpos($miniapp, 'function mini_payment_history');
+$topupSrc = ($topupStart !== false && $topupEnd !== false && $topupEnd > $topupStart) ? substr($miniapp, $topupStart, $topupEnd - $topupStart) : '';
+check('wallet topup rejects non-scalar request fields', strpos($topupSrc, 'is_int(') !== false && strpos($topupSrc, 'is_string(') !== false);
+check('wallet topup uses the real gateway response keys', strpos($topupSrc, "['data']") !== false && strpos($topupSrc, "['authority']") !== false && strpos($topupSrc, "['transid']") !== false && strpos($topupSrc, "['pay_url']") !== false);
+check('wallet topup stores the zarinpal authority for verification', strpos($topupSrc, 'dec_not_confirmed') !== false);
+check('card-to-card returns the card info and bot receipt link', strpos($topupSrc, 'card_number') !== false && strpos($topupSrc, 't.me/') !== false);
+$historyStart = strpos($miniapp, 'function mini_payment_history');
+$historyEnd = strpos($miniapp, 'match ($action)');
+$historySrc = ($historyStart !== false && $historyEnd !== false && $historyEnd > $historyStart) ? substr($miniapp, $historyStart, $historyEnd - $historyStart) : '';
+check('payment history is scoped to the authenticated user', strpos($historySrc, 'id_user = ?') !== false && strpos($historySrc, '$usercheck') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
