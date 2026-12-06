@@ -5,6 +5,9 @@ require_auth();
 
 $search = trim($_GET['q'] ?? '');
 $status = $_GET['status'] ?? '';
+if ($status === 'active') {
+    $status = 'Active'; // legacy bookmarks used the old lowercase filter value
+}
 $role = $_GET['role'] ?? '';
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 25;
@@ -78,7 +81,7 @@ include __DIR__ . '/inc/layout_head.php';
             <select name="status" class="select" style="width:auto"
                 onchange="document.getElementById('usersForm').submit()">
                 <option value=""><?= $textbotlang['panel']['usersColBalance'] ?></option>
-                <option value="active" <?= $status === 'active' ? 'selected' : '' ?>><?= $textbotlang['panel']['usersColGroup'] ?></option>
+                <option value="Active" <?= $status === 'Active' ? 'selected' : '' ?>><?= $textbotlang['panel']['usersColGroup'] ?></option>
                 <option value="block" <?= $status === 'block' ? 'selected' : '' ?>><?= $textbotlang['panel']['usersColStatus'] ?></option>
             </select>
 

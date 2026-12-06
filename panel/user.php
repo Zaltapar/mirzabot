@@ -17,6 +17,17 @@ if (!$user) {
     exit;
 }
 
+// Repair legacy/non-canonical state written by older panel builds. The bot
+// expects 'Active' and only supports the f/n/n2 roles.
+if (($user['User_Status'] ?? '') === 'active') {
+    db_query($pdo, "UPDATE user SET User_Status = 'Active' WHERE id = ?", [$id]);
+    $user['User_Status'] = 'Active';
+}
+if (!in_array($user['agent'] ?? 'f', ['f', 'n', 'n2'], true)) {
+    db_query($pdo, "UPDATE user SET agent = 'f' WHERE id = ?", [$id]);
+    $user['agent'] = 'f';
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check_post();
     $action = $_POST['action'] ?? '';
@@ -96,9 +107,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($action === 'set_role') {
         $newRole = $_POST['new_role'] ?? 'f';
-        if (in_array($newRole, ['f', 'n', 'n2', 'all'], true)) {
+        if (in_array($newRole, ['f', 'n', 'n2'], true)) {
             db_query($pdo, "UPDATE user SET agent = ? WHERE id = ?", [$newRole, $id]);
             flash('success', $textbotlang['panel']['userGroupChangedPrefix'] . user_role_label($newRole) . $textbotlang['panel']['userGroupChangedSuffix']);
+        } else {
+            flash('error', $textbotlang['panel']['userActionInvalidOperation']);
         }
     }
 

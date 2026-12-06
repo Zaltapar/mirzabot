@@ -31,6 +31,13 @@ if (!$user) {
     header('Location: users.php'); exit;
 }
 
+// Older panel builds wrote lowercase "active". Normalize it so the bot's
+// active-user queries (User_Status = 'Active') see the user again.
+if (($user['User_Status'] ?? '') === 'active') {
+    db_query($pdo, "UPDATE user SET User_Status = 'Active' WHERE id = ?", [$id]);
+    $user['User_Status'] = 'Active';
+}
+
 switch ($action) {
     case 'block':
         if ($user['User_Status'] === 'block') {
@@ -46,7 +53,7 @@ switch ($action) {
         if ($user['User_Status'] !== 'block') {
             flash('warning', $textbotlang['panel']['userActionUserIsActive']);
         } else {
-            db_query($pdo, "UPDATE user SET User_Status = 'active' WHERE id = ?", [$id]);
+            db_query($pdo, "UPDATE user SET User_Status = 'Active' WHERE id = ?", [$id]);
             flash('success', sprintf($textbotlang['panel']['userActionUserUnblockedSuccess'], $id));
             error_log("Admin {$_SESSION['admin_user']} unblocked user $id");
         }
