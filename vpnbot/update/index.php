@@ -16,6 +16,7 @@ require_once $Pathfiles . 'panels.php';
 require_once 'func.php';
 require_once 'botapi.php';
 require_once 'keyboard.php';
+require_once dirname(__DIR__, 2) . '/agent_sale_limits.php';
 require_once $Pathfiles . 'vendor/autoload.php';
 $ManagePanel = new ManagePanel();
 
@@ -1023,6 +1024,17 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
             return;
         }
     }
+    if (in_array((string) $userbot['agent'], ['n', 'n2'], true)) {
+        $agentSaleCheck = agent_sale_check((string) $userbot['id'], (int) $datafactor['price_product'], $pdo);
+        if (!$agentSaleCheck['ok']) {
+            sendmessage($from_id, "❌ " . $agentSaleCheck['message'], $keyboard, 'HTML');
+            step("home", $from_id);
+            foreach ($admin_ids as $admin) {
+                sendmessage($admin, "❌ ادمین عزیز سفارش جدید نمایندگی به دلیل محدودیت فروش ثبت نشد.\n💸 مبلغ سفارش: " . number_format((int) $datafactor['price_product']) . " تومان\n📌 دلیل: " . $agentSaleCheck['message'], null, 'HTML');
+            }
+            return;
+        }
+    }
     $username_ac = strtolower($userdate['username']);
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
     $random_number = rand(1000000, 9999999);
@@ -1832,6 +1844,17 @@ $output
 ✅  حداقل مبلغ $minbalance حداکثر مبلغ $maxbalance تومان می باشد", $bakinfos, 'HTML');
         step('get_price', $from_id);
         return;
+    }
+    if (in_array((string) $userbot['agent'], ['n', 'n2'], true)) {
+        $agentSaleCheck = agent_sale_check((string) $userbot['id'], (int) $datafactor['price_product'], $pdo);
+        if (!$agentSaleCheck['ok']) {
+            sendmessage($from_id, "❌ " . $agentSaleCheck['message'], $keyboard, 'HTML');
+            step("home", $from_id);
+            foreach ($admin_ids as $admin) {
+                sendmessage($admin, "❌ ادمین عزیز تمدید سرویس نمایندگی به دلیل محدودیت فروش انجام نشد.\n💸 مبلغ تمدید: " . number_format((int) $datafactor['price_product']) . " تومان\n📌 دلیل: " . $agentSaleCheck['message'], null, 'HTML');
+            }
+            return;
+        }
     }
     $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
     $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $datafactor['Volume_constraint'], $datafactor['Service_time'], $nameloc['username'], $datafactor['code_product'], $marzban_list_get['code_panel']);
