@@ -741,8 +741,13 @@ class IBSng
         curl_setopt($this->handler, CURLOPT_RETURNTRANSFER, TRUE);
 //        curl_setopt($this->handler, CURLOPT_FOLLOWLOCATION, TRUE);
         curl_setopt($this->handler, CURLOPT_USERAGENT, $this->agent);
-        curl_setopt($this->handler, CURLOPT_SSL_VERIFYHOST, false);
-        curl_setopt($this->handler, CURLOPT_SSL_VERIFYPEER, false);
+        $sslVerify = $GLOBALS['request_ssl_verify'] ?? true;
+        curl_setopt($this->handler, CURLOPT_SSL_VERIFYPEER, $sslVerify);
+        curl_setopt($this->handler, CURLOPT_SSL_VERIFYHOST, $sslVerify ? 2 : 0);
+        if (!$sslVerify && empty($GLOBALS['request_ssl_verify_warned'])) {
+            $GLOBALS['request_ssl_verify_warned'] = true;
+            error_log('WARNING: TLS certificate verification is disabled for panel API calls ($request_ssl_verify = false). Enable it unless the panel uses a self-signed certificate.');
+        }
         curl_setopt($this->handler, CURLOPT_COOKIEFILE, $this->getCookie());
         curl_setopt($this->handler, CURLOPT_COOKIEJAR, $this->getCookie());
         $output = curl_exec($this->handler);

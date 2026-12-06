@@ -2,6 +2,9 @@
 // This variable added for high load panels which their response time is long and bot can't communicate with online panel!
 // null for default settings
 $request_exec_timeout = null;
+// TLS certificate verification for panel API calls.
+// Keep true. Set false only for self-signed panel certificates.
+$request_ssl_verify = true;
 $dbhost = '{database_url}';
 $dbname = '{database_name}';
 $usernamedb = '{username_db}';

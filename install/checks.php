@@ -754,6 +754,9 @@ function mirza_install_write_config(array $values): array
 
     $contents = "<?php\n\n"
         . "\$request_exec_timeout = null;\n"
+        . "// TLS certificate verification for panel API calls.\n"
+        . "// Keep true. Set false only for self-signed panel certificates.\n"
+        . "\$request_ssl_verify = true;\n"
         . "\$dbhost = '" . $escape($values['dbhost']) . "';\n"
         . "\$dbname = '" . $escape($values['dbname']) . "';\n"
         . "\$usernamedb = '" . $escape($values['usernamedb']) . "';\n"

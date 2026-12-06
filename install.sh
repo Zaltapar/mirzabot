@@ -2784,6 +2784,9 @@ EOF
 // This variable added for high load panels which their response time is long and bot can't communicate with online panel!
 // null for default settings
 \$request_exec_timeout = null;
+// TLS certificate verification for panel API calls.
+// Keep true. Set false only for self-signed panel certificates.
+\$request_ssl_verify = true;
 \$dbhost = 'localhost';
 \$dbname = '$dbname';
 \$usernamedb = '$dbuser';
@@ -3312,6 +3315,9 @@ function migrate_to_pro() {
 // This variable added for high load panels which their response time is long and bot can't communicate with online panel!
 // null for default settings
 \$request_exec_timeout = null;
+// TLS certificate verification for panel API calls.
+// Keep true. Set false only for self-signed panel certificates.
+\$request_ssl_verify = true;
 \$dbhost = 'localhost';
 \$dbname = '$NEW_DB';
 \$usernamedb = '$NEW_DB_USER';

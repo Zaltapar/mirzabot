@@ -3,12 +3,17 @@ function request_wgmate($location, $method, $path, $body = null)
 {
     $panel = select("marzban_panel", "*", "name_panel", $location, "select");
     $ch = curl_init(rtrim($panel['url_panel'], '/') . '/api' . $path);
+    $sslVerify = $GLOBALS['request_ssl_verify'] ?? true;
+    if (!$sslVerify && empty($GLOBALS['request_ssl_verify_warned'])) {
+        $GLOBALS['request_ssl_verify_warned'] = true;
+        error_log('WARNING: TLS certificate verification is disabled for panel API calls ($request_ssl_verify = false). Enable it unless the panel uses a self-signed certificate.');
+    }
     curl_setopt_array($ch, array(
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT_MS => ($GLOBALS['request_exec_timeout'] ?? null) ?: 30000,
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => false,
+        CURLOPT_SSL_VERIFYPEER => $sslVerify,
+        CURLOPT_SSL_VERIFYHOST => $sslVerify ? 2 : 0,
         CURLOPT_HTTPHEADER => array(
             'Accept: application/json',
             'Content-Type: application/json',
