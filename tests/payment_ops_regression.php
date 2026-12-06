@@ -210,6 +210,37 @@ check(
 );
 check('expireagent resets pricediscount', strpos($expireagent, "pricediscount = '0'") !== false);
 check('expireagent resets maxbuyagent', strpos($expireagent, "maxbuyagent = '0'") !== false);
+check(
+    'expireagent re-checks expiry atomically in the UPDATE',
+    strpos($expireagent, 'WHERE id = ? AND CAST(expire AS UNSIGNED) < ?') !== false
+);
+check(
+    'expireagent uses one cutoff for SELECT and UPDATE',
+    strpos($expireagent, '$expireCutoff = time();') !== false
+    && strpos($expireagent, "execute([':now' => \$expireCutoff])") !== false
+    && strpos($expireagent, "execute([\$user['id'], \$expireCutoff])") !== false
+);
+$expireLoop = segment($expireagent, 'while ($user = $stmt->fetch', '$textreport = sprintf', 1600);
+check('expireagent requires the conditional UPDATE to win exactly one row', strpos($expireLoop, '$stmtExpire->rowCount() !== 1') !== false && strpos($expireLoop, 'continue;') !== false);
+check(
+    'expireagent notifies only after a won claim',
+    $expireLoop !== ''
+    && strpos($expireLoop, 'sendmessage(') !== false
+    && strpos($expireLoop, '$stmtExpire->rowCount()') !== false
+    && strpos($expireLoop, '$stmtExpire->rowCount()') < strpos($expireLoop, 'sendmessage(')
+);
+check(
+    'expireagent sends the channel report only after a won claim',
+    strpos($expireagent, 'rowCount()') !== false
+    && strpos($expireagent, "telegram('sendmessage'") !== false
+    && strpos($expireagent, 'rowCount()') < strpos($expireagent, "telegram('sendmessage'")
+);
+check(
+    'expireagent also clears the agent sale-limit fields',
+    strpos($expireagent, "minsaleagent = '0'") !== false
+    && strpos($expireagent, "maxsaleagent = '0'") !== false
+    && strpos($expireagent, "salecapagent = '0'") !== false
+);
 $admin = src('admin.php');
 $removeAgentBranch = segment(
     $admin,

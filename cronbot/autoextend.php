@@ -41,8 +41,15 @@ $stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status 
 $stmt->execute([':t' => $now - 240]);
 $invoices = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+// Claim each row atomically. Setting time_cron to $now makes the row newer
+// than the 4-minute selection window, so a concurrent dispatcher's claim
+// misses and it skips the invoice instead of charging it twice.
+$claimStmt = $pdo->prepare("UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?)");
 foreach ($invoices as $invoice) {
-    update("invoice", "time_cron", $now, "id_invoice", $invoice['id_invoice']);
+    $claimStmt->execute([$now, $invoice['id_invoice'], $now - 240]);
+    if ($claimStmt->rowCount() !== 1) {
+        continue;
+    }
     clearSelectCache('invoice');
     try {
         // Legacy window argument: retained for the regression harness only;

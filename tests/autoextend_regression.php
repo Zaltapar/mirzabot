@@ -631,6 +631,29 @@ $autoextendSrc2 = (string) file_get_contents(__DIR__ . '/../cronbot/autoextend.p
 check('selection still gates on time_cron', strpos($autoextendSrc2, '(time_cron <= :t OR time_cron IS NULL)') !== false);
 check('selection uses a 4-minute window (now - 240)', strpos($autoextendSrc2, '$now - 240') !== false);
 check('the old 26-minute window (now - 1600) is gone', strpos($autoextendSrc2, '$now - 1600') === false);
+check(
+    'autoextend claims the invoice with a conditional atomic update',
+    strpos($autoextendSrc2, "UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?)") !== false
+);
+check(
+    'the claim uses the same 4-minute cutoff as selection',
+    strpos($autoextendSrc2, '$claimStmt->execute([$now, $invoice[\'id_invoice\'], $now - 240]);') !== false
+);
+$claimStart = strpos($autoextendSrc2, '$claimStmt->execute');
+$processStart = strpos($autoextendSrc2, 'autoExtendProcess($invoice');
+check(
+    'the claim runs before autoExtendProcess()',
+    $claimStart !== false && $processStart !== false && $claimStart < $processStart
+);
+$claimBranch = substr($autoextendSrc2, $claimStart === false ? 0 : $claimStart, 500);
+check(
+    'a lost claim skips the invoice',
+    strpos($claimBranch, '$claimStmt->rowCount() !== 1') !== false && strpos($claimBranch, 'continue;') !== false
+);
+check(
+    'the old unconditional time_cron update is gone',
+    strpos($autoextendSrc2, 'update("invoice", "time_cron", $now') === false
+);
 check('AUTOEXTEND_MAX_WINDOW_DAYS clamp is gone', strpos($autoextendSrc2, 'AUTOEXTEND_MAX_WINDOW_DAYS') === false);
 // run.php includes job scripts in the dispatcher's variable scope; reusing
 // $cronStatus here would overwrite the state written to storage/cron_status.json.
