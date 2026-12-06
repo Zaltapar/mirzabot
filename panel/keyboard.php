@@ -2,6 +2,8 @@
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth();
+$settingDefinition = require __DIR__ . '/../db/tables/setting.php';
+$defaultKeyboard = $settingDefinition['seedOnCreate'][0]['keyboardmain'];
 setcookie('XSRF-TOKEN', csrf_token(), [
     'path' => '/',
     'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
@@ -41,7 +43,7 @@ if ($method == "POST" && is_array($keyboard)) {
     echo json_encode(['ok' => true]);
     exit;
 } else {
-    $keyboardmain = '{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"text_usertest"},{"text":"text_wheel_luck"}],[{"text":"text_Purchased_services"},{"text":"accountwallet"}],[{"text":"text_affiliates"},{"text":"text_Tariff_list"}],[{"text":"text_support"},{"text":"text_help"}],[{"text":"text_agentpanel"},{"text":"text_requestagent"}]]}';
+    $keyboardmain = $defaultKeyboard;
     $action = filter_input(INPUT_GET, 'action');
     if ($action === "reaset") {
         csrf_check_get();
@@ -60,6 +62,11 @@ if ($method == "POST" && is_array($keyboard)) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><?= $textbotlang['panel']['keyboardManageTitle'] ?></title>
 
+    <script>
+        // Resolve the keyboard API relative to this panel page so subdirectory
+        // and non-rewrite deployments do not depend on a site-root /api prefix.
+        window.MIRZABOT_KEYBOARD_API = <?= json_encode('../api/keyboard.php', JSON_UNESCAPED_SLASHES) ?>;
+    </script>
     <script type="module" crossorigin src="js/sort_keyboard.js"></script>
     <link rel="stylesheet" crossorigin href="css/sort_keyboard.css">
     <style>
