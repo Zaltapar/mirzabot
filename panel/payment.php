@@ -7,7 +7,6 @@ $search = trim($_GET['q'] ?? '');
 $status = $_GET['status'] ?? '';
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 30;
-$offset = ($page - 1) * $perPage;
 
 $where = [];
 $params = [];
@@ -25,13 +24,23 @@ $orderSQL = "ORDER BY time DESC";
 
 try {
   $total = db_count($pdo, "SELECT COUNT(*) FROM Payment_report $whereSQL", $params);
-  $payments = db_fetchAll($pdo, "SELECT * FROM Payment_report $whereSQL $orderSQL LIMIT $perPage OFFSET $offset", $params);
 } catch (Exception $e) {
   $total = 0;
-  $payments = [];
   flash('error', $textbotlang['panel']['paymentDbErrorTransactions'] . $e->getMessage());
 }
 $totalPages = max(1, (int) ceil($total / $perPage));
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
+
+$payments = [];
+if ($total > 0) {
+  try {
+    $payments = db_fetchAll($pdo, "SELECT * FROM Payment_report $whereSQL $orderSQL LIMIT $perPage OFFSET $offset", $params);
+  } catch (Exception $e) {
+    $payments = [];
+    flash('error', $textbotlang['panel']['paymentDbErrorTransactions'] . $e->getMessage());
+  }
+}
 
 $totalSuccess = 0;
 $todayCount = 0;
@@ -127,7 +136,7 @@ include __DIR__ . '/inc/layout_head.php';
       <tbody>
         <?php if (empty($payments)): ?>
           <tr>
-            <td>
+            <td colspan="7">
               <div class="empty">
                 <div class="empty-mark">—</div>
                 <p><?= $textbotlang['panel']['paymentDetailStatus'] ?></p>
@@ -154,7 +163,7 @@ include __DIR__ . '/inc/layout_head.php';
               <td style="font-size:.78rem;color:var(--text-dim);white-space:nowrap">
                 <?= safe_date($p['time'] ?? null, 'Y/m/d H:i') ?>
               </td>
-              <td><span class="tag <?= $cls ?>"><?= $lbl ?></span></td>
+              <td><span class="tag <?= $cls ?>"><?= htmlspecialchars((string) $lbl) ?></span></td>
             </tr>
           <?php endforeach; endif; ?>
       </tbody>
@@ -165,11 +174,11 @@ include __DIR__ . '/inc/layout_head.php';
     <span><?= number_format($total) ?> <?= $textbotlang['panel']['paymentDetailDate'] ?> <?= $page ?> <?= $textbotlang['panel']['paymentCloseBtn'] ?> <?= $totalPages ?></span>
     <div class="pager">
       <?php $qs = fn($p) => '?q=' . urlencode($search) . '&status=' . urlencode($status) . '&page=' . $p; ?>
-      <a class="<?= $page <= 1 ? 'disabled' : '' ?>" href="<?= $qs(max(1, $page - 1)) ?>">‹</a>
+      <a class="<?= $page <= 1 ? 'dis' : '' ?>" href="<?= $qs(max(1, $page - 1)) ?>">‹</a>
       <?php for ($p2 = max(1, $page - 2); $p2 <= min($totalPages, $page + 2); $p2++): ?>
-        <a class="<?= $p2 === $page ? 'active' : '' ?>" href="<?= $qs($p2) ?>"><?= $p2 ?></a>
+        <a class="<?= $p2 === $page ? 'cur' : '' ?>" href="<?= $qs($p2) ?>"><?= $p2 ?></a>
       <?php endfor; ?>
-      <a class="<?= $page >= $totalPages ? 'disabled' : '' ?>" href="<?= $qs(min($totalPages, $page + 1)) ?>">›</a>
+      <a class="<?= $page >= $totalPages ? 'dis' : '' ?>" href="<?= $qs(min($totalPages, $page + 1)) ?>">›</a>
     </div>
   </div>
 </div>

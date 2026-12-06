@@ -8,7 +8,6 @@ $search = trim($_GET['q'] ?? '');
 $status = $_GET['status'] ?? '';
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 30;
-$offset = ($page - 1) * $perPage;
 
 $where = [];
 $params = [];
@@ -25,13 +24,23 @@ $whereSQL = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
 try {
   $total = db_count($pdo, "SELECT COUNT(*) FROM invoice $whereSQL", $params);
-  $invoices = db_fetchAll($pdo, "SELECT * FROM invoice $whereSQL ORDER BY time_sell DESC LIMIT $perPage OFFSET $offset", $params);
 } catch (Exception $e) {
   $total = 0;
-  $invoices = [];
   flash('error', $textbotlang['panel']['invoiceDbError'] . $e->getMessage());
 }
 $totalPages = max(1, (int) ceil($total / $perPage));
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
+
+$invoices = [];
+if ($total > 0) {
+  try {
+    $invoices = db_fetchAll($pdo, "SELECT * FROM invoice $whereSQL ORDER BY time_sell DESC LIMIT $perPage OFFSET $offset", $params);
+  } catch (Exception $e) {
+    $invoices = [];
+    flash('error', $textbotlang['panel']['invoiceDbError'] . $e->getMessage());
+  }
+}
 
 $statusMap = [
   'active' => ['tag-ok', $textbotlang['panel']['invoiceStatusActive']],
@@ -113,7 +122,7 @@ include __DIR__ . '/inc/layout_head.php';
               <td class="cs"><?= htmlspecialchars(trunc($inv['name_product'] ?? '—', 28)) ?></td>
               <td class="cn cs"><?= number_format((int) ($inv['price_product'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['invoiceColTrackingCode'] ?></span></td>
               <td class="cf"><?= safe_date($inv['time_sell'] ?? null, 'Y/m/d') ?></td>
-              <td><span class="tag <?= $cls ?>"><?= $lbl ?></span></td>
+              <td><span class="tag <?= $cls ?>"><?= htmlspecialchars((string) $lbl) ?></span></td>
             </tr>
           <?php endforeach; endif; ?>
       </tbody>

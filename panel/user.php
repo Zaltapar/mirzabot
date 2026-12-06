@@ -122,6 +122,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $invoices = [];
 $payments = [];
 $referrals = [];
+$invoiceTotal = 0;
+$totalSpent = 0;
+$activeServices = 0;
+$expiredServices = 0;
+$paymentTotal = 0;
+$paidCount = 0;
+
+// The history tables below are truncated samples (latest 30/20), so every
+// profile stat is aggregated over all rows instead of the loaded lists.
+try {
+    $invoiceStatusRows = db_fetchAll($pdo, "SELECT Status, COUNT(*) AS total FROM invoice WHERE id_user = ? GROUP BY Status", [$id]);
+    foreach ($invoiceStatusRows as $row) {
+        $count = (int) ($row['total'] ?? 0);
+        $invoiceTotal += $count;
+        $invoiceStatus = strtolower(trim((string) ($row['Status'] ?? '')));
+        if ($invoiceStatus === 'active') {
+            $activeServices += $count;
+        }
+        if (in_array($invoiceStatus, ['end_of_time', 'end_of_volume', 'expired'], true)) {
+            $expiredServices += $count;
+        }
+    }
+} catch (Exception $e) {
+}
+
+try {
+    $spent = db_fetch($pdo, "SELECT COALESCE(SUM(price_product), 0) AS total FROM invoice WHERE id_user = ? AND Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold')", [$id]);
+    $totalSpent = (int) ($spent['total'] ?? 0);
+} catch (Exception $e) {
+}
+
+try {
+    $paymentStatusRows = db_fetchAll($pdo, "SELECT payment_Status, COUNT(*) AS total FROM Payment_report WHERE id_user = ? GROUP BY payment_Status", [$id]);
+    foreach ($paymentStatusRows as $row) {
+        $count = (int) ($row['total'] ?? 0);
+        $paymentTotal += $count;
+        $paymentStatus = strtolower(trim((string) ($row['payment_Status'] ?? '')));
+        if (in_array($paymentStatus, ['paid', 'success'], true)) {
+            $paidCount += $count;
+        }
+    }
+} catch (Exception $e) {
+}
 
 try {
     $invoices = db_fetchAll($pdo, "SELECT * FROM invoice WHERE id_user = ? ORDER BY time_sell DESC LIMIT 30", [$id]);
@@ -139,11 +182,7 @@ try {
 }
 
 $balance = (int) ($user['Balance'] ?? 0);
-$totalSpent = array_sum(array_column($invoices, 'price_product'));
-$activeServices = count(array_filter($invoices, fn($inv) => ($inv['Status'] ?? '') === 'active'));
-$expiredServices = count(array_filter($invoices, fn($inv) => in_array($inv['Status'] ?? '', ['end_of_time', 'end_of_volume', 'expired'])));
-$paidCount = count(array_filter($payments, fn($p) => in_array($p['payment_Status'] ?? '', ['paid', 'success'])));
-$convRate = count($payments) > 0 ? round($paidCount / count($payments) * 100) : 0;
+$convRate = $paymentTotal > 0 ? round($paidCount / $paymentTotal * 100) : 0;
 
 $agent = $user['agent'] ?? 'f';
 $isBlocked = ($user['User_Status'] ?? '') === 'block';
@@ -185,7 +224,7 @@ include __DIR__ . '/inc/layout_head.php';
                 ? number_format($totalSpent / 1_000_000, 1) . $textbotlang['panel']['userUnitMillionToman']
                 : number_format($totalSpent) . $textbotlang['panel']['userUnitToman'] ?>
         </div>
-        <div class="stat-meta"><?= count($invoices) ?> <?= $textbotlang['panel']['userGroupLabel'] ?></div>
+        <div class="stat-meta"><?= number_format($invoiceTotal) ?> <?= $textbotlang['panel']['userGroupLabel'] ?></div>
     </div>
     <div class="stat warn fade-up d2">
         <div class="stat-label"><?= $textbotlang['panel']['userStatusLabel'] ?></div>
@@ -195,7 +234,7 @@ include __DIR__ . '/inc/layout_head.php';
     <div class="stat fade-up d3">
         <div class="stat-label"><?= $textbotlang['panel']['userCustomNameLabel'] ?></div>
         <div class="stat-num"><?= $convRate ?>%</div>
-        <div class="stat-meta"><?= $paidCount ?> <?= $textbotlang['panel']['userPhoneLabel'] ?> <?= count($payments) ?></div>
+        <div class="stat-meta"><?= number_format($paidCount) ?> <?= $textbotlang['panel']['userPhoneLabel'] ?> <?= number_format($paymentTotal) ?></div>
     </div>
 </div>
 
@@ -352,6 +391,7 @@ include __DIR__ . '/inc/layout_head.php';
             </div>
 
             <div id="paneOrders">
+                <div class="cf" style="padding:10px 18px 0"><?= $textbotlang['panel']['dashRecentOrders'] ?> (30)</div>
                 <div class="tbl-wrap">
                     <table class="tbl-lg">
                         <thead>
@@ -405,6 +445,7 @@ include __DIR__ . '/inc/layout_head.php';
             </div>
 
             <div id="panePay" style="display:none">
+                <div class="cf" style="padding:10px 18px 0"><?= $textbotlang['panel']['paymentTransactionsTitle'] ?> (20)</div>
                 <div class="tbl-wrap">
                     <table class="tbl-md">
                         <thead>

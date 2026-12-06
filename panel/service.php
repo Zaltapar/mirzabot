@@ -8,10 +8,17 @@ $pageLede = $textbotlang['panel']['servicesSubtitle'];
 $activeNav = 'service_other';
 
 $search = trim($_GET['q'] ?? '');
-$status = $_GET['status'] ?? '';
+$status = is_string($_GET['status'] ?? null) ? $_GET['status'] : '';
+// Old bookmarks and the previous UI used done/pending/reject.
+$legacyStatusMap = ['done' => 'paid', 'pending' => 'unpaid', 'reject' => 'failed'];
+if (isset($legacyStatusMap[$status])) {
+  $status = $legacyStatusMap[$status];
+}
+if (!in_array($status, ['paid', 'unpaid', 'failed'], true)) {
+  $status = '';
+}
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 30;
-$offset = ($page - 1) * $perPage;
 
 $where = [];
 $params = [];
@@ -20,20 +27,35 @@ if ($search !== '') {
   $params = ["%$search%", "%$search%", "%$search%"];
 }
 if ($status !== '') {
-  $where[] = "status = ?";
+  if ($status === 'paid') {
+    // Legacy service_other rows stored NULL (or an empty default) for paid.
+    $where[] = "(status = ? OR status IS NULL OR status = '')";
+  } else {
+    $where[] = "status = ?";
+  }
   $params[] = $status;
 }
 $whereSQL = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
 try {
   $total = db_count($pdo, "SELECT COUNT(*) FROM service_other $whereSQL", $params);
-  $services = db_fetchAll($pdo, "SELECT * FROM service_other $whereSQL ORDER BY id DESC LIMIT $perPage OFFSET $offset", $params);
 } catch (Exception $e) {
   $total = 0;
-  $services = [];
   error_log('service.php error: ' . $e->getMessage());
 }
 $totalPages = max(1, (int) ceil($total / $perPage));
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
+
+$services = [];
+if ($total > 0) {
+  try {
+    $services = db_fetchAll($pdo, "SELECT * FROM service_other $whereSQL ORDER BY id DESC LIMIT $perPage OFFSET $offset", $params);
+  } catch (Exception $e) {
+    $services = [];
+    error_log('service.php error: ' . $e->getMessage());
+  }
+}
 
 $typeMap = [
   'change_location' => $textbotlang['panel']['serviceChangeLocationLabel'],
@@ -41,6 +63,8 @@ $typeMap = [
   'extra_time_user' => $textbotlang['panel']['serviceExtraTimeLabel'],
   'extends_not_user' => $textbotlang['panel']['serviceRenewLabel'],
   'extend_user' => $textbotlang['panel']['serviceRenewLabel2'],
+  'extend_user_by_admin' => $textbotlang['Admin']['order']['typeAdminRenew'],
+  'import_sub' => $textbotlang['users']['importSub']['importedName'],
   'transfertouser' => $textbotlang['panel']['serviceTransferOrderLabel']
 ];
 
@@ -56,9 +80,9 @@ include __DIR__ . '/inc/layout_head.php';
     <form method="GET" id="srvForm" class="toolbar-end">
       <select name="status" class="select" style="width:auto" onchange="document.getElementById('srvForm').submit()">
         <option value=""><?= $textbotlang['panel']['serviceColUser'] ?></option>
-        <option value="done" <?= $status === 'done' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceColType'] ?></option>
-        <option value="pending" <?= $status === 'pending' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceColService'] ?></option>
-        <option value="reject" <?= $status === 'reject' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceColStatus'] ?></option>
+        <option value="paid" <?= $status === 'paid' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceStatusDone'] ?></option>
+        <option value="unpaid" <?= $status === 'unpaid' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceStatusWaiting'] ?></option>
+        <option value="failed" <?= $status === 'failed' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceStatusRejected'] ?></option>
       </select>
       <div class="search-box" style="min-width:240px">
         <?= icon('search', 14) ?>
@@ -108,11 +132,19 @@ include __DIR__ . '/inc/layout_head.php';
           $i = $offset + 1;
           foreach ($services as $s):
             $stMap = [
-              'done' => ['tag-ok', $textbotlang['panel']['serviceStatusDone']],
-              'pending' => ['tag-warn', $textbotlang['panel']['serviceStatusWaiting']],
-              'reject' => ['tag-no', $textbotlang['panel']['serviceStatusRejected']],
+              'paid' => ['tag-ok', $textbotlang['panel']['serviceStatusDone']],
+              'unpaid' => ['tag-warn', $textbotlang['panel']['serviceStatusWaiting']],
+              'failed' => ['tag-no', $textbotlang['panel']['serviceStatusRejected']],
             ];
-            [$cls, $lbl] = $stMap[$s['status'] ?? ''] ?? ['tag-plain', $s['status'] ?? '—'];
+            // NULL and the empty migration default both mean a completed service.
+            $rowStatus = strtolower(trim((string) ($s['status'] ?? '')));
+            if (isset($legacyStatusMap[$rowStatus])) {
+              $rowStatus = $legacyStatusMap[$rowStatus];
+            }
+            if ($rowStatus === '') {
+              $rowStatus = 'paid';
+            }
+            [$cls, $lbl] = $stMap[$rowStatus] ?? ['tag-plain', $textbotlang['common']['labels']['unknown']];
             $typeLabel = $typeMap[$s['type'] ?? ''] ?? ($s['type'] ?? '—');
             ?>
             <tr>
@@ -125,7 +157,7 @@ include __DIR__ . '/inc/layout_head.php';
               <td class="cn" style="font-size:.82rem"><?= htmlspecialchars(trunc($s['value'] ?? '—', 20)) ?></td>
               <td class="cn cs"><?= number_format((int) ($s['price'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['serviceDetailDate'] ?></span></td>
               <td class="cf"><?= safe_date($s['time'] ?? null, 'Y/m/d') ?></td>
-              <td><span class="tag <?= $cls ?>"><?= $lbl ?></span></td>
+              <td><span class="tag <?= $cls ?>"><?= htmlspecialchars((string) $lbl) ?></span></td>
             </tr>
           <?php endforeach; endif; ?>
       </tbody>
