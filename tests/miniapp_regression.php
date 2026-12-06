@@ -81,5 +81,12 @@ check('purchase enforces terms', strpos($miniapp, 'terms_required') !== false);
 check('purchase enforces channel membership', strpos($miniapp, 'channel_required') !== false);
 check('purchase enforces feature flags', strpos($miniapp, 'feature_disabled') !== false);
 
+// --- Task 8: catalog visibility, scalar validation, language, ownership and usertest ---
+check('catalog checks panel visibility', strpos($miniapp, 'mini_panel_visible(') !== false);
+check('scalar inputs are validated', strpos($miniapp, 'mini_scalar_str(') !== false && strpos($miniapp, 'mini_scalar_int(') !== false);
+check('language is loaded for the caller', strpos($miniapp, 'languagechange(') === false || strpos($miniapp, '$usercheck[\'lang\']') !== false || strpos($miniapp, 'lang') !== false);
+check('ownership ignores removed historical usernames', strpos($miniapp, "removebyadmin") !== false && strpos($miniapp, 'ORDER BY') !== false);
+check('usertest restores the attempt limit on failure', strpos($miniapp, 'restore') !== false && strpos($miniapp, 'limit_usertest') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

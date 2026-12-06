@@ -2,7 +2,6 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../function.php';
 require_once __DIR__ . '/utils.php';
-$textbotlang = languagechange();
 require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../panels.php';
 require_once __DIR__ . '/../jdf.php';
@@ -77,6 +76,15 @@ if ($tokenExpiresAt > 0 && $tokenExpiresAt <= time()) {
     ]);
     return;
 }
+// The caller is authenticated now: load the language for this user instead of
+// the pre-auth default. Only supported codes are accepted, and languagechange()
+// itself falls back to fa for an unknown or missing language file.
+$supportedLanguages = ['fa', 'en', 'ru', 'zh', 'ar'];
+$userLang = is_scalar($usercheck['lang'] ?? null) ? (string) $usercheck['lang'] : 'fa';
+if (!in_array($userLang, $supportedLanguages, true)) {
+    $userLang = 'fa';
+}
+$textbotlang = languagechange(null, $userLang);
 $data['user_id'] = $usercheck['id'];
 if ($method !== "GET") {
     $userLock = $pdo->prepare("SELECT GET_LOCK(?, 0)");
@@ -115,6 +123,55 @@ try {
     error_log('miniapp audit log: ' . $e->getMessage());
 }
 
+/**
+ * A panel is usable by a user only when the main bot would show it: active,
+ * not hidden for this user/tier, matching the user's agent, and not a
+ * manual-sale panel. hide_user is a JSON list that may hold ints or strings.
+ */
+function mini_panel_visible(array $panel, array $user): bool
+{
+    if (strtolower(trim((string) ($panel['status'] ?? ''))) !== 'active') {
+        return false;
+    }
+    if ((string) ($panel['type'] ?? '') === 'Manualsale') {
+        return false;
+    }
+    $userAgent = (string) ($user['agent'] ?? 'f');
+    $panelAgent = (string) ($panel['agent'] ?? 'all');
+    if ($panelAgent !== 'all' && $panelAgent !== $userAgent) {
+        return false;
+    }
+    if (function_exists('panelHiddenForTier') && panelHiddenForTier($panel, $userAgent)) {
+        return false;
+    }
+    $hidden = $panel['hide_user'] ?? null;
+    if ($hidden !== null && $hidden !== '') {
+        $hiddenUsers = is_array($hidden) ? $hidden : json_decode((string) $hidden, true);
+        if (is_array($hiddenUsers)) {
+            $userId = (string) ($user['id'] ?? '');
+            foreach ($hiddenUsers as $hiddenUser) {
+                if (is_scalar($hiddenUser) && (string) $hiddenUser === $userId) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/** Request fields may be arrays/objects after json_decode: only accept scalars. */
+function mini_scalar_str(array $data, string $key, string $default = ''): string
+{
+    $value = $data[$key] ?? null;
+    return is_scalar($value) ? (string) $value : $default;
+}
+
+function mini_scalar_int(array $data, string $key, int $default = 0): int
+{
+    $value = $data[$key] ?? null;
+    return is_scalar($value) ? (int) $value : $default;
+}
+
 function mini_invoices(array $data, string $method): void
 {
     global $pdo, $textbotlang, $ManagePanel;
@@ -126,21 +183,27 @@ function mini_invoices(array $data, string $method): void
         ]);
         return;
     }
-    $limit = $data['limit'];
+    $limit = mini_scalar_int($data, 'limit', 10);
+    if ($limit < 1) {
+        $limit = 10;
+    }
     if ($limit > 10)
         $limit = 10;
-    $page = $data['page'];
+    $page = mini_scalar_int($data, 'page', 1);
+    if ($page < 1) {
+        $page = 1;
+    }
     $user_id = $data['user_id'];
-    $username = $data['q'];
+    $username = mini_scalar_str($data, 'q');
     $offset = ($page - 1) * $limit;
-    if ($username != null) {
+    if ($username !== '') {
         $querywhere = " AND username LIKE :username";
     } else {
         $querywhere = "";
     }
     $countStmt = $pdo->prepare("SELECT COUNT(*) as total FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') $querywhere");
     $countStmt->bindValue(':user_id', $user_id);
-    if ($username != null) {
+    if ($username !== '') {
         $username = "%$username%";
         $countStmt->bindValue(':username', $username, PDO::PARAM_STR);
     }
@@ -151,7 +214,7 @@ function mini_invoices(array $data, string $method): void
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_INT);
     $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
-    if ($username != null) {
+    if ($username !== '') {
         $username = "%$username%";
         $stmt->bindValue(':username', $username, PDO::PARAM_STR);
     }
@@ -211,7 +274,7 @@ function mini_service(array $data, string $method): void
         return;
     }
     $user_id = $data['user_id'];
-    $username = $data['username'];
+    $username = mini_scalar_str($data, 'username');
     $stmt = $pdo->prepare("SELECT * FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') AND username = :username");
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_INT);
     $stmt->bindValue(':username', $username, PDO::PARAM_STR);
@@ -423,8 +486,7 @@ function mini_countries(array $data, string $method): void
             } else {
                 $is_custom = false;
             }
-            $hidden_users = json_decode($result['hide_user'] ?? '', true);
-            if (is_array($hidden_users) && in_array($user_info['id'], $hidden_users))
+            if (!mini_panel_visible($result, $user_info))
                 continue;
             $panel_list[] = [
                 'id' => $result['code_panel'],
@@ -472,8 +534,8 @@ function mini_categories(array $data, string $method): void
         }
         $stmt = $pdo->prepare("SELECT * FROM category ORDER BY display_order, id");
         $stmt->execute();
-        $panel = select("marzban_panel", "*", "code_panel", $data['id_panel'], "select");
-        if (empty($panel)) {
+        $panel = select("marzban_panel", "*", "code_panel", mini_scalar_str($data, 'id_panel'), "select");
+        if (empty($panel) || !mini_panel_visible($panel, $user_info)) {
             echo json_encode(array(
                 'status' => false,
                 'msg' => "panel not fonud!(invalid id_panel)"
@@ -535,8 +597,8 @@ function mini_time_ranges(array $data, string $method): void
             return;
         }
         $category_time_list = [];
-        $panel = select("marzban_panel", "*", "code_panel", $data['id_panel'], "select");
-        if (empty($panel)) {
+        $panel = select("marzban_panel", "*", "code_panel", mini_scalar_str($data, 'id_panel'), "select");
+        if (empty($panel) || !mini_panel_visible($panel, $user_info)) {
             echo json_encode(array(
                 'status' => false,
                 'msg' => "panel not fonud!(invalid id_panel)"
@@ -674,8 +736,8 @@ function mini_services(array $data, string $method): void
     $product_list = [];
     $user_info = select("user", "*", "token", $tokencheck, "select");
     if ($user_info) {
-        $panel = select("marzban_panel", "*", "code_panel", $data['id_panel'], "select");
-        if (empty($panel)) {
+        $panel = select("marzban_panel", "*", "code_panel", mini_scalar_str($data, 'id_panel'), "select");
+        if (empty($panel) || !mini_panel_visible($panel, $user_info)) {
             echo json_encode(array(
                 'status' => false,
                 'msg' => "panel not fonud!(invalid id_panel)"
@@ -685,9 +747,10 @@ function mini_services(array $data, string $method): void
         $category_remark = null;
         $category_remarks = "";
         $queryParams = [':loc' => $panel['name_panel'], ':ag' => $user_info['agent']];
-        $selected_category_id = isset($data['category_id']) ? $data['category_id'] : null;
-        if (!empty($data['category_id'])) {
-            $category_remark = select("category", "*", "id", $data['category_id'], "select");
+        $selected_category_id = is_scalar($data['category_id'] ?? null) ? $data['category_id'] : null;
+        $categoryId = mini_scalar_str($data, 'category_id');
+        if ($categoryId !== '' && $categoryId !== '0') {
+            $category_remark = select("category", "*", "id", $categoryId, "select");
             if (!is_array($category_remark) || !isset($category_remark['remark'])) {
                 echo json_encode([
                     'status' => false,
@@ -700,9 +763,10 @@ function mini_services(array $data, string $method): void
             $selected_category_id = $category_remark['id'];
         }
         $time_range_day = "";
-        if ($data['time_range_day'] != 0) {
+        $timeRangeDay = mini_scalar_int($data, 'time_range_day');
+        if ($timeRangeDay !== 0) {
             $time_range_day = "AND Service_time = :trd";
-            $queryParams[':trd'] = $data['time_range_day'];
+            $queryParams[':trd'] = $timeRangeDay;
         }
         $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :loc OR Location = '/all')AND agent= :ag AND status_product != 'disable' $category_remarks $time_range_day ORDER BY display_order, id");
         $stmt->execute($queryParams);
@@ -768,8 +832,8 @@ function mini_custom_price(array $data, string $method): void
     }
     $user_info = select("user", "*", "token", $tokencheck, "select");
     if ($user_info) {
-        $panel = select("marzban_panel", "*", "code_panel", $data['id_panel'], "select");
-        if (empty($panel)) {
+        $panel = select("marzban_panel", "*", "code_panel", mini_scalar_str($data, 'id_panel'), "select");
+        if (empty($panel) || !mini_panel_visible($panel, $user_info)) {
             echo json_encode(array(
                 'status' => false,
                 'msg' => "panel not fonud!(invalid id_panel)"
@@ -785,7 +849,7 @@ function mini_custom_price(array $data, string $method): void
         $traffic_price = panelAgentValue($panel['pricecustomvolume'], $agentKey);
         $time_price = panelAgentValue($panel['pricecustomtime'], $agentKey);
         if (intval($statuscustomvolume) == 1 && $panel['type'] != "Manualsale") {
-            $price = ($traffic_price * intval($data['traffic_gb'])) + ($time_price * intval($data['time_days']));
+            $price = ($traffic_price * mini_scalar_int($data, 'traffic_gb')) + ($time_price * mini_scalar_int($data, 'time_days'));
         } else {
             $price = false;
         }
@@ -1285,7 +1349,7 @@ function mini_purchase(array $data, string $method): void
 function mini_owns_service(string $user_id, string $username): ?array
 {
     global $pdo;
-    $stmt = $pdo->prepare("SELECT * FROM invoice WHERE id_user = :user_id AND username = :username LIMIT 1");
+    $stmt = $pdo->prepare("SELECT * FROM invoice WHERE id_user = :user_id AND username = :username AND Status NOT IN ('removebyadmin', 'removebyuser') ORDER BY time_sell DESC LIMIT 1");
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_STR);
     $stmt->bindValue(':username', $username, PDO::PARAM_STR);
     $stmt->execute();
@@ -1847,19 +1911,25 @@ function mini_usertest(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "User Not Found", 'obj' => []]);
         return;
     }
-    if ((int) $user['limit_usertest'] <= 0) {
+    $attemptLimit = (int) $user['limit_usertest'];
+    if ($attemptLimit <= 0) {
         echo json_encode(['status' => false, 'msg' => "No test-account attempts left", 'obj' => []]);
         return;
     }
     $panel = select("marzban_panel", "*", "TestAccount", "ONTestAccount", "select");
-    if (!$panel || $panel['type'] === "Manualsale") {
+    if (!is_array($panel) || ($panel['type'] ?? '') === "Manualsale" || strtolower(trim((string) ($panel['status'] ?? ''))) !== 'active') {
         echo json_encode(['status' => false, 'msg' => "No panel with test accounts enabled", 'obj' => []]);
         return;
     }
-    if ($panel['hide_user'] != null) {
-        $hidden = json_decode((string) $panel['hide_user'], true);
-        if (is_array($hidden) && in_array($user_id, $hidden, true)) {
-            echo json_encode(['status' => false, 'msg' => "Test accounts unavailable for you", 'obj' => []]);
+    if (!mini_panel_visible($panel, $user)) {
+        echo json_encode(['status' => false, 'msg' => "Test accounts unavailable for you", 'obj' => []]);
+        return;
+    }
+    if (is_numeric($panel['limit_panel'] ?? null)) {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold') AND Service_location = ?");
+        $stmt->execute([$panel['name_panel']]);
+        if ((int) $stmt->fetchColumn() >= (int) $panel['limit_panel']) {
+            echo json_encode(['status' => false, 'msg' => "Test accounts are full on this panel", 'obj' => []]);
             return;
         }
     }
@@ -1879,10 +1949,21 @@ function mini_usertest(array $data, string $method): void
         $textbotlang['common']['labels']['testService5'] ?? 'usertest', '0',
         $panel['val_usertest'], $panel['time_usertest'], 'active', $notifctions,
     ]);
-    update("user", "limit_usertest", (int) $user['limit_usertest'] - 1, "id", $user_id);
-    $out = $ManagePanel->createUser($panel['name_panel'], "usertest", $username_ac, $datac);
+    update("user", "limit_usertest", $attemptLimit - 1, "id", $user_id);
+    try {
+        $out = $ManagePanel->createUser($panel['name_panel'], "usertest", $username_ac, $datac);
+    } catch (Throwable $e) {
+        error_log("usertest createUser failed for {$user_id}: " . $e->getMessage());
+        $out = null;
+    }
     if (!is_array($out) || empty($out['username'])) {
         update("invoice", "Status", "Unsuccessful", "id_invoice", $randomString);
+        // On failure, restore the attempt only if the counter still holds the
+        // value we set, so a concurrent consumption is never overwritten.
+        $currentLimit = select('user', 'limit_usertest', 'id', $user_id, 'select');
+        if (is_array($currentLimit) && (int) $currentLimit['limit_usertest'] === $attemptLimit - 1) {
+            update("user", "limit_usertest", $attemptLimit, "id", $user_id);
+        }
         http_response_code(502);
         echo json_encode(['status' => false, 'msg' => "Test account creation failed", 'obj' => []]);
         return;
