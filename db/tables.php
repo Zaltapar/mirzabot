@@ -37,4 +37,6 @@ return [
     'message_rule_sent',
     'import_request',
     'BalanceLog',
+    'rate_limits',
+    'idempotency_keys',
 ];

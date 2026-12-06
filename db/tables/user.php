@@ -76,5 +76,6 @@ return [
         ['maxsaleagent', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
         ['saleperiodagent', 'none', "VARCHAR(10) NOT NULL DEFAULT 'none'"],
         ['salecapagent', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
+        ['token_expires_at', null, 'BIGINT NULL'],
     ],
 ];

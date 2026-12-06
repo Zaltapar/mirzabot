@@ -24,4 +24,7 @@ return [
     ['user', 'idx_user_token', '`token`(64)'],
     ['panel_data_cache', 'uniq_panelcache_key', '`cache_key`', true],
     ['departman', 'uniq_departman_entry', '`idsupport`(100), `name_departman`(150)', true],
+    ['idempotency_keys', 'uniq_idem_hash', '`idem_hash`'],
+    ['rate_limits', 'idx_rate_window', '`window_start`'],
+    ['idempotency_keys', 'idx_idem_created', '`created_at`'],
 ];
