@@ -2111,7 +2111,9 @@ backup_vpnbots() {
         [ -d "$d" ] || continue
         name=$(basename "$d")
         case "$name" in Default|update) continue ;; esac
-        rm -rf "$VPNBOT_BACKUP/$name"
+        if [ -n "$name" ] && [ "$name" != "/" ]; then
+            rm -rf "${VPNBOT_BACKUP:?}/$name"
+        fi
         cp -a "$d" "$VPNBOT_BACKUP/$name" || return 1
         count=$((count + 1))
     done
@@ -2133,7 +2135,9 @@ restore_vpnbots() {
         [ -d "$d" ] || continue
         name=$(basename "$d")
         case "$name" in Default|update) continue ;; esac
-        rm -rf "$dest/$name"
+        if [ -n "$name" ] && [ "$name" != "/" ]; then
+            rm -rf "${dest:?}/$name"
+        fi
         cp -a "$d" "$dest/$name" || { shopt -u nullglob; return 1; }
         if [ -d "$update_dir" ]; then
             find "$update_dir" -mindepth 1 -maxdepth 1 \
