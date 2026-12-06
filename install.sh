@@ -796,6 +796,9 @@ normalize_version() {
     v="${v#V}"
     printf '%s' "$v"
 }
+
+# Read the installed version from the source 'version' file
+get_installed_version() {
     if [ -f "$BOT_DIR_DEFAULT/version" ]; then
         tr -d ' \t\r\n' < "$BOT_DIR_DEFAULT/version"
     else
@@ -1370,6 +1373,14 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
+        1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.4.1
+- Fix: discount/promo code creation no longer returns "invalid input" when
+  pressing a preset expiry button (e.g. 1 week) during the time-selection step.
+- Fix: mirza CLI version check now treats "1.4.0" and "v1.4.0" as the same
+  version, avoiding false "update available" notices.
+NOTES
+            ;;
         1.2) cat <<'NOTES'
 v1.2
 - Support tickets API (api/tickets.php): list / view / reply / close
