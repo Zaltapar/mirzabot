@@ -1373,8 +1373,11 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
-v1.4.3
+        1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.4.4
+- Fix: card-to-card order payments no longer fail with "payment connection
+  to order failed". The id_payment column is now widened correctly by
+  dropping its foreign key first, so order payment linking works.
 - Fix: card-to-card order payments now fall back to linking by order ID when
   the stored order owner differs, and log diagnostics if linking still fails.
 - Feature: card-to-card minimum deposit can be configured separately for
