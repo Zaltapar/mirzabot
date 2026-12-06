@@ -41,6 +41,11 @@ return static function (PDO $pdo, Schema $schema): void {
             continue;
         }
         if ((int) ($info['CHARACTER_MAXIMUM_LENGTH'] ?? 0) !== 80 || $info['COLLATION_NAME'] !== $collate) {
+            // MySQL refuses to widen a column that is part of a foreign key.
+            // Drop the constraint first, then recreate it after widening.
+            if ($foreignKeyExists($table, $fkName)) {
+                $run("$table:drop_fk", "ALTER TABLE `$table` DROP FOREIGN KEY `$fkName`");
+            }
             $run("$table:widen", "ALTER TABLE `$table` MODIFY `id_payment` VARCHAR(80) CHARACTER SET $charset COLLATE $collate NULL");
         }
         if (!$indexExists($table, $indexName)) {
