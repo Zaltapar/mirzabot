@@ -942,7 +942,7 @@ function mini_purchase(array $data, string $method): void
         ));
         return;
     }
-    $panel = select("marzban_panel", "*", "code_panel", $data['country_id'] ?? '', "select");
+    $panel = select("marzban_panel", "*", "code_panel", mini_scalar_str($data, 'country_id'), "select");
     if (empty($panel)) {
         http_response_code(500);
         echo json_encode(array(
@@ -951,8 +951,7 @@ function mini_purchase(array $data, string $method): void
         ));
         return;
     }
-    $hidden_users = json_decode($panel['hide_user'] ?? '', true);
-    if ($panel['status'] != "active" || !in_array($panel['agent'], [$usercheck['agent'], 'all']) || $panel['type'] == "Manualsale" || (is_array($hidden_users) && in_array($usercheck['id'], $hidden_users))) {
+    if (!mini_panel_visible($panel, $usercheck)) {
         http_response_code(500);
         echo json_encode(array(
             'status' => false,
@@ -974,7 +973,7 @@ function mini_purchase(array $data, string $method): void
     }
     $user_info = $usercheck;
     if (empty($data['custom_service'])) {
-        $product = select("product", "*", "code_product", $data['service_id'] ?? '', "select");
+        $product = select("product", "*", "code_product", mini_scalar_str($data, 'service_id'), "select");
         if (!empty($product)) {
             $productLocation = $product['Location'] ?? '';
             $allowedLocation = ($productLocation === $panel['name_panel'] || $productLocation === '/all');
@@ -1340,16 +1339,16 @@ function mini_purchase(array $data, string $method): void
             "expire" => $datetimestep
         )
     ));
-    echo $responseJson;
     if ($responseJson !== false) {
         mini_idempotency_store($pdo, (string) $data['user_id'], 'purchase', $idemKey, $responseJson);
     }
+    echo $responseJson;
 }
 
 function mini_owns_service(string $user_id, string $username): ?array
 {
     global $pdo;
-    $stmt = $pdo->prepare("SELECT * FROM invoice WHERE id_user = :user_id AND username = :username AND Status NOT IN ('removebyadmin', 'removebyuser') ORDER BY time_sell DESC LIMIT 1");
+    $stmt = $pdo->prepare("SELECT * FROM invoice WHERE id_user = :user_id AND username = :username AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyadmin', 'removebyuser')) ORDER BY time_sell DESC LIMIT 1");
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_STR);
     $stmt->bindValue(':username', $username, PDO::PARAM_STR);
     $stmt->execute();
@@ -1405,6 +1404,15 @@ function mini_renew(array $data, string $method): void
         return;
     }
 
+    $idemKey = mini_idempotency_key($data);
+    $idem = mini_idempotency_claim($pdo, (string) $data['user_id'], 'renew', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful renewals are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
     $invoice = mini_owns_service((string) $usercheck['id'], $username);
     if (!$invoice) {
         http_response_code(404);
@@ -1423,8 +1431,7 @@ function mini_renew(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Panel Not Found", 'obj' => []]);
         return;
     }
-    $hiddenUsers = json_decode((string) ($panel['hide_user'] ?? ''), true);
-    if (($panel['status'] ?? '') != "active" || ($panel['type'] ?? '') == "Manualsale" || (is_array($hiddenUsers) && in_array($usercheck['id'], $hiddenUsers))) {
+    if (!mini_panel_visible($panel, $usercheck)) {
         http_response_code(403);
         echo json_encode(['status' => false, 'msg' => "Panel unavailable", 'obj' => []]);
         return;
@@ -1474,7 +1481,7 @@ function mini_renew(array $data, string $method): void
             'note' => '',
         ];
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :location OR Location = '/all') AND agent = :agent AND code_product = :code_product AND one_buy_status = '0'");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :location OR Location = '/all') AND agent = :agent AND code_product = :code_product AND one_buy_status = '0' AND status_product != 'disable'");
         $stmt->execute([
             ':location' => $panelName,
             ':agent' => $agentKey,
@@ -1543,23 +1550,43 @@ function mini_renew(array $data, string $method): void
     }
 
     bustPanelDataCache($panelName, $username);
-    $stmt = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (:id_user, :username, :value, :type, :time, :price, :output, :status)");
-    $stmt->execute([
-        ':id_user' => $usercheck['id'],
-        ':username' => $username,
-        ':value' => json_encode([
-            'volumebuy' => $product['Volume_constraint'],
-            'Service_time' => $product['Service_time'],
-            'oldvolume' => $panelUser['data_limit'] ?? 0,
-            'oldtime' => $panelUser['expire'] ?? 0,
-            'code_product' => $product['code_product'],
-        ]),
-        ':type' => 'extend_user',
-        ':time' => date('Y/m/d H:i:s'),
-        ':price' => $price,
-        ':output' => json_encode($extend),
-        ':status' => 'paid',
-    ]);
+    // Persist the renewed period on the invoice so expiry checks (including
+    // mini_service_toggle) see the new period, exactly like the bot extend
+    // flows in cronbot/autoextend.php and admin.php.
+    update("invoice", "Volume", (string) $product['Volume_constraint'], "id_invoice", $invoice['id_invoice']);
+    update("invoice", "Service_time", (string) $product['Service_time'], "id_invoice", $invoice['id_invoice']);
+
+    $bookkeeping = true;
+    try {
+        $stmt = $pdo->prepare("INSERT INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (:id_user, :username, :value, :type, :time, :price, :output, :status)");
+        $stmt->execute([
+            ':id_user' => $usercheck['id'],
+            ':username' => $username,
+            ':value' => json_encode([
+                'volumebuy' => $product['Volume_constraint'],
+                'Service_time' => $product['Service_time'],
+                'oldvolume' => $panelUser['data_limit'] ?? 0,
+                'oldtime' => $panelUser['expire'] ?? 0,
+                'code_product' => $product['code_product'],
+            ]),
+            ':type' => 'extend_user',
+            ':time' => date('Y/m/d H:i:s'),
+            ':price' => $price,
+            ':output' => json_encode($extend),
+            ':status' => 'paid',
+        ]);
+        if ($stmt->rowCount() < 1) {
+            $bookkeeping = false;
+        }
+    } catch (Throwable $e) {
+        $bookkeeping = false;
+        error_log("mini renew service_other insert failed for {$username}: " . $e->getMessage());
+    }
+    if (!$bookkeeping) {
+        // The extension itself succeeded and is not refunded; only the paid
+        // bookkeeping record is missing, so surface it loudly and in the reply.
+        error_log("CRITICAL: mini renew extended {$username} for user {$usercheck['id']} but the paid service_other record was not written (invoice {$invoice['id_invoice']}, price {$price})");
+    }
     update("invoice", "Status", "active", "id_invoice", $invoice['id_invoice']);
     if (isset($textbotlang['common']['labels']['testService2']) && ($invoice['name_product'] ?? '') == $textbotlang['common']['labels']['testService2']) {
         update("invoice", "name_product", $product['name_product'], "id_invoice", $invoice['id_invoice']);
@@ -1574,11 +1601,19 @@ function mini_renew(array $data, string $method): void
         $expire = (int) $extend['expire'];
     }
 
-    echo json_encode([
+    $renewObj = ['username' => $username, 'expire' => $expire, 'price' => $price, 'bookkeeping' => $bookkeeping];
+    if (!$bookkeeping) {
+        $renewObj['warning'] = 'bookkeeping_failed';
+    }
+    $responseJson = json_encode([
         'status' => true,
         'msg' => 'Renewed',
-        'obj' => ['username' => $username, 'expire' => $expire, 'price' => $price],
+        'obj' => $renewObj,
     ]);
+    if ($responseJson !== false) {
+        mini_idempotency_store($pdo, (string) $data['user_id'], 'renew', $idemKey, $responseJson);
+    }
+    echo $responseJson;
 }
 
 function mini_service_toggle(array $data, string $method): void
@@ -1588,8 +1623,8 @@ function mini_service_toggle(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Method invalid; must be POST", 'obj' => []]);
         return;
     }
-    $username = (string) ($data['username'] ?? '');
-    $enabled = !empty($data['active']) || $data['active'] === true || $data['active'] === 1;
+    $username = mini_scalar_str($data, 'username');
+    $enabled = filter_var(mini_scalar_str($data, 'active'), FILTER_VALIDATE_BOOLEAN);
     $invoice = mini_owns_service((string) $data['user_id'], $username);
     if (!$invoice) {
         http_response_code(404);
@@ -1597,10 +1632,9 @@ function mini_service_toggle(array $data, string $method): void
         return;
     }
     // Only user-owned active/disabled services may be toggled. Anything else
-    // (admin suspension, removal, failed or unpaid orders) is terminal here.
+    // (admin suspension, removal, failed or unpaid orders) is rejected here.
     $invoiceStatus = strtolower(trim((string) ($invoice['Status'] ?? '')));
-    $terminalStatuses = ['disablebyadmin', 'removebyadmin', 'removebyuser', 'removetime', 'failed', 'unsuccessful', 'unpaid'];
-    if (!in_array($invoiceStatus, ['active', 'disabled'], true) || in_array($invoiceStatus, $terminalStatuses, true)) {
+    if (!in_array($invoiceStatus, ['active', 'disabled'], true)) {
         echo json_encode(['status' => false, 'msg' => 'service_not_toggleable', 'obj' => []]);
         return;
     }
@@ -1612,11 +1646,17 @@ function mini_service_toggle(array $data, string $method): void
         return;
     }
     // Expired or exhausted services are not toggleable; their lifecycle jobs
-    // own them. Service_time 0 and data_limit 0 both mean unlimited.
-    $serviceTime = (int) ($invoice['Service_time'] ?? 0);
-    $timeSell = (int) ($invoice['time_sell'] ?? 0);
-    $expiresAt = $timeSell + $serviceTime * 86400;
-    if ($serviceTime > 0 && $timeSell > 0 && $expiresAt < time()) {
+    // own them. The panel's live expiry is authoritative after a renewal
+    // (0 means unlimited); the invoice period is only a fallback.
+    $liveExpire = is_numeric($live['expire'] ?? null) ? (int) $live['expire'] : null;
+    if ($liveExpire !== null) {
+        $expired = $liveExpire > 0 && $liveExpire < time();
+    } else {
+        $serviceTime = (int) ($invoice['Service_time'] ?? 0);
+        $timeSell = (int) ($invoice['time_sell'] ?? 0);
+        $expired = $serviceTime > 0 && $timeSell > 0 && ($timeSell + $serviceTime * 86400) < time();
+    }
+    if ($expired) {
         echo json_encode(['status' => false, 'msg' => 'service_not_toggleable', 'obj' => []]);
         return;
     }
@@ -1854,6 +1894,13 @@ function mini_channel_check(array $data, string $method): void
             'joined' => $joined,
         ];
     }
+    // Mirror the membership result so the purchase gate can be satisfied from
+    // the mini app: 'active' only when every configured channel is joined.
+    if ($allJoined) {
+        update("user", "joinchannel", "active", "id", $user_id);
+    } else {
+        update("user", "joinchannel", "", "id", $user_id);
+    }
     echo json_encode([
         'status' => true,
         'msg' => "Successful",
@@ -1909,6 +1956,14 @@ function mini_usertest(array $data, string $method): void
     if (!$user) {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => "User Not Found", 'obj' => []]);
+        return;
+    }
+    $idemKey = mini_idempotency_key($data);
+    $idem = mini_idempotency_claim($pdo, $user_id, 'usertest', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful test accounts are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
         return;
     }
     $attemptLimit = (int) $user['limit_usertest'];
@@ -1969,7 +2024,7 @@ function mini_usertest(array $data, string $method): void
         return;
     }
     bustPanelDataCache($panel['name_panel'], $out['username']);
-    echo json_encode([
+    $responseJson = json_encode([
         'status' => true,
         'msg' => "Successful",
         'obj' => [
@@ -1978,6 +2033,10 @@ function mini_usertest(array $data, string $method): void
             'configs' => is_array($out['configs'] ?? null) ? $out['configs'] : [],
         ],
     ]);
+    if ($responseJson !== false) {
+        mini_idempotency_store($pdo, $user_id, 'usertest', $idemKey, $responseJson);
+    }
+    echo $responseJson;
 }
 
 function mini_logout(array $data, string $method): void
@@ -2020,10 +2079,30 @@ function mini_wallet_topup(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'Payment method is disabled', 'obj' => []]);
         return;
     }
+    $idemKey = mini_idempotency_key($data);
+    $idem = mini_idempotency_claim($pdo, (string) $usercheck['id'], 'wallet_topup', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful top-ups are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
     $validation = validate_topup_amount((string) $usercheck['id'], $amount, $methodKey, '', 'miniapp');
     if (!($validation['ok'] ?? false)) {
         echo json_encode(['status' => false, 'msg' => (string) ($validation['message'] ?? 'Invalid amount'), 'obj' => []]);
         return;
+    }
+    // Card-to-card needs a configured card before anything is created: an
+    // order the user cannot pay for would only leave a dangling payment row.
+    $card = null;
+    if ($methodKey === 'cart_to_offline') {
+        $stmt = $pdo->prepare("SELECT cardnumber, namecard FROM card_number ORDER BY RAND() LIMIT 1");
+        $stmt->execute();
+        $card = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($card) || trim((string) ($card['cardnumber'] ?? '')) === '') {
+            echo json_encode(['status' => false, 'msg' => 'Card-to-card payment is not available right now', 'obj' => []]);
+            return;
+        }
     }
     $labels = ['cart_to_offline' => 'cart to cart', 'zarinpal' => 'zarinpal', 'aqayepardakht' => 'aqayepardakht', 'variza' => 'variza'];
     $payment = create_payment_report((string) $usercheck['id'], $amount, $labels[$methodKey], 'get_step_payment', 'topup', $usercheck);
@@ -2035,13 +2114,18 @@ function mini_wallet_topup(array $data, string $method): void
     $obj = ['order_id' => $orderId, 'method' => $methodKey];
 
     if ($methodKey === 'cart_to_offline') {
-        $stmt = $pdo->prepare("SELECT cardnumber, namecard FROM card_number ORDER BY RAND() LIMIT 1");
-        $stmt->execute();
-        $card = $stmt->fetch(PDO::FETCH_ASSOC);
-        $obj['card_number'] = is_array($card) ? (string) ($card['cardnumber'] ?? '') : '';
-        $obj['card_name'] = is_array($card) ? (string) ($card['namecard'] ?? '') : '';
+        $obj['card_number'] = (string) ($card['cardnumber'] ?? '');
+        $obj['card_name'] = (string) ($card['namecard'] ?? '');
         $obj['receipt_url'] = 'https://t.me/' . ltrim((string) $usernamebot, '@');
-        echo json_encode(['status' => true, 'msg' => 'Send the receipt in the bot chat', 'obj' => $obj]);
+        // The receipt handler in index.php binds the photo to this order via
+        // the user's step and Processing_value, exactly like the bot flow.
+        step('cart_to_cart_user', $usercheck['id']);
+        update("user", "Processing_value", $orderId, "id", $usercheck['id']);
+        $responseJson = json_encode(['status' => true, 'msg' => 'Send the receipt in the bot chat', 'obj' => $obj]);
+        if ($responseJson !== false) {
+            mini_idempotency_store($pdo, (string) $usercheck['id'], 'wallet_topup', $idemKey, $responseJson);
+        }
+        echo $responseJson;
         return;
     }
 
@@ -2081,7 +2165,11 @@ function mini_wallet_topup(array $data, string $method): void
         return;
     }
     $obj['payment_url'] = $paymentUrl;
-    echo json_encode(['status' => true, 'msg' => 'Pay in your browser', 'obj' => $obj]);
+    $responseJson = json_encode(['status' => true, 'msg' => 'Pay in your browser', 'obj' => $obj]);
+    if ($responseJson !== false) {
+        mini_idempotency_store($pdo, (string) $usercheck['id'], 'wallet_topup', $idemKey, $responseJson);
+    }
+    echo $responseJson;
 }
 
 function mini_payment_history(array $data, string $method): void
