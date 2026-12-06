@@ -1373,8 +1373,12 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.4.1|1.4.0|1.4) cat <<'NOTES'
-v1.4.1
+        1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.4.2
+- Feature: card-to-card minimum deposit can be configured separately for
+  user groups (f / n / n2 / allusers).
+- Fix: hardened order payment linking to prevent false "payment connection
+  to order failed" errors during card-to-card checkout.
 - Fix: discount/promo code creation no longer returns "invalid input" when
   pressing a preset expiry button (e.g. 1 week) during the time-selection step.
 - Fix: mirza CLI version check now treats "1.4.0" and "v1.4.0" as the same
