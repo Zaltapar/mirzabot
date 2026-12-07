@@ -134,9 +134,12 @@ export interface SupportTicket {
   status: string
 }
 
+/** Payment keys accepted by the wallet_topup handler (note: cart_to_offline). */
+export type TopUpMethod = 'cart_to_offline' | 'zarinpal' | 'aqayepardakht' | 'variza'
+
 export interface WalletTopUpResult {
   order_id: string
-  method: 'cart_to_offline' | 'zarinpal' | 'aqayepardakht' | 'variza'
+  method: TopUpMethod
   card_number?: string
   card_name?: string
   receipt_url?: string
@@ -155,7 +158,8 @@ export interface PurchaseResult {
     id: string
     username: string
     status: string
-    expire: string
+    /** Unix timestamp (seconds); 0 means unlimited. */
+    expire: number
   }
 }
 

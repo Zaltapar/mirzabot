@@ -4,6 +4,8 @@ import {
   init,
   mainButton,
   miniApp,
+  openLink as sdkOpenLink,
+  openTelegramLink as sdkOpenTelegramLink,
   themeParams,
   viewport,
 } from '@tma.js/sdk-react'
@@ -349,4 +351,80 @@ export const haptic = {
     }
     safe(() => getWebApp()?.HapticFeedback.selectionChanged())
   },
+}
+
+/**
+ * Opens an external URL outside the WebView (in-app browser on Telegram).
+ * The WebView itself is never navigated away from the mini app.
+ */
+export function openLink(url: string): void {
+  if (!url) return
+  if (sdkActive) {
+    try {
+      sdkOpenLink(url)
+      return
+    } catch {
+      // Fall through to the raw WebApp.
+    }
+  }
+  const webApp = getWebApp()
+  const rawOpenLink = webApp?.openLink
+  if (webApp && rawOpenLink) {
+    let opened = false
+    safe(() => {
+      rawOpenLink.call(webApp, url)
+      opened = true
+    })
+    if (opened) return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+/** Opens a t.me link, preferring Telegram's own deep-link handling. */
+export function openTelegramLink(url: string): void {
+  if (!url) return
+  if (sdkActive) {
+    try {
+      sdkOpenTelegramLink(url)
+      return
+    } catch {
+      // Fall through to the raw WebApp.
+    }
+  }
+  const webApp = getWebApp()
+  const rawOpenTelegramLink = webApp?.openTelegramLink
+  if (webApp && rawOpenTelegramLink) {
+    let opened = false
+    safe(() => {
+      rawOpenTelegramLink.call(webApp, url)
+      opened = true
+    })
+    if (opened) return
+  }
+  openLink(url)
+}
+
+/**
+ * Calls `handler` when the mini app becomes visible again, e.g. after the
+ * user returns from a payment gateway or the bot chat. Returns a cleanup.
+ */
+export function onResume(handler: () => void): () => void {
+  const webApp = getWebApp()
+  let activatedBound = false
+  if (webApp) {
+    safe(() => {
+      webApp.onEvent('activated', handler)
+      activatedBound = true
+    })
+  }
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') handler()
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('focus', handler)
+  return () => {
+    if (webApp && activatedBound) safe(() => webApp.offEvent('activated', handler))
+    document.removeEventListener('visibilitychange', onVisibility)
+    window.removeEventListener('focus', handler)
+  }
 }

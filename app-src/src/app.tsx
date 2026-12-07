@@ -1,19 +1,25 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { Toaster } from 'sonner'
 
 import { AppLayout } from './components/layout/app-layout'
+import { ListSkeleton } from './components/ui/state'
 import { getAppBasename } from './lib/app-path'
 import { I18nProvider, useI18n } from './lib/i18n'
 import { SessionProvider } from './lib/session'
 import { AccountScreen } from './screens/account'
 import { HomeScreen } from './screens/home'
 import { NotFoundScreen } from './screens/not-found'
-import { PlansScreen } from './screens/plans'
 import { ServiceDetailScreen } from './screens/service-detail'
 import { ServicesScreen } from './screens/services'
 import { SupportScreen } from './screens/support'
 import { WalletScreen } from './screens/wallet'
+
+// The buying flow is the heaviest screen; keep it out of the entry chunk.
+const PlansScreen = lazy(() =>
+  import('./screens/plans').then((module) => ({ default: module.PlansScreen })),
+)
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,6 +35,14 @@ function AppToaster() {
   return <Toaster position="top-center" theme="system" dir={dir} richColors closeButton />
 }
 
+function RouteFallback() {
+  return (
+    <div className="mx-auto w-full max-w-md px-4 pt-6">
+      <ListSkeleton rows={3} />
+    </div>
+  )
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -38,7 +52,14 @@ export function App() {
             <Routes>
               <Route element={<AppLayout />}>
                 <Route index element={<HomeScreen />} />
-                <Route path="plans" element={<PlansScreen />} />
+                <Route
+                  path="plans"
+                  element={
+                    <Suspense fallback={<RouteFallback />}>
+                      <PlansScreen />
+                    </Suspense>
+                  }
+                />
                 <Route path="services" element={<ServicesScreen />} />
                 <Route path="services/:username" element={<ServiceDetailScreen />} />
                 <Route path="wallet" element={<WalletScreen />} />

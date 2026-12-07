@@ -1,11 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { action } from './api'
+import { action, type ActionParams } from './api'
 import type {
+  Category,
   Country,
+  CustomPrice,
   InvoiceSummary,
   PaginationMeta,
+  Plan,
   ServiceDetail,
+  TimeRange,
   UserInfo,
 } from './types'
 
@@ -14,6 +18,13 @@ export const queryKeys = {
   invoices: (page: number, query: string) => ['invoices', page, query] as const,
   countries: ['countries'] as const,
   service: (username: string) => ['service', username] as const,
+  categories: (countryId: string) => ['categories', countryId] as const,
+  timeRanges: (countryId: string) => ['time_ranges', countryId] as const,
+  plans: (countryId: string, categoryId: string, durationDay: number) =>
+    ['plans', countryId, categoryId, durationDay] as const,
+  customPrice: (countryId: string, trafficGb: number, timeDays: number) =>
+    ['custom_price', countryId, trafficGb, timeDays] as const,
+  paymentHistory: ['payment_history'] as const,
 }
 
 export interface InvoicesData {
@@ -62,5 +73,77 @@ export function useService(username: string, enabled: boolean) {
     enabled: enabled && username.length > 0,
     retry: false,
     staleTime: 20_000,
+  })
+}
+
+export function useCategories(countryId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.categories(countryId ?? ''),
+    queryFn: async () =>
+      (await action<Category[]>('categories', { country_id: countryId ?? '' })).obj ?? [],
+    enabled: countryId !== null,
+    staleTime: 5 * 60_000,
+  })
+}
+
+export function useTimeRanges(countryId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.timeRanges(countryId ?? ''),
+    queryFn: async () =>
+      (await action<TimeRange[]>('time_ranges', { country_id: countryId ?? '' })).obj ?? [],
+    enabled: countryId !== null,
+    staleTime: 5 * 60_000,
+  })
+}
+
+/**
+ * Products for a country, optionally narrowed by category and duration.
+ * The handler ignores time_range_day=0 ("by volume"), so that duration is
+ * filtered client-side by the screen instead.
+ */
+export function usePlans(
+  countryId: string | null,
+  categoryId: string | number | null,
+  durationDay: number | null,
+) {
+  return useQuery({
+    queryKey: queryKeys.plans(
+      countryId ?? '',
+      categoryId === null ? '' : String(categoryId),
+      durationDay ?? -1,
+    ),
+    queryFn: async () => {
+      const params: ActionParams = { country_id: countryId ?? '' }
+      if (categoryId !== null && categoryId !== '' && categoryId !== 0) {
+        params.category_id = categoryId
+      }
+      if (durationDay !== null && durationDay > 0) {
+        params.time_range_day = durationDay
+      }
+      return (await action<Plan[]>('services', params)).obj ?? []
+    },
+    enabled: countryId !== null,
+    staleTime: 60_000,
+  })
+}
+
+/** Computed custom-volume price and bounds; price is false when not allowed. */
+export function useCustomPrice(
+  countryId: string | null,
+  trafficGb: number,
+  timeDays: number,
+) {
+  return useQuery({
+    queryKey: queryKeys.customPrice(countryId ?? '', trafficGb, timeDays),
+    queryFn: async () => {
+      const response = await action<CustomPrice>('custom_price', {
+        country_id: countryId ?? '',
+        traffic_gb: trafficGb,
+        time_days: timeDays,
+      })
+      return response.obj
+    },
+    enabled: countryId !== null,
+    staleTime: 30_000,
   })
 }

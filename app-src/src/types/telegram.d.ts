@@ -84,6 +84,8 @@ interface TelegramWebApp {
   ready(): void
   expand(): void
   close(): void
+  openLink?(url: string): void
+  openTelegramLink?(url: string): void
   onEvent(event: string, callback: () => void): void
   offEvent(event: string, callback: () => void): void
   BackButton: TelegramBackButton

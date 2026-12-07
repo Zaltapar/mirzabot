@@ -203,3 +203,18 @@ html[data-tg-color-scheme="dark"] {
 @utility px-safe {
   padding-inline: max(var(--tg-safe-area-inset-left, 0px), var(--tg-safe-area-inset-right, 0px));
 }
+
+/* Bottom-sheet entrance used by components/ui/sheet.tsx. */
+@keyframes sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@utility animate-sheet-in {
+  animation: sheet-in 0.2s ease-out;
+}

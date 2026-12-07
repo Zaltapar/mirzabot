@@ -1,11 +1,14 @@
 {
   "index.html": {
-    "file": "assets/index-i41kbAY0.js",
+    "file": "assets/index-BRnYJWD2.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
+    "dynamicImports": [
+      "src/screens/plans.tsx"
+    ],
     "css": [
-      "assets/index-CeGzNE3s.css"
+      "assets/index-B3hPSpAV.css"
     ],
     "assets": [
       "assets/Vazir-Light-lDH1vP6B.woff2",
@@ -24,5 +27,14 @@
   "src/assets/fonts/Vazir-Medium.woff2": {
     "file": "assets/Vazir-Medium-DWOBKhY5.woff2",
     "src": "src/assets/fonts/Vazir-Medium.woff2"
+  },
+  "src/screens/plans.tsx": {
+    "file": "assets/plans-CeplLSPb.js",
+    "name": "plans",
+    "src": "src/screens/plans.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
   }
 }

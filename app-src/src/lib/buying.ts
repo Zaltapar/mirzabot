@@ -1,0 +1,77 @@
+import { action, type ActionParams } from './api'
+import type { PurchaseResult, TopUpMethod, WalletTopUpResult } from './types'
+
+/**
+ * Request helpers for the buying flow. The server is always authoritative
+ * about prices, balance and payment state; these only shape the payloads.
+ */
+
+export interface PurchaseInput {
+  countryId: string
+  /** Product code from the `services` list; omitted for custom-volume buys. */
+  serviceId?: string
+  customService?: { trafficGb: number; timeDays: number }
+  customUsername?: string
+  customNote?: string
+}
+
+export async function purchasePlan(
+  input: PurchaseInput,
+  idempotencyKey: string,
+): Promise<PurchaseResult> {
+  const params: ActionParams = { country_id: input.countryId }
+  if (input.serviceId) params.service_id = input.serviceId
+  if (input.customService) {
+    params.custom_service = {
+      traffic_gb: input.customService.trafficGb,
+      time_days: input.customService.timeDays,
+    }
+  }
+  if (input.customUsername) params.custom_username = input.customUsername
+  if (input.customNote) params.custom_note = input.customNote
+
+  const response = await action<PurchaseResult>('purchase', params, {
+    method: 'POST',
+    idempotencyKey,
+  })
+  return response.obj
+}
+
+export async function topUpWallet(
+  amount: number,
+  method: TopUpMethod,
+  idempotencyKey: string,
+): Promise<WalletTopUpResult> {
+  const response = await action<WalletTopUpResult>(
+    'wallet_topup',
+    { amount, method },
+    { method: 'POST', idempotencyKey },
+  )
+  return response.obj
+}
+
+/**
+ * The miniapp API does not expose the configured deposit minimum; this is the
+ * server default from deposit_limits_get() and is only used to prefill the
+ * top-up form. The server stays authoritative and rejects out-of-range amounts.
+ */
+export const DEFAULT_MIN_TOPUP = 20_000
+
+/**
+ * UUID for the Idempotency-Key header. randomUUID needs a secure context, so
+ * older WebViews fall back to random bytes, then to a timestamp.
+ */
+export function newIdempotencyKey(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = crypto.getRandomValues(new Uint8Array(16))
+      return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+    }
+  } catch {
+    // Fall through to the timestamp-based key.
+  }
+  return `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+}
