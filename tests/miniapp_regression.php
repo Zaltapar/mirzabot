@@ -197,6 +197,54 @@ check('agent deposits is scoped to the caller bot token', strpos($agentDepositsS
 check('agent deposits never returns bottype or token', preg_match('~[\'"]bottype[\'"]\s*=>~', $agentDepositsSrc) === 0 && preg_match('~[\'"]bot_token[\'"]\s*=>~', $agentDepositsSrc) === 0);
 check('agent deposits binds pagination as integers', strpos($agentDepositsSrc, "bindValue(':limit', \$limit, PDO::PARAM_INT)") !== false && strpos($agentDepositsSrc, "bindValue(':offset', \$offset, PDO::PARAM_INT)") !== false);
 
+// --- Agent console: customers and customer detail ---
+$agentCustomerIdSrc = between($miniapp, 'function mini_agent_customer_id', 'function mini_agent_wallet_balance');
+$agentWalletSrc = between($miniapp, 'function mini_agent_wallet_balance', 'function mini_agent_customers');
+$agentCustomersSrc = between($miniapp, 'function mini_agent_customers', 'function mini_agent_customer(');
+$agentCustomerSrc = between($miniapp, 'function mini_agent_customer(', 'match ($action)');
+check('agent customers action is registered', strpos($miniapp, "'agent_customers' => mini_agent_customers(") !== false);
+check('agent customer action is registered', strpos($miniapp, "'agent_customer' => mini_agent_customer(") !== false);
+check('agent customers rejects non-representatives', strpos($agentCustomersSrc, 'mini_agent_context()') !== false && strpos($agentCustomersSrc, "'not_agent'") !== false);
+check('agent customer rejects non-representatives', strpos($agentCustomerSrc, 'mini_agent_context()') !== false && strpos($agentCustomerSrc, "'not_agent'") !== false);
+check('agent customers requires GET', strpos($agentCustomersSrc, "if (\$method !== 'GET')") !== false && strpos($agentCustomerSrc, "if (\$method !== 'GET')") !== false);
+check('agent customers joins invoices to the caller sales bot', strpos($agentCustomersSrc, 'JOIN botsaz b ON i.bottype = b.bot_token') !== false && strpos($agentCustomersSrc, 'b.id_user = :rep_id') !== false);
+check(
+    'agent customers aggregates each distinct customer',
+    strpos($agentCustomersSrc, 'COUNT(DISTINCT i.id_user)') !== false
+    && strpos($agentCustomersSrc, 'GROUP BY i.id_user') !== false
+    && strpos($agentCustomersSrc, 'COUNT(*) AS orders') !== false
+    && strpos($agentCustomersSrc, 'AS paid_sum') !== false
+    && strpos($agentCustomersSrc, 'AS last_activity') !== false
+);
+check('agent customers supports an id-prefix search', strpos($agentCustomersSrc, "mini_scalar_str(\$data, 'q')") !== false && strpos($agentCustomersSrc, 'i.id_user LIKE :q_prefix') !== false && strpos($agentCustomersSrc, 'str_replace(') !== false);
+check('agent customers clamps the page size', strpos($agentCustomersSrc, 'if ($limit > 10)') !== false);
+check('agent customers binds pagination as integers', strpos($agentCustomersSrc, "bindValue(':limit', \$limit, PDO::PARAM_INT)") !== false && strpos($agentCustomersSrc, "bindValue(':offset', \$offset, PDO::PARAM_INT)") !== false);
+check('agent customers normalizes both time_sell formats', strpos($agentCustomersSrc, "time_sell REGEXP '^[0-9]+$'") !== false && strpos($agentCustomersSrc, 'STR_TO_DATE(') !== false);
+check('agent customers pins the caller bot token', strpos($agentCustomersSrc, 'i.bottype = :bot_token') !== false && strpos($agentCustomersSrc, "\$botToken !== ''") !== false && strpos($agentCustomersSrc, "\$botToken = is_array(\$botsaz)") !== false);
+check('agent customers casts prices without unsigned wraparound', strpos($agentCustomersSrc, "CAST(NULLIF(i.price_product, '') AS SIGNED)") !== false);
+check('agent customers uses prepared statements', substr_count($agentCustomersSrc, '$pdo->prepare(') >= 2);
+check('agent customers never echoes the bot token', preg_match('~[\'"]bot_token[\'"]\s*=>~', $agentCustomersSrc) === 0);
+check('agent customer validates the id as a numeric basename', strpos($agentCustomerIdSrc, 'preg_match(') !== false && strpos($agentCustomerIdSrc, '^[0-9]{1,20}$') !== false);
+$customerIdPos = strpos($agentCustomerSrc, 'mini_agent_customer_id(');
+$walletReadPos = strpos($agentCustomerSrc, 'mini_agent_wallet_balance(');
+check(
+    'agent customer validates before using the wallet path',
+    strpos($agentCustomerSrc, "'customer_id_invalid'") !== false
+    && $customerIdPos !== false && $walletReadPos !== false
+    && $customerIdPos < $walletReadPos
+    && strpos($agentCustomerSrc, 'vpnbot') === false
+);
+check('agent customer scopes invoices to the caller bot and customer', strpos($agentCustomerSrc, 'bottype = :bot_token') !== false && strpos($agentCustomerSrc, 'id_user = :customer_id') !== false);
+check('agent customer uses prepared statements', strpos($agentCustomerSrc, '$pdo->prepare(') !== false);
+check('agent customer returns only whitelisted invoice fields', strpos($agentCustomerSrc, "'id_invoice' =>") !== false && strpos($agentCustomerSrc, "'status' =>") !== false && strpos($agentCustomerSrc, "'note' =>") !== false);
+check('agent customer returns the balance or null', strpos($agentCustomerSrc, '$balance = null') !== false && strpos($agentCustomerSrc, "'balance' => \$balance") !== false);
+check('agent customer never returns a path', preg_match('~[\'"]path[\'"]\s*=>~', $agentCustomerSrc) === 0 && strpos($agentCustomerSrc, 'walletPath') === false);
+check('agent customer never echoes the bot token', preg_match('~[\'"]bot_token[\'"]\s*=>~', $agentCustomerSrc) === 0);
+check('wallet balance is confined with realpath', substr_count($agentWalletSrc, 'realpath(') >= 2 && substr_count($agentWalletSrc, 'strncmp(') >= 2 && strpos($agentWalletSrc, 'DIRECTORY_SEPARATOR') !== false);
+check('wallet balance is read-only', strpos($agentWalletSrc, 'file_get_contents(') !== false && strpos($agentWalletSrc, 'file_put_contents') === false && strpos($agentWalletSrc, 'fwrite') === false && strpos($agentWalletSrc, 'unlink') === false);
+check('wallet balance tolerates missing or corrupt json', strpos($agentWalletSrc, 'json_decode(') !== false && strpos($agentWalletSrc, 'is_numeric(') !== false && substr_count($agentWalletSrc, 'return null;') >= 4);
+check('wallet balance never echoes or returns a path', strpos($agentWalletSrc, 'echo') === false && preg_match('~[\'"]path[\'"]\s*=>~', $agentWalletSrc) === 0);
+
 // --- Channel gate ---
 check('channel check writes the joinchannel gate for the purchase flow', strpos($channelSrc, 'update("user", "joinchannel"') !== false && strpos($channelSrc, '"active"') !== false);
 check('channel check clears the joinchannel gate when a channel is not joined', strpos($channelSrc, 'update("user", "joinchannel", "", "id", $user_id)') !== false);
@@ -358,6 +406,83 @@ if ($timeFn === '') {
     check('time_sell: empty value is skipped', mini_invoice_time_ts('') === null);
     check('time_sell: invalid value is skipped', mini_invoice_time_ts('not-a-date') === null);
     check('time_sell: zero is skipped', mini_invoice_time_ts('0') === null);
+}
+
+// Behavioral: customer id validation rejects anything that is not a safe basename.
+$customerIdFn = extractFunction($miniapp, 'mini_agent_customer_id');
+if ($customerIdFn === '') {
+    check('customer id validation helper is extractable', false);
+} else {
+    eval($customerIdFn);
+    check('customer id: numeric id is accepted', mini_agent_customer_id('123456789') === '123456789');
+    check('customer id: integer input is accepted', mini_agent_customer_id(12345) === '12345');
+    check('customer id: 20 digits are accepted', mini_agent_customer_id(str_repeat('9', 20)) === str_repeat('9', 20));
+    $invalidCustomerIds = [
+        'empty' => '',
+        'whitespace' => '   ',
+        'padded id' => ' 123 ',
+        'traversal' => '../1',
+        'nested traversal' => '1/../2',
+        'slash separator' => '1/2',
+        'backslash separator' => '1\\2',
+        'dot' => '.',
+        'dotdot' => '..',
+        'json suffix' => '123.json',
+        'letters' => '123abc',
+        'newline suffix' => "123\n",
+        'overlong' => str_repeat('1', 21),
+        'array' => ['123'],
+        'null' => null,
+    ];
+    foreach ($invalidCustomerIds as $name => $invalidId) {
+        check('customer id: rejects ' . $name, mini_agent_customer_id($invalidId) === null);
+    }
+}
+
+// Behavioral: wallet reads stay inside the instance data dir and are read-only.
+$walletFn = extractFunction($miniapp, 'mini_agent_wallet_balance');
+if ($walletFn === '' || !function_exists('mini_agent_customer_id')) {
+    check('wallet balance helper is extractable', false);
+} else {
+    eval($walletFn);
+    $walletRoot = sys_get_temp_dir() . '/miniapp-wallet-' . bin2hex(random_bytes(4));
+    $walletData = $walletRoot . '/vpnbot/42agentbot/data';
+    mkdir($walletData . '/123', 0777, true);
+    file_put_contents($walletData . '/123/123.json', json_encode(['Balance' => 50000]));
+    mkdir($walletData . '/124', 0777, true);
+    file_put_contents($walletData . '/124/124.json', '{broken');
+    mkdir($walletData . '/125', 0777, true);
+    file_put_contents($walletData . '/125/125.json', json_encode(['Balance' => 'lots']));
+    mkdir($walletRoot . '/outside/777', 0777, true);
+    file_put_contents($walletRoot . '/outside/777/777.json', json_encode(['Balance' => 999]));
+    mkdir($walletData . '/777', 0777, true);
+    symlink($walletRoot . '/outside/777/777.json', $walletData . '/777/777.json');
+    $walletBefore = file_get_contents($walletData . '/123/123.json');
+    check('wallet: reads a valid balance', mini_agent_wallet_balance($walletRoot, '42agentbot', '123') === 50000);
+    check('wallet: read does not modify the wallet file', file_get_contents($walletData . '/123/123.json') === $walletBefore);
+    check('wallet: balance is returned as an integer', is_int(mini_agent_wallet_balance($walletRoot, '42agentbot', '123')));
+    check('wallet: missing wallet is null', mini_agent_wallet_balance($walletRoot, '42agentbot', '456') === null);
+    check('wallet: corrupt json is null', mini_agent_wallet_balance($walletRoot, '42agentbot', '124') === null);
+    check('wallet: non-numeric balance is null', mini_agent_wallet_balance($walletRoot, '42agentbot', '125') === null);
+    check('wallet: traversal id is null', mini_agent_wallet_balance($walletRoot, '42agentbot', '../123') === null);
+    check('wallet: symlink escaping the data dir is null', mini_agent_wallet_balance($walletRoot, '42agentbot', '777') === null);
+    check('wallet: unknown instance is null', mini_agent_wallet_balance($walletRoot, '99nobot', '123') === null);
+    $removeWalletTree = function (string $path) use (&$removeWalletTree): void {
+        if (!file_exists($path) && !is_link($path)) {
+            return;
+        }
+        if (is_dir($path) && !is_link($path)) {
+            foreach (scandir($path) ?: [] as $entry) {
+                if ($entry !== '.' && $entry !== '..') {
+                    $removeWalletTree($path . '/' . $entry);
+                }
+            }
+            rmdir($path);
+            return;
+        }
+        unlink($path);
+    };
+    $removeWalletTree($walletRoot);
 }
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";

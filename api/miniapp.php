@@ -2645,6 +2645,234 @@ function mini_agent_deposits(array $data, string $method): void
     ]);
 }
 
+/**
+ * Validate a customer id before it is ever used to build a wallet path.
+ *
+ * Customer ids are numeric Telegram ids. Anything else - traversal
+ * sequences, separators, surrounding whitespace, arrays or values longer
+ * than 20 digits - is rejected here, never at the filesystem layer.
+ */
+function mini_agent_customer_id($value): ?string
+{
+    if (!is_scalar($value)) {
+        return null;
+    }
+    $raw = (string) $value;
+    return preg_match('/^[0-9]{1,20}$/D', $raw) === 1 ? $raw : null;
+}
+
+/**
+ * Read a customer's wallet balance from the representative's data directory.
+ *
+ * The path is built only from server-side values plus an already validated
+ * customer id. Both the data directory and the wallet file are resolved with
+ * realpath and must stay under their expected roots, so symlinks or crafted
+ * names cannot escape. Read-only: the file is never written and the resolved
+ * path never leaves this function.
+ */
+function mini_agent_wallet_balance(string $webRoot, string $instanceName, string $customerId): ?int
+{
+    if (mini_agent_customer_id($customerId) === null || $instanceName === '') {
+        return null;
+    }
+    $vpnbotRoot = realpath($webRoot . '/vpnbot');
+    if ($vpnbotRoot === false || !is_dir($vpnbotRoot)) {
+        return null;
+    }
+    $vpnbotPrefix = rtrim($vpnbotRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+    $dataDir = realpath($vpnbotRoot . DIRECTORY_SEPARATOR . $instanceName . DIRECTORY_SEPARATOR . 'data');
+    if ($dataDir === false || !is_dir($dataDir) || strncmp($dataDir, $vpnbotPrefix, strlen($vpnbotPrefix)) !== 0) {
+        return null;
+    }
+    $dataPrefix = rtrim($dataDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+    $walletPath = realpath($dataDir . DIRECTORY_SEPARATOR . $customerId . DIRECTORY_SEPARATOR . $customerId . '.json');
+    if ($walletPath === false || !is_file($walletPath) || strncmp($walletPath, $dataPrefix, strlen($dataPrefix)) !== 0) {
+        return null;
+    }
+    $raw = @file_get_contents($walletPath);
+    if ($raw === false || trim($raw) === '') {
+        return null;
+    }
+    $wallet = json_decode($raw, true);
+    if (!is_array($wallet) || !isset($wallet['Balance']) || !is_numeric($wallet['Balance'])) {
+        return null;
+    }
+    return (int) $wallet['Balance'];
+}
+
+function mini_agent_customers(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    $repId = (string) $context['user']['id'];
+    $botsaz = $context['botsaz'];
+    $botToken = is_array($botsaz) ? (string) ($botsaz['bot_token'] ?? '') : '';
+
+    $limit = mini_scalar_int($data, 'limit', 10);
+    if ($limit < 1) {
+        $limit = 10;
+    }
+    if ($limit > 10) {
+        $limit = 10;
+    }
+    $page = mini_scalar_int($data, 'page', 1);
+    if ($page < 1) {
+        $page = 1;
+    }
+    $offset = ($page - 1) * $limit;
+    $q = trim(mini_scalar_str($data, 'q'));
+    $q = function_exists('mb_substr') ? mb_substr($q, 0, 32) : substr($q, 0, 32);
+
+    $total = 0;
+    $items = [];
+    // Without a sales-bot token there can be no owned customers: never let an
+    // empty token match unattributed invoice rows.
+    if ($botToken !== '') {
+        // Ownership always comes from the authenticated caller's botsaz row.
+        $where = ' WHERE b.id_user = :rep_id AND i.bottype = :bot_token';
+        $params = [':rep_id' => $repId, ':bot_token' => $botToken];
+        if ($q !== '') {
+            $where .= ' AND i.id_user LIKE :q_prefix';
+            // Keep user input literal: % and _ must not become LIKE wildcards.
+            $params[':q_prefix'] = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
+        }
+
+        $stmt = $pdo->prepare('SELECT COUNT(DISTINCT i.id_user) FROM invoice i JOIN botsaz b ON i.bottype = b.bot_token' . $where);
+        foreach ($params as $name => $value) {
+            $stmt->bindValue($name, $value, PDO::PARAM_STR);
+        }
+        $stmt->execute();
+        $total = (int) $stmt->fetchColumn();
+
+        // time_sell is a VARCHAR with numeric and legacy datetime formats; both
+        // are normalized to a Unix timestamp so last activity sorts correctly.
+        $stmt = $pdo->prepare(
+            "SELECT i.id_user,
+                    COUNT(*) AS orders,
+                    COALESCE(SUM(CAST(NULLIF(i.price_product, '') AS SIGNED)), 0) AS paid_sum,
+                    MAX(CASE WHEN i.time_sell REGEXP '^[0-9]+$'
+                             THEN CAST(i.time_sell AS UNSIGNED)
+                             ELSE UNIX_TIMESTAMP(STR_TO_DATE(i.time_sell, '%Y/%m/%d %H:%i:%s'))
+                        END) AS last_activity
+             FROM invoice i
+             JOIN botsaz b ON i.bottype = b.bot_token" . $where . '
+             GROUP BY i.id_user
+             ORDER BY last_activity DESC, i.id_user ASC
+             LIMIT :limit OFFSET :offset'
+        );
+        foreach ($params as $name => $value) {
+            $stmt->bindValue($name, $value, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $items[] = [
+                'customer_id' => (string) ($row['id_user'] ?? ''),
+                'orders' => (int) ($row['orders'] ?? 0),
+                'paid_sum' => (int) ($row['paid_sum'] ?? 0),
+                'last_activity' => isset($row['last_activity']) ? (int) $row['last_activity'] : null,
+            ];
+        }
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'q' => $q,
+            'page' => $page,
+            'limit' => $limit,
+            'total' => $total,
+            'total_pages' => $total > 0 ? (int) ceil($total / $limit) : 0,
+            'items' => $items,
+        ],
+    ]);
+}
+
+function mini_agent_customer(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    // Validate the id before it can reach any path or query below.
+    $customerId = mini_agent_customer_id($data['customer_id'] ?? null);
+    if ($customerId === null) {
+        echo json_encode(['status' => false, 'msg' => 'customer_id_invalid', 'obj' => []]);
+        return;
+    }
+
+    $user = $context['user'];
+    $botsaz = $context['botsaz'];
+    $botToken = is_array($botsaz) ? (string) ($botsaz['bot_token'] ?? '') : '';
+
+    $invoices = [];
+    if ($botToken !== '') {
+        $stmt = $pdo->prepare(
+            "SELECT id_invoice, username, Status, Service_location, time_sell, note, Volume, Service_time, price_product
+             FROM invoice
+             WHERE bottype = :bot_token AND id_user = :customer_id
+             ORDER BY CASE WHEN time_sell REGEXP '^[0-9]+$'
+                           THEN CAST(time_sell AS UNSIGNED)
+                           ELSE UNIX_TIMESTAMP(STR_TO_DATE(time_sell, '%Y/%m/%d %H:%i:%s'))
+                      END DESC"
+        );
+        $stmt->bindValue(':bot_token', $botToken, PDO::PARAM_STR);
+        $stmt->bindValue(':customer_id', $customerId, PDO::PARAM_STR);
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            // Explicit whitelist: bottype, payment data and paths never leave.
+            $invoices[] = [
+                'id_invoice' => (string) ($row['id_invoice'] ?? ''),
+                'username' => (string) ($row['username'] ?? ''),
+                'status' => (string) ($row['Status'] ?? ''),
+                'location' => (string) ($row['Service_location'] ?? ''),
+                'time_sell' => (string) ($row['time_sell'] ?? ''),
+                'note' => (string) ($row['note'] ?? ''),
+                'volume' => (string) ($row['Volume'] ?? ''),
+                'service_time' => (string) ($row['Service_time'] ?? ''),
+                'price' => (int) ($row['price_product'] ?? 0),
+            ];
+        }
+    }
+
+    $balance = null;
+    if (is_array($botsaz)) {
+        // The caller id is authenticated and equals botsaz.id_user; the bot
+        // username comes from the caller's own row, never from the request.
+        $instanceName = (string) $user['id'] . (string) ($botsaz['username'] ?? '');
+        $balance = mini_agent_wallet_balance(dirname(__DIR__), $instanceName, $customerId);
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'customer_id' => $customerId,
+            'balance' => $balance,
+            'invoices' => $invoices,
+        ],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -2672,6 +2900,8 @@ match ($action) {
     'agent_overview' => mini_agent_overview($data, $method),
     'agent_stats' => mini_agent_stats($data, $method),
     'agent_deposits' => mini_agent_deposits($data, $method),
+    'agent_customers' => mini_agent_customers($data, $method),
+    'agent_customer' => mini_agent_customer($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
