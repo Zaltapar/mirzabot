@@ -2107,7 +2107,9 @@ move_extracted_files() {
 }
 
 # vpnbot instance dirs (not Default/update). update_bot wipes BOT_DIR.
-VPNBOT_BACKUP="/tmp/mirza_vpnbot_backup"
+# Kept under /root (not /tmp) so the backup survives reboots and is never
+# silently lost between the wipe and the restore.
+VPNBOT_BACKUP="/root/mirza_vpnbot_backup"
 
 vpnbot_instance_count() {
     local dir="$1" n=0 d
@@ -2125,7 +2127,8 @@ backup_vpnbots() {
     local bot_dir="$1"
     local src="$bot_dir/vpnbot"
     local d name count=0
-    mkdir -p "$VPNBOT_BACKUP" || return 1
+    (umask 077; mkdir -p "$VPNBOT_BACKUP") || return 1
+    chmod 700 "$VPNBOT_BACKUP" 2>/dev/null || true
     [ -d "$src" ] || { echo "Backed up 0 vpnbot(s)"; return 0; }
     for d in "$src"/*; do
         [ -d "$d" ] || continue
@@ -2171,6 +2174,78 @@ restore_vpnbots() {
     return 0
 }
 export -f restore_vpnbots
+
+# ── Pre-update safety net ────────────────────────────────────
+# update_bot wipes BOT_DIR, so the rollback point must live outside it and
+# outside /tmp. The database dump and the full file copy are kept after a
+# successful update until the operator removes them.
+preupdate_db_dump() {
+    local config="$1" out="$2"
+    command -v mysqldump >/dev/null 2>&1 || {
+        echo "mysqldump is not installed - cannot back up the database before updating." >&2
+        return 1
+    }
+    [ -f "$config" ] || { echo "config.php not found at $config" >&2; return 1; }
+    (
+        umask 077
+        dbhost=$(grep '^\$dbhost' "$config" | cut -d"'" -f2)
+        dbname=$(grep '^\$dbname' "$config" | cut -d"'" -f2)
+        dbuser=$(grep '^\$usernamedb' "$config" | cut -d"'" -f2)
+        dbpass=$(grep '^\$passworddb' "$config" | cut -d"'" -f2)
+        [ -z "$dbhost" ] && dbhost="localhost"
+        if [ -z "$dbname" ] || [ -z "$dbuser" ]; then
+            echo "Could not read database credentials from $config" >&2
+            return 1
+        fi
+        # MYSQL_PWD keeps the password out of the process list and out of logs.
+        MYSQL_PWD="$dbpass" mysqldump -h "$dbhost" -u "$dbuser" \
+            --single-transaction --routines --triggers --no-tablespaces \
+            "$dbname" > "$out"
+    ) || return 1
+    [ -s "$out" ] || { echo "Database dump is empty: $out" >&2; return 1; }
+    chmod 600 "$out" 2>/dev/null || true
+    echo "Database backup saved to $out"
+}
+export -f preupdate_db_dump
+
+backup_bot_files() {
+    local src="$1" dest="$2"
+    [ -d "$src" ] || return 1
+    ( umask 077; mkdir -p "$dest" ) || return 1
+    chmod 700 "$dest" 2>/dev/null || true
+    # Full copy (storage, vpnbot, config, custom assets, ...). vendor/ is
+    # rebuilt by composer during the update, so it is dropped afterwards.
+    cp -a "$src/." "$dest/" || return 1
+    rm -rf "${dest:?}/vendor"
+    echo "Bot files backed up to $dest"
+}
+export -f backup_bot_files
+
+restore_bot_runtime_files() {
+    local backup="$1" bot="$2" entry
+    [ -d "$backup" ] && [ -d "$bot" ] || return 1
+    if [ -d "$backup/storage" ]; then
+        mkdir -p "$bot/storage" || return 1
+        # Keep the release storage/.htaccess (deny-all); runtime data such as
+        # storage/backup DB/file snapshots must survive the update.
+        for entry in "$backup/storage"/* "$backup/storage"/.[!.]*; do
+            [ -e "$entry" ] || continue
+            [ "$(basename "$entry")" = ".htaccess" ] && continue
+            cp -a "$entry" "$bot/storage/" || return 1
+        done
+    fi
+    if [ -f "$backup/api/hash.txt" ]; then
+        mkdir -p "$bot/api" || return 1
+        cp -a "$backup/api/hash.txt" "$bot/api/hash.txt" || return 1
+    fi
+    for entry in images.jpg custom.jpg; do
+        if [ -f "$backup/$entry" ]; then
+            cp -a "$backup/$entry" "$bot/$entry" || return 1
+        fi
+    done
+    echo "Runtime files restored from $backup"
+}
+export -f restore_bot_runtime_files
 
 set_vpnbot_webhooks() {
     local config="$1"
@@ -2906,6 +2981,16 @@ function update_bot() {
         return 1
     fi
 
+    # Rollback point for this run: kept under /root, never /tmp.
+    local update_ts DB_BACKUP_FILE FILE_BACKUP
+    update_ts=$(date +%Y%m%d_%H%M%S)
+    DB_BACKUP_FILE="/root/mirzapro_preupdate_${update_ts}.sql"
+    FILE_BACKUP="/root/mirzapro_preupdate_files_${update_ts}"
+    # A stale vpnbot backup from an earlier failed run must never be restored.
+    if [ -n "$VPNBOT_BACKUP" ] && [ "$VPNBOT_BACKUP" != "/" ]; then
+        rm -rf "$VPNBOT_BACKUP"
+    fi
+
     # ── Show current version + choose source (has Back option) ──
     local current
     current=$(get_installed_version); [ -z "$current" ] && current="unknown"
@@ -2970,6 +3055,22 @@ function update_bot() {
         echo -e "\e[91mError: vpnbot backup incomplete ($_vpnbot_bak/$_vpnbot_live). Update aborted.\033[0m"
         rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1
     fi
+    # ── Rollback point: database dump + full file copy BEFORE the wipe ──
+    if ! command -v mysqldump >/dev/null 2>&1; then
+        echo -e "\e[91mError: mysqldump is not installed. Cannot take a safe database backup, so the update was aborted before changing anything.\033[0m"
+        echo -e "\e[93mInstall it with: apt install -y mysql-client  (or mariadb-client)\033[0m"
+        rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1
+    fi
+    run_step "Backing up database" "preupdate_db_dump '$CONFIG_PATH' '$DB_BACKUP_FILE'" \
+        || { show_step_error
+             echo -e "\e[91mError: Database backup failed. Update aborted before any file was removed.\033[0m"
+             echo -e "\e[93mCheck the database credentials in $CONFIG_PATH. Nothing was changed.\033[0m"
+             rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1; }
+    run_step "Backing up bot files" "backup_bot_files '$BOT_DIR' '$FILE_BACKUP'" \
+        || { show_step_error
+             echo -e "\e[91mError: File backup failed. Update aborted before any file was removed.\033[0m"
+             rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1; }
+    echo -e "\e[92mRollback point: ${DB_BACKUP_FILE} and ${FILE_BACKUP}\033[0m"
     sudo rm -rf "$BOT_DIR" || {
         echo -e "\e[91mFailed to remove old bot files!\033[0m"
         echo -e "\e[93mvpnbot backup: ${VPNBOT_BACKUP}\033[0m"
@@ -2995,6 +3096,15 @@ function update_bot() {
         sudo rm -rf "$BOT_DIR/lang/override"
         sudo mv "$LANG_OVERRIDE_BACKUP" "$BOT_DIR/lang/override"
     fi
+    # storage/ (backup snapshots, logs), api/hash.txt and custom images are
+    # runtime state that the release tree does not contain.
+    run_step "Restoring storage and runtime files" \
+        "restore_bot_runtime_files '$FILE_BACKUP' '$BOT_DIR'" \
+        || { show_step_error
+             echo -e "\e[91mError: Failed to restore storage/runtime files.\033[0m"
+             echo -e "\e[93mFile backup: ${FILE_BACKUP}\033[0m"
+             echo -e "\e[93mDatabase backup: ${DB_BACKUP_FILE}\033[0m"
+             exit 1; }
     run_step "Restoring vpnbots" "restore_vpnbots '$BOT_DIR'" \
         || { show_step_error
              echo -e "\e[91mError: Failed to restore vpnbots. Backup: ${VPNBOT_BACKUP}\033[0m"; }
@@ -3083,17 +3193,53 @@ EOF
             sudo apache2ctl configtest
         fi
     fi
+    # ── Migrations: run via CLI, fail loudly with restore instructions ──
+    local migration_ok=1 migration_rc=0 migration_output=""
     if [ -f "$CONFIG_PATH" ]; then
-        URL_PATH=$(grep "^\$domainhosts" "$CONFIG_PATH" | cut -d"'" -f2)
-        if [ -n "$URL_PATH" ]; then
-            run_step "Updating database tables" "curl -s 'https://$URL_PATH/table.php' > /dev/null" \
-                || echo -e "\e[91mSetup script execution failed! Check logs.\033[0m"
+        if command -v php >/dev/null 2>&1; then
+            migration_output=$(cd "$BOT_DIR" && php table.php 2>&1)
+            migration_rc=$?
+        else
+            URL_PATH=$(grep "^\$domainhosts" "$CONFIG_PATH" | cut -d"'" -f2)
+            if [ -n "$URL_PATH" ]; then
+                migration_output=$(curl -fsS "https://$URL_PATH/table.php" 2>&1)
+                migration_rc=$?
+            else
+                migration_output="PHP CLI is unavailable and \$domainhosts is empty in config.php"
+                migration_rc=1
+            fi
         fi
+        case "$migration_output" in
+            *'[db:'*) migration_ok=0 ;;
+        esac
+        [ "$migration_rc" -ne 0 ] && migration_ok=0
+    fi
+    if [ "$migration_ok" -ne 1 ]; then
+        echo -e "\e[91mDatabase migration failed (exit code ${migration_rc})!\033[0m"
+        if [ -n "$migration_output" ]; then
+            printf '%s\n' "$migration_output" | tail -n 40
+        fi
+        echo -e "\e[91mThe bot files were updated, but the database may be incomplete.\033[0m"
+        echo -e "\e[93mTo restore the previous database:\033[0m"
+        echo -e "  mysql -u <db-user> -p <db-name> < ${DB_BACKUP_FILE}"
+        echo -e "\e[93mTo restore the previous files:\033[0m"
+        echo -e "  sudo rm -rf ${BOT_DIR}"
+        echo -e "  sudo cp -a ${FILE_BACKUP} ${BOT_DIR}"
+        echo -e "\e[93mBackups: ${DB_BACKUP_FILE} and ${FILE_BACKUP}\033[0m"
+        rm -rf "$TEMP_DIR"
+        return 1
+    fi
+    # The CLI migration runs as root; keep runtime files writable by the web user.
+    if id www-data >/dev/null 2>&1 && [ -d "$BOT_DIR/storage" ]; then
+        sudo chown -R www-data:www-data "$BOT_DIR/storage" 2>/dev/null || true
+    fi
+    if [ -f "$CONFIG_PATH" ]; then
         run_step "Setting vpnbot webhooks" "set_vpnbot_webhooks '$CONFIG_PATH'" \
             || echo -e "\e[93mWarning: vpnbot webhook update failed.\033[0m"
     fi
     rm -rf "$TEMP_DIR"
     echo -e "\n\e[92mthe bot updated to latest version successfully!\033[0m"
+    echo -e "\e[92mRollback point kept: ${DB_BACKUP_FILE} and ${FILE_BACKUP}\033[0m"
     if [ -f "/root/install.sh" ]; then
         sudo chmod +x /root/install.sh
         sudo ln -sf /root/install.sh /usr/local/bin/mirza
