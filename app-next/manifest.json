@@ -1,20 +1,13 @@
 {
-  "_top-up-sheet-D2l-xAM8.js": {
-    "file": "assets/top-up-sheet-D2l-xAM8.js",
+  "_top-up-sheet-DMkRa6QN.js": {
+    "file": "assets/top-up-sheet-DMkRa6QN.js",
     "name": "top-up-sheet",
     "imports": [
       "index.html"
     ]
   },
-  "_use-telegram-CcQ4i-B2.js": {
-    "file": "assets/use-telegram-CcQ4i-B2.js",
-    "name": "use-telegram",
-    "imports": [
-      "index.html"
-    ]
-  },
   "index.html": {
-    "file": "assets/index-DmZcsMbw.js",
+    "file": "assets/index-D09W0ODX.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -24,7 +17,7 @@
       "src/screens/wallet.tsx"
     ],
     "css": [
-      "assets/index-BKLgYf10.css"
+      "assets/index-B5l3xjJx.css"
     ],
     "assets": [
       "assets/Vazir-Light-lDH1vP6B.woff2",
@@ -45,34 +38,32 @@
     "src": "src/assets/fonts/Vazir-Medium.woff2"
   },
   "src/screens/plans.tsx": {
-    "file": "assets/plans-CoV7N51t.js",
+    "file": "assets/plans-CYjtjEZ8.js",
     "name": "plans",
     "src": "src/screens/plans.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_use-telegram-CcQ4i-B2.js",
-      "_top-up-sheet-D2l-xAM8.js"
+      "_top-up-sheet-DMkRa6QN.js"
     ]
   },
   "src/screens/service-detail.tsx": {
-    "file": "assets/service-detail-D_LEWhCH.js",
+    "file": "assets/service-detail-CKxFyJxl.js",
     "name": "service-detail",
     "src": "src/screens/service-detail.tsx",
     "isDynamicEntry": true,
     "imports": [
-      "index.html",
-      "_use-telegram-CcQ4i-B2.js"
+      "index.html"
     ]
   },
   "src/screens/wallet.tsx": {
-    "file": "assets/wallet-BfXKPNCz.js",
+    "file": "assets/wallet-C1pmhTdr.js",
     "name": "wallet",
     "src": "src/screens/wallet.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_top-up-sheet-D2l-xAM8.js"
+      "_top-up-sheet-DMkRa6QN.js"
     ]
   }
 }

@@ -9,12 +9,13 @@ import {
 } from 'react'
 
 import { ensureSession } from './api'
+import { reconcileIdentity } from './identity'
 
 export type SessionStatus = 'checking' | 'ready' | 'unauthenticated' | 'error'
 
 interface SessionValue {
   status: SessionStatus
-  error: string | null
+  error: unknown
   retry: () => void
 }
 
@@ -27,17 +28,19 @@ const SessionContext = createContext<SessionValue | null>(null)
  */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionStatus>('checking')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
 
   const check = useCallback(async () => {
     setStatus('checking')
     setError(null)
     try {
+      // A token stored by another Telegram account is never reused.
+      reconcileIdentity()
       const token = await ensureSession()
       setStatus(token ? 'ready' : 'unauthenticated')
     } catch (cause) {
       setStatus('error')
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(cause)
     }
   }, [])
 

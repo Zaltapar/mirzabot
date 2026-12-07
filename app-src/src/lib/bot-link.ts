@@ -26,3 +26,12 @@ export function getBotLink(): string {
     return ''
   }
 }
+
+/** Forgets the cached bot link (logout / Telegram identity change). */
+export function clearBotLink(): void {
+  try {
+    localStorage.removeItem(BOT_LINK_KEY)
+  } catch {
+    // Ignore storage failures.
+  }
+}

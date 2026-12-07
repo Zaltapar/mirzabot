@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react'
 
+import { getUser } from './telegram'
+
 export type Lang = 'fa' | 'en'
 export type Dir = 'rtl' | 'ltr'
 
@@ -90,6 +92,13 @@ const fa = {
   'plans.customUnavailable': 'خرید حجم دلخواه برای این کشور فعال نیست.',
   'plans.continue': 'ادامه خرید',
   'plans.pricesNote': 'همه قیمت‌ها به {unit} است.',
+  'plans.renewBanner': 'حالت تمدید برای «{username}»',
+  'plans.renewHint':
+    'پلن یا حجم دلخواه را انتخاب کنید؛ مبلغ از کیف پول کسر می‌شود و سرویس فعلی تمدید می‌شود.',
+  'plans.renewCancel': 'لغو تمدید',
+  'plans.renewPanel': 'پنل سرویس را انتخاب کنید',
+  'plans.discountAtPayment':
+    'اگر برای حساب شما تخفیف فعال باشد، مبلغ نهایی هنگام پرداخت کمتر می‌شود.',
 
   'checkout.title': 'تکمیل خرید',
   'checkout.plan': 'پلن',
@@ -113,6 +122,17 @@ const fa = {
   'checkout.termsRequired': 'برای خرید ابتدا قوانین را در ربات تأیید کنید.',
   'checkout.channelRequired': 'برای خرید ابتدا در کانال‌های اعلام‌شده عضو شوید.',
   'checkout.featureDisabled': 'خرید از مینی‌اپ در حال حاضر غیرفعال است.',
+  'checkout.renew': 'تمدید سرویس',
+  'checkout.renewFor': 'تمدید برای',
+  'checkout.renewSuccessTitle': 'تمدید موفق',
+  'checkout.renewSuccessDesc': 'سرویس شما با موفقیت تمدید شد.',
+  'checkout.newExpiry': 'انقضای جدید',
+  'checkout.warning': 'هشدار',
+  'checkout.bookkeepingWarning':
+    'تمدید انجام شد اما ثبت مالی ناقص است؛ با پشتیبانی تماس بگیرید.',
+  'checkout.insufficientBalance': 'موجودی کیف پول کافی نیست.',
+  'checkout.openAccount': 'مدیریت در حساب کاربری',
+  'checkout.joinChannels': 'عضویت در کانال‌ها',
 
   'topup.title': 'شارژ کیف پول',
   'topup.amount': 'مبلغ شارژ (تومان)',
@@ -452,6 +472,13 @@ const en: Record<TranslationKey, string> = {
   'plans.customUnavailable': 'Custom volume is not available for this country.',
   'plans.continue': 'Continue',
   'plans.pricesNote': 'All prices are in {unit}.',
+  'plans.renewBanner': 'Renewing “{username}”',
+  'plans.renewHint':
+    'Pick a plan or custom volume; the wallet is charged and the existing service is renewed.',
+  'plans.renewCancel': 'Cancel renewal',
+  'plans.renewPanel': 'Select the panel your service is on',
+  'plans.discountAtPayment':
+    'If a discount applies to your account it is applied at payment, so the final charge may be lower.',
 
   'checkout.title': 'Checkout',
   'checkout.plan': 'Plan',
@@ -475,6 +502,17 @@ const en: Record<TranslationKey, string> = {
   'checkout.termsRequired': 'Please accept the terms in the bot before buying.',
   'checkout.channelRequired': 'Please join the announced channels before buying.',
   'checkout.featureDisabled': 'Purchases from the mini app are currently disabled.',
+  'checkout.renew': 'Renew service',
+  'checkout.renewFor': 'Renewing',
+  'checkout.renewSuccessTitle': 'Renewal complete',
+  'checkout.renewSuccessDesc': 'Your service was renewed successfully.',
+  'checkout.newExpiry': 'New expiry',
+  'checkout.warning': 'Warning',
+  'checkout.bookkeepingWarning':
+    'The renewal succeeded but bookkeeping failed; please contact support.',
+  'checkout.insufficientBalance': 'Your wallet balance is not enough.',
+  'checkout.openAccount': 'Manage in account',
+  'checkout.joinChannels': 'Join the channels',
 
   'topup.title': 'Top up wallet',
   'topup.amount': 'Top-up amount (Toman)',
@@ -748,14 +786,22 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null)
 
+function detectLang(): Lang {
+  const candidate = (getUser()?.language_code || navigator.language || '').trim().toLowerCase()
+  if (candidate.startsWith('fa')) return 'fa'
+  if (candidate.startsWith('en')) return 'en'
+  // Persian is the complete launch language; unknown languages fall back to it.
+  return 'fa'
+}
+
 function readStoredLang(): Lang {
   try {
     const stored = localStorage.getItem(LANG_STORAGE_KEY)
     if (stored === 'fa' || stored === 'en') return stored
   } catch {
-    // Storage unavailable: fall through to the default.
+    // Storage unavailable: fall through to the detected default.
   }
-  return 'fa'
+  return detectLang()
 }
 
 function interpolate(template: string, params?: Record<string, string | number>): string {

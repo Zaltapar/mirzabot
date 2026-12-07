@@ -204,6 +204,17 @@ html[data-tg-color-scheme="dark"] {
   padding-inline: max(var(--tg-safe-area-inset-left, 0px), var(--tg-safe-area-inset-right, 0px));
 }
 
+/* Page frame: the normal 1rem gutter plus the device's top/side safe area. */
+@utility px-safe-page {
+  padding-inline-start: calc(1rem + var(--tg-safe-area-inset-left, 0px));
+  padding-inline-end: calc(1rem + var(--tg-safe-area-inset-right, 0px));
+}
+@utility pt-safe-page {
+  padding-top: calc(
+    1.5rem + var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)
+  );
+}
+
 /* Bottom-sheet entrance used by components/ui/sheet.tsx. */
 @keyframes sheet-in {
   from {

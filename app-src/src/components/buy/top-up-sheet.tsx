@@ -12,12 +12,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { ApiError, action } from '../../lib/api'
-import {
-  DEFAULT_MIN_TOPUP,
-  newIdempotencyKey,
-  topUpWallet,
-} from '../../lib/buying'
+import { DEFAULT_MIN_TOPUP, topUpWallet } from '../../lib/buying'
+import { copyText } from '../../lib/clipboard'
 import { apiErrorMessage } from '../../lib/error-message'
+import { clearIdempotencyKeys, persistentIdempotencyKey } from '../../lib/idempotency'
 import { rememberBotLink } from '../../lib/bot-link'
 import { formatCardNumber, formatToman, parseAmount } from '../../lib/format'
 import { useI18n, type TFunction, type TranslationKey } from '../../lib/i18n'
@@ -29,6 +27,7 @@ import type {
   UserInfo,
   WalletTopUpResult,
 } from '../../lib/types'
+import { isPaymentPaid, isPaymentRefunded } from '../../lib/wallet'
 import { Button } from '../ui/button'
 import { Input, Label } from '../ui/input'
 import { Sheet } from '../ui/sheet'
@@ -75,7 +74,7 @@ function topUpErrorMessage(error: unknown, t: TFunction): string {
  * shows card details (card-to-card) or opens the gateway outside the WebView.
  * A payment is only reported as done after user_info/payment_history confirm it.
  */
-export function TopUpSheet({ needed, balance, onClose, onCredited }: TopUpSheetProps) {
+export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
   const { t, lang } = useI18n()
   const queryClient = useQueryClient()
 
@@ -91,20 +90,34 @@ export function TopUpSheet({ needed, balance, onClose, onCredited }: TopUpSheetP
   const [checkMessage, setCheckMessage] = useState<string | null>(null)
   const [confirmed, setConfirmed] = useState(false)
 
-  const balanceAtStart = useRef(balance)
-  const idempotencyKey = useMemo(() => newIdempotencyKey(), [amount, method, attempt])
+  // Balance when this order was created and the amount it was created for.
+  // The confirmation check compares against these instead of a mount-time
+  // snapshot, so an unrelated earlier credit cannot confirm a new payment.
+  const balanceAtOrder = useRef<number | null>(null)
+  const orderAmount = useRef(0)
+  const intent = useMemo(
+    () => JSON.stringify({ amount, method, attempt }),
+    [amount, method, attempt],
+  )
 
   // Editing the amount or method starts a new payment intent: drop the previous
-  // gateway/card result and its idempotency key.
+  // gateway/card result and its baseline.
   useEffect(() => {
     setResult(null)
     setConfirmed(false)
     setCheckMessage(null)
-  }, [idempotencyKey])
+    balanceAtOrder.current = null
+  }, [intent])
 
   const topUp = useMutation({
-    mutationFn: () => topUpWallet(amount, method, idempotencyKey),
+    mutationFn: () => topUpWallet(amount, method, persistentIdempotencyKey('topup', intent)),
     onSuccess: (data) => {
+      // The response arrived, so this intent is settled; a later attempt is a
+      // new order. (A lost response keeps the key and replays on retry.)
+      clearIdempotencyKeys('topup')
+      orderAmount.current = amount
+      const cached = queryClient.getQueryData<UserInfo>(queryKeys.userInfo)
+      balanceAtOrder.current = cached ? Number(cached.balance) : null
       setResult(data)
       // The receipt deep link reveals the bot handle; cache it for support
       // and referral sharing (the API exposes it nowhere else).
@@ -132,9 +145,13 @@ export function TopUpSheet({ needed, balance, onClose, onCredited }: TopUpSheetP
       ])
       queryClient.setQueryData(queryKeys.userInfo, info.obj)
       const row = (history.obj ?? []).find((entry) => entry.id_order === result.order_id)
-      const status = String(row?.payment_Status ?? '').toLowerCase()
-      const paid = status === 'paid'
-      const credited = Number(info.obj.balance ?? 0) - balanceAtStart.current >= amount
+      const refunded = row ? isPaymentRefunded(row) : false
+      const paid = row ? isPaymentPaid(row) : false
+      const baseline = balanceAtOrder.current
+      const credited =
+        !refunded &&
+        baseline !== null &&
+        Number(info.obj.balance ?? 0) - baseline >= orderAmount.current
       if (paid || credited) {
         setConfirmed(true)
         haptic.notification('success')
@@ -176,16 +193,19 @@ export function TopUpSheet({ needed, balance, onClose, onCredited }: TopUpSheetP
   const copyCard = useCallback(async () => {
     const digits = (result?.card_number ?? '').replace(/\D/g, '')
     if (!digits) return
-    try {
-      await navigator.clipboard.writeText(digits)
-      toast.success(t('common.copied'))
-    } catch {
-      toast.error(t('errors.unknown'))
-    }
+    const ok = await copyText(digits)
+    if (ok) toast.success(t('common.copied'))
+    else toast.error(t('service.copyFailed'))
   }, [result, t])
 
   return (
-    <Sheet open onClose={onClose} title={t('topup.title')} className="z-[60]">
+    <Sheet
+      open
+      onClose={onClose}
+      canClose={!topUp.isPending}
+      title={t('topup.title')}
+      className="z-[60]"
+    >
       <div className="space-y-4">
         {!result ? (
           <>
@@ -198,6 +218,7 @@ export function TopUpSheet({ needed, balance, onClose, onCredited }: TopUpSheetP
                 autoComplete="off"
                 value={amountInput}
                 onChange={(event) => setAmountInput(event.target.value)}
+                disabled={topUp.isPending}
               />
               <div className="flex flex-wrap gap-1.5">
                 {presets.map((preset) => (
@@ -229,7 +250,7 @@ export function TopUpSheet({ needed, balance, onClose, onCredited }: TopUpSheetP
                     key={key}
                     type="button"
                     aria-pressed={selected}
-                    disabled={disabled}
+                    disabled={disabled || topUp.isPending}
                     onClick={() => {
                       setMethod(key)
                       haptic.selection()

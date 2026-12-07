@@ -555,6 +555,14 @@ async function run() {
       await en.getByText('Note saved', { exact: true }).waitFor()
       await en.getByText('hello note').waitFor()
 
+      // Clearing the note must clear the display too (the last known note is
+      // only a fallback when the invoice row disappears).
+      await en.getByRole('button', { name: 'Change' }).click()
+      await en.locator('#service-note').fill('')
+      await en.getByRole('button', { name: 'Save' }).click()
+      await en.getByText('No note yet', { exact: true }).waitFor()
+      await en.getByText('hello note').waitFor({ state: 'detached' })
+
       await en.getByRole('button', { name: 'Rotate link' }).click()
       const rotateDialog = en.getByRole('dialog')
       await rotateDialog.getByText('connected devices disconnect', { exact: false }).waitFor()

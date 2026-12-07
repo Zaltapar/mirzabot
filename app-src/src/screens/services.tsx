@@ -11,6 +11,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { Page } from '../components/layout/page'
+import { SessionNotice } from '../components/layout/session-notice'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { StatusDot } from '../components/ui/status-dot'
@@ -175,15 +176,7 @@ export function ServicesScreen() {
         </div>
 
         {session.status !== 'ready' ? (
-          session.status === 'checking' ? (
-            <ListSkeleton rows={3} />
-          ) : (
-            <EmptyState
-              icon={CreditCard}
-              title={t('auth.openInTelegram')}
-              description={t('auth.openInTelegramDesc')}
-            />
-          )
+          <SessionNotice rows={3} icon={CreditCard} />
         ) : invoices.isPending ? (
           <ListSkeleton rows={4} />
         ) : invoices.isError ? (

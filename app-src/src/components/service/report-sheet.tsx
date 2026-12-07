@@ -33,6 +33,7 @@ export function ReportSheet({
     <Sheet
       open
       onClose={onClose}
+      canClose={!pending}
       title={t('service.reportTitle')}
       description={t('service.reportDesc')}
       footer={

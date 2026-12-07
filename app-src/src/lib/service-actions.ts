@@ -1,8 +1,9 @@
-import { ApiError, action, type ActionOptions } from './api'
+import { ApiError, action, type ActionOptions, type ActionParams } from './api'
 import type {
   ChangeLinkResult,
   DeleteExpiredResult,
   EditNoteResult,
+  RenewResult,
   ReportIssueResult,
   ServiceToggleResult,
   TestAccountResult,
@@ -105,5 +106,42 @@ export async function reportServiceIssue(
 export async function createTestAccount(idempotencyKey: string): Promise<TestAccountResult> {
   const options: ActionOptions = { method: 'POST', idempotencyKey }
   const response = await action<TestAccountResult>('usertest', {}, options)
+  return response.obj
+}
+
+export interface RenewInput {
+  username: string
+  /** Product code from the service's panel; omit when renewing custom volume. */
+  productId?: string
+  customService?: { trafficGb: number; timeDays: number }
+}
+
+/**
+ * Extends an existing service. The server resolves the panel from the service
+ * itself, re-prices the renewal (including the account discount) and debits the
+ * wallet atomically; a retry with the same idempotency key replays the result.
+ */
+export async function renewService(
+  input: RenewInput,
+  idempotencyKey: string,
+): Promise<RenewResult> {
+  const clean = requireUsername(input.username)
+  const params: ActionParams = { username: clean }
+  if (input.productId) params.product_id = input.productId
+  if (input.customService) {
+    // The renew handler names these volume_gb/time_days (purchase uses
+    // traffic_gb/time_days), so they are mapped explicitly.
+    params.custom_service = {
+      volume_gb: input.customService.trafficGb,
+      time_days: input.customService.timeDays,
+    }
+  }
+  if (!input.productId && !input.customService) {
+    throw new ApiError('A plan or custom volume is required.', 0, 'invalid')
+  }
+  const response = await action<RenewResult>('renew', params, {
+    method: 'POST',
+    idempotencyKey,
+  })
   return response.obj
 }

@@ -6,8 +6,8 @@
   "description": "Telegram Mini App frontend for Mirza VPN (Vite + React 19 + TypeScript + Tailwind v4)",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "build:app": "tsc --noEmit && vite build --outDir ../app-build-tmp --emptyOutDir && node scripts/install-app-build.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/copy-telegram-shim.mjs ../app-next",
+    "build:app": "tsc --noEmit && vite build --outDir ../app-build-tmp --emptyOutDir && node scripts/copy-telegram-shim.mjs ../app-build-tmp && node scripts/install-app-build.mjs",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },

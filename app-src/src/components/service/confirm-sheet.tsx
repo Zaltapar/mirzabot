@@ -29,6 +29,7 @@ export function ConfirmSheet({
     <Sheet
       open
       onClose={onClose}
+      canClose={!pending}
       title={title}
       footer={
         <div className="flex gap-2">

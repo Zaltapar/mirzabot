@@ -59,3 +59,22 @@ export function formatGregorianDate(value: string | null | undefined, lang: Lang
     return localizeDigits(text, lang)
   }
 }
+
+/**
+ * Formats a Unix timestamp (seconds) such as the renewal expiry. 0 means the
+ * service is unlimited, so the caller decides what to show for it.
+ */
+export function formatUnixDate(seconds: number | string | null | undefined, lang: Lang): string {
+  const value = Number(seconds)
+  if (!Number.isFinite(value) || value <= 0) return ''
+  const date = new Date(value * 1000)
+  try {
+    return new Intl.DateTimeFormat(lang === 'fa' ? 'fa-IR-u-ca-persian' : 'en-GB', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date)
+  } catch {
+    return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())}`
+  }
+}

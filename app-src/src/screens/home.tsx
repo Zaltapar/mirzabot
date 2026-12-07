@@ -11,11 +11,12 @@ import {
   Plus,
   Wallet,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
 import { Page } from '../components/layout/page'
+import { SessionNotice } from '../components/layout/session-notice'
 import { ConnectSheet } from '../components/service/connect-sheet'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -66,6 +67,29 @@ export function HomeScreen() {
   // Most relevant service: the first active one, else the newest listed.
   const primary = useMemo(() => rows.find(isActive) ?? rows[0], [rows])
   const service = useService(primary?.username ?? '', ready && Boolean(primary))
+
+  // The invoice list is paginated: walk a bounded number of pages until an
+  // active service is found, so home never shows an expired service while an
+  // active one sits on page 2.
+  const AUTO_ACTIVE_PAGES = 5
+  const autoPages = useRef(0)
+  const fetchNextPage = invoices.fetchNextPage
+  useEffect(() => {
+    if (!ready || invoices.isPending || invoices.isFetchingNextPage) return
+    if (!invoices.hasNextPage || rows.some(isActive)) return
+    if ((invoices.data?.pages.length ?? 0) >= AUTO_ACTIVE_PAGES) return
+    if (autoPages.current >= AUTO_ACTIVE_PAGES) return
+    autoPages.current += 1
+    void fetchNextPage()
+  }, [
+    ready,
+    invoices.isPending,
+    invoices.isFetchingNextPage,
+    invoices.hasNextPage,
+    invoices.data,
+    rows,
+    fetchNextPage,
+  ])
 
   const liveLink =
     (service.data?.service_output ?? []).find(
@@ -149,22 +173,7 @@ export function HomeScreen() {
       subtitle={t('home.subtitle')}
     >
       {!ready ? (
-        session.status === 'checking' ? (
-          <Skeleton className="h-24 w-full rounded-2xl" />
-        ) : session.status === 'error' ? (
-          <ErrorState
-            title={t('auth.failed')}
-            message={session.error ?? t('errors.unknown')}
-            retryLabel={t('auth.retry')}
-            onRetry={session.retry}
-          />
-        ) : (
-          <EmptyState
-            icon={CreditCard}
-            title={t('auth.openInTelegram')}
-            description={t('auth.openInTelegramDesc')}
-          />
-        )
+        <SessionNotice rows={1} icon={CreditCard} />
       ) : (
         <>
           <div className="mb-3 flex items-center justify-between gap-2">
@@ -267,7 +276,7 @@ export function HomeScreen() {
                   <Button
                     onClick={() => {
                       haptic.selection()
-                      navigate('/plans')
+                      navigate(`/plans?renew=${encodeURIComponent(primary.username)}`)
                     }}
                   >
                     <Plus className="size-4" aria-hidden />

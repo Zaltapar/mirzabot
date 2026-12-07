@@ -59,3 +59,17 @@ export function clearCachedSubscription(username: string): void {
     // Ignore storage failures.
   }
 }
+
+/** Drops every cached subscription link (logout / Telegram identity change). */
+export function clearAllCachedSubscriptions(): void {
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+      if (key?.startsWith(PREFIX)) keys.push(key)
+    }
+    keys.forEach((key) => localStorage.removeItem(key))
+  } catch {
+    // Ignore storage failures.
+  }
+}

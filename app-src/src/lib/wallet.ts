@@ -16,6 +16,34 @@ export function isPaymentRefunded(item: PaymentHistoryItem): boolean {
   return Boolean(String(item.refunded_at ?? '').trim())
 }
 
+/** Unpaid/waiting rows older than this are treated as abandoned. */
+export const PENDING_PAYMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/**
+ * Parses the API's Gregorian "Y/m/d H:i:s" time. It is Tehran wall-clock time,
+ * so it is anchored to +03:30; the exact zone barely matters for an age check.
+ */
+function paymentTime(item: PaymentHistoryItem): number | null {
+  const text = String(item.time ?? '').trim()
+  const match = text.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/)
+  if (!match) return null
+  const time = Date.parse(
+    `${match[1]}-${pad(Number(match[2]))}-${pad(Number(match[3]))}T` +
+      `${pad(Number(match[4] ?? 0))}:${match[5] ?? '00'}:${match[6] ?? '00'}+03:30`,
+  )
+  return Number.isFinite(time) ? time : null
+}
+
+/** True when an unresolved payment is old enough to be considered abandoned. */
+export function isPaymentStale(item: PaymentHistoryItem, now = Date.now()): boolean {
+  const time = paymentTime(item)
+  return time !== null && now - time > PENDING_PAYMENT_MAX_AGE_MS
+}
+
 export function isPaymentPaid(item: PaymentHistoryItem): boolean {
   return status(item) === 'paid' && !isPaymentRefunded(item)
 }
@@ -27,7 +55,8 @@ export function isPaymentPending(item: PaymentHistoryItem): boolean {
   if (value === 'paid' || value === 'expire' || value === 'reject' || value === 'rejected') {
     return false
   }
-  return true
+  // The bot's expiry job may not have touched an abandoned order yet.
+  return !isPaymentStale(item)
 }
 
 export function paymentStatusKey(item: PaymentHistoryItem): TranslationKey {

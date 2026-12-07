@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { Page } from '../components/layout/page'
+import { SessionNotice } from '../components/layout/session-notice'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
@@ -76,15 +77,7 @@ export function SupportScreen() {
   return (
     <Page title={t('support.title')} subtitle={t('support.subtitle')}>
       {session.status !== 'ready' ? (
-        session.status === 'checking' ? (
-          <ListSkeleton rows={2} />
-        ) : (
-          <EmptyState
-            icon={LifeBuoy}
-            title={t('auth.openInTelegram')}
-            description={t('auth.openInTelegramDesc')}
-          />
-        )
+        <SessionNotice rows={2} icon={LifeBuoy} />
       ) : (
         <>
           {reportEnabled ? (

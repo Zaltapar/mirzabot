@@ -3,10 +3,16 @@ import { useEffect, useRef, type ReactNode } from 'react'
 
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../lib/i18n'
+import { BACK_PRIORITY_SHEET, useBackHandler } from '../../lib/use-telegram'
 
 interface SheetProps {
   open: boolean
   onClose: () => void
+  /**
+   * When false every close path (X, backdrop, Escape, Telegram BackButton) is
+   * blocked, e.g. while a payment mutation is in flight.
+   */
+  canClose?: boolean
   title?: ReactNode
   description?: ReactNode
   children: ReactNode
@@ -15,28 +21,68 @@ interface SheetProps {
 }
 
 /**
+ * Every open sheet, in mount order. Only the last one handles Escape and the
+ * page scroll lock is released when the last one closes, so nested sheets
+ * (checkout -> top-up) never close together or leave the body locked.
+ */
+const openSheets: symbol[] = []
+let savedBodyOverflow: string | null = null
+
+/**
  * Bottom sheet used for the checkout and top-up flows. RTL-safe (no physical
  * left/right utilities), scroll-locked while open and closable by backdrop,
  * close button or Escape.
  */
-export function Sheet({ open, onClose, title, description, children, footer, className }: SheetProps) {
+export function Sheet({
+  open,
+  onClose,
+  canClose = true,
+  title,
+  description,
+  children,
+  footer,
+  className,
+}: SheetProps) {
   const { t } = useI18n()
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  const canCloseRef = useRef(canClose)
+  canCloseRef.current = canClose
 
   useEffect(() => {
     if (!open) return
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    const id = Symbol('sheet')
+    openSheets.push(id)
+    if (openSheets.length === 1) {
+      savedBodyOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+    }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeRef.current()
+      if (event.key !== 'Escape') return
+      if (openSheets[openSheets.length - 1] !== id) return
+      if (!canCloseRef.current) return
+      event.preventDefault()
+      closeRef.current()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => {
-      document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', onKeyDown)
+      const at = openSheets.indexOf(id)
+      if (at !== -1) openSheets.splice(at, 1)
+      if (openSheets.length === 0) {
+        document.body.style.overflow = savedBodyOverflow ?? ''
+        savedBodyOverflow = null
+      }
     }
   }, [open])
+
+  // The Telegram back button closes the topmost sheet before the page handler.
+  useBackHandler(
+    () => {
+      if (canCloseRef.current) closeRef.current()
+    },
+    { enabled: open, priority: BACK_PRIORITY_SHEET },
+  )
 
   if (!open) return null
 
@@ -45,8 +91,14 @@ export function Sheet({ open, onClose, title, description, children, footer, cla
       <button
         type="button"
         aria-label={t('common.close')}
-        onClick={onClose}
-        className="absolute inset-0 cursor-default bg-black/50"
+        aria-disabled={!canClose || undefined}
+        onClick={() => {
+          if (canClose) onClose()
+        }}
+        className={cn(
+          'absolute inset-0 bg-black/50',
+          canClose ? 'cursor-default' : 'cursor-not-allowed',
+        )}
       />
       <div
         className={cn(
@@ -64,8 +116,9 @@ export function Sheet({ open, onClose, title, description, children, footer, cla
           <button
             type="button"
             onClick={onClose}
+            disabled={!canClose}
             aria-label={t('common.close')}
-            className="-me-1 flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="-me-1 flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             <X className="size-5" aria-hidden />
           </button>

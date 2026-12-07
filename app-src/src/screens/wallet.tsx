@@ -12,6 +12,7 @@ import { toast } from 'sonner'
 
 import { TopUpSheet } from '../components/buy/top-up-sheet'
 import { Page } from '../components/layout/page'
+import { SessionNotice } from '../components/layout/session-notice'
 import { Amount } from '../components/ui/amount'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -123,7 +124,7 @@ export function WalletScreen() {
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs text-muted-foreground">{t('common.balance')}</p>
-              <p className="mt-1 flex items-baseline gap-1 text-2xl font-bold tabular-nums">
+              <div className="mt-1 flex items-baseline gap-1 text-2xl font-bold tabular-nums">
                 {!ready ? (
                   '—'
                 ) : userInfo.isPending ? (
@@ -140,7 +141,7 @@ export function WalletScreen() {
                     </span>
                   </>
                 )}
-              </p>
+              </div>
               <p className="mt-1 text-[11px] text-muted-foreground">{t('wallet.balanceHint')}</p>
             </div>
             <Wallet className="size-8 shrink-0 text-primary" aria-hidden />
@@ -204,15 +205,7 @@ export function WalletScreen() {
           </div>
 
           {session.status !== 'ready' ? (
-            session.status === 'checking' ? (
-              <ListSkeleton rows={3} />
-            ) : (
-              <EmptyState
-                icon={Wallet}
-                title={t('auth.openInTelegram')}
-                description={t('auth.openInTelegramDesc')}
-              />
-            )
+            <SessionNotice rows={3} icon={Wallet} />
           ) : history.isPending ? (
             <ListSkeleton rows={4} />
           ) : history.isError ? (

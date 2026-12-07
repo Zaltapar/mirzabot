@@ -18,19 +18,20 @@ import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
 import { Page } from '../components/layout/page'
+import { SessionNotice } from '../components/layout/session-notice'
 import { ConfirmSheet } from '../components/service/confirm-sheet'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Skeleton } from '../components/ui/skeleton'
-import { EmptyState, ErrorState } from '../components/ui/state'
+import { ErrorState } from '../components/ui/state'
 import { acceptTerms, logoutSession } from '../lib/account-actions'
-import { clearToken } from '../lib/api'
 import { getBotLink } from '../lib/bot-link'
 import { copyText } from '../lib/clipboard'
 import { formatJalaliDate } from '../lib/dates'
 import { apiErrorMessage } from '../lib/error-message'
 import { formatNumber } from '../lib/format'
+import { clearIdentityStorage } from '../lib/identity'
 import { useI18n, type Lang } from '../lib/i18n'
 import {
   queryKeys,
@@ -107,7 +108,10 @@ export function AccountScreen() {
   const logout = useMutation({
     mutationFn: logoutSession,
     onSuccess: () => {
-      clearToken()
+      // Token, cached subscription links, QR source and bot link all belong to
+      // the account that just logged out.
+      clearIdentityStorage()
+      queryClient.clear()
       haptic.notification('success')
       toast.success(t('account.logoutSuccess'))
       const webApp = getWebApp()
@@ -144,22 +148,7 @@ export function AccountScreen() {
   return (
     <Page title={t('account.title')} subtitle={t('account.subtitle')}>
       {session.status !== 'ready' ? (
-        session.status === 'checking' ? (
-          <Skeleton className="h-24 w-full rounded-2xl" />
-        ) : session.status === 'error' ? (
-          <ErrorState
-            title={t('auth.failed')}
-            message={session.error ?? t('errors.unknown')}
-            retryLabel={t('auth.retry')}
-            onRetry={session.retry}
-          />
-        ) : (
-          <EmptyState
-            icon={UserRound}
-            title={t('auth.openInTelegram')}
-            description={t('auth.openInTelegramDesc')}
-          />
-        )
+        <SessionNotice rows={1} icon={UserRound} />
       ) : (
         <>
           <Card>

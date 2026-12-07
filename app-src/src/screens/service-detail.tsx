@@ -23,6 +23,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { Page } from '../components/layout/page'
+import { SessionNotice } from '../components/layout/session-notice'
 import { ConfirmSheet } from '../components/service/confirm-sheet'
 import { NoteSheet } from '../components/service/note-sheet'
 import { ReportSheet } from '../components/service/report-sheet'
@@ -31,7 +32,7 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Switch } from '../components/ui/switch'
-import { EmptyState, ErrorState, ListSkeleton } from '../components/ui/state'
+import { ErrorState, ListSkeleton } from '../components/ui/state'
 import { copyText } from '../lib/clipboard'
 import { apiErrorMessage } from '../lib/error-message'
 import { formatNumber, formatTraffic, localizeDigits } from '../lib/format'
@@ -192,14 +193,16 @@ export function ServiceDetailScreen() {
   const canDelete =
     features.data?.delete_expired !== false && (invoice ? invoiceAllowsDelete : panelAllowsDelete)
 
-  const note = noteOverride ?? invoice?.note ?? ''
-  // Once the invoice row leaves the list (e.g. after disabling the service) the
-  // last known note stays visible instead of appearing to be lost.
+  // null means "no authoritative note right now" (invoice row gone and no local
+  // edit): the last known value is kept so it does not look lost. An empty note
+  // returned by the API or by a save is authoritative and clears the display.
+  const authoritativeNote =
+    noteOverride !== null ? noteOverride : invoice ? (invoice.note ?? '') : null
   const lastNoteRef = useRef('')
   useEffect(() => {
-    if (note) lastNoteRef.current = note
-  }, [note])
-  const displayedNote = note || lastNoteRef.current
+    if (authoritativeNote !== null) lastNoteRef.current = authoritativeNote
+  }, [authoritativeNote])
+  const displayedNote = authoritativeNote ?? lastNoteRef.current
 
   const showError = (error: unknown) => {
     haptic.notification('error')
@@ -334,15 +337,7 @@ export function ServiceDetailScreen() {
       }
     >
       {session.status !== 'ready' ? (
-        session.status === 'checking' ? (
-          <ListSkeleton rows={3} />
-        ) : (
-          <EmptyState
-            icon={WifiOff}
-            title={t('auth.openInTelegram')}
-            description={t('auth.openInTelegramDesc')}
-          />
-        )
+        <SessionNotice rows={3} icon={WifiOff} />
       ) : !username ? (
         <ErrorState title={t('service.notFound')} message={t('service.notFoundDesc')} />
       ) : service.isPending ? (
@@ -625,7 +620,7 @@ export function ServiceDetailScreen() {
             </CardHeader>
             <CardContent className="space-y-2">
               <Link
-                to="/plans"
+                to={`/plans?renew=${encodeURIComponent(username)}`}
                 onClick={() => haptic.selection()}
                 className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
               >

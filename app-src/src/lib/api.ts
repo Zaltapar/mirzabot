@@ -1,4 +1,5 @@
-import { getInitData } from './telegram'
+import { getApiBase } from './app-path'
+import { getInitData, getUser } from './telegram'
 import type { PaginationMeta } from './types'
 
 /**
@@ -11,9 +12,8 @@ import type { PaginationMeta } from './types'
  * - A 403 clears the token and re-verifies exactly once before retrying.
  */
 
-export const API_BASE = `${window.location.origin}/api`
-
 const TOKEN_KEY = 'mirza.miniapp.token'
+const TOKEN_OWNER_KEY = 'mirza.miniapp.token.owner'
 
 export type ApiErrorCode =
   | 'network'
@@ -69,12 +69,66 @@ export interface ActionOptions {
 let memoryToken: string | null = null
 let verifyPromise: Promise<string> | null = null
 
+/** Telegram user id of the running WebView, as a string ('' when unknown). */
+export function currentTelegramUserId(): string {
+  const id = getUser()?.id
+  return typeof id === 'number' || typeof id === 'string' ? String(id) : ''
+}
+
+function readTokenOwner(): string {
+  try {
+    return localStorage.getItem(TOKEN_OWNER_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** Records which Telegram account the stored token belongs to. */
+export function rememberTokenOwner(): void {
+  const userId = currentTelegramUserId()
+  if (!userId) return
+  try {
+    localStorage.setItem(TOKEN_OWNER_KEY, userId)
+  } catch {
+    // Storage can be unavailable; the token still works for this session.
+  }
+}
+
+export function clearTokenOwner(): void {
+  try {
+    localStorage.removeItem(TOKEN_OWNER_KEY)
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+/**
+ * True when a token was stored by a different Telegram account (e.g. another
+ * user opened the same WebView storage). The caller must drop the token and
+ * the per-account caches instead of reusing them.
+ */
+export function tokenOwnerMismatch(): boolean {
+  const current = currentTelegramUserId()
+  if (!current) return false
+  const stored = readTokenOwner()
+  return stored !== '' && stored !== current
+}
+
 export function getToken(): string | null {
   if (memoryToken) return memoryToken
   try {
     memoryToken = localStorage.getItem(TOKEN_KEY)
   } catch {
     memoryToken = null
+  }
+  if (memoryToken && tokenOwnerMismatch()) {
+    memoryToken = null
+    clearTokenOwner()
+    try {
+      localStorage.removeItem(TOKEN_KEY)
+    } catch {
+      // Ignore storage failures.
+    }
   }
   return memoryToken
 }
@@ -139,7 +193,7 @@ export function verify(): Promise<string> {
   verifyPromise = (async () => {
     let response: Response
     try {
-      response = await fetch(`${API_BASE}/verify`, {
+      response = await fetch(`${getApiBase()}/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
         body: initData,
@@ -163,6 +217,7 @@ export function verify(): Promise<string> {
     }
 
     setToken(payload.token)
+    rememberTokenOwner()
     return payload.token
   })().finally(() => {
     verifyPromise = null
@@ -199,7 +254,7 @@ async function request(
     headers['Idempotency-Key'] = options.idempotencyKey
   }
 
-  let url = `${API_BASE}/miniapp`
+  let url = `${getApiBase()}/miniapp`
   let body: string | undefined
 
   if (method === 'GET') {

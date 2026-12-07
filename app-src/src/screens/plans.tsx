@@ -8,9 +8,11 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 
 import { CheckoutSheet, type CheckoutItem } from '../components/buy/checkout-sheet'
 import { Page } from '../components/layout/page'
+import { SessionNotice } from '../components/layout/session-notice'
 import { Amount } from '../components/ui/amount'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -262,6 +264,10 @@ function CustomPlanForm({
           )}
         </div>
 
+        {/* custom_price is computed before the account discount, which the
+            purchase/renew handler applies to the charge. */}
+        <p className="text-[10px] leading-4 text-muted-foreground">{t('plans.discountAtPayment')}</p>
+
         <Button
           className="w-full"
           disabled={!canContinue}
@@ -281,6 +287,8 @@ export function PlansScreen() {
   const { t } = useI18n()
   const session = useSession()
   const ready = session.status === 'ready'
+  const [searchParams, setSearchParams] = useSearchParams()
+  const renewUsername = (searchParams.get('renew') ?? '').trim()
 
   const countries = useCountries(ready)
   const [country, setCountry] = useState<Country | null>(null)
@@ -318,6 +326,7 @@ export function PlansScreen() {
       title: plan.name,
       trafficGb: Number(plan.traffic_gb),
       timeDays: Number(plan.time_days),
+      renewUsername: renewUsername || undefined,
     })
   }
 
@@ -331,19 +340,36 @@ export function PlansScreen() {
       title: t('plans.custom'),
       trafficGb: selection.trafficGb,
       timeDays: selection.timeDays,
+      renewUsername: renewUsername || undefined,
     })
   }
 
   return (
     <Page title={t('plans.title')} subtitle={t('plans.subtitle')}>
-      {session.status === 'checking' ? (
-        <ListSkeleton rows={3} />
-      ) : !ready ? (
-        <EmptyState
-          icon={Globe2}
-          title={t('auth.openInTelegram')}
-          description={t('auth.openInTelegramDesc')}
-        />
+      {renewUsername ? (
+        <div className="mb-3 rounded-2xl border border-primary/30 bg-primary/5 p-3">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <RefreshCw className="size-4 shrink-0 text-primary" aria-hidden />
+            {t('plans.renewBanner', { username: renewUsername })}
+          </p>
+          <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+            {t('plans.renewHint')}
+          </p>
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <span className="text-[10px] text-muted-foreground">{t('plans.renewPanel')}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSearchParams({}, { replace: true })}
+            >
+              {t('plans.renewCancel')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {!ready ? (
+        <SessionNotice rows={3} icon={Globe2} />
       ) : !country ? (
         countries.isPending ? (
           <ListSkeleton rows={4} />

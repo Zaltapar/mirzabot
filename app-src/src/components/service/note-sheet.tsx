@@ -20,6 +20,7 @@ export function NoteSheet({ initialNote, pending, onClose, onSave }: NoteSheetPr
     <Sheet
       open
       onClose={onClose}
+      canClose={!pending}
       title={t('service.editNote')}
       footer={
         <div className="flex gap-2">

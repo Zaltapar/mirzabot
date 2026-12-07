@@ -55,6 +55,13 @@ const state = {
   topUps: [],
 }
 
+/** API-style Gregorian timestamp (Tehran wall clock) offset from now. */
+function apiTime(offsetMs) {
+  const date = new Date(Date.now() + offsetMs)
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 function handleAction(action, params) {
   switch (action) {
     case 'user_info':
@@ -124,7 +131,7 @@ function handleAction(action, params) {
           price: '100000',
           Payment_Method: 'cart to cart',
           payment_Status: state.paymentStatus['ORD-WAIT-2'],
-          time: '2024/06/02 13:00:00',
+          time: apiTime(-60 * 60 * 1000),
           reconciled: null,
           refunded_at: null,
         },
@@ -134,6 +141,16 @@ function handleAction(action, params) {
           Payment_Method: 'variza',
           payment_Status: 'reject',
           time: '2024/06/03 09:00:00',
+          reconciled: null,
+          refunded_at: null,
+        },
+        {
+          // Abandoned Unpaid order from days ago: shown, but never "pending".
+          id_order: 'ORD-STALE-4',
+          price: '30000',
+          Payment_Method: 'aqayepardakht',
+          payment_Status: 'Unpaid',
+          time: apiTime(-3 * 24 * 60 * 60 * 1000),
           reconciled: null,
           refunded_at: null,
         },
@@ -459,6 +476,8 @@ async function run() {
       await en.getByText('Waiting', { exact: true }).waitFor()
       await en.getByText('Rejected', { exact: true }).waitFor()
       await en.getByText('ORD-WAIT-2', { exact: true }).waitFor()
+      await en.getByText('ORD-STALE-4', { exact: true }).waitFor()
+      // The 3-day-old Unpaid order is listed but not counted as pending.
       await en.getByText('1 payment(s) awaiting confirmation', { exact: true }).waitFor()
       await snap(en, 'wallet-en')
     })
