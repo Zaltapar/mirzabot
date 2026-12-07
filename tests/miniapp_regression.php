@@ -139,6 +139,35 @@ check('services list never fetches from the panel', strpos($invoicesSrc, 'panelU
 check('services list falls back to the invoice status with a cached marker', strpos($invoicesSrc, 'Service_location,Status FROM invoice') !== false && strpos($invoicesSrc, 'mini_invoice_db_status(') !== false && strpos($invoicesSrc, "'cached' => \$hasSnapshot") !== false && strpos(between($miniapp, 'function mini_invoice_db_status', 'function mini_invoices'), "strtolower(trim((string) (\$invoice['Status'] ?? '')))") !== false);
 check('service detail still fetches live panel data', strpos($serviceSrc, 'panelUserCached(') !== false);
 
+// --- Agent console: role fields and overview ---
+$agentContextSrc = between($miniapp, 'function mini_agent_context', 'function mini_agent_overview');
+$agentOverviewSrc = between($miniapp, 'function mini_agent_overview', 'match ($action)');
+$userInfoSrc = between($miniapp, 'function mini_user_info', 'function mini_countries');
+check('agent overview action is registered', strpos($miniapp, "'agent_overview' => mini_agent_overview(") !== false);
+check('agent context re-reads the caller uncached', strpos($agentContextSrc, "'cache' => false") !== false);
+check('agent context gates on the representative roles', strpos($agentContextSrc, 'in_array(') !== false && strpos($agentContextSrc, "['n', 'n2']") !== false);
+check('agent context loads only the caller botsaz row', strpos($agentContextSrc, 'SELECT * FROM botsaz WHERE id_user = ? LIMIT 1') !== false);
+check('agent overview rejects non-representatives', strpos($agentOverviewSrc, 'mini_agent_context()') !== false && strpos($agentOverviewSrc, "'not_agent'") !== false);
+check('agent overview exposes the sale limits', strpos($agentOverviewSrc, 'agent_sale_limits_get(') !== false && strpos($agentOverviewSrc, "'remaining' =>") !== false);
+$botPublicSrc = between($agentOverviewSrc, '$botPublic = [', '];');
+check(
+    'agent overview exposes only public bot fields',
+    strpos($botPublicSrc, "'username' =>") !== false
+    && strpos($botPublicSrc, "'exists' =>") !== false
+    && strpos($botPublicSrc, "'webhook_configured' =>") !== false
+    && strpos($botPublicSrc, "'time' =>") !== false
+    && strpos($botPublicSrc, 'bot_token') === false
+    && strpos($botPublicSrc, 'webhook_secret') === false
+);
+check('agent overview never echoes the bot token', strpos($agentOverviewSrc, 'bot_token') === false);
+check(
+    'agent overview only uses the webhook secret as a boolean',
+    substr_count($agentOverviewSrc, 'webhook_secret') === 1
+    && strpos($agentOverviewSrc, "(string) (\$botsaz['webhook_secret'] ?? '') !== ''") !== false
+    && preg_match('~[\'"]webhook_secret[\'"]\s*=>~', $agentOverviewSrc) === 0
+);
+check('user_info exposes the raw role and is_agent', strpos($userInfoSrc, "'agent' =>") !== false && strpos($userInfoSrc, "'is_agent' =>") !== false);
+
 // --- Channel gate ---
 check('channel check writes the joinchannel gate for the purchase flow', strpos($channelSrc, 'update("user", "joinchannel"') !== false && strpos($channelSrc, '"active"') !== false);
 check('channel check clears the joinchannel gate when a channel is not joined', strpos($channelSrc, 'update("user", "joinchannel", "", "id", $user_id)') !== false);

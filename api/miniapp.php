@@ -441,6 +441,8 @@ function mini_user_info(array $data, string $method): void
                 'count_order' => $countorder,
                 'count_payment' => $countpayment,
                 'group_type' => $groupuser,
+                'agent' => $user_info['agent'],
+                'is_agent' => in_array((string) $user_info['agent'], ['n', 'n2'], true),
                 'time_join' => $userjoin,
                 'affiliatescount' => $user_info['affiliatescount']
 
@@ -2306,6 +2308,85 @@ function mini_payment_history(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => is_array($rows) ? $rows : []]);
 }
 
+/**
+ * Representative context for the agent console.
+ *
+ * The caller row is re-read without the select cache so a role change applies
+ * immediately, and only n/n2 pass. The sales bot is always looked up by the
+ * authenticated user id, never by a client-supplied representative id.
+ */
+function mini_agent_context(): ?array
+{
+    global $pdo, $usercheck;
+
+    $userId = is_scalar($usercheck['id'] ?? null) ? (string) $usercheck['id'] : '';
+    if ($userId === '') {
+        return null;
+    }
+    $user = select('user', '*', 'id', $userId, 'select', ['cache' => false]);
+    if (!is_array($user) || !in_array((string) ($user['agent'] ?? 'f'), ['n', 'n2'], true)) {
+        return null;
+    }
+    $stmt = $pdo->prepare('SELECT * FROM botsaz WHERE id_user = ? LIMIT 1');
+    $stmt->execute([$userId]);
+    $botsaz = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    return [
+        'user' => $user,
+        'botsaz' => is_array($botsaz) ? $botsaz : null,
+    ];
+}
+
+function mini_agent_overview(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    $user = $context['user'];
+    $botsaz = $context['botsaz'];
+    $limits = agent_sale_limits_get((string) $user['id'], $pdo);
+    $hasBot = is_array($botsaz);
+    $webhookConfigured = $hasBot && (string) ($botsaz['webhook_secret'] ?? '') !== '';
+    // Only public bot fields leave the API: never the token or the webhook secret.
+    $botPublic = [
+        'username' => $hasBot ? (string) ($botsaz['username'] ?? '') : '',
+        'exists' => $hasBot,
+        'webhook_configured' => $webhookConfigured,
+        'time' => $hasBot ? (int) ($botsaz['time'] ?? 0) : 0,
+    ];
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'agent' => (string) ($user['agent'] ?? ''),
+            'is_agent' => true,
+            'balance' => (int) ($user['Balance'] ?? 0),
+            'expire' => (int) ($user['expire'] ?? 0),
+            'pricediscount' => (int) ($user['pricediscount'] ?? 0),
+            'maxbuyagent' => (int) ($user['maxbuyagent'] ?? 0),
+            'namecustom' => (string) ($user['namecustom'] ?? ''),
+            'register' => (int) ($user['register'] ?? 0),
+            'botsaz' => $botPublic,
+            'sale_limits' => [
+                'min' => (int) ($limits['min'] ?? 0),
+                'max' => (int) ($limits['max'] ?? 0),
+                'period' => (string) ($limits['period'] ?? 'none'),
+                'cap' => (int) ($limits['cap'] ?? 0),
+                'current' => (int) ($limits['current'] ?? 0),
+                'remaining' => $limits['remaining'] === null ? null : (int) $limits['remaining'],
+            ],
+        ],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -2330,6 +2411,7 @@ match ($action) {
     'usertest' => mini_usertest($data, $method),
     'wallet_topup' => mini_wallet_topup($data, $method),
     'payment_history' => mini_payment_history($data, $method),
+    'agent_overview' => mini_agent_overview($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
