@@ -2724,6 +2724,154 @@ function mini_agent_naming_set(array $data, string $method): void
     ]);
 }
 
+/** The four base price keys the representative console may read or write. */
+function mini_agent_price_keys(): array
+{
+    return ['pricevolume', 'pricetime', 'minpricevolume', 'minpricetime'];
+}
+
+/** Decode a botsaz.setting JSON value; missing or corrupt values become []. */
+function mini_agent_setting_decode($raw): array
+{
+    if (!is_scalar($raw)) {
+        return [];
+    }
+    $setting = json_decode((string) $raw, true);
+    return is_array($setting) ? $setting : [];
+}
+
+/**
+ * Normalize one requested price.
+ *
+ * Only non-negative integers are accepted, either as JSON integers or as
+ * all-digit strings coming from a form field. Floats, negative numbers,
+ * booleans, arrays and mixed text are rejected with null.
+ */
+function mini_agent_price_value($value): ?int
+{
+    if (is_int($value)) {
+        return $value >= 0 ? $value : null;
+    }
+    if (is_string($value) && $value !== '' && ctype_digit($value)) {
+        return (int) $value;
+    }
+    return null;
+}
+
+/** Merge validated price updates into a setting, preserving every other key. */
+function mini_agent_prices_merge(array $setting, array $updates): array
+{
+    foreach ($updates as $key => $value) {
+        $setting[$key] = $value;
+    }
+    return $setting;
+}
+
+/** Public price snapshot: the four known keys as integers, 0 when unset. */
+function mini_agent_prices_public(array $setting): array
+{
+    $prices = [];
+    foreach (mini_agent_price_keys() as $key) {
+        $value = $setting[$key] ?? null;
+        $prices[$key] = is_numeric($value) ? max(0, (int) $value) : 0;
+    }
+    return $prices;
+}
+
+/** True when a price and its minimum are both known and the price is lower. */
+function mini_agent_price_below_min(array $setting): bool
+{
+    foreach ([['minpricevolume', 'pricevolume'], ['minpricetime', 'pricetime']] as [$minKey, $priceKey]) {
+        if (
+            isset($setting[$minKey], $setting[$priceKey])
+            && is_numeric($setting[$minKey]) && is_numeric($setting[$priceKey])
+            && (int) $setting[$minKey] > (int) $setting[$priceKey]
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function mini_agent_prices_get(array $data, string $method): void
+{
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    $botsaz = $context['botsaz'];
+    $setting = is_array($botsaz) ? mini_agent_setting_decode($botsaz['setting'] ?? '') : [];
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => mini_agent_prices_public($setting),
+    ]);
+}
+
+function mini_agent_prices_set(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    $botsaz = $context['botsaz'];
+    if (!is_array($botsaz)) {
+        echo json_encode(['status' => false, 'msg' => 'botsaz_not_found', 'obj' => []]);
+        return;
+    }
+
+    $updates = [];
+    foreach (mini_agent_price_keys() as $key) {
+        if (!array_key_exists($key, $data)) {
+            continue;
+        }
+        $value = mini_agent_price_value($data[$key]);
+        if ($value === null) {
+            echo json_encode(['status' => false, 'msg' => 'price_invalid', 'obj' => []]);
+            return;
+        }
+        $updates[$key] = $value;
+    }
+    if ($updates === []) {
+        echo json_encode(['status' => false, 'msg' => 'price_required', 'obj' => []]);
+        return;
+    }
+
+    // Start from the stored JSON so unrelated settings are never dropped.
+    $setting = mini_agent_prices_merge(mini_agent_setting_decode($botsaz['setting'] ?? ''), $updates);
+    if (mini_agent_price_below_min($setting)) {
+        echo json_encode(['status' => false, 'msg' => 'price_below_min', 'obj' => []]);
+        return;
+    }
+    $encoded = json_encode($setting, JSON_UNESCAPED_UNICODE);
+    if ($encoded === false) {
+        echo json_encode(['status' => false, 'msg' => 'setting_invalid', 'obj' => []]);
+        return;
+    }
+
+    // Ownership comes from the authenticated caller: only their botsaz row.
+    $stmt = $pdo->prepare('UPDATE botsaz SET setting = ? WHERE id_user = ?');
+    $stmt->execute([$encoded, (string) $context['user']['id']]);
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => mini_agent_prices_public($setting),
+    ]);
+}
+
 /**
  * Validate a customer id before it is ever used to build a wallet path.
  *
@@ -2983,6 +3131,8 @@ match ($action) {
     'agent_customer' => mini_agent_customer($data, $method),
     'agent_naming_get' => mini_agent_naming_get($data, $method),
     'agent_naming_set' => mini_agent_naming_set($data, $method),
+    'agent_prices_get' => mini_agent_prices_get($data, $method),
+    'agent_prices_set' => mini_agent_prices_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

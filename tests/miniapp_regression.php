@@ -289,6 +289,127 @@ check(
     && preg_match('~[\'"]webhook_secret[\'"]\s*=>~', $agentNamingGetSrc . $agentNamingSetSrc) === 0
 );
 
+// --- Agent console: base price settings ---
+$agentPricesGetSrc = extractFunction($miniapp, 'mini_agent_prices_get');
+$agentPricesSetSrc = extractFunction($miniapp, 'mini_agent_prices_set');
+check(
+    'agent prices actions are registered',
+    strpos($miniapp, "'agent_prices_get' => mini_agent_prices_get(") !== false
+    && strpos($miniapp, "'agent_prices_set' => mini_agent_prices_set(") !== false
+);
+check(
+    'agent prices reject non-representatives',
+    strpos($agentPricesGetSrc, 'mini_agent_context()') !== false
+    && strpos($agentPricesSetSrc, 'mini_agent_context()') !== false
+    && strpos($agentPricesGetSrc, "'not_agent'") !== false
+    && strpos($agentPricesSetSrc, "'not_agent'") !== false
+);
+check('agent prices get requires GET', strpos($agentPricesGetSrc, "if (\$method !== 'GET')") !== false);
+check('agent prices set requires POST', strpos($agentPricesSetSrc, "if (\$method !== 'POST')") !== false);
+check(
+    'agent prices set validates each requested price',
+    strpos($agentPricesSetSrc, 'mini_agent_price_value(') !== false
+    && strpos($agentPricesSetSrc, "'price_invalid'") !== false
+    && strpos($agentPricesSetSrc, "'price_required'") !== false
+);
+check(
+    'agent prices set merges into the stored setting',
+    strpos($agentPricesSetSrc, 'mini_agent_setting_decode(') !== false
+    && strpos($agentPricesSetSrc, 'mini_agent_prices_merge(') !== false
+    && strpos($agentPricesSetSrc, 'json_encode($setting') !== false
+);
+check(
+    'agent prices set enforces min <= price on the merged values',
+    strpos($agentPricesSetSrc, 'mini_agent_price_below_min($setting)') !== false
+    && strpos($agentPricesSetSrc, "'price_below_min'") !== false
+);
+check(
+    'agent prices set updates only the caller botsaz row',
+    strpos($agentPricesSetSrc, 'UPDATE botsaz SET setting = ? WHERE id_user = ?') !== false
+    && strpos($agentPricesSetSrc, "\$context['user']['id']") !== false
+);
+check('agent prices set uses a prepared statement', substr_count($agentPricesSetSrc, '$pdo->prepare(') === 1);
+check('agent prices get reads only the caller botsaz row', strpos($agentPricesGetSrc, "\$context['botsaz']") !== false);
+check(
+    'agent prices return the saved values',
+    strpos($agentPricesGetSrc, "'obj' => mini_agent_prices_public(\$setting)") !== false
+    && strpos($agentPricesSetSrc, "'obj' => mini_agent_prices_public(\$setting)") !== false
+);
+check(
+    'agent prices never return bot secrets',
+    preg_match('~[\'"]bot_token[\'"]\s*=>~', $agentPricesGetSrc . $agentPricesSetSrc) === 0
+    && preg_match('~[\'"]webhook_secret[\'"]\s*=>~', $agentPricesGetSrc . $agentPricesSetSrc) === 0
+);
+
+// Behavioral: price normalization, merge and bound checks.
+$priceHelperNames = [
+    'mini_agent_price_keys',
+    'mini_agent_setting_decode',
+    'mini_agent_price_value',
+    'mini_agent_prices_merge',
+    'mini_agent_prices_public',
+    'mini_agent_price_below_min',
+];
+$priceHelpers = [];
+foreach ($priceHelperNames as $helperName) {
+    $priceHelpers[$helperName] = extractFunction($miniapp, $helperName);
+}
+if (in_array('', $priceHelpers, true)) {
+    check('price helpers are extractable', false);
+} else {
+    foreach ($priceHelpers as $helperSource) {
+        eval($helperSource);
+    }
+    check('price value: zero is accepted', mini_agent_price_value(0) === 0);
+    check('price value: integer is accepted', mini_agent_price_value(25000) === 25000);
+    check('price value: digit string is accepted', mini_agent_price_value('1500') === 1500);
+    check('price value: leading zero string is accepted', mini_agent_price_value('007') === 7);
+    $invalidPrices = [
+        'negative integer' => -1,
+        'negative string' => '-5',
+        'float' => 1.5,
+        'float string' => '12.5',
+        'text' => 'abc',
+        'empty' => '',
+        'mixed' => '12abc',
+        'boolean' => true,
+        'null' => null,
+        'array' => [1],
+    ];
+    foreach ($invalidPrices as $label => $invalidPrice) {
+        check('price value: rejects ' . $label, mini_agent_price_value($invalidPrice) === null);
+    }
+    $storedSetting = [
+        'support_username' => 'support',
+        'Channel_Report' => '-100123',
+        'cart_info' => 'card',
+        'pricevolume' => '10000',
+    ];
+    $mergedSetting = mini_agent_prices_merge($storedSetting, ['pricevolume' => 20000, 'minpricevolume' => 5000]);
+    check(
+        'price merge: keeps unrelated keys',
+        $mergedSetting['support_username'] === 'support'
+        && $mergedSetting['Channel_Report'] === '-100123'
+        && $mergedSetting['cart_info'] === 'card'
+    );
+    check(
+        'price merge: overwrites only the requested keys',
+        $mergedSetting['pricevolume'] === 20000 && $mergedSetting['minpricevolume'] === 5000
+    );
+    check('price merge: does not mutate the input', $storedSetting['pricevolume'] === '10000' && !isset($storedSetting['minpricevolume']));
+    check('price public: known values are integers', mini_agent_prices_public(['pricevolume' => '500', 'pricetime' => 70]) === ['pricevolume' => 500, 'pricetime' => 70, 'minpricevolume' => 0, 'minpricetime' => 0]);
+    check('price public: unset and invalid values become zero', mini_agent_prices_public(['pricevolume' => 'lots', 'pricetime' => -5]) === ['pricevolume' => 0, 'pricetime' => 0, 'minpricevolume' => 0, 'minpricetime' => 0]);
+    check('setting decode: valid json becomes an array', mini_agent_setting_decode('{"channel":"@x","pricevolume":10}') === ['channel' => '@x', 'pricevolume' => 10]);
+    check('setting decode: broken json becomes empty', mini_agent_setting_decode('{broken') === []);
+    check('setting decode: missing value becomes empty', mini_agent_setting_decode(null) === []);
+    check('price bounds: price below minimum is rejected', mini_agent_price_below_min(['minpricevolume' => 100, 'pricevolume' => 99]));
+    check('price bounds: price equal to minimum is allowed', !mini_agent_price_below_min(['minpricevolume' => 100, 'pricevolume' => 100]));
+    check('price bounds: price above minimum is allowed', !mini_agent_price_below_min(['minpricevolume' => 100, 'pricevolume' => 101]));
+    check('price bounds: time pair is checked too', mini_agent_price_below_min(['minpricetime' => 10, 'pricetime' => 9]));
+    check('price bounds: a lone minimum is not compared', !mini_agent_price_below_min(['minpricevolume' => 100]));
+    check('price bounds: a lone price is not compared', !mini_agent_price_below_min(['pricevolume' => 10]));
+}
+
 // --- Channel gate ---
 check('channel check writes the joinchannel gate for the purchase flow', strpos($channelSrc, 'update("user", "joinchannel"') !== false && strpos($channelSrc, '"active"') !== false);
 check('channel check clears the joinchannel gate when a channel is not joined', strpos($channelSrc, 'update("user", "joinchannel", "", "id", $user_id)') !== false);
