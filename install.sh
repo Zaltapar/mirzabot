@@ -1373,7 +1373,16 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.6.1
+- Hardened the updater: it now takes a database dump and a full file backup
+  under /root before updating, keeps the rollback point, and stops loudly if
+  database migrations fail.
+- Fixed payment delivery edge cases, agent-bot wallet write races, and panel
+  TLS error reporting (certificate verification stays on).
+- Mini app: renew now renews the selected service, checkout cannot be closed
+  mid-payment, sessions are bound to the Telegram account, and the full
+  frontend audit findings were fixed.
 v1.6.0
 - Mini app rebuilt from source (app-src/) with a modern Telegram-native UI:
   theme integration, safe areas, haptics, Main/Back buttons, RTL Persian and
