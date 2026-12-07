@@ -8,8 +8,12 @@ import {
   LifeBuoy,
   LogOut,
   Megaphone,
+  Monitor,
+  Moon,
+  Palette,
   Share2,
   ShieldCheck,
+  Sun,
   UserRound,
   Users,
 } from 'lucide-react'
@@ -42,6 +46,7 @@ import {
 } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { getWebApp, getUser, haptic, openTelegramLink } from '../lib/telegram'
+import { useTheme, type ThemePreference } from '../lib/theme'
 import type { ChannelCheck } from '../lib/types'
 
 const languages: Array<{ value: Lang; label: string }> = [
@@ -72,8 +77,11 @@ function channelUrl(channel: ChannelCheck['channels'][number]): string {
   return ''
 }
 
+const themeIcons = { auto: Monitor, light: Sun, dark: Moon } as const
+
 export function AccountScreen() {
   const { t, lang, setLang } = useI18n()
+  const { theme, setTheme } = useTheme()
   const session = useSession()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -84,6 +92,12 @@ export function AccountScreen() {
   const terms = useTerms(ready)
   const channelCheck = useChannelCheck(ready && featureStatus.data?.channel_check === true)
   const [logoutOpen, setLogoutOpen] = useState(false)
+
+  const themes: Array<{ value: ThemePreference; label: string }> = [
+    { value: 'auto', label: t('theme.auto') },
+    { value: 'light', label: t('theme.light') },
+    { value: 'dark', label: t('theme.dark') },
+  ]
 
   const telegramUser = getUser()
   const displayName =
@@ -316,6 +330,40 @@ export function AccountScreen() {
               </div>
               <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
                 {t('account.languageHint')}
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card className="mt-3">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <Palette className="size-4 text-primary" aria-hidden />
+                {t('account.theme')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex gap-2">
+                {themes.map(({ value, label }) => {
+                  const Icon = themeIcons[value]
+                  return (
+                    <Button
+                      key={value}
+                      variant={theme === value ? 'primary' : 'outline'}
+                      size="sm"
+                      aria-pressed={theme === value}
+                      onClick={() => {
+                        haptic.selection()
+                        setTheme(value)
+                      }}
+                    >
+                      <Icon className="size-4" aria-hidden />
+                      {label}
+                    </Button>
+                  )
+                })}
+              </div>
+              <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+                {t('account.themeHint')}
               </p>
             </CardContent>
           </Card>

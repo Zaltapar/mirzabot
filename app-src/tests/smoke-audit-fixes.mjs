@@ -10,7 +10,7 @@
  *  I5  /app/index.php resolves like /app/
  *  I6  API base follows the app base path in a subdirectory deployment
  *  #6  home walks invoice pages until an active service is found
- *  #9  default language follows Telegram/navigator, fa for unknown
+ *  #9  default language is fa for every client; a stored choice wins
  *  #10 top-up confirmation ignores refunded payments and stale balances
  *  #12 card copy uses the clipboard fallback
  *  #15 terms/channel checkout errors link to /account
@@ -789,7 +789,7 @@ async function run() {
     // ------------------------------------------------------------------
     // #9: default language
     // ------------------------------------------------------------------
-    await step('#9 default language follows Telegram, fa for unknown', async () => {
+    await step('#9 default language is fa for every client; stored choice wins', async () => {
       const enState = createState()
       const en = await openContext(browser, {
         state: enState,
@@ -797,20 +797,21 @@ async function run() {
         locale: 'en-US',
       })
       await en.page.goto(`${BASE_URL}/`)
-      await en.page.waitForFunction(() => document.documentElement.lang === 'en')
-      assert.equal(await en.page.evaluate(() => document.documentElement.dir), 'ltr')
+      await en.page.waitForFunction(() => document.documentElement.lang === 'fa')
+      assert.equal(await en.page.evaluate(() => document.documentElement.dir), 'rtl')
       await en.context.close()
 
-      const ruState = createState()
-      const ru = await openContext(browser, {
-        state: ruState,
-        user: { id: 1, first_name: 'Audit', language_code: 'ru' },
-        locale: 'ru-RU',
+      const storedState = createState()
+      const stored = await openContext(browser, {
+        state: storedState,
+        user: { id: 1, first_name: 'Audit', language_code: 'fa' },
+        lang: 'en',
+        locale: 'fa-IR',
       })
-      await ru.page.goto(`${BASE_URL}/`)
-      await ru.page.waitForFunction(() => document.documentElement.lang === 'fa')
-      assert.equal(await ru.page.evaluate(() => document.documentElement.dir), 'rtl')
-      await ru.context.close()
+      await stored.page.goto(`${BASE_URL}/`)
+      await stored.page.waitForFunction(() => document.documentElement.lang === 'en')
+      assert.equal(await stored.page.evaluate(() => document.documentElement.dir), 'ltr')
+      await stored.context.close()
     })
 
     // ------------------------------------------------------------------

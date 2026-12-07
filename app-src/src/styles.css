@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* dark: utilities follow the resolved theme class from src/lib/theme.tsx
+ * (auto = dark from 21:00 to 07:00 local time), not the OS preference. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* ---------------------------------------------------------------------------
  * Fonts: self-hosted Vazir woff2 (the Vazirmatn family files shipped in app/).
  * ------------------------------------------------------------------------- */
@@ -80,8 +84,31 @@
   --ring: var(--tg-theme-link-color);
 }
 
+/* Resolved theme from src/lib/theme.tsx: auto/light/dark. Telegram's inline
+ * --tg-theme-* variables (when present) still win over these fallbacks. */
+html.dark {
+  color-scheme: dark;
+
+  --tg-theme-bg-color: #0b1220;
+  --tg-theme-secondary-bg-color: #111a2e;
+  --tg-theme-section-bg-color: #111a2e;
+  --tg-theme-text-color: #e5e7eb;
+  --tg-theme-hint-color: #94a3b8;
+  --tg-theme-subtitle-text-color: #94a3b8;
+  --tg-theme-link-color: #60a5fa;
+  --tg-theme-button-color: #3b82f6;
+  --tg-theme-button-text-color: #ffffff;
+  --tg-theme-accent-text-color: #60a5fa;
+  --tg-theme-destructive-text-color: #f87171;
+  --tg-theme-header-bg-color: #0b1220;
+  --tg-theme-section-header-text-color: #94a3b8;
+  --tg-theme-section-separator-color: #1e293b;
+}
+
+/* Before the theme resolves (or without JS) follow the OS. An explicit
+ * light/dark class always wins over this media query. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  html:not(.light):not(.dark) {
     color-scheme: dark;
 
     --tg-theme-bg-color: #0b1220;

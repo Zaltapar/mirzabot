@@ -1,0 +1,331 @@
+#!/usr/bin/env node
+/**
+ * Headless Chrome checks for the auto theme and the Persian default language:
+ *
+ *  - auto is the default theme and 21:00-07:00 local time resolves to dark
+ *  - 12:00 (and the 07:00 / 20:59 boundaries) resolve light, 21:00 / 06:59 dark
+ *  - the resolved theme is re-evaluated on focus, without a reload
+ *  - stored light/dark choices override the clock
+ *  - the language defaults to fa for an English Telegram client; a stored
+ *    en choice still wins
+ *
+ * Requires Playwright, same as the other smoke tests:
+ *   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright/index.mjs node tests/smoke-theme-lang.mjs
+ */
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const PORT = 5195
+const BASE_URL = `http://127.0.0.1:${PORT}`
+
+async function loadPlaywright() {
+  const candidates = [
+    process.env.PLAYWRIGHT_MODULE,
+    'playwright',
+    '/root/3xui/frontend/node_modules/playwright/index.mjs',
+  ].filter(Boolean)
+  for (const candidate of candidates) {
+    try {
+      const module = await import(candidate)
+      if (module.chromium) return module.chromium
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  throw new Error(
+    'Playwright not found. Install it in app-src or set PLAYWRIGHT_MODULE to its index.mjs.',
+  )
+}
+
+/** Minimal Telegram WebApp mock, injected before the app bundle runs. */
+function mockTelegram(user) {
+  const listeners = new Map()
+  const webApp = {
+    initData: `query_id=theme&user=${encodeURIComponent(JSON.stringify(user))}&hash=theme`,
+    initDataUnsafe: { user },
+    themeParams: {
+      bg_color: '#f4f6fb',
+      text_color: '#0f172a',
+      hint_color: '#64748b',
+      link_color: '#2563eb',
+      button_color: '#2563eb',
+      button_text_color: '#ffffff',
+      secondary_bg_color: '#ffffff',
+      section_bg_color: '#ffffff',
+      section_separator_color: '#e2e8f0',
+      destructive_text_color: '#dc2626',
+    },
+    colorScheme: 'light',
+    platform: 'android',
+    version: '8.0',
+    viewportHeight: 844,
+    viewportStableHeight: 844,
+    isExpanded: true,
+    safeAreaInset: { top: 0, right: 0, bottom: 0, left: 0 },
+    contentSafeAreaInset: { top: 0, right: 0, bottom: 0, left: 0 },
+    ready() {},
+    expand() {},
+    close() {},
+    onEvent(event, callback) {
+      if (!listeners.has(event)) listeners.set(event, [])
+      listeners.get(event).push(callback)
+    },
+    offEvent(event, callback) {
+      const list = listeners.get(event) ?? []
+      listeners.set(event, list.filter((item) => item !== callback))
+    },
+    BackButton: { show() {}, hide() {}, onClick() {}, offClick() {} },
+    MainButton: {
+      setText() {},
+      show() {},
+      hide() {},
+      enable() {},
+      disable() {},
+      showProgress() {},
+      hideProgress() {},
+      onClick() {},
+      offClick() {},
+    },
+    HapticFeedback: {
+      impactOccurred() {},
+      notificationOccurred() {},
+      selectionChanged() {},
+    },
+  }
+  window.Telegram = { WebApp: webApp }
+}
+
+/** Fixed clock the test can move with window.__setNow(iso) + a focus event. */
+function installClock(iso) {
+  let fixed = new Date(iso).getTime()
+  const RealDate = Date
+  class FakeDate extends RealDate {
+    constructor(...args) {
+      if (args.length === 0) super(fixed)
+      else super(...args)
+    }
+    static now() {
+      return fixed
+    }
+  }
+  window.Date = FakeDate
+  window.__setNow = (next) => {
+    fixed = new RealDate(next).getTime()
+  }
+}
+
+async function waitForServer(url, timeoutMs = 30_000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const response = await fetch(url)
+      if (response.ok) return
+    } catch {
+      // Not up yet.
+    }
+    await delay(250)
+  }
+  throw new Error(`Vite dev server did not start at ${url}`)
+}
+
+const themeState = (page) =>
+  page.evaluate(() => ({
+    preference: document.documentElement.dataset.theme,
+    resolved: document.documentElement.dataset.themeResolved,
+    dark: document.documentElement.classList.contains('dark'),
+    colorScheme: document.documentElement.style.colorScheme,
+  }))
+
+async function waitForResolved(page, resolved) {
+  await page.waitForFunction(
+    (expected) => document.documentElement.dataset.themeResolved === expected,
+    resolved,
+  )
+}
+
+async function setNow(page, iso) {
+  await page.evaluate((next) => {
+    window.__setNow(next)
+    window.dispatchEvent(new Event('focus'))
+  }, iso)
+}
+
+async function run() {
+  const chromium = await loadPlaywright()
+  const vite = spawn(
+    path.join(appRoot, 'node_modules', '.bin', 'vite'),
+    ['--host', '127.0.0.1', '--port', String(PORT), '--strictPort'],
+    { cwd: appRoot, stdio: 'ignore' },
+  )
+
+  let browser
+  const failures = []
+  try {
+    await waitForServer(`${BASE_URL}/`)
+    browser = await chromium.launch({
+      executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+      headless: true,
+      args: ['--no-sandbox'],
+    })
+
+    const step = async (name, fn) => {
+      try {
+        await fn()
+        console.log(`ok   ${name}`)
+      } catch (error) {
+        failures.push({ name, error })
+        console.log(`FAIL ${name}: ${error.message}`)
+      }
+    }
+
+    const openPage = async ({ now, lang, theme, user }) => {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        locale: 'en-US',
+      })
+      await context.addInitScript(mockTelegram, user)
+      await context.addInitScript(installClock, now)
+      await context.route('**/api/**', async (route) => {
+        const request = route.request()
+        const url = new URL(request.url())
+        if (url.pathname.endsWith('/api/verify')) {
+          return route.fulfill({ json: { status: true, token: 'theme-token' } })
+        }
+        const isPost = request.method() === 'POST'
+        const body = isPost ? (request.postDataJSON() ?? {}) : {}
+        const action = isPost ? body.actions : url.searchParams.get('actions')
+        let obj = {}
+        let meta
+        if (action === 'invoices' || action === 'payment_history') {
+          obj = []
+          if (action === 'invoices') meta = { currentPage: 1, totalPages: 1, totalItems: 0, limit: 10 }
+        } else if (action === 'user_info') {
+          obj = {
+            balance: '0',
+            codeInvitation: '',
+            phone: '',
+            count_order: 0,
+            count_payment: 0,
+            group_type: 'normal',
+            time_join: '',
+            affiliatescount: 0,
+          }
+        } else if (action === 'feature_status') {
+          obj = {
+            channel_check: false,
+            terms_required: false,
+            terms_accepted: true,
+            usertest: false,
+            test_account_available: false,
+          }
+        } else if (action === 'terms') {
+          obj = { required: false, accepted: true, text: '' }
+        }
+        return route.fulfill({ json: { status: true, msg: 'ok', obj, ...(meta ? { meta } : {}) } })
+      })
+      if (lang) {
+        await context.addInitScript((value) => {
+          try {
+            localStorage.setItem('mirza.miniapp.lang', value)
+          } catch {
+            // Opaque origins have no localStorage.
+          }
+        }, lang)
+      }
+      if (theme) {
+        await context.addInitScript((value) => {
+          try {
+            localStorage.setItem('mirza.miniapp.theme', value)
+          } catch {
+            // Opaque origins have no localStorage.
+          }
+        }, theme)
+      }
+      const page = await context.newPage()
+      await page.goto(`${BASE_URL}/`)
+      return { context, page }
+    }
+
+    const user = { id: 1, first_name: 'Smoke', language_code: 'en' }
+
+    await step('auto is the default; night (22:00) resolves dark', async () => {
+      const { context, page } = await openPage({ now: '2026-12-07T22:00:00', user })
+      await waitForResolved(page, 'dark')
+      const state = await themeState(page)
+      assert.equal(state.preference, 'auto')
+      assert.equal(state.dark, true)
+      assert.equal(state.colorScheme, 'dark')
+      assert.equal(await page.evaluate(() => localStorage.getItem('mirza.miniapp.theme')), null)
+
+      // 07:00 is already light; 06:59 is still dark.
+      await setNow(page, '2026-12-08T06:59:00')
+      await waitForResolved(page, 'dark')
+      await setNow(page, '2026-12-08T07:00:00')
+      await waitForResolved(page, 'light')
+
+      // Noon is light, 20:59 is light, 21:00 flips dark without a reload.
+      await setNow(page, '2026-12-07T12:00:00')
+      await waitForResolved(page, 'light')
+      assert.equal((await themeState(page)).dark, false)
+      await setNow(page, '2026-12-07T20:59:00')
+      await waitForResolved(page, 'light')
+      await setNow(page, '2026-12-07T21:00:00')
+      await waitForResolved(page, 'dark')
+      assert.equal((await themeState(page)).colorScheme, 'dark')
+      await context.close()
+    })
+
+    await step('stored light/dark choices override the clock', async () => {
+      const { context, page } = await openPage({ now: '2026-12-07T22:00:00', user })
+      await waitForResolved(page, 'dark')
+
+      await page.evaluate(() => localStorage.setItem('mirza.miniapp.theme', 'light'))
+      await page.reload()
+      await waitForResolved(page, 'light')
+      await setNow(page, '2026-12-07T12:00:00')
+      await delay(100)
+      assert.equal((await themeState(page)).resolved, 'light')
+
+      await page.evaluate(() => localStorage.setItem('mirza.miniapp.theme', 'dark'))
+      await page.reload()
+      await waitForResolved(page, 'dark')
+      await setNow(page, '2026-12-07T12:00:00')
+      await delay(100)
+      const state = await themeState(page)
+      assert.equal(state.preference, 'dark')
+      assert.equal(state.resolved, 'dark')
+      await context.close()
+    })
+
+    await step('language defaults to fa for an English Telegram client; stored en wins', async () => {
+      const { context, page } = await openPage({ now: '2026-12-07T12:00:00', user })
+      await page.waitForFunction(() => document.documentElement.lang === 'fa')
+      assert.equal(await page.evaluate(() => document.documentElement.dir), 'rtl')
+
+      await page.evaluate(() => localStorage.setItem('mirza.miniapp.lang', 'en'))
+      await page.reload()
+      await page.waitForFunction(() => document.documentElement.lang === 'en')
+      assert.equal(await page.evaluate(() => document.documentElement.dir), 'ltr')
+      await context.close()
+    })
+  } finally {
+    if (browser) await browser.close()
+    vite.kill('SIGTERM')
+  }
+
+  if (failures.length > 0) {
+    console.error(`\n${failures.length} theme/lang test(s) failed.`)
+    process.exitCode = 1
+  } else {
+    console.log('\nAll theme/lang tests passed.')
+  }
+}
+
+run().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

@@ -8,6 +8,7 @@ import { ListSkeleton } from './components/ui/state'
 import { getAppBasename } from './lib/app-path'
 import { I18nProvider, useI18n } from './lib/i18n'
 import { SessionProvider } from './lib/session'
+import { ThemeProvider, useTheme } from './lib/theme'
 import { AccountScreen } from './screens/account'
 import { HomeScreen } from './screens/home'
 import { NotFoundScreen } from './screens/not-found'
@@ -37,7 +38,8 @@ const queryClient = new QueryClient({
 
 function AppToaster() {
   const { dir } = useI18n()
-  return <Toaster position="top-center" theme="system" dir={dir} richColors closeButton />
+  const { resolvedTheme } = useTheme()
+  return <Toaster position="top-center" theme={resolvedTheme} dir={dir} richColors closeButton />
 }
 
 function RouteFallback() {
@@ -51,46 +53,48 @@ function RouteFallback() {
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <I18nProvider>
-        <SessionProvider>
-          <BrowserRouter basename={getAppBasename()}>
-            <Routes>
-              <Route element={<AppLayout />}>
-                <Route index element={<HomeScreen />} />
-                <Route
-                  path="plans"
-                  element={
-                    <Suspense fallback={<RouteFallback />}>
-                      <PlansScreen />
-                    </Suspense>
-                  }
-                />
-                <Route path="services" element={<ServicesScreen />} />
-                <Route
-                  path="services/:username"
-                  element={
-                    <Suspense fallback={<RouteFallback />}>
-                      <ServiceDetailScreen />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="wallet"
-                  element={
-                    <Suspense fallback={<RouteFallback />}>
-                      <WalletScreen />
-                    </Suspense>
-                  }
-                />
-                <Route path="account" element={<AccountScreen />} />
-                <Route path="support" element={<SupportScreen />} />
-                <Route path="*" element={<NotFoundScreen />} />
-              </Route>
-            </Routes>
-            <AppToaster />
-          </BrowserRouter>
-        </SessionProvider>
-      </I18nProvider>
+      <ThemeProvider>
+        <I18nProvider>
+          <SessionProvider>
+            <BrowserRouter basename={getAppBasename()}>
+              <Routes>
+                <Route element={<AppLayout />}>
+                  <Route index element={<HomeScreen />} />
+                  <Route
+                    path="plans"
+                    element={
+                      <Suspense fallback={<RouteFallback />}>
+                        <PlansScreen />
+                      </Suspense>
+                    }
+                  />
+                  <Route path="services" element={<ServicesScreen />} />
+                  <Route
+                    path="services/:username"
+                    element={
+                      <Suspense fallback={<RouteFallback />}>
+                        <ServiceDetailScreen />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="wallet"
+                    element={
+                      <Suspense fallback={<RouteFallback />}>
+                        <WalletScreen />
+                      </Suspense>
+                    }
+                  />
+                  <Route path="account" element={<AccountScreen />} />
+                  <Route path="support" element={<SupportScreen />} />
+                  <Route path="*" element={<NotFoundScreen />} />
+                </Route>
+              </Routes>
+              <AppToaster />
+            </BrowserRouter>
+          </SessionProvider>
+        </I18nProvider>
+      </ThemeProvider>
     </QueryClientProvider>
   )
 }

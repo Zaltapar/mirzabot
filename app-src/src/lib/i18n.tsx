@@ -8,8 +8,6 @@ import {
   type ReactNode,
 } from 'react'
 
-import { getUser } from './telegram'
-
 export type Lang = 'fa' | 'en'
 export type Dir = 'rtl' | 'ltr'
 
@@ -219,6 +217,11 @@ const fa = {
   'account.payments': 'پرداخت‌ها',
   'account.group': 'نوع حساب',
   'account.language': 'زبان برنامه',
+  'account.theme': 'ظاهر برنامه',
+  'account.themeHint': 'حالت خودکار از ساعت ۲۱ تا ۷ صبح (به وقت محلی) تیره و در باقی ساعات روشن است.',
+  'theme.auto': 'خودکار',
+  'theme.light': 'روشن',
+  'theme.dark': 'تیره',
   'account.about': 'درباره',
   'account.aboutDesc': 'مینی‌اپ رسمی میرزا برای مدیریت سرویس و خرید در تلگرام.',
   'account.version': 'نسخه',
@@ -599,6 +602,11 @@ const en: Record<TranslationKey, string> = {
   'account.payments': 'Payments',
   'account.group': 'Account type',
   'account.language': 'App language',
+  'account.theme': 'Appearance',
+  'account.themeHint': 'Auto is dark from 21:00 to 07:00 local time and light otherwise.',
+  'theme.auto': 'Auto',
+  'theme.light': 'Light',
+  'theme.dark': 'Dark',
   'account.about': 'About',
   'account.aboutDesc': 'The official Mirza mini app for managing services and purchases in Telegram.',
   'account.version': 'Version',
@@ -786,22 +794,16 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null)
 
-function detectLang(): Lang {
-  const candidate = (getUser()?.language_code || navigator.language || '').trim().toLowerCase()
-  if (candidate.startsWith('fa')) return 'fa'
-  if (candidate.startsWith('en')) return 'en'
-  // Persian is the complete launch language; unknown languages fall back to it.
-  return 'fa'
-}
-
 function readStoredLang(): Lang {
   try {
     const stored = localStorage.getItem(LANG_STORAGE_KEY)
     if (stored === 'fa' || stored === 'en') return stored
   } catch {
-    // Storage unavailable: fall through to the detected default.
+    // Storage unavailable: fall through to the default.
   }
-  return detectLang()
+  // Persian is the product default for every client; the Telegram and
+  // navigator languages are intentionally ignored. A stored choice still wins.
+  return 'fa'
 }
 
 function interpolate(template: string, params?: Record<string, string | number>): string {
