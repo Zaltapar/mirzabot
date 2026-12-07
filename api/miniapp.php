@@ -27,7 +27,8 @@ if ($method == "GET") {
         'category_id' => isset($_GET['category_id']) && is_string($_GET['category_id']) ? $_GET['category_id'] : 0,
         'time_range_day' => isset($_GET['time_range_day']) && is_string($_GET['time_range_day']) ? $_GET['time_range_day'] : 0,
         'traffic_gb' => isset($_GET['traffic_gb']) && is_string($_GET['traffic_gb']) ? $_GET['traffic_gb'] : 0,
-        'time_days' => isset($_GET['time_days']) && is_string($_GET['time_days']) ? $_GET['time_days'] : 0
+        'time_days' => isset($_GET['time_days']) && is_string($_GET['time_days']) ? $_GET['time_days'] : 0,
+        'period' => isset($_GET['period']) && is_string($_GET['period']) ? $_GET['period'] : ''
     );
 } elseif ($method == "POST") {
     $data = json_decode(file_get_contents("php://input"), true);
@@ -2387,6 +2388,263 @@ function mini_agent_overview(array $data, string $method): void
     ]);
 }
 
+/**
+ * Normalize invoice.time_sell (VARCHAR) to a Unix timestamp.
+ *
+ * New rows store a numeric timestamp as a string, legacy rows store a
+ * datetime string. Empty, unparseable or non-positive values return null so
+ * callers can skip them.
+ */
+function mini_invoice_time_ts($value): ?int
+{
+    $raw = trim((string) $value);
+    if ($raw === '') {
+        return null;
+    }
+    $ts = ctype_digit($raw) ? (int) $raw : strtotime($raw);
+    return ($ts === false || $ts <= 0) ? null : (int) $ts;
+}
+
+/**
+ * Last-14-days order count and turnover series for a sales bot.
+ *
+ * time_sell is a VARCHAR with two formats, so the day bucket is resolved in
+ * PHP. The SQL prefilter branches on the format: numeric rows are compared as
+ * numbers, legacy datetime strings as 'Y/m/d H:i:s' text.
+ */
+function mini_agent_sales_series(string $botToken, PDO $pdo): array
+{
+    $today = strtotime('today');
+    $days = [];
+    for ($i = 13; $i >= 0; $i--) {
+        $key = date('Y-m-d', $today - $i * 86400);
+        $days[$key] = ['date' => $key, 'orders' => 0, 'amount' => 0];
+    }
+
+    if ($botToken === '') {
+        return array_values($days);
+    }
+
+    $cutoff = $today - 13 * 86400;
+    $stmt = $pdo->prepare(
+        "SELECT time_sell, price_product FROM invoice
+         WHERE bottype = :bot_token
+           AND Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold')
+           AND (
+               (time_sell REGEXP '^[0-9]+$' AND CAST(time_sell AS UNSIGNED) >= :numeric_cutoff)
+               OR (time_sell NOT REGEXP '^[0-9]+$' AND time_sell >= :datetime_cutoff)
+           )"
+    );
+    $stmt->bindValue(':bot_token', $botToken, PDO::PARAM_STR);
+    $stmt->bindValue(':numeric_cutoff', (string) $cutoff, PDO::PARAM_STR);
+    $stmt->bindValue(':datetime_cutoff', date('Y/m/d H:i:s', $cutoff), PDO::PARAM_STR);
+    $stmt->execute();
+
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $ts = mini_invoice_time_ts($row['time_sell'] ?? '');
+        if ($ts === null) {
+            continue;
+        }
+        $key = date('Y-m-d', $ts);
+        if (!isset($days[$key])) {
+            continue;
+        }
+        $days[$key]['orders']++;
+        $days[$key]['amount'] += (int) ($row['price_product'] ?? 0);
+    }
+
+    return array_values($days);
+}
+
+/**
+ * Confirmed and pending deposit totals for a sales bot.
+ *
+ * Pending matches the open-payment statuses used by the deposit flows
+ * (Unpaid until a receipt is sent, waiting while it is reviewed).
+ */
+function mini_agent_deposit_totals(string $botToken, PDO $pdo): array
+{
+    $stmt = $pdo->prepare(
+        "SELECT
+            COALESCE(SUM(CASE WHEN payment_Status = 'paid' THEN price ELSE 0 END), 0) AS confirmed_sum,
+            COALESCE(SUM(CASE WHEN payment_Status IN ('Unpaid', 'waiting') THEN 1 ELSE 0 END), 0) AS pending_count,
+            COALESCE(SUM(CASE WHEN payment_Status IN ('Unpaid', 'waiting') THEN price ELSE 0 END), 0) AS pending_sum
+         FROM Payment_report WHERE bottype = ?"
+    );
+    $stmt->execute([$botToken]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    return [
+        'confirmed_sum' => (int) ($row['confirmed_sum'] ?? 0),
+        'pending_count' => (int) ($row['pending_count'] ?? 0),
+        'pending_sum' => (int) ($row['pending_sum'] ?? 0),
+    ];
+}
+
+function mini_agent_stats(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    $user = $context['user'];
+    $botsaz = $context['botsaz'];
+    $repId = (string) $user['id'];
+    $limits = agent_sale_limits_get($repId, $pdo);
+
+    // Optional period override, constrained to the same values the limits use.
+    $period = strtolower(trim(mini_scalar_str($data, 'period')));
+    if (!in_array($period, ['daily', 'monthly'], true)) {
+        $period = (string) ($limits['period'] ?? 'none');
+    }
+    if (!in_array($period, ['daily', 'monthly'], true)) {
+        $period = 'none';
+    }
+
+    // The caller's own sales bot token is the only ownership key used below.
+    $botToken = is_array($botsaz) ? (string) ($botsaz['bot_token'] ?? '') : '';
+    $activeStatuses = "('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold')";
+
+    $turnover = agent_sale_current_total($repId, $period, $pdo);
+    $orderCount = 0;
+    $activeServices = 0;
+    $customerCount = 0;
+    $confirmedSum = 0;
+    $pendingCount = 0;
+    $pendingSum = 0;
+
+    if ($botToken !== '') {
+        if ($period !== 'none') {
+            [$start, $end] = sale_period_bounds($period);
+            $stmt = $pdo->prepare(
+                "SELECT COUNT(*) FROM invoice
+                 WHERE bottype = :bot_token
+                   AND Status IN $activeStatuses
+                   AND time_sell BETWEEN :start AND :end"
+            );
+            $stmt->bindValue(':bot_token', $botToken, PDO::PARAM_STR);
+            $stmt->bindValue(':start', (string) $start, PDO::PARAM_STR);
+            $stmt->bindValue(':end', (string) $end, PDO::PARAM_STR);
+            $stmt->execute();
+            $orderCount = (int) $stmt->fetchColumn();
+        }
+
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE bottype = ? AND Status IN $activeStatuses");
+        $stmt->execute([$botToken]);
+        $activeServices = (int) $stmt->fetchColumn();
+
+        $stmt = $pdo->prepare('SELECT COUNT(DISTINCT id_user) FROM invoice WHERE bottype = ?');
+        $stmt->execute([$botToken]);
+        $customerCount = (int) $stmt->fetchColumn();
+
+        $depositTotals = mini_agent_deposit_totals($botToken, $pdo);
+        $confirmedSum = $depositTotals['confirmed_sum'];
+        $pendingCount = $depositTotals['pending_count'];
+        $pendingSum = $depositTotals['pending_sum'];
+    }
+    // Empty buckets keep the response shape stable when there is no sales bot.
+    $series = mini_agent_sales_series($botToken, $pdo);
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'period' => $period,
+            'turnover' => $turnover,
+            'orders' => $orderCount,
+            'active_services' => $activeServices,
+            'customers' => $customerCount,
+            'deposits' => [
+                'confirmed_sum' => $confirmedSum,
+                'pending_count' => $pendingCount,
+                'pending_sum' => $pendingSum,
+            ],
+            'series' => $series,
+        ],
+    ]);
+}
+
+function mini_agent_deposits(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    $botsaz = $context['botsaz'];
+    $botToken = is_array($botsaz) ? (string) ($botsaz['bot_token'] ?? '') : '';
+
+    $limit = mini_scalar_int($data, 'limit', 10);
+    if ($limit < 1) {
+        $limit = 10;
+    }
+    if ($limit > 10) {
+        $limit = 10;
+    }
+    $page = mini_scalar_int($data, 'page', 1);
+    if ($page < 1) {
+        $page = 1;
+    }
+    $offset = ($page - 1) * $limit;
+
+    $items = [];
+    $total = 0;
+    $totals = ['confirmed_sum' => 0, 'pending_count' => 0, 'pending_sum' => 0];
+
+    if ($botToken !== '') {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM Payment_report WHERE bottype = ?');
+        $stmt->execute([$botToken]);
+        $total = (int) $stmt->fetchColumn();
+
+        $totals = mini_agent_deposit_totals($botToken, $pdo);
+
+        $stmt = $pdo->prepare(
+            'SELECT id_order, price, payment_Status, time, Payment_Method
+             FROM Payment_report WHERE bottype = :bot_token
+             ORDER BY id DESC LIMIT :limit OFFSET :offset'
+        );
+        $stmt->bindValue(':bot_token', $botToken, PDO::PARAM_STR);
+        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            // Explicit whitelist: bottype/token never leaves the API.
+            $items[] = [
+                'id_order' => (string) ($row['id_order'] ?? ''),
+                'price' => (int) ($row['price'] ?? 0),
+                'payment_Status' => (string) ($row['payment_Status'] ?? ''),
+                'time' => (string) ($row['time'] ?? ''),
+                'Payment_Method' => (string) ($row['Payment_Method'] ?? ''),
+            ];
+        }
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'page' => $page,
+            'limit' => $limit,
+            'total' => $total,
+            'total_pages' => $total > 0 ? (int) ceil($total / $limit) : 0,
+            'totals' => $totals,
+            'items' => $items,
+        ],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -2412,6 +2670,8 @@ match ($action) {
     'wallet_topup' => mini_wallet_topup($data, $method),
     'payment_history' => mini_payment_history($data, $method),
     'agent_overview' => mini_agent_overview($data, $method),
+    'agent_stats' => mini_agent_stats($data, $method),
+    'agent_deposits' => mini_agent_deposits($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

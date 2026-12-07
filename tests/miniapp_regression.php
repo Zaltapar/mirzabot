@@ -141,7 +141,7 @@ check('service detail still fetches live panel data', strpos($serviceSrc, 'panel
 
 // --- Agent console: role fields and overview ---
 $agentContextSrc = between($miniapp, 'function mini_agent_context', 'function mini_agent_overview');
-$agentOverviewSrc = between($miniapp, 'function mini_agent_overview', 'match ($action)');
+$agentOverviewSrc = between($miniapp, 'function mini_agent_overview', 'function mini_invoice_time_ts');
 $userInfoSrc = between($miniapp, 'function mini_user_info', 'function mini_countries');
 check('agent overview action is registered', strpos($miniapp, "'agent_overview' => mini_agent_overview(") !== false);
 check('agent context re-reads the caller uncached', strpos($agentContextSrc, "'cache' => false") !== false);
@@ -167,6 +167,35 @@ check(
     && preg_match('~[\'"]webhook_secret[\'"]\s*=>~', $agentOverviewSrc) === 0
 );
 check('user_info exposes the raw role and is_agent', strpos($userInfoSrc, "'agent' =>") !== false && strpos($userInfoSrc, "'is_agent' =>") !== false);
+
+// --- Agent console: stats and deposits ---
+$invoiceTimeSrc = between($miniapp, 'function mini_invoice_time_ts', 'function mini_agent_sales_series');
+$agentSeriesSrc = between($miniapp, 'function mini_agent_sales_series', 'function mini_agent_deposit_totals');
+$agentDepositTotalsSrc = between($miniapp, 'function mini_agent_deposit_totals', 'function mini_agent_stats');
+$agentStatsSrc = between($miniapp, 'function mini_agent_stats', 'function mini_agent_deposits');
+$agentDepositsSrc = between($miniapp, 'function mini_agent_deposits', 'match ($action)');
+check('agent stats action is registered', strpos($miniapp, "'agent_stats' => mini_agent_stats(") !== false);
+check('agent deposits action is registered', strpos($miniapp, "'agent_deposits' => mini_agent_deposits(") !== false);
+check('agent stats rejects non-representatives', strpos($agentStatsSrc, 'mini_agent_context()') !== false && strpos($agentStatsSrc, "'not_agent'") !== false);
+check('agent deposits rejects non-representatives', strpos($agentDepositsSrc, 'mini_agent_context()') !== false && strpos($agentDepositsSrc, "'not_agent'") !== false);
+check('agent stats reuses the period turnover helper', strpos($agentStatsSrc, 'agent_sale_current_total(') !== false);
+check('agent stats scopes every query to the caller bot token', strpos($agentStatsSrc, 'bottype = :bot_token') !== false && substr_count($agentStatsSrc, 'bottype = ?') >= 2);
+check('agent stats counts orders inside the period', strpos($agentStatsSrc, 'SELECT COUNT(*) FROM invoice') !== false && strpos($agentStatsSrc, 'sale_period_bounds(') !== false);
+check('agent stats counts active services and distinct customers', strpos($agentStatsSrc, 'COUNT(DISTINCT id_user)') !== false);
+check('agent stats reports confirmed and pending deposits', strpos($agentStatsSrc, "'confirmed_sum' =>") !== false && strpos($agentStatsSrc, "'pending_count' =>") !== false && strpos($agentStatsSrc, "'pending_sum' =>") !== false);
+check('agent deposit totals are scoped to the sales bot', strpos($agentDepositTotalsSrc, 'FROM Payment_report WHERE bottype = ?') !== false);
+check('agent stats reuses the shared deposit totals', strpos($agentStatsSrc, 'mini_agent_deposit_totals(') !== false);
+check('agent stats normalizes numeric and legacy time_sell', strpos($invoiceTimeSrc, 'ctype_digit(') !== false && strpos($invoiceTimeSrc, 'strtotime(') !== false);
+check('agent stats series skips invalid timestamps', strpos($agentSeriesSrc, 'mini_invoice_time_ts(') !== false && strpos($agentSeriesSrc, 'continue;') !== false);
+check('agent stats series spans 14 days', strpos($agentSeriesSrc, '$i = 13; $i >= 0; $i--') !== false);
+check('agent stats series prefilters both time_sell formats', strpos($agentSeriesSrc, "time_sell REGEXP '^[0-9]+$'") !== false && strpos($agentSeriesSrc, 'CAST(time_sell AS UNSIGNED)') !== false && strpos($agentSeriesSrc, 'time_sell NOT REGEXP') !== false);
+check('deposit totals use the same confirmed key in both endpoints', strpos($agentDepositTotalsSrc, 'AS confirmed_sum') !== false && strpos($agentDepositsSrc, "'confirmed_sum' =>") !== false);
+check('agent stats never echoes the bot token', preg_match('~[\'"]bot_token[\'"]\s*=>~', $agentStatsSrc) === 0 && preg_match('~[\'"]webhook_secret[\'"]\s*=>~', $agentStatsSrc) === 0);
+check('agent deposits clamps the page size', strpos($agentDepositsSrc, 'if ($limit > 10)') !== false);
+check('agent deposits selects only public columns', strpos($agentDepositsSrc, 'SELECT id_order, price, payment_Status, time, Payment_Method') !== false);
+check('agent deposits is scoped to the caller bot token', strpos($agentDepositsSrc, 'WHERE bottype = :bot_token') !== false && strpos($agentDepositsSrc, 'mini_agent_deposit_totals(') !== false);
+check('agent deposits never returns bottype or token', preg_match('~[\'"]bottype[\'"]\s*=>~', $agentDepositsSrc) === 0 && preg_match('~[\'"]bot_token[\'"]\s*=>~', $agentDepositsSrc) === 0);
+check('agent deposits binds pagination as integers', strpos($agentDepositsSrc, "bindValue(':limit', \$limit, PDO::PARAM_INT)") !== false && strpos($agentDepositsSrc, "bindValue(':offset', \$offset, PDO::PARAM_INT)") !== false);
 
 // --- Channel gate ---
 check('channel check writes the joinchannel gate for the purchase flow', strpos($channelSrc, 'update("user", "joinchannel"') !== false && strpos($channelSrc, '"active"') !== false);
@@ -315,6 +344,20 @@ if ($targetFn === '' || $errorFn === '' || $checkFn === '') {
     check('channel check never calls getChatMember for an invite link', $invite['calls'] === []);
     check('channel check reports invite links as not checkable', ($invite['out']['obj']['channels'][0]['checkable'] ?? null) === false && isset($invite['out']['obj']['channels'][0]['error']));
     check('channel check keeps joinchannel closed for unverifiable channels', ($invite['updates'][0][2] ?? null) === '');
+}
+
+// Behavioral: invoice time normalization for the agent stats series.
+$timeFn = extractFunction($miniapp, 'mini_invoice_time_ts');
+if ($timeFn === '') {
+    check('invoice time normalization helper is extractable', false);
+} else {
+    eval($timeFn);
+    check('time_sell: numeric timestamp is kept', mini_invoice_time_ts('1700000000') === 1700000000);
+    check('time_sell: whitespace around a numeric timestamp is trimmed', mini_invoice_time_ts(' 1700000000 ') === 1700000000);
+    check('time_sell: legacy datetime is parsed like ISO', mini_invoice_time_ts('2024/01/15 10:30:00') === strtotime('2024-01-15 10:30:00'));
+    check('time_sell: empty value is skipped', mini_invoice_time_ts('') === null);
+    check('time_sell: invalid value is skipped', mini_invoice_time_ts('not-a-date') === null);
+    check('time_sell: zero is skipped', mini_invoice_time_ts('0') === null);
 }
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
