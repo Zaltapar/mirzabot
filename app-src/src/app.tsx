@@ -26,6 +26,9 @@ const ServiceDetailScreen = lazy(() =>
 const WalletScreen = lazy(() =>
   import('./screens/wallet').then((module) => ({ default: module.WalletScreen })),
 )
+const AgentScreen = lazy(() =>
+  import('./screens/agent').then((module) => ({ default: module.AgentScreen })),
+)
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -86,6 +89,14 @@ export function App() {
                     }
                   />
                   <Route path="account" element={<AccountScreen />} />
+                  <Route
+                    path="agent"
+                    element={
+                      <Suspense fallback={<RouteFallback />}>
+                        <AgentScreen />
+                      </Suspense>
+                    }
+                  />
                   <Route path="support" element={<SupportScreen />} />
                   <Route path="*" element={<NotFoundScreen />} />
                 </Route>

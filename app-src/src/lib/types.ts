@@ -17,6 +17,10 @@ export interface UserInfo {
   count_order: number
   count_payment: number
   group_type: string
+  /** Raw role code ('f', 'n', 'n2'); gate features on this, never on group_type. */
+  agent?: string
+  /** True only for representatives ('n' or 'n2'). */
+  is_agent?: boolean
   time_join: string
   affiliatescount: number | string
 }
@@ -197,4 +201,133 @@ export interface TestAccountResult {
   username: string
   subscription_url: string
   configs: unknown[]
+}
+
+// ---------------------------------------------------------------------------
+// Representative console (agent_* actions in api/miniapp.php)
+// ---------------------------------------------------------------------------
+
+export interface AgentBotInfo {
+  username: string
+  exists: boolean
+  webhook_configured: boolean
+  /** Unix timestamp of the sales bot row creation; 0 when unknown. */
+  time: number
+}
+
+export interface AgentSaleLimits {
+  min: number
+  max: number
+  /** 'daily' | 'monthly' | 'none'. */
+  period: string
+  cap: number
+  current: number
+  /** null when no cap is active for the current period. */
+  remaining: number | null
+}
+
+export interface AgentOverview {
+  /** Raw role code; 'n' or 'n2'. */
+  agent: string
+  is_agent: boolean
+  balance: number
+  expire: number
+  pricediscount: number
+  maxbuyagent: number
+  namecustom: string
+  register: number
+  botsaz: AgentBotInfo
+  sale_limits: AgentSaleLimits
+}
+
+export interface AgentStatsDay {
+  /** Gregorian Y-m-d bucket. */
+  date: string
+  orders: number
+  amount: number
+}
+
+export interface AgentStats {
+  /** 'daily' | 'monthly' | 'none'. */
+  period: string
+  turnover: number
+  orders: number
+  active_services: number
+  customers: number
+  deposits: {
+    confirmed_sum: number
+    pending_count: number
+    pending_sum: number
+  }
+  /** Last 14 days, oldest first. */
+  series: AgentStatsDay[]
+}
+
+export interface AgentCustomerItem {
+  customer_id: string
+  orders: number
+  paid_sum: number
+  /** Unix timestamp; null when the invoice time is unparseable. */
+  last_activity: number | null
+}
+
+export interface AgentCustomersPage {
+  q: string
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+  items: AgentCustomerItem[]
+}
+
+export interface AgentCustomerInvoice {
+  id_invoice: string
+  username: string
+  status: string
+  location: string
+  time_sell: string
+  note: string
+  volume: string
+  service_time: string
+  price: number
+}
+
+export interface AgentCustomerDetail {
+  customer_id: string
+  /** null when the wallet file is missing or unreadable. */
+  balance: number | null
+  invoices: AgentCustomerInvoice[]
+}
+
+export interface AgentDepositItem {
+  id_order: string
+  price: number
+  payment_Status: string
+  time: string
+  Payment_Method: string
+}
+
+export interface AgentDepositsPage {
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+  totals: {
+    confirmed_sum: number
+    pending_count: number
+    pending_sum: number
+  }
+  items: AgentDepositItem[]
+}
+
+export interface AgentNaming {
+  name: string
+  valid: boolean
+}
+
+export interface AgentPrices {
+  pricevolume: number
+  pricetime: number
+  minpricevolume: number
+  minpricetime: number
 }

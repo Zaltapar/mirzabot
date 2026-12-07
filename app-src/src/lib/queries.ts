@@ -2,6 +2,13 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { action, type ActionParams } from './api'
 import type {
+  AgentCustomerDetail,
+  AgentCustomersPage,
+  AgentDepositsPage,
+  AgentNaming,
+  AgentOverview,
+  AgentPrices,
+  AgentStats,
   Category,
   ChannelCheck,
   Country,
@@ -35,6 +42,13 @@ export const queryKeys = {
   terms: ['terms'] as const,
   channelCheck: ['channel_check'] as const,
   tickets: ['tickets'] as const,
+  agentOverview: ['agent', 'overview'] as const,
+  agentStats: ['agent', 'stats'] as const,
+  agentCustomersInfinite: (query: string) => ['agent', 'customers', 'infinite', query] as const,
+  agentCustomer: (customerId: string) => ['agent', 'customer', customerId] as const,
+  agentDepositsInfinite: ['agent', 'deposits', 'infinite'] as const,
+  agentNaming: ['agent', 'naming'] as const,
+  agentPrices: ['agent', 'prices'] as const,
 }
 
 export interface InvoicesData {
@@ -237,5 +251,100 @@ export function useCustomPrice(
     },
     enabled: countryId !== null,
     staleTime: 30_000,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Representative console
+// ---------------------------------------------------------------------------
+
+/** Role, balance, sale limits and sales-bot identity of the caller. */
+export function useAgentOverview(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.agentOverview,
+    queryFn: async () => (await action<AgentOverview>('agent_overview')).obj,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** Period turnover, order/service/customer counts, deposits and the 14-day series. */
+export function useAgentStats(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.agentStats,
+    queryFn: async () => (await action<AgentStats>('agent_stats')).obj,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** Customers of the caller's sales bot, filtered by an id prefix and paginated. */
+export function useAgentCustomersInfinite(enabled: boolean, search = '') {
+  return useInfiniteQuery({
+    queryKey: queryKeys.agentCustomersInfinite(search),
+    queryFn: async ({ pageParam }): Promise<AgentCustomersPage> => {
+      const response = await action<AgentCustomersPage>('agent_customers', {
+        q: search || undefined,
+        page: pageParam,
+        limit: 10,
+      })
+      return response.obj
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage && lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** One customer's services plus their wallet balance (balance may be null). */
+export function useAgentCustomer(enabled: boolean, customerId: string) {
+  return useQuery({
+    queryKey: queryKeys.agentCustomer(customerId),
+    queryFn: async () =>
+      (await action<AgentCustomerDetail>('agent_customer', { customer_id: customerId })).obj,
+    enabled: enabled && customerId.length > 0,
+    retry: false,
+    staleTime: 20_000,
+  })
+}
+
+/** Customer deposits through the sales bot, newest first, with running totals. */
+export function useAgentDepositsInfinite(enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.agentDepositsInfinite,
+    queryFn: async ({ pageParam }): Promise<AgentDepositsPage> => {
+      const response = await action<AgentDepositsPage>('agent_deposits', {
+        page: pageParam,
+        limit: 10,
+      })
+      return response.obj
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage && lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** Current naming prefix and whether the server considers it usable. */
+export function useAgentNaming(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.agentNaming,
+    queryFn: async () => (await action<AgentNaming>('agent_naming_get')).obj,
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
+/** Base volume/time prices (and their minimums) of the caller's sales bot. */
+export function useAgentPrices(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.agentPrices,
+    queryFn: async () => (await action<AgentPrices>('agent_prices_get')).obj,
+    enabled,
+    staleTime: 60_000,
   })
 }

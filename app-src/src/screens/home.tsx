@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
+import { AgentEntry } from '../components/agent/agent-entry'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { ConnectSheet } from '../components/service/connect-sheet'
@@ -357,6 +358,8 @@ export function HomeScreen() {
               {t('home.quickPlans')}
             </Link>
           </div>
+
+          {userInfo.data?.is_agent === true ? <AgentEntry className="mt-3" /> : null}
 
           <Link
             to="/support"

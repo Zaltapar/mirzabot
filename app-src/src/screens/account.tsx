@@ -21,6 +21,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
+import { AgentEntry } from '../components/agent/agent-entry'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { ConfirmSheet } from '../components/service/confirm-sheet'
@@ -530,6 +531,8 @@ export function AccountScreen() {
               </CardContent>
             </Card>
           ) : null}
+
+          {userInfo.data?.is_agent === true ? <AgentEntry className="mt-3" /> : null}
 
           <Link
             to="/support"
