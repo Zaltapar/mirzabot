@@ -1373,7 +1373,18 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.7.0
+- Mini app representative console (n/n2): overview with balance, expiry,
+  discount, purchase cap, sale limits and current/remaining turnover.
+- Representative stats: period turnover, orders, active services, customers,
+  14-day series, confirmed and pending customer deposits.
+- Customer list with search and a per-customer sheet showing services and
+  sales-bot wallet balance (read-only, path-confined).
+- Representative settings: custom naming prefix (now actually applied by the
+  sales bot) and base volume/time prices.
+- Mini app theme now follows the app's day/night setting over Telegram's
+  palette; channel membership check uses the correct chat id.
 v1.6.1
 - Hardened the updater: it now takes a database dump and a full file backup
   under /root before updating, keeps the rollback point, and stops loudly if
