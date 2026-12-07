@@ -172,6 +172,13 @@ function mini_scalar_int(array $data, string $key, int $default = 0): int
     return is_scalar($value) ? (int) $value : $default;
 }
 
+/** Invoice status is the fallback source of truth when no panel snapshot is cached. */
+function mini_invoice_db_status(array $invoice): string
+{
+    $status = strtolower(trim((string) ($invoice['Status'] ?? '')));
+    return $status !== '' ? $status : 'unknown';
+}
+
 function mini_invoices(array $data, string $method): void
 {
     global $pdo, $textbotlang, $ManagePanel;
@@ -210,7 +217,7 @@ function mini_invoices(array $data, string $method): void
     $countStmt->execute();
     $totalItems = $countStmt->fetchColumn();
     $totalPages = ceil($totalItems / $limit);
-    $stmt = $pdo->prepare("SELECT username,note,Service_location FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') $querywhere  ORDER BY time_sell DESC LIMIT :limit OFFSET :offset ");
+    $stmt = $pdo->prepare("SELECT username,note,Service_location,Status FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') $querywhere  ORDER BY time_sell DESC LIMIT :limit OFFSET :offset ");
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_INT);
     $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
@@ -225,17 +232,15 @@ function mini_invoices(array $data, string $method): void
         foreach ($invoices as $invoice) {
             $loc = (string) $invoice['Service_location'];
             $u = (string) $invoice['username'];
-            // Fast path: serve the last cached snapshot (any age) with no HTTP.
-            // Mutations bust the cache for that user, so a change forces a refresh.
+            // List endpoint: only read the existing cache, never the panel.
+            // A live lookup costs 1-5s per row, so on a cold cache we fall back
+            // to the invoice status instead. The detail endpoint (mini_service)
+            // is where live panel data is fetched for a single service.
             $DataUserOut = panelUserStale($loc, $u);
-            $fromLive = false;
-            if ($DataUserOut === null) {
-                $DataUserOut = panelUserCached($loc, $u, 60);
-                $fromLive = true;
-            }
-            if (!is_array($DataUserOut) || ($DataUserOut['status'] ?? '') == "Unsuccessful") {
+            $hasSnapshot = is_array($DataUserOut) && ($DataUserOut['status'] ?? '') != "Unsuccessful";
+            if (!$hasSnapshot) {
                 $expire = $textbotlang['common']['labels']['unknown'];
-                $status = "unknown";
+                $status = mini_invoice_db_status($invoice);
             } else {
                 $expire = $DataUserOut['expire'] ? jdate('Y/m/d', $DataUserOut['expire']) : $textbotlang['common']['labels']['unlimited'];
                 $status = $DataUserOut['status'];
@@ -245,7 +250,7 @@ function mini_invoices(array $data, string $method): void
                 'status' => $status,
                 'expire' => $expire,
                 'note' => $invoice['note'],
-                'cached' => !$fromLive,
+                'cached' => $hasSnapshot,
             ];
         }
     }

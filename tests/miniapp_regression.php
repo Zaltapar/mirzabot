@@ -131,6 +131,14 @@ check('language is loaded for the caller from the supported whitelist', strpos($
 check('ownership ignores removed historical usernames', strpos($miniapp, "Status IS NULL OR LOWER(Status) NOT IN ('removebyadmin', 'removebyuser')") !== false && strpos($miniapp, 'ORDER BY time_sell DESC LIMIT 1') !== false);
 check('usertest restores the attempt limit on failure', strpos($usertestSrc, '$attemptLimit - 1') !== false && strpos($usertestSrc, 'update("user", "limit_usertest", $attemptLimit, "id", $user_id)') !== false);
 
+// --- Services list stays fast: cached panel data only ---
+$invoicesSrc = between($miniapp, 'function mini_invoices', 'function mini_service');
+$serviceSrc = between($miniapp, 'function mini_service', 'function mini_user_info');
+check('services list reads only cached panel data', strpos($invoicesSrc, 'panelUserStale(') !== false);
+check('services list never fetches from the panel', strpos($invoicesSrc, 'panelUserCached(') === false && strpos($invoicesSrc, '->DataUser(') === false);
+check('services list falls back to the invoice status with a cached marker', strpos($invoicesSrc, 'Service_location,Status FROM invoice') !== false && strpos($invoicesSrc, 'mini_invoice_db_status(') !== false && strpos($invoicesSrc, "'cached' => \$hasSnapshot") !== false && strpos(between($miniapp, 'function mini_invoice_db_status', 'function mini_invoices'), "strtolower(trim((string) (\$invoice['Status'] ?? '')))") !== false);
+check('service detail still fetches live panel data', strpos($serviceSrc, 'panelUserCached(') !== false);
+
 // --- Channel gate ---
 check('channel check writes the joinchannel gate for the purchase flow', strpos($channelSrc, 'update("user", "joinchannel"') !== false && strpos($channelSrc, '"active"') !== false);
 
