@@ -1373,7 +1373,16 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.6.0
+- Mini app rebuilt from source (app-src/) with a modern Telegram-native UI:
+  theme integration, safe areas, haptics, Main/Back buttons, RTL Persian and
+  English, Vazirmatn.
+- Mini app screens: home dashboard, plans and checkout, wallet top-up and
+  payment history, services, service detail (QR, sub link, configs, note,
+  toggle, rotate link, delete expired, report issue), account, support.
+- Mini app now serves the rebuilt bundle by default; tester builds remain at
+  ?next=1. App source and build scripts are committed.
 v1.5.1
 - Mini app API: rate-limited verification, expiring tokens, logout, audit log.
 - Mini app API: idempotent purchase, renew, wallet top-up and test accounts.
