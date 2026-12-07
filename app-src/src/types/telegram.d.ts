@@ -88,6 +88,8 @@ interface TelegramWebApp {
   openTelegramLink?(url: string): void
   onEvent(event: string, callback: () => void): void
   offEvent(event: string, callback: () => void): void
+  disableVerticalSwipes?(): void
+  enableVerticalSwipes?(): void
   BackButton: TelegramBackButton
   MainButton: TelegramMainButton
   HapticFeedback: TelegramHapticFeedback

@@ -11,14 +11,17 @@ import { SessionProvider } from './lib/session'
 import { AccountScreen } from './screens/account'
 import { HomeScreen } from './screens/home'
 import { NotFoundScreen } from './screens/not-found'
-import { ServiceDetailScreen } from './screens/service-detail'
 import { ServicesScreen } from './screens/services'
 import { SupportScreen } from './screens/support'
 import { WalletScreen } from './screens/wallet'
 
-// The buying flow is the heaviest screen; keep it out of the entry chunk.
+// The buying flow and the service detail are the heaviest screens; keep them
+// out of the entry chunk.
 const PlansScreen = lazy(() =>
   import('./screens/plans').then((module) => ({ default: module.PlansScreen })),
+)
+const ServiceDetailScreen = lazy(() =>
+  import('./screens/service-detail').then((module) => ({ default: module.ServiceDetailScreen })),
 )
 
 const queryClient = new QueryClient({
@@ -61,7 +64,14 @@ export function App() {
                   }
                 />
                 <Route path="services" element={<ServicesScreen />} />
-                <Route path="services/:username" element={<ServiceDetailScreen />} />
+                <Route
+                  path="services/:username"
+                  element={
+                    <Suspense fallback={<RouteFallback />}>
+                      <ServiceDetailScreen />
+                    </Suspense>
+                  }
+                />
                 <Route path="wallet" element={<WalletScreen />} />
                 <Route path="account" element={<AccountScreen />} />
                 <Route path="support" element={<SupportScreen />} />

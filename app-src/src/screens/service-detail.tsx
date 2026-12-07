@@ -1,48 +1,157 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
-  CalendarClock,
+  ChevronRight,
   Copy,
+  Eye,
+  EyeOff,
+  FileText,
   Gauge,
-  Globe2,
-  QrCode,
-  Wifi,
+  Gift,
+  KeyRound,
+  Link2,
+  MessageSquareWarning,
+  Pencil,
+  Power,
+  RefreshCw,
+  RotateCw,
+  Trash2,
+  WifiOff,
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
-import { useCallback } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { Page } from '../components/layout/page'
+import { ConfirmSheet } from '../components/service/confirm-sheet'
+import { NoteSheet } from '../components/service/note-sheet'
+import { ReportSheet } from '../components/service/report-sheet'
+import { SubscriptionBlock } from '../components/service/subscription-block'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
-import { ErrorState, ListSkeleton } from '../components/ui/state'
+import { Switch } from '../components/ui/switch'
+import { EmptyState, ErrorState, ListSkeleton } from '../components/ui/state'
+import { copyText } from '../lib/clipboard'
 import { apiErrorMessage } from '../lib/error-message'
-import { formatTraffic } from '../lib/format'
-import { useI18n } from '../lib/i18n'
-import { useService } from '../lib/queries'
+import { formatNumber, formatTraffic, localizeDigits } from '../lib/format'
+import { useI18n, type TranslationKey } from '../lib/i18n'
+import { daysLeftFromExpire } from '../lib/jalali'
+import { queryKeys, useFeatureStatus, useInvoices, useInvoicesInfinite, useService } from '../lib/queries'
 import { useSession } from '../lib/session'
+import {
+  deleteExpiredService,
+  editServiceNote,
+  guardReportText,
+  guardUsername,
+  reportServiceIssue,
+  rotateSubscriptionLink,
+  toggleService,
+} from '../lib/service-actions'
 import { statusBadgeVariant, statusLabelKey } from '../lib/status'
+import {
+  clearCachedSubscription,
+  readCachedSubscription,
+  writeCachedSubscription,
+} from '../lib/subscription-cache'
 import { haptic } from '../lib/telegram'
+import type { ServiceConfig, ServiceDetail } from '../lib/types'
 import { useBackButton } from '../lib/use-telegram'
+
+function finite(value: unknown, fallback = 0): number {
+  const numeric = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(numeric) ? numeric : fallback
+}
 
 function StatRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-border py-2 text-sm last:border-b-0">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate font-medium" dir="auto">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 truncate text-end font-medium" dir="auto">
         {value}
       </dd>
     </div>
   )
 }
 
+function TrafficStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl bg-muted/60 px-2 py-2 text-center">
+      <p className="text-[10px] text-muted-foreground">{label}</p>
+      <p className="mt-0.5 truncate text-xs font-semibold tabular-nums">{value}</p>
+    </div>
+  )
+}
+
+const CONFIG_TYPE_KEYS: Record<ServiceConfig['type'], TranslationKey> = {
+  link: 'service.typeLink',
+  config: 'service.typeConfig',
+  file: 'service.typeFile',
+  password: 'service.typePassword',
+}
+
+const CONFIG_TYPE_ICONS = {
+  link: Link2,
+  config: FileText,
+  file: FileText,
+  password: KeyRound,
+} as const
+
 export function ServiceDetailScreen() {
   const { t, lang } = useI18n()
-  const { username = '' } = useParams()
+  const params = useParams()
+  const username = guardUsername(params.username)
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const session = useSession()
-  const service = useService(username, session.status === 'ready')
+  const ready = session.status === 'ready'
+
+  const service = useService(username, ready)
+  const features = useFeatureStatus(ready)
+  const invoices = useInvoicesInfinite(ready, '')
+
+  const invoiceRow = useMemo(() => {
+    if (!username) return undefined
+    const rows = (invoices.data?.pages ?? []).flatMap((page) => page.invoices ?? [])
+    const needle = username.toLowerCase()
+    return rows.find((row) => String(row.username).toLowerCase() === needle)
+  }, [invoices.data, username])
+
+  // The list is paginated (max 10 per page), so a service opened directly may
+  // not be on page 1. The invoices action supports a username search: only ask
+  // for it when the cached list did not already contain the service.
+  const directInvoice = useInvoices(
+    ready && username.length > 0 && !invoices.isPending && !invoiceRow,
+    1,
+    username,
+  )
+  const invoice =
+    invoiceRow ??
+    directInvoice.data?.invoices.find(
+      (row) => String(row.username).toLowerCase() === username.toLowerCase(),
+    )
+
+  const [cacheBust, setCacheBust] = useState(0)
+  const cached = useMemo(() => readCachedSubscription(username), [username, cacheBust])
+
+  const [noteOverride, setNoteOverride] = useState<string | null>(null)
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [rotateOpen, setRotateOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [revealedPasswords, setRevealedPasswords] = useState<Record<number, boolean>>({})
+
+  const data: ServiceDetail | undefined = service.data
+  const liveLink =
+    (data?.service_output ?? []).find(
+      (config) => config && config.type === 'link' && config.value,
+    )?.value ?? ''
+  // Cached links only fill the gap when the API has no answer at all.
+  const subLink = liveLink || (!data ? cached?.link ?? '' : '')
+
+  useEffect(() => {
+    if (username && liveLink) writeCachedSubscription(username, liveLink)
+  }, [username, liveLink])
 
   const goBack = useCallback(() => {
     if (window.history.length > 1) navigate(-1)
@@ -51,28 +160,173 @@ export function ServiceDetailScreen() {
 
   useBackButton(goBack)
 
-  const copyText = useCallback(
-    async (value: string) => {
-      try {
-        await navigator.clipboard.writeText(value)
-        toast.success(t('common.copied'))
-        haptic.notification('success')
-      } catch {
-        toast.error(t('errors.unknown'))
-      }
-    },
-    [t],
-  )
+  const panelStatus = String(data?.status ?? '').trim().toLowerCase()
+  const invoiceStatus = String(invoice?.status ?? '').trim().toLowerCase()
+  const normalizedStatus = panelStatus || invoiceStatus
+  const statusLabel = normalizedStatus ? t(statusLabelKey(normalizedStatus)) : ''
 
-  const data = service.data
-  const firstLink = data?.service_output.find(
-    (config) => config.type === 'link' || config.type === 'config',
+  const totalGb = finite(data?.total_traffic_gb)
+  const usedGb = finite(data?.used_traffic_gb)
+  const remainingGb = finite(data?.remaining_traffic_gb)
+  const unlimitedTraffic = totalGb <= 0
+  const percent = unlimitedTraffic ? 0 : Math.min(100, Math.round((usedGb / totalGb) * 100))
+  const percentText = localizeDigits(String(percent), lang)
+
+  const daysInfo = data ? daysLeftFromExpire(data.expiration_time) : null
+  const expiryText = data
+    ? localizeDigits(String(data.expiration_time || t('common.unknown')), lang)
+    : ''
+
+  const canToggle =
+    (normalizedStatus === 'active' || normalizedStatus === 'disabled') &&
+    features.data?.toggle_service !== false
+  const checked = normalizedStatus === 'active'
+
+  const allowNote = features.data?.edit_note !== false
+  const allowRotate = features.data?.change_link !== false
+  const allowReport = features.data?.report_issue !== false
+  const invoiceAllowsDelete = invoiceStatus === 'end_of_time' || invoiceStatus === 'end_of_volume'
+  const panelAllowsDelete = ['expired', 'end_of_time', 'end_of_volume', 'limited'].includes(
+    normalizedStatus,
+  )
+  const canDelete =
+    features.data?.delete_expired !== false && (invoice ? invoiceAllowsDelete : panelAllowsDelete)
+
+  const note = noteOverride ?? invoice?.note ?? ''
+  // Once the invoice row leaves the list (e.g. after disabling the service) the
+  // last known note stays visible instead of appearing to be lost.
+  const lastNoteRef = useRef('')
+  useEffect(() => {
+    if (note) lastNoteRef.current = note
+  }, [note])
+  const displayedNote = note || lastNoteRef.current
+
+  const showError = (error: unknown) => {
+    haptic.notification('error')
+    toast.error(apiErrorMessage(error, t))
+  }
+
+  const toggle = useMutation({
+    mutationFn: (next: boolean) => toggleService(username, next),
+    onSuccess: (result) => {
+      haptic.notification('success')
+      toast.success(t('service.toggleSuccess'))
+      const nextStatus =
+        typeof result?.status === 'string' ? result.status.trim().slice(0, 32) : ''
+      if (nextStatus) {
+        queryClient.setQueryData<ServiceDetail>(queryKeys.service(username), (old) =>
+          old ? { ...old, status: nextStatus } : old,
+        )
+      } else {
+        void service.refetch()
+      }
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] })
+    },
+    onError: showError,
+  })
+
+  const noteMutation = useMutation({
+    mutationFn: (value: string) => editServiceNote(username, value),
+    onSuccess: (result) => {
+      haptic.notification('success')
+      toast.success(t('service.noteSaved'))
+      setNoteOverride(typeof result?.note === 'string' ? result.note : '')
+      setNoteOpen(false)
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] })
+    },
+    onError: showError,
+  })
+
+  const rotate = useMutation({
+    mutationFn: () => rotateSubscriptionLink(username),
+    onSuccess: (result) => {
+      haptic.notification('success')
+      toast.success(t('service.rotateSuccess'))
+      const newLink = typeof result?.subscription_url === 'string' ? result.subscription_url.trim() : ''
+      if (newLink) {
+        writeCachedSubscription(username, newLink)
+        queryClient.setQueryData<ServiceDetail>(queryKeys.service(username), (old) => {
+          if (!old) return old
+          const rest = old.service_output.filter((config) => config.type !== 'link')
+          return { ...old, service_output: [{ type: 'link', value: newLink }, ...rest] }
+        })
+        setCacheBust((value) => value + 1)
+      } else {
+        void service.refetch()
+      }
+      setRotateOpen(false)
+    },
+    onError: (error) => {
+      setRotateOpen(false)
+      showError(error)
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: () => deleteExpiredService(username),
+    onSuccess: () => {
+      haptic.notification('success')
+      toast.success(t('service.deleteSuccess'))
+      clearCachedSubscription(username)
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
+      navigate('/services', { replace: true })
+    },
+    onError: (error) => {
+      setDeleteOpen(false)
+      showError(error)
+    },
+  })
+
+  const report = useMutation({
+    mutationFn: (text: string) => {
+      const context = [
+        `Service: ${username}`,
+        data?.product_name ? `Product: ${data.product_name}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+      const message = guardReportText(text)
+      // Keep the whole payload inside the handler's 2000-char limit: the
+      // service context is prepended, so the user text gets the rest.
+      const budget = Math.max(0, 2000 - context.length - 2)
+      return reportServiceIssue(username, `${context}\n\n${message.slice(0, budget)}`)
+    },
+    onSuccess: (result) => {
+      haptic.notification('success')
+      const ticket = typeof result?.ticket === 'string' ? result.ticket : ''
+      toast.success(
+        ticket
+          ? `${t('service.reportSuccess')} · ${t('service.reportTicket', { ticket })}`
+          : t('service.reportSuccess'),
+      )
+      setReportOpen(false)
+    },
+    onError: showError,
+  })
+
+  const copyValue = async (value: string) => {
+    const ok = await copyText(value)
+    if (ok) {
+      haptic.notification('success')
+      toast.success(t('common.copied'))
+    } else {
+      haptic.notification('error')
+      toast.error(t('service.copyFailed'))
+    }
+  }
+
+  const barTone =
+    percent >= 90 ? 'bg-destructive' : percent >= 70 ? 'bg-amber-500' : 'bg-primary'
+
+  const configs = (data?.service_output ?? []).filter(
+    (config) => config && config.type !== 'link' && typeof config.value === 'string',
   )
 
   return (
     <Page
       title={t('service.title')}
-      subtitle={username || undefined}
+      subtitle={data?.product_name || username || undefined}
       action={
         <Button variant="ghost" size="icon" aria-label={t('common.back')} onClick={goBack}>
           <ArrowLeft className="size-5 rtl:rotate-180" aria-hidden />
@@ -80,155 +334,387 @@ export function ServiceDetailScreen() {
       }
     >
       {session.status !== 'ready' ? (
-        <ErrorState title={t('auth.openInTelegram')} message={t('auth.openInTelegramDesc')} />
+        session.status === 'checking' ? (
+          <ListSkeleton rows={3} />
+        ) : (
+          <EmptyState
+            icon={WifiOff}
+            title={t('auth.openInTelegram')}
+            description={t('auth.openInTelegramDesc')}
+          />
+        )
+      ) : !username ? (
+        <ErrorState title={t('service.notFound')} message={t('service.notFoundDesc')} />
       ) : service.isPending ? (
-        <ListSkeleton rows={3} />
-      ) : service.isError ? (
+        <ListSkeleton rows={4} />
+      ) : service.isError && !cached ? (
         <ErrorState
           title={t('service.notFound')}
           message={apiErrorMessage(service.error, t)}
           retryLabel={t('common.retry')}
           onRetry={() => void service.refetch()}
         />
-      ) : data ? (
+      ) : !data ? (
+        <Card>
+          <CardContent className="space-y-3 pt-4">
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-6 text-amber-700 dark:text-amber-400">
+              <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <p>{t('service.offlineNotice')}</p>
+            </div>
+            <bdi dir="ltr" className="block truncate font-mono text-sm font-semibold">
+              {username}
+            </bdi>
+            <SubscriptionBlock link={subLink} cached showQr />
+            <Button variant="outline" className="w-full" onClick={() => void service.refetch()}>
+              <RefreshCw className="size-4" aria-hidden />
+              {t('common.retry')}
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
         <div className="space-y-3">
           <Card>
-            <CardHeader className="flex-row items-center justify-between gap-2">
-              <div className="min-w-0">
-                <CardTitle className="truncate font-mono" dir="ltr">
-                  {data.username}
-                </CardTitle>
-                <p className="truncate text-xs text-muted-foreground">{data.product_name}</p>
+            <CardContent className="pt-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold">
+                    {data.product_name || t('service.title')}
+                  </p>
+                  <bdi
+                    dir="ltr"
+                    className="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
+                  >
+                    {data.username || username}
+                  </bdi>
+                </div>
+                <Badge variant={statusBadgeVariant(normalizedStatus)} className="shrink-0">
+                  {statusLabel || t('status.unknown')}
+                </Badge>
               </div>
-              <Badge variant={statusBadgeVariant(data.status)}>
-                {t(statusLabelKey(data.status))}
-              </Badge>
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>{t('service.traffic')}</span>
-                <span className="tabular-nums">
-                  {formatTraffic(data.used_traffic_gb, lang)} / {formatTraffic(data.total_traffic_gb, lang)}
-                </span>
-              </div>
-              <div
-                className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={
-                  data.total_traffic_gb > 0
-                    ? Math.min(100, Math.round((data.used_traffic_gb / data.total_traffic_gb) * 100))
-                    : 0
-                }
-              >
-                <div
-                  className="h-full rounded-full bg-primary transition-[width]"
-                  style={{
-                    width: `${
-                      data.total_traffic_gb > 0
-                        ? Math.min(100, Math.round((data.used_traffic_gb / data.total_traffic_gb) * 100))
-                        : 0
-                    }%`,
+
+              <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-muted/50 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-xs font-medium">
+                    <Power className="size-3.5 text-primary" aria-hidden />
+                    {t('service.toggle')}
+                  </p>
+                  <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
+                    {canToggle ? t('service.toggleHint') : t('service.toggleBlocked')}
+                  </p>
+                </div>
+                <Switch
+                  checked={checked}
+                  onCheckedChange={(next) => {
+                    haptic.selection()
+                    toggle.mutate(next)
                   }}
+                  disabled={!canToggle}
+                  pending={toggle.isPending}
+                  label={t('service.toggle')}
                 />
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {t('service.remaining')}:{' '}
-                <span className="font-medium text-foreground">
-                  {formatTraffic(data.remaining_traffic_gb, lang)}
-                </span>
-              </p>
+
+              {normalizedStatus === 'disabled' ? (
+                <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <WifiOff className="size-3.5" aria-hidden />
+                  {t('service.disabledNotice')}
+                </p>
+              ) : null}
             </CardContent>
           </Card>
 
           <Card>
-            <CardContent className="pt-4">
-              <dl>
-                <StatRow label={t('service.expire')} value={data.expiration_time} />
-                <StatRow label={t('service.status')} value={t(statusLabelKey(data.status))} />
-                <StatRow label={t('service.lastUpdate')} value={data.last_subscription_update ?? '—'} />
-                <StatRow label={t('service.online')} value={data.online_at} />
+            <CardHeader className="flex-row items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <Gauge className="size-4 text-primary" aria-hidden />
+                {t('service.usage')}
+              </CardTitle>
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {unlimitedTraffic
+                  ? t('service.unlimitedTraffic')
+                  : t('service.percentUsed', { percent: percentText })}
+              </span>
+            </CardHeader>
+            <CardContent>
+              <div
+                className="h-2.5 overflow-hidden rounded-full bg-muted"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                aria-label={t('service.usage')}
+              >
+                <div
+                  className={`h-full rounded-full transition-[width] ${barTone}`}
+                  style={{ width: `${unlimitedTraffic ? 100 : percent}%` }}
+                />
+              </div>
+
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                <TrafficStat label={t('service.used')} value={formatTraffic(usedGb, lang)} />
+                <TrafficStat
+                  label={t('service.remaining')}
+                  value={unlimitedTraffic ? '∞' : formatTraffic(remainingGb, lang)}
+                />
+                <TrafficStat
+                  label={t('service.total')}
+                  value={unlimitedTraffic ? '∞' : formatTraffic(totalGb, lang)}
+                />
+              </div>
+
+              <dl className="mt-3">
+                <StatRow label={t('service.expire')} value={expiryText} />
+                {daysInfo && !daysInfo.unlimited ? (
+                  <StatRow
+                    label={t('service.daysLeft')}
+                    value={
+                      daysInfo.days > 0
+                        ? t('home.daysLeft', { days: formatNumber(daysInfo.days, lang) })
+                        : daysInfo.days === 0
+                          ? t('home.expiresToday')
+                          : t('home.expiredAgo')
+                    }
+                  />
+                ) : null}
+                <StatRow
+                  label={t('service.online')}
+                  value={localizeDigits(String(data.online_at || t('common.unknown')), lang)}
+                />
+                <StatRow
+                  label={t('service.lastUpdate')}
+                  value={
+                    data.last_subscription_update
+                      ? localizeDigits(String(data.last_subscription_update), lang)
+                      : '—'
+                  }
+                />
               </dl>
             </CardContent>
           </Card>
 
           <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Globe2 className="size-4 text-primary" aria-hidden />
-                {t('service.configs')}
+            <CardHeader className="flex-row items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <Link2 className="size-4 text-primary" aria-hidden />
+                {t('service.subscription')}
               </CardTitle>
+              {allowRotate ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    haptic.selection()
+                    setRotateOpen(true)
+                  }}
+                >
+                  <RotateCw className="size-3.5" aria-hidden />
+                  {t('service.rotate')}
+                </Button>
+              ) : null}
             </CardHeader>
-            <CardContent className="space-y-2">
-              {data.service_output.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{t('service.noConfigs')}</p>
-              ) : (
-                data.service_output.map((config, index) => (
-                  <div
-                    key={`${config.type}-${index}`}
-                    className="flex items-center gap-2 rounded-xl border border-border bg-background p-2"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                        {config.type}
-                      </p>
-                      <p className="truncate font-mono text-xs" dir="ltr">
-                        {config.value || '—'}
-                      </p>
-                    </div>
-                    {config.value ? (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={t('common.copy')}
-                        onClick={() => void copyText(config.value)}
-                      >
-                        <Copy className="size-4" aria-hidden />
-                      </Button>
-                    ) : null}
-                  </div>
-                ))
-              )}
+            <CardContent>
+              <SubscriptionBlock link={subLink} cached={!liveLink && !data && Boolean(cached)} />
             </CardContent>
           </Card>
 
-          {firstLink?.value ? (
+          {configs.length > 0 ? (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <QrCode className="size-4 text-primary" aria-hidden />
-                  {t('service.qr')}
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <FileText className="size-4 text-primary" aria-hidden />
+                  {t('service.configs')}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="flex justify-center">
-                <QRCodeSVG
-                  value={firstLink.value}
-                  size={168}
-                  level="M"
-                  bgColor="#ffffff"
-                  fgColor="#0b1220"
-                  marginSize={2}
-                />
+              <CardContent className="space-y-2">
+                {configs.map((config, index) => {
+                  const Icon = CONFIG_TYPE_ICONS[config.type] ?? FileText
+                  const isPassword = config.type === 'password'
+                  const revealed = revealedPasswords[index] ?? false
+                  const display =
+                    isPassword && !revealed
+                      ? '•'.repeat(Math.min(16, config.value.length || 8))
+                      : config.value
+                  return (
+                    <div
+                      key={`${config.type}-${index}`}
+                      className="rounded-xl border border-border bg-background p-2"
+                    >
+                      <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                        <Icon className="size-3" aria-hidden />
+                        {t(CONFIG_TYPE_KEYS[config.type] ?? 'service.typeConfig')}
+                        {config.filename ? (
+                          <bdi dir="ltr" className="ms-1 truncate normal-case tracking-normal">
+                            {config.filename}
+                          </bdi>
+                        ) : null}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2">
+                        <bdi
+                          dir="ltr"
+                          title={isPassword && !revealed ? undefined : config.value}
+                          className="min-w-0 flex-1 break-all font-mono text-[11px] leading-5"
+                        >
+                          {display}
+                        </bdi>
+                        {isPassword ? (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8 shrink-0"
+                            aria-label={revealed ? t('common.close') : t('service.typePassword')}
+                            onClick={() =>
+                              setRevealedPasswords((current) => ({
+                                ...current,
+                                [index]: !revealed,
+                              }))
+                            }
+                          >
+                            {revealed ? (
+                              <EyeOff className="size-4" aria-hidden />
+                            ) : (
+                              <Eye className="size-4" aria-hidden />
+                            )}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 shrink-0"
+                          aria-label={t('common.copy')}
+                          onClick={() => void copyValue(config.value)}
+                        >
+                          <Copy className="size-4" aria-hidden />
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })}
               </CardContent>
             </Card>
           ) : null}
 
-          <div className="grid grid-cols-3 gap-2 text-center text-[11px] text-muted-foreground">
-            <div className="rounded-xl border border-border bg-card p-2">
-              <Gauge className="mx-auto mb-1 size-4" aria-hidden />
-              {formatTraffic(data.used_traffic_gb, lang)}
-            </div>
-            <div className="rounded-xl border border-border bg-card p-2">
-              <CalendarClock className="mx-auto mb-1 size-4" aria-hidden />
-              {data.expiration_time}
-            </div>
-            <div className="rounded-xl border border-border bg-card p-2">
-              <Wifi className="mx-auto mb-1 size-4" aria-hidden />
-              {data.online_at}
-            </div>
-          </div>
+          <Card>
+            <CardHeader className="flex-row items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <Pencil className="size-4 text-primary" aria-hidden />
+                {t('service.note')}
+              </CardTitle>
+              {allowNote ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    haptic.selection()
+                    setNoteOpen(true)
+                  }}
+                >
+                  {t('common.change')}
+                </Button>
+              ) : null}
+            </CardHeader>
+            <CardContent>
+              <p className="text-xs leading-6 text-muted-foreground">
+                {displayedNote || t('service.noteEmpty')}
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm">{t('service.dangerZone')}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <Link
+                to="/plans"
+                onClick={() => haptic.selection()}
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
+              >
+                <span className="flex items-center gap-2">
+                  <Gift className="size-4 text-primary" aria-hidden />
+                  {t('service.renew')}
+                </span>
+                <ChevronRight className="size-4 text-muted-foreground rtl:rotate-180" aria-hidden />
+              </Link>
+
+              {allowReport ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.selection()
+                    setReportOpen(true)
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
+                >
+                  <span className="flex items-center gap-2">
+                    <MessageSquareWarning className="size-4 text-amber-500" aria-hidden />
+                    {t('service.report')}
+                  </span>
+                  <ChevronRight className="size-4 text-muted-foreground rtl:rotate-180" aria-hidden />
+                </button>
+              ) : null}
+
+              {canDelete ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.selection()
+                    setDeleteOpen(true)
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive transition-colors hover:bg-destructive/10"
+                >
+                  <span className="flex items-center gap-2">
+                    <Trash2 className="size-4" aria-hidden />
+                    {t('service.delete')}
+                  </span>
+                  <ChevronRight className="size-4 opacity-70 rtl:rotate-180" aria-hidden />
+                </button>
+              ) : null}
+            </CardContent>
+          </Card>
         </div>
+      )}
+
+      {noteOpen ? (
+        <NoteSheet
+          initialNote={displayedNote}
+          pending={noteMutation.isPending}
+          onClose={() => setNoteOpen(false)}
+          onSave={(value) => noteMutation.mutate(value)}
+        />
+      ) : null}
+
+      {rotateOpen ? (
+        <ConfirmSheet
+          title={t('service.rotateTitle')}
+          description={t('service.rotateWarning')}
+          confirmLabel={t('service.rotateConfirm')}
+          pending={rotate.isPending}
+          destructive
+          onConfirm={() => rotate.mutate()}
+          onClose={() => setRotateOpen(false)}
+        />
+      ) : null}
+
+      {deleteOpen ? (
+        <ConfirmSheet
+          title={t('service.deleteTitle')}
+          description={t('service.deleteWarning')}
+          confirmLabel={t('service.deleteConfirm')}
+          pending={remove.isPending}
+          destructive
+          onConfirm={() => remove.mutate()}
+          onClose={() => setDeleteOpen(false)}
+        />
+      ) : null}
+
+      {reportOpen ? (
+        <ReportSheet
+          username={username}
+          productName={data?.product_name ?? ''}
+          pending={report.isPending}
+          onClose={() => setReportOpen(false)}
+          onSubmit={(text) => report.mutate(text)}
+        />
       ) : null}
     </Page>
   )

@@ -1,96 +1,381 @@
-import { ArrowUpRight, CreditCard, Layers, LifeBuoy, Send, Wallet } from 'lucide-react'
-import { Link } from 'react-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  ArrowUpRight,
+  CalendarClock,
+  ChevronRight,
+  Copy,
+  CreditCard,
+  Gift,
+  Layers,
+  LifeBuoy,
+  Plus,
+  Wallet,
+} from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { toast } from 'sonner'
 
 import { Page } from '../components/layout/page'
+import { ConnectSheet } from '../components/service/connect-sheet'
+import { Badge } from '../components/ui/badge'
+import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
+import { ProgressRing } from '../components/ui/progress-ring'
 import { Skeleton } from '../components/ui/skeleton'
+import { StatusDot } from '../components/ui/status-dot'
 import { EmptyState, ErrorState } from '../components/ui/state'
+import { newIdempotencyKey } from '../lib/buying'
+import { copyText } from '../lib/clipboard'
 import { apiErrorMessage } from '../lib/error-message'
-import { formatNumber } from '../lib/format'
+import { formatNumber, formatTraffic, localizeDigits } from '../lib/format'
 import { useI18n } from '../lib/i18n'
-import { useUserInfo } from '../lib/queries'
+import { daysLeftFromExpire } from '../lib/jalali'
+import {
+  queryKeys,
+  useFeatureStatus,
+  useInvoicesInfinite,
+  useService,
+  useUserInfo,
+} from '../lib/queries'
 import { useSession } from '../lib/session'
-import { getUser } from '../lib/telegram'
+import { createTestAccount } from '../lib/service-actions'
+import { statusLabelKey } from '../lib/status'
+import { readCachedSubscription, writeCachedSubscription } from '../lib/subscription-cache'
+import { getUser, haptic } from '../lib/telegram'
+import type { InvoiceSummary } from '../lib/types'
 
-const quickLinks = [
-  { to: '/plans', label: 'home.quickPlans', icon: Layers },
-  { to: '/services', label: 'home.quickServices', icon: CreditCard },
-  { to: '/wallet', label: 'home.quickWallet', icon: Wallet },
-  { to: '/support', label: 'home.quickSupport', icon: LifeBuoy },
-] as const
+function isActive(invoice: InvoiceSummary): boolean {
+  return invoice.status.trim().toLowerCase() === 'active'
+}
 
 export function HomeScreen() {
   const { t, lang } = useI18n()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const session = useSession()
-  const userInfo = useUserInfo(session.status === 'ready')
+  const ready = session.status === 'ready'
+
+  const userInfo = useUserInfo(ready)
+  const featureStatus = useFeatureStatus(ready)
+  const invoices = useInvoicesInfinite(ready, '')
+  const rows = useMemo(
+    () => (invoices.data?.pages ?? []).flatMap((page) => page.invoices ?? []),
+    [invoices.data],
+  )
+
+  // Most relevant service: the first active one, else the newest listed.
+  const primary = useMemo(() => rows.find(isActive) ?? rows[0], [rows])
+  const service = useService(primary?.username ?? '', ready && Boolean(primary))
+
+  const liveLink =
+    (service.data?.service_output ?? []).find(
+      (config) => config && config.type === 'link' && config.value,
+    )?.value ?? ''
+  const cached = primary ? readCachedSubscription(primary.username) : null
+  // The saved link is a fallback for when the API cannot answer; a live
+  // response without a link is authoritative and must not show stale data.
+  const subLink = liveLink || (!service.data ? cached?.link ?? '' : '')
+  const servicesTotal = invoices.data?.pages[0]?.meta?.totalItems ?? rows.length
+
+  useEffect(() => {
+    if (primary && liveLink) writeCachedSubscription(primary.username, liveLink)
+  }, [primary, liveLink])
+
+  const [connectOpen, setConnectOpen] = useState(false)
+  const [trialKey] = useState(() => newIdempotencyKey())
+
+  const trial = useMutation({
+    mutationFn: () => createTestAccount(trialKey),
+    onSuccess: (result) => {
+      haptic.notification('success')
+      toast.success(t('home.trialSuccess'))
+      void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.featureStatus })
+      if (result.username) navigate(`/services/${encodeURIComponent(result.username)}`)
+    },
+    onError: (error) => {
+      haptic.notification('error')
+      toast.error(apiErrorMessage(error, t))
+    },
+  })
+
   const telegramUser = getUser()
   const firstName = telegramUser?.first_name?.trim()
+  const balance = userInfo.data ? Number(userInfo.data.balance) : null
+
+  const daysInfo = primary ? daysLeftFromExpire(primary.expire) : null
+  const expiryText = (() => {
+    if (!primary) return ''
+    if (!daysInfo) return localizeDigits(primary.expire, lang)
+    if (daysInfo.unlimited) return t('home.noExpiry')
+    if (daysInfo.days > 0) {
+      return t('home.daysLeft', { days: formatNumber(daysInfo.days, lang) })
+    }
+    if (daysInfo.days === 0) return t('home.expiresToday')
+    return t('home.expiredAgo')
+  })()
+
+  const totalGb = service.data?.total_traffic_gb ?? 0
+  const usedGb = service.data?.used_traffic_gb ?? 0
+  const remainingGb = service.data?.remaining_traffic_gb ?? 0
+  const unlimitedTraffic = totalGb <= 0
+  const percent =
+    !unlimitedTraffic && totalGb > 0 ? Math.min(100, Math.round((usedGb / totalGb) * 100)) : 0
+
+  const copySubLink = async () => {
+    if (!subLink) {
+      haptic.notification('error')
+      toast.error(t('home.copySubEmpty'))
+      return
+    }
+    const ok = await copyText(subLink)
+    if (ok) {
+      haptic.notification('success')
+      toast.success(t('home.copySubDone'))
+    } else {
+      haptic.notification('error')
+      toast.error(t('service.copyFailed'))
+    }
+  }
+
+  const trialAvailable = Boolean(
+    featureStatus.data?.test_account_available && featureStatus.data?.usertest,
+  )
 
   return (
     <Page
       title={firstName ? `${t('home.greeting')} ${firstName}` : t('home.title')}
       subtitle={t('home.subtitle')}
     >
-      {session.status === 'ready' ? (
-        userInfo.isPending ? (
-          <Skeleton className="h-28 w-full rounded-2xl" />
-        ) : userInfo.isError ? (
+      {!ready ? (
+        session.status === 'checking' ? (
+          <Skeleton className="h-24 w-full rounded-2xl" />
+        ) : session.status === 'error' ? (
           <ErrorState
-            title={t('errors.title')}
-            message={apiErrorMessage(userInfo.error, t)}
-            retryLabel={t('common.retry')}
-            onRetry={() => void userInfo.refetch()}
+            title={t('auth.failed')}
+            message={session.error ?? t('errors.unknown')}
+            retryLabel={t('auth.retry')}
+            onRetry={session.retry}
           />
         ) : (
-          <Card className="border-transparent bg-primary text-primary-foreground">
-            <CardContent className="flex items-center justify-between gap-4 p-5">
-              <div className="min-w-0">
-                <p className="text-xs opacity-80">{t('home.balance')}</p>
-                <p className="mt-1 truncate text-2xl font-bold tabular-nums">
-                  {formatNumber(userInfo.data.balance, lang)}{' '}
-                  <span className="text-sm font-normal">{t('common.toman')}</span>
-                </p>
-                <p className="mt-1 text-xs opacity-80">{t('home.balanceHint')}</p>
-              </div>
-              <Wallet className="size-9 shrink-0 opacity-80" aria-hidden />
-            </CardContent>
-          </Card>
+          <EmptyState
+            icon={CreditCard}
+            title={t('auth.openInTelegram')}
+            description={t('auth.openInTelegramDesc')}
+          />
         )
-      ) : session.status === 'checking' ? (
-        <Skeleton className="h-28 w-full rounded-2xl" />
-      ) : session.status === 'error' ? (
-        <ErrorState
-          title={t('auth.failed')}
-          message={session.error ?? t('errors.unknown')}
-          retryLabel={t('auth.retry')}
-          onRetry={session.retry}
-        />
       ) : (
-        <EmptyState
-          icon={Send}
-          title={t('auth.openInTelegram')}
-          description={t('auth.openInTelegramDesc')}
-        />
+        <>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <Link
+              to="/wallet"
+              onClick={() => haptic.selection()}
+              className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition-colors hover:bg-muted"
+            >
+              <Wallet className="size-3.5 shrink-0 text-primary" aria-hidden />
+              {userInfo.isPending ? (
+                <Skeleton className="h-3 w-16" />
+              ) : userInfo.isError || balance === null ? (
+                <span className="text-muted-foreground">{t('common.retry')}</span>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">{t('home.walletChip')}</span>
+                  <span className="truncate tabular-nums">{formatNumber(balance, lang)}</span>
+                  <span className="text-[10px] text-muted-foreground">{t('common.toman')}</span>
+                </>
+              )}
+            </Link>
+            <Link
+              to="/services"
+              onClick={() => haptic.selection()}
+              className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
+            >
+              {t('home.servicesCount', { count: formatNumber(servicesTotal, lang) })}
+              <ChevronRight className="size-3.5 rtl:rotate-180" aria-hidden />
+            </Link>
+          </div>
+
+          {invoices.isPending ? (
+            <Skeleton className="h-44 w-full rounded-2xl" />
+          ) : invoices.isError ? (
+            <ErrorState
+              title={t('errors.title')}
+              message={apiErrorMessage(invoices.error, t)}
+              retryLabel={t('common.retry')}
+              onRetry={() => void invoices.refetch()}
+            />
+          ) : primary ? (
+            <Card>
+              <CardContent className="pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                    <StatusDot status={primary.status} />
+                    {isActive(primary)
+                      ? t('home.activeService')
+                      : t(statusLabelKey(primary.status))}
+                  </span>
+                  <Badge variant="muted">
+                    {unlimitedTraffic
+                      ? t('home.unlimited')
+                      : t('home.percentUsed', {
+                          percent: localizeDigits(String(percent), lang),
+                        })}
+                  </Badge>
+                </div>
+
+                <div className="mt-3 flex items-center gap-4">
+                  <ProgressRing
+                    percent={unlimitedTraffic ? 100 : percent}
+                    label={
+                      <span className="text-sm font-bold tabular-nums">
+                        {unlimitedTraffic ? '∞' : localizeDigits(`${percent}%`, lang)}
+                      </span>
+                    }
+                  />
+                  <div className="min-w-0 flex-1">
+                    <bdi dir="ltr" className="block truncate font-mono text-base font-bold">
+                      {primary.username}
+                    </bdi>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1">
+                        <CalendarClock className="size-3.5" aria-hidden />
+                        {expiryText}
+                      </span>
+                    </div>
+                    {service.isPending ? (
+                      <Skeleton className="mt-2 h-3 w-32" />
+                    ) : service.isError ? (
+                      <p className="mt-2 text-[11px] text-muted-foreground">
+                        {apiErrorMessage(service.error, t)}
+                      </p>
+                    ) : (
+                      <p className="mt-2 truncate text-[11px] text-muted-foreground">
+                        {unlimitedTraffic
+                          ? t('service.unlimitedTraffic')
+                          : t('home.trafficOf', {
+                              used: formatTraffic(usedGb, lang),
+                              total: formatTraffic(totalGb, lang),
+                            })}
+                        {!unlimitedTraffic ? ` · ${t('service.remaining')}: ${formatTraffic(remainingGb, lang)}` : ''}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  <Button
+                    onClick={() => {
+                      haptic.selection()
+                      navigate('/plans')
+                    }}
+                  >
+                    <Plus className="size-4" aria-hidden />
+                    {t('home.renew')}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={service.isPending && !subLink}
+                    onClick={() => {
+                      haptic.selection()
+                      if (subLink) setConnectOpen(true)
+                      else navigate(`/services/${encodeURIComponent(primary.username)}`)
+                    }}
+                  >
+                    <ArrowUpRight className="size-4" aria-hidden />
+                    {t('home.connect')}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <EmptyState
+              icon={CreditCard}
+              title={t('home.servicesEmpty')}
+              description={t('services.emptyDesc')}
+              action={
+                trialAvailable ? (
+                  <div className="space-y-2">
+                    <Button
+                      size="sm"
+                      disabled={trial.isPending}
+                      onClick={() => {
+                        haptic.selection()
+                        trial.mutate()
+                      }}
+                    >
+                      <Gift className="size-4" aria-hidden />
+                      {t('home.trial')}
+                    </Button>
+                    <p className="text-[10px] text-muted-foreground">{t('home.trialHint')}</p>
+                  </div>
+                ) : (
+                  <Link
+                    to="/plans"
+                    className="inline-flex h-9 items-center rounded-xl bg-primary px-4 text-xs font-medium text-primary-foreground"
+                  >
+                    {t('home.quickPlans')}
+                  </Link>
+                )
+              }
+            />
+          )}
+
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              disabled={service.isPending && !subLink}
+              onClick={() => void copySubLink()}
+              className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card p-3 text-[11px] font-medium shadow-sm transition-colors hover:bg-muted active:opacity-80 disabled:opacity-50"
+            >
+              <Copy className="size-4 text-primary" aria-hidden />
+              {t('home.copySub')}
+            </button>
+            <Link
+              to="/services"
+              onClick={() => haptic.selection()}
+              className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card p-3 text-[11px] font-medium shadow-sm transition-colors hover:bg-muted active:opacity-80"
+            >
+              <CreditCard className="size-4 text-primary" aria-hidden />
+              {t('home.quickServices')}
+            </Link>
+            <Link
+              to="/plans"
+              onClick={() => haptic.selection()}
+              className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card p-3 text-[11px] font-medium shadow-sm transition-colors hover:bg-muted active:opacity-80"
+            >
+              <Layers className="size-4 text-primary" aria-hidden />
+              {t('home.quickPlans')}
+            </Link>
+          </div>
+
+          <Link
+            to="/support"
+            onClick={() => haptic.selection()}
+            className="mt-3 flex items-center gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted"
+          >
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <LifeBuoy className="size-4" aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">{t('home.supportTitle')}</span>
+              <span className="block truncate text-[11px] text-muted-foreground">
+                {t('home.supportHint')}
+              </span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
+          </Link>
+        </>
       )}
 
-      <div className="mt-4 grid grid-cols-2 gap-3">
-        {quickLinks.map(({ to, label, icon: Icon }) => (
-          <Link
-            key={to}
-            to={to}
-            className="group flex items-center justify-between gap-2 rounded-2xl border border-border bg-card p-4 text-sm font-medium shadow-sm transition-colors hover:bg-muted"
-          >
-            <span className="flex items-center gap-2">
-              <Icon className="size-4 text-primary" aria-hidden />
-              {t(label)}
-            </span>
-            <ArrowUpRight
-              className="size-4 text-muted-foreground transition-transform group-hover:-translate-y-0.5 rtl:-scale-x-100"
-              aria-hidden
-            />
-          </Link>
-        ))}
-      </div>
+      {connectOpen && subLink ? (
+        <ConnectSheet
+          username={primary?.username ?? ''}
+          link={subLink}
+          cached={!liveLink && !service.data && Boolean(cached)}
+          onClose={() => setConnectOpen(false)}
+        />
+      ) : null}
     </Page>
   )
 }

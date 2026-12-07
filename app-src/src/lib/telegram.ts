@@ -307,6 +307,21 @@ export function hideMainButton(): void {
   safe(() => getWebApp()?.MainButton.hide())
 }
 
+/**
+ * Temporarily blocks Telegram's vertical swipe gesture (which minimises the
+ * mini app) while a custom pull-to-refresh gesture runs. Old clients without
+ * the method simply keep their default behaviour.
+ */
+export function setVerticalSwipesEnabled(enabled: boolean): void {
+  const webApp = getWebApp()
+  if (!webApp) return
+  if (enabled) {
+    safe(() => webApp.enableVerticalSwipes?.())
+  } else {
+    safe(() => webApp.disableVerticalSwipes?.())
+  }
+}
+
 export function setMainButtonProgress(visible: boolean): void {
   if (sdkActive) {
     safe(() => (visible ? mainButton.showLoader() : mainButton.hideLoader()))

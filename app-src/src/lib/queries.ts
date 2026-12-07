@@ -1,10 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { action, type ActionParams } from './api'
 import type {
   Category,
   Country,
   CustomPrice,
+  FeatureStatus,
   InvoiceSummary,
   PaginationMeta,
   Plan,
@@ -16,6 +17,8 @@ import type {
 export const queryKeys = {
   userInfo: ['user_info'] as const,
   invoices: (page: number, query: string) => ['invoices', page, query] as const,
+  invoicesInfinite: (query: string) => ['invoices', 'infinite', query] as const,
+  featureStatus: ['feature_status'] as const,
   countries: ['countries'] as const,
   service: (username: string) => ['service', username] as const,
   categories: (countryId: string) => ['categories', countryId] as const,
@@ -41,6 +44,16 @@ export function useUserInfo(enabled: boolean) {
   })
 }
 
+/** Wallet/feature flags: what the mini app may offer this user right now. */
+export function useFeatureStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.featureStatus,
+    queryFn: async () => (await action<FeatureStatus>('feature_status')).obj,
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
 export function useInvoices(enabled: boolean, page = 1, search = '') {
   return useQuery({
     queryKey: queryKeys.invoices(page, search),
@@ -51,6 +64,33 @@ export function useInvoices(enabled: boolean, page = 1, search = '') {
         q: search || undefined,
       })
       return { invoices: response.obj ?? [], meta: response.meta }
+    },
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/**
+ * Paginated service list for the services screen: pages accumulate in the
+ * cache, but the screen only fetches the next page when "Load more" is tapped
+ * (deliberately not an infinite scroll).
+ */
+export function useInvoicesInfinite(enabled: boolean, search = '') {
+  return useInfiniteQuery({
+    queryKey: queryKeys.invoicesInfinite(search),
+    queryFn: async ({ pageParam }): Promise<InvoicesData> => {
+      const response = await action<InvoiceSummary[]>('invoices', {
+        page: pageParam,
+        limit: 10,
+        q: search || undefined,
+      })
+      return { invoices: response.obj ?? [], meta: response.meta }
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => {
+      const meta = lastPage.meta
+      if (!meta) return undefined
+      return meta.currentPage < meta.totalPages ? meta.currentPage + 1 : undefined
     },
     enabled,
     staleTime: 30_000,

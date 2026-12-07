@@ -49,3 +49,12 @@ export function formatTraffic(gb: number, lang: Lang): string {
   const unit = lang === 'fa' ? 'گیگابایت' : 'GB'
   return `${formatNumber(gb, lang)} ${unit}`
 }
+
+/**
+ * Localizes ASCII digits inside API-provided strings (dates, counts) for fa.
+ * Never use this on usernames or URLs - those stay Latin and LTR.
+ */
+export function localizeDigits(value: string, lang: Lang): string {
+  if (lang !== 'fa' || !value) return value
+  return value.replace(/\d/g, (digit) => FA_DIGITS[Number(digit)] ?? digit)
+}

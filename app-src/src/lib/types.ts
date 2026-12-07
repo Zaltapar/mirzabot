@@ -170,3 +170,31 @@ export interface RenewResult {
   bookkeeping: boolean
   warning?: string
 }
+
+/** Result objects of the service-management actions in api/miniapp.php. */
+export interface ServiceToggleResult {
+  status: string
+}
+
+export interface EditNoteResult {
+  note: string
+  panel_synced: boolean
+}
+
+export interface ChangeLinkResult {
+  subscription_url: string
+}
+
+export interface DeleteExpiredResult {
+  panel_removed: boolean
+}
+
+export interface ReportIssueResult {
+  ticket: string
+}
+
+export interface TestAccountResult {
+  username: string
+  subscription_url: string
+  configs: unknown[]
+}

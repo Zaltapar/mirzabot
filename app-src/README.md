@@ -23,6 +23,18 @@ npm run typecheck  # TypeScript only
 npm run preview    # preview the built bundle
 ```
 
+## Smoke test
+
+`tests/smoke.mjs` boots the dev server, mocks the Telegram WebApp and the API,
+and drives the home, services and service-detail flows in both languages with
+headless Chrome. Playwright is not a dependency of this package; install it or
+point `PLAYWRIGHT_MODULE` at an existing install:
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright/index.mjs node tests/smoke.mjs
+# optional: SMOKE_SCREENSHOTS=/tmp/shots to save screenshots
+```
+
 The build writes `../app-next/manifest.json` plus hashed assets; the PHP shell
 reads that manifest at runtime, so no PHP file needs editing after a build.
 
