@@ -23,7 +23,11 @@ import {
 export type ThemePreference = 'auto' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
 
-const THEME_STORAGE_KEY = 'mirza.miniapp.theme'
+// Versioned so values written by older builds are ignored: the legacy bundle
+// used `vite-ui-theme` (light/dark/system) and an earlier release of this app
+// used the unversioned `mirza.miniapp.theme`. Bumping the key lets the new
+// defaults (auto) apply once, after which this app's own choices persist.
+const THEME_STORAGE_KEY = 'mirza.miniapp.theme.v2'
 
 /** Auto switches to dark at 21:00 and back to light at 07:00, local time. */
 export const DARK_FROM_HOUR = 21

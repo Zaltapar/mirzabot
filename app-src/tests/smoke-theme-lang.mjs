@@ -8,6 +8,8 @@
  *  - stored light/dark choices override the clock
  *  - the language defaults to fa for an English Telegram client; a stored
  *    en choice still wins
+ *  - legacy `vite-ui-theme` / unversioned lang keys are ignored (fa + auto),
+ *    while unrelated keys survive; new choices persist under the v2 keys
  *
  * Requires Playwright, same as the other smoke tests:
  *   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright/index.mjs node tests/smoke-theme-lang.mjs
@@ -182,7 +184,7 @@ async function run() {
       }
     }
 
-    const openPage = async ({ now, lang, theme, user }) => {
+    const openPage = async ({ now, lang, theme, user, storage }) => {
       const context = await browser.newContext({
         viewport: { width: 390, height: 844 },
         locale: 'en-US',
@@ -230,7 +232,7 @@ async function run() {
       if (lang) {
         await context.addInitScript((value) => {
           try {
-            localStorage.setItem('mirza.miniapp.lang', value)
+            localStorage.setItem('mirza.miniapp.lang.v2', value)
           } catch {
             // Opaque origins have no localStorage.
           }
@@ -239,11 +241,20 @@ async function run() {
       if (theme) {
         await context.addInitScript((value) => {
           try {
-            localStorage.setItem('mirza.miniapp.theme', value)
+            localStorage.setItem('mirza.miniapp.theme.v2', value)
           } catch {
             // Opaque origins have no localStorage.
           }
         }, theme)
+      }
+      if (storage) {
+        await context.addInitScript((entries) => {
+          try {
+            for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value)
+          } catch {
+            // Opaque origins have no localStorage.
+          }
+        }, storage)
       }
       const page = await context.newPage()
       await page.goto(`${BASE_URL}/`)
@@ -259,7 +270,7 @@ async function run() {
       assert.equal(state.preference, 'auto')
       assert.equal(state.dark, true)
       assert.equal(state.colorScheme, 'dark')
-      assert.equal(await page.evaluate(() => localStorage.getItem('mirza.miniapp.theme')), null)
+      assert.equal(await page.evaluate(() => localStorage.getItem('mirza.miniapp.theme.v2')), null)
 
       // 07:00 is already light; 06:59 is still dark.
       await setNow(page, '2026-12-08T06:59:00')
@@ -283,14 +294,14 @@ async function run() {
       const { context, page } = await openPage({ now: '2026-12-07T22:00:00', user })
       await waitForResolved(page, 'dark')
 
-      await page.evaluate(() => localStorage.setItem('mirza.miniapp.theme', 'light'))
+      await page.evaluate(() => localStorage.setItem('mirza.miniapp.theme.v2', 'light'))
       await page.reload()
       await waitForResolved(page, 'light')
       await setNow(page, '2026-12-07T12:00:00')
       await delay(100)
       assert.equal((await themeState(page)).resolved, 'light')
 
-      await page.evaluate(() => localStorage.setItem('mirza.miniapp.theme', 'dark'))
+      await page.evaluate(() => localStorage.setItem('mirza.miniapp.theme.v2', 'dark'))
       await page.reload()
       await waitForResolved(page, 'dark')
       await setNow(page, '2026-12-07T12:00:00')
@@ -306,10 +317,72 @@ async function run() {
       await page.waitForFunction(() => document.documentElement.lang === 'fa')
       assert.equal(await page.evaluate(() => document.documentElement.dir), 'rtl')
 
-      await page.evaluate(() => localStorage.setItem('mirza.miniapp.lang', 'en'))
+      await page.evaluate(() => localStorage.setItem('mirza.miniapp.lang.v2', 'en'))
       await page.reload()
       await page.waitForFunction(() => document.documentElement.lang === 'en')
       assert.equal(await page.evaluate(() => document.documentElement.dir), 'ltr')
+      await context.close()
+    })
+
+    await step('legacy stored settings are ignored; new choices persist across reload', async () => {
+      const token = 'legacy-session-token'
+      const subscription = JSON.stringify({ link: 'https://example.test/sub' })
+      const { context, page } = await openPage({
+        // Night time: auto resolves dark, so the seeded legacy light theme
+        // would be visible immediately if it were still honoured.
+        now: '2026-12-07T22:00:00',
+        user,
+        storage: {
+          // Keys written by the old compiled app (and the unversioned release).
+          'vite-ui-theme': 'light',
+          'mirza.miniapp.theme': 'light',
+          'mirza.miniapp.lang': 'en',
+          // Unrelated keys owned by other features must survive untouched.
+          'mirza.miniapp.token': token,
+          'mirza.miniapp.sub.demo': subscription,
+        },
+      })
+
+      await page.waitForFunction(() => document.documentElement.lang === 'fa')
+      assert.equal(await page.evaluate(() => document.documentElement.dir), 'rtl')
+      const initial = await themeState(page)
+      assert.equal(initial.preference, 'auto')
+      assert.equal(initial.resolved, 'dark')
+      assert.equal(
+        await page.evaluate(() => localStorage.getItem('mirza.miniapp.theme.v2')),
+        null,
+      )
+
+      // Switch to English + Light through the account screen.
+      await page.goto(`${BASE_URL}/account`)
+      await page.getByRole('button', { name: 'English' }).click()
+      await page.waitForFunction(() => document.documentElement.lang === 'en')
+      await page.getByRole('button', { name: 'Light', exact: true }).click()
+      await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
+
+      assert.equal(await page.evaluate(() => localStorage.getItem('mirza.miniapp.lang.v2')), 'en')
+      assert.equal(
+        await page.evaluate(() => localStorage.getItem('mirza.miniapp.theme.v2')),
+        'light',
+      )
+
+      // Unrelated keys survive the session before the reload as well (the init
+      // script re-seeds them on reload, so only this check catches cleanup).
+      const readPreserved = () =>
+        page.evaluate(() => ({
+          token: localStorage.getItem('mirza.miniapp.token'),
+          subscription: localStorage.getItem('mirza.miniapp.sub.demo'),
+        }))
+      assert.deepEqual(await readPreserved(), { token, subscription })
+
+      // Both choices survive a reload while the legacy keys are still present.
+      await page.reload()
+      await page.waitForFunction(() => document.documentElement.lang === 'en')
+      const reloaded = await themeState(page)
+      assert.equal(reloaded.preference, 'light')
+      assert.equal(reloaded.resolved, 'light')
+      assert.equal(await page.evaluate(() => document.documentElement.dir), 'ltr')
+      assert.deepEqual(await readPreserved(), { token, subscription })
       await context.close()
     })
   } finally {

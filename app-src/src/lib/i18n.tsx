@@ -11,7 +11,10 @@ import {
 export type Lang = 'fa' | 'en'
 export type Dir = 'rtl' | 'ltr'
 
-const LANG_STORAGE_KEY = 'mirza.miniapp.lang'
+// Versioned so a language written by an older build (the legacy bundle or the
+// unversioned `mirza.miniapp.lang`) is ignored once and the fa default applies.
+// Choices made in this app persist under the new key.
+const LANG_STORAGE_KEY = 'mirza.miniapp.lang.v2'
 
 const fa = {
   'app.name': 'میرزا',

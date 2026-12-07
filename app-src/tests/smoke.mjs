@@ -387,7 +387,7 @@ async function run() {
       await context.addInitScript(mockTelegram)
       await context.addInitScript((value) => {
         try {
-          localStorage.setItem('mirza.miniapp.lang', value)
+          localStorage.setItem('mirza.miniapp.lang.v2', value)
         } catch {
           // Opaque origins (about:blank) have no localStorage.
         }

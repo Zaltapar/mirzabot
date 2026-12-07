@@ -1,13 +1,13 @@
 {
-  "_top-up-sheet-CXfYp7dz.js": {
-    "file": "assets/top-up-sheet-CXfYp7dz.js",
+  "_top-up-sheet-CbT9ZS3L.js": {
+    "file": "assets/top-up-sheet-CbT9ZS3L.js",
     "name": "top-up-sheet",
     "imports": [
       "index.html"
     ]
   },
   "index.html": {
-    "file": "assets/index-ByZ_YtBI.js",
+    "file": "assets/index-CQsMz4B3.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -38,17 +38,17 @@
     "src": "src/assets/fonts/Vazir-Medium.woff2"
   },
   "src/screens/plans.tsx": {
-    "file": "assets/plans-Ce-Wc27W.js",
+    "file": "assets/plans-C-u2Q2p1.js",
     "name": "plans",
     "src": "src/screens/plans.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_top-up-sheet-CXfYp7dz.js"
+      "_top-up-sheet-CbT9ZS3L.js"
     ]
   },
   "src/screens/service-detail.tsx": {
-    "file": "assets/service-detail-CYcFVduL.js",
+    "file": "assets/service-detail-vXuftyN8.js",
     "name": "service-detail",
     "src": "src/screens/service-detail.tsx",
     "isDynamicEntry": true,
@@ -57,13 +57,13 @@
     ]
   },
   "src/screens/wallet.tsx": {
-    "file": "assets/wallet-B_0uM-Mn.js",
+    "file": "assets/wallet-FMSZbHcL.js",
     "name": "wallet",
     "src": "src/screens/wallet.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_top-up-sheet-CXfYp7dz.js"
+      "_top-up-sheet-CbT9ZS3L.js"
     ]
   }
 }

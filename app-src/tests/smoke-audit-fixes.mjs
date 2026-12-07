@@ -461,7 +461,7 @@ async function openContext(browser, { state, user, lang, locale }) {
   if (lang) {
     await context.addInitScript((value) => {
       try {
-        localStorage.setItem('mirza.miniapp.lang', value)
+        localStorage.setItem('mirza.miniapp.lang.v2', value)
       } catch {
         // Opaque origins have no localStorage.
       }
@@ -892,7 +892,7 @@ async function run() {
       await context.addInitScript(mockTelegram, user)
       await context.addInitScript(() => {
         try {
-          localStorage.setItem('mirza.miniapp.lang', 'en')
+          localStorage.setItem('mirza.miniapp.lang.v2', 'en')
         } catch {
           // ignore
         }
