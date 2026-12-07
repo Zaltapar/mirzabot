@@ -1153,6 +1153,10 @@ function mini_purchase(array $data, string $method): void
         $username_ac = generateUsername($user_info['id'], $panel['MethodUsername'], $user_info['username'], $randomString, $data['custom_username'] ?? null, $panel['namecustom'], $user_info['namecustom']);
         $username_ac = strtolower($username_ac);
         $DataUserOut = $ManagePanel->DataUser($panel['name_panel'], $username_ac);
+        for ($attempt = 0; $attempt < 3 && (isset($DataUserOut['username']) || rowExists("invoice", "username", $username_ac)); $attempt++) {
+            $username_ac = refreshUsernameSuffix($username_ac);
+            $DataUserOut = $ManagePanel->DataUser($panel['name_panel'], $username_ac);
+        }
         if (isset($DataUserOut['username']) || rowExists("invoice", "username", $username_ac)) {
             $refundOnFailure();
             http_response_code(500);

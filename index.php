@@ -3335,9 +3335,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $username_ac = generateUsername($from_id, $marzban_list_get['MethodUsername'], $user['username'], $randomString, $text, $marzban_list_get['namecustom'], $user['namecustom']);
     $username_ac = strtolower($username_ac);
     $DataUserOut = panelUserCached($marzban_list_get['name_panel'], $username_ac, 30);
-    $random_number = rand(1000000, 9999999);
-    if (isset($DataUserOut['username']) || rowExists("invoice", "username", $username_ac)) {
-        $username_ac = $random_number . "_" . $username_ac;
+    for ($attempt = 0; $attempt < 3 && (isset($DataUserOut['username']) || rowExists("invoice", "username", $username_ac)); $attempt++) {
+        $username_ac = refreshUsernameSuffix($username_ac);
+        $DataUserOut = panelUserCached($marzban_list_get['name_panel'], $username_ac, 30);
     }
     $datac = array(
         'expire' => strtotime(date("Y-m-d H:i:s", strtotime("+" . $marzban_list_get['time_usertest'] . "hours"))),
@@ -4194,9 +4194,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $username_ac = strtolower($username_ac);
     cancelPendingGatewayOrders($from_id);
     $DataUserOut = panelUserCached($marzban_list_get['name_panel'], $username_ac, 30);
-    $random_number = rand(1000000, 9999999);
-    if (isset($DataUserOut['username']) || rowExists("invoice", "username", $username_ac)) {
-        $username_ac = $random_number . "_" . $username_ac;
+    for ($attempt = 0; $attempt < 3 && (isset($DataUserOut['username']) || rowExists("invoice", "username", $username_ac)); $attempt++) {
+        $username_ac = refreshUsernameSuffix($username_ac);
+        $DataUserOut = panelUserCached($marzban_list_get['name_panel'], $username_ac, 30);
     }
     if (isset($username_ac))
         update("user", "Processing_value_tow", $username_ac, "id", $from_id);
@@ -4998,8 +4998,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $random_number = rand(1000000, 9999999);
         $username_acc = $username_ac . "_" . $i;
         $get_username_Check = panelUserCached($marzban_list_get['name_panel'], $username_acc, 30);
-        if (isset($get_username_Check['username']) || rowExists("invoice", "username", $username_acc)) {
-            $username_acc = $random_number . "_" . $username_acc;
+        for ($attempt = 0; $attempt < 3 && (isset($get_username_Check['username']) || rowExists("invoice", "username", $username_acc)); $attempt++) {
+            $username_acc = refreshUsernameSuffix($username_acc);
+            $get_username_Check = panelUserCached($marzban_list_get['name_panel'], $username_acc, 30);
         }
         $randomString = bin2hex(random_bytes(4));
         if (rowExists("invoice", "id_invoice", $randomString)) {

@@ -1229,6 +1229,38 @@ function formatBytes($bytes, $precision = 2): string
     }
     return $value . ' ' . $suffixes[$power];
 }
+function generateUsernameSuffix(int $length = 8): string
+{
+    $length = max(1, $length);
+    $characters = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    $max = strlen($characters) - 1;
+    $suffix = '';
+    for ($i = 0; $i < $length; $i++) {
+        $suffix .= $characters[random_int(0, $max)];
+    }
+    return $suffix;
+}
+/**
+ * Replace the trailing "_<segment>" of a generated username with a fresh
+ * random suffix so a collision never reintroduces a numeric prefix.
+ */
+function refreshUsernameSuffix(string $username): string
+{
+    $username = rtrim($username, " _");
+    if ($username === '') {
+        return generateUsernameSuffix();
+    }
+    $separator = strrpos($username, '_');
+    if ($separator !== false) {
+        $tail = substr($username, $separator + 1);
+        // Only replace machine-generated tails (a counter or the random suffix
+        // itself); user-chosen text is preserved by appending a new suffix.
+        if ($tail !== '' && preg_match('/^(?:\d+|[a-z0-9]{8})$/', $tail)) {
+            return substr($username, 0, $separator + 1) . generateUsernameSuffix();
+        }
+    }
+    return $username . '_' . generateUsernameSuffix();
+}
 function generateUsername($from_id, $Metode, $username, $randomString, $text, $namecustome, $usernamecustom)
 {
     $setting = select("setting", "*", null, null, "select");
@@ -1256,16 +1288,21 @@ function generateUsername($from_id, $Metode, $username, $randomString, $text, $n
             $generated = $namecustome . "_" . $randomString;
             break;
         case 'customTextSequential':
-            $generated = $namecustome . "_" . $setting['numbercount'];
+            if (preg_match('/^\w{3,32}$/', (string) $namecustome))
+                $generated = $namecustome . "_" . generateUsernameSuffix();
+            else
+                $generated = $namecustome . "_" . $setting['numbercount'];
             break;
         case 'numericIdSequential':
             $generated = $from_id . "_" . $user['number_username'];
             break;
         case 'agentCustomTextSequential':
-            if ($usernamecustom == "none")
-                $generated = $namecustome . "_" . $setting['numbercount'];
+            if ($usernamecustom != "none")
+                $generated = $usernamecustom . "_" . generateUsernameSuffix();
+            elseif (preg_match('/^\w{3,32}$/', (string) $namecustome))
+                $generated = $namecustome . "_" . generateUsernameSuffix();
             else
-                $generated = $usernamecustom . "_" . $user['number_username'];
+                $generated = $namecustome . "_" . $setting['numbercount'];
             break;
         case 'numericIdRandom':
         default:

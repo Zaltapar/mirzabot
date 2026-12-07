@@ -432,9 +432,9 @@ if ($user['step'] == "createusertest" || preg_match('/locationtest_(.*)/', $data
     $username_ac = generateUsername($from_id, $marzban_list_get['MethodUsername'], $user['username'], $randomString, $text, $marzban_list_get['namecustom'], $user['namecustom']);
     $username_ac = strtolower($username_ac);
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
-    $random_number = rand(1000000, 9999999);
-    if (isset($DataUserOut['username']) || in_array($username_ac, $usernameinvoice)) {
-        $username_ac = $random_number . "_" . $username_ac;
+    for ($attempt = 0; $attempt < 3 && (isset($DataUserOut['username']) || in_array($username_ac, $usernameinvoice)); $attempt++) {
+        $username_ac = refreshUsernameSuffix($username_ac);
+        $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
     }
     $datac = array(
         'expire' => strtotime(date("Y-m-d H:i:s", strtotime("+" . $marzban_list_get['time_usertest'] . "hours"))),
@@ -903,9 +903,9 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
     $username_ac = strtolower($username_ac);
     savedata("save", "username", $username_ac);
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
-    $random_number = rand(1000000, 9999999);
-    if (isset($DataUserOut['username']) || in_array($username_ac, $usernameinvoice)) {
-        $username_ac = $random_number . "_" . $username_ac;
+    for ($attempt = 0; $attempt < 3 && (isset($DataUserOut['username']) || in_array($username_ac, $usernameinvoice)); $attempt++) {
+        $username_ac = refreshUsernameSuffix($username_ac);
+        $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
     }
     if (intval($datapish['Volume_constraint']) == 0)
         $datapish['Volume_constraint'] = $textbotlang['users']['status']['unlimited'];
@@ -1037,9 +1037,9 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
     }
     $username_ac = strtolower($userdate['username']);
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
-    $random_number = rand(1000000, 9999999);
-    if (isset($DataUserOut['username']) || in_array($username_ac, $usernameinvoice)) {
-        $username_ac = $random_number . "_" . $username_ac;
+    for ($attempt = 0; $attempt < 3 && (isset($DataUserOut['username']) || in_array($username_ac, $usernameinvoice)); $attempt++) {
+        $username_ac = refreshUsernameSuffix($username_ac);
+        $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
     }
     $date = time();
     $randomString = bin2hex(random_bytes(4));
