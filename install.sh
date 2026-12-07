@@ -2193,12 +2193,28 @@ preupdate_db_dump() {
         dbuser=$(grep '^\$usernamedb' "$config" | cut -d"'" -f2)
         dbpass=$(grep '^\$passworddb' "$config" | cut -d"'" -f2)
         [ -z "$dbhost" ] && dbhost="localhost"
+        # Accept host:port, but leave sockets and paths untouched
+        # (e.g. localhost:/var/run/mysqld/mysqld.sock keeps its suffix).
+        dbport=""
+        case "$dbhost" in
+            *:*)
+                host_part="${dbhost%:*}"
+                port_part="${dbhost##*:}"
+                if [ -n "$host_part" ] && [[ "$port_part" =~ ^[0-9]+$ ]]; then
+                    dbhost="$host_part"
+                    dbport="$port_part"
+                fi
+                ;;
+        esac
         if [ -z "$dbname" ] || [ -z "$dbuser" ]; then
             echo "Could not read database credentials from $config" >&2
             return 1
         fi
+        port_args=()
+        [ -n "$dbport" ] && port_args=(-P "$dbport")
         # MYSQL_PWD keeps the password out of the process list and out of logs.
-        MYSQL_PWD="$dbpass" mysqldump -h "$dbhost" -u "$dbuser" \
+        MYSQL_PWD="$dbpass" mysqldump -h "$dbhost" -u "$dbuser" "${port_args[@]}" \
+            --default-character-set=utf8mb4 --hex-blob \
             --single-transaction --routines --triggers --no-tablespaces \
             "$dbname" > "$out"
     ) || return 1
@@ -2213,10 +2229,10 @@ backup_bot_files() {
     [ -d "$src" ] || return 1
     ( umask 077; mkdir -p "$dest" ) || return 1
     chmod 700 "$dest" 2>/dev/null || true
-    # Full copy (storage, vpnbot, config, custom assets, ...). vendor/ is
-    # rebuilt by composer during the update, so it is dropped afterwards.
+    # Full copy (storage, vpnbot, vendor, config, custom assets, ...). vendor/
+    # is kept so the printed rollback (`cp -a $FILE_BACKUP $BOT_DIR`) yields a
+    # bot that can actually bootstrap `require vendor/autoload.php`.
     cp -a "$src/." "$dest/" || return 1
-    rm -rf "${dest:?}/vendor"
     echo "Bot files backed up to $dest"
 }
 export -f backup_bot_files
@@ -2246,6 +2262,30 @@ restore_bot_runtime_files() {
     echo "Runtime files restored from $backup"
 }
 export -f restore_bot_runtime_files
+
+# Keep the newest three rollback sets (SQL dump + matching file copy). Runs at
+# the start of an update: the run then creates a fourth, and the oldest goes on
+# the next update. Pruning at the start never removes the backup of a run that
+# is still in progress.
+prune_preupdate_snapshots() {
+    local stamp i=0
+    local stamps
+    stamps=$(find /root -maxdepth 1 \
+        \( -name 'mirzapro_preupdate_*.sql' -o -name 'mirzapro_preupdate_files_*' \) \
+        -printf '%f\n' 2>/dev/null \
+        | sed -E 's/^mirzapro_preupdate_(files_)?//; s/\.sql$//' \
+        | sort -ru)
+    [ -n "$stamps" ] || return 0
+    while IFS= read -r stamp; do
+        i=$((i + 1))
+        [ "$i" -le 3 ] && continue
+        [[ "$stamp" =~ ^[0-9]{8}_[0-9]{6}$ ]] || continue
+        rm -rf "/root/mirzapro_preupdate_${stamp}.sql" "/root/mirzapro_preupdate_files_${stamp}"
+        echo "Pruned old rollback point: ${stamp}"
+    done <<< "$stamps"
+    return 0
+}
+export -f prune_preupdate_snapshots
 
 set_vpnbot_webhooks() {
     local config="$1"
@@ -2990,6 +3030,8 @@ function update_bot() {
     if [ -n "$VPNBOT_BACKUP" ] && [ "$VPNBOT_BACKUP" != "/" ]; then
         rm -rf "$VPNBOT_BACKUP"
     fi
+    # Keep only the newest three rollback sets; the current run adds a new one.
+    prune_preupdate_snapshots
 
     # ── Show current version + choose source (has Back option) ──
     local current
@@ -3066,6 +3108,19 @@ function update_bot() {
              echo -e "\e[91mError: Database backup failed. Update aborted before any file was removed.\033[0m"
              echo -e "\e[93mCheck the database credentials in $CONFIG_PATH. Nothing was changed.\033[0m"
              rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1; }
+    # The file copy needs roughly twice the bot size (backup + working copy).
+    local bot_size_kb free_kb required_kb
+    bot_size_kb=$(du -sk "$BOT_DIR" 2>/dev/null | awk '{print $1}')
+    free_kb=$(df -Pk /root 2>/dev/null | awk 'NR==2 {print $4}')
+    if [ -n "$bot_size_kb" ] && [ -n "$free_kb" ]; then
+        required_kb=$((bot_size_kb * 2))
+        if [ "$free_kb" -lt "$required_kb" ]; then
+            echo -e "\e[91mError: Not enough free space under /root for the pre-update backup (need $((required_kb / 1024)) MB, have $((free_kb / 1024)) MB). Update aborted before changing anything.\033[0m"
+            rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1
+        fi
+    else
+        echo -e "\e[93mWarning: Could not determine free space under /root; continuing with the backup.\033[0m"
+    fi
     run_step "Backing up bot files" "backup_bot_files '$BOT_DIR' '$FILE_BACKUP'" \
         || { show_step_error
              echo -e "\e[91mError: File backup failed. Update aborted before any file was removed.\033[0m"
@@ -3209,8 +3264,10 @@ EOF
                 migration_rc=1
             fi
         fi
+        # CLI and curl fallback share this check: any of these markers means
+        # the migration did not complete cleanly even with exit code 0.
         case "$migration_output" in
-            *'[db:'*) migration_ok=0 ;;
+            *'[db:'*|*'Fatal error'*|*'Parse error'*|*'Uncaught'*|*'SQLSTATE['*) migration_ok=0 ;;
         esac
         [ "$migration_rc" -ne 0 ] && migration_ok=0
     fi

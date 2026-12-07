@@ -55,6 +55,7 @@ $dbDumpFn = extract_function($installSrc, 'preupdate_db_dump');
 $fileBackupFn = extract_function($installSrc, 'backup_bot_files');
 $fileRestoreFn = extract_function($installSrc, 'restore_bot_runtime_files');
 $vpnbotBackupFn = extract_function($installSrc, 'backup_vpnbots');
+$pruneFn = extract_function($installSrc, 'prune_preupdate_snapshots');
 
 echo "== 0. update_bot and its safety helpers are present ==\n";
 check('install.sh is readable', $installSrc !== '');
@@ -63,6 +64,7 @@ check('preupdate_db_dump() is extractable', $dbDumpFn !== '');
 check('backup_bot_files() is extractable', $fileBackupFn !== '');
 check('restore_bot_runtime_files() is extractable', $fileRestoreFn !== '');
 check('backup_vpnbots() is extractable', $vpnbotBackupFn !== '');
+check('prune_preupdate_snapshots() is extractable', $pruneFn !== '');
 
 echo "\n== 1. Database dump happens before the wipe and before migrations ==\n";
 $dumpCall = position($updateFn, 'preupdate_db_dump');
@@ -89,6 +91,22 @@ check(
         && strpos($dbDumpFn, '--routines') !== false
         && strpos($dbDumpFn, '--triggers') !== false
         && strpos($dbDumpFn, '--no-tablespaces') !== false
+);
+check(
+    'dump forces utf8mb4 and hex-encodes blobs',
+    strpos($dbDumpFn, '--default-character-set=utf8mb4') !== false
+        && strpos($dbDumpFn, '--hex-blob') !== false
+);
+check(
+    'host:port is split into -h and -P',
+    strpos($dbDumpFn, 'dbport=') !== false
+        && strpos($dbDumpFn, '${dbhost%:*}') !== false
+        && strpos($dbDumpFn, '${dbhost##*:}') !== false
+        && strpos($dbDumpFn, 'port_args=(-P "$dbport")') !== false
+);
+check(
+    'port split only applies to a numeric suffix (socket/path kept intact)',
+    preg_match('/\*\[0-9\]\+\$|=\~ \^\[0-9\]\+\$/', $dbDumpFn) === 1
 );
 check('dump reads credentials from the live config.php', strpos($dbDumpFn, 'config="$1"') !== false
     && strpos($dbDumpFn, '^\$dbname') !== false
@@ -131,6 +149,31 @@ check(
 check(
     'file backup copies the whole tree (cp -a "$src/.")',
     strpos($fileBackupFn, 'cp -a "$src/." "$dest/"') !== false
+);
+check(
+    'vendor/ is kept so the rollback copy can bootstrap',
+    strpos($fileBackupFn, 'rm -rf') === false
+        && strpos($fileBackupFn, 'vendor') !== false
+);
+check(
+    'free-space check uses df -Pk and requires 2x the bot size',
+    strpos($updateFn, 'df -Pk /root') !== false
+        && strpos($updateFn, 'du -sk "$BOT_DIR"') !== false
+        && strpos($updateFn, 'required_kb=$((bot_size_kb * 2))') !== false
+);
+check(
+    'insufficient free space aborts with a clear message',
+    strpos($updateFn, 'Not enough free space under /root') !== false
+);
+check(
+    'old rollback snapshots are pruned to the newest three',
+    strpos($pruneFn, 'sort -ru') !== false
+        && strpos($pruneFn, '[ "$i" -le 3 ]') !== false
+        && strpos($pruneFn, 'rm -rf "/root/mirzapro_preupdate_') !== false
+);
+check(
+    'pruning runs at the start, before the new backup',
+    before(position($updateFn, 'prune_preupdate_snapshots'), $fileBackupCall)
 );
 $restoreCall = position($updateFn, 'restore_bot_runtime_files');
 check('update_bot restores runtime files after deploying', $restoreCall !== null && $restoreCall > $wipe);
@@ -214,6 +257,13 @@ check(
     strpos($updateFn, 'migration_rc=$?') !== false
         && strpos($updateFn, '*\'[db:\'*') !== false
         && strpos($updateFn, '[ "$migration_rc" -ne 0 ]') !== false
+);
+check(
+    'Fatal error / Parse error / Uncaught / SQLSTATE[ also fail the migration',
+    strpos($updateFn, "*'Fatal error'*") !== false
+        && strpos($updateFn, "*'Parse error'*") !== false
+        && strpos($updateFn, "*'Uncaught'*") !== false
+        && strpos($updateFn, "*'SQLSTATE['*") !== false
 );
 $migrationFail = position($updateFn, 'Database migration failed');
 $migrationReturn = $migrationFail === null ? null : position($updateFn, 'return 1', $migrationFail);
