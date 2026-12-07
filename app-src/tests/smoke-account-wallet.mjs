@@ -1,0 +1,598 @@
+#!/usr/bin/env node
+/**
+ * Headless Chrome smoke test for the account, wallet and support screens.
+ *
+ * Boots the Vite dev server, mocks the Telegram WebApp and the PHP API, and
+ * drives: account profile/stats/referral, language switch, terms accept,
+ * channel check + join, logout -> POST + close, wallet top-up + history +
+ * reconcile + check-status + pull-to-refresh, support tickets + report, in
+ * English (LTR) and Persian (RTL).
+ *
+ * Playwright is not a dependency of app-src. Install it locally or point
+ * PLAYWRIGHT_MODULE at an existing install, e.g.:
+ *   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright/index.mjs node tests/smoke-account-wallet.mjs
+ * CHROME_PATH can override the Chrome binary (default /usr/bin/google-chrome).
+ */
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const PORT = 5198
+const BASE_URL = `http://127.0.0.1:${PORT}`
+
+async function loadPlaywright() {
+  const candidates = [
+    process.env.PLAYWRIGHT_MODULE,
+    'playwright',
+    '/root/3xui/frontend/node_modules/playwright/index.mjs',
+  ].filter(Boolean)
+  for (const candidate of candidates) {
+    try {
+      const module = await import(candidate)
+      if (module.chromium) return module.chromium
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  throw new Error(
+    'Playwright not found. Install it in app-src or set PLAYWRIGHT_MODULE to its index.mjs.',
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Mock API state (mutated by the mutation actions, like the PHP handlers).
+// ---------------------------------------------------------------------------
+const state = {
+  balance: 125000,
+  terms: { required: true, accepted: false, text: 'Sample terms: no abuse, one account per person.' },
+  paymentStatus: { 'ORD-WAIT-2': 'waiting' },
+  requests: [],
+  reports: [],
+  topUps: [],
+}
+
+function handleAction(action, params) {
+  switch (action) {
+    case 'user_info':
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: {
+          codeInvitation: 'invite123',
+          balance: String(state.balance),
+          phone: '09120000000',
+          count_order: 4,
+          count_payment: 2,
+          group_type: 'Normal',
+          time_join: '1403/01/01',
+          affiliatescount: 3,
+        },
+      }
+    case 'feature_status':
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: {
+          toggle_service: true,
+          edit_note: true,
+          report_issue: true,
+          delete_expired: true,
+          change_link: true,
+          ticket_status: true,
+          channel_check: true,
+          usertest: true,
+          terms_required: state.terms.required,
+          terms_accepted: state.terms.accepted,
+          test_account_available: false,
+        },
+      }
+    case 'terms':
+      return { status: true, msg: 'Successful', obj: state.terms }
+    case 'terms_accept':
+      state.terms.accepted = true
+      return { status: true, msg: 'Successful', obj: { accepted: true } }
+    case 'channel_check':
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: {
+          required: true,
+          joined: false,
+          channels: [
+            { id: '@mirza_news', join: 'https://t.me/mirza_news', remark: 'News', joined: true },
+            { id: '@mirza_vpn', join: 'https://t.me/mirza_vpn', remark: 'VPN', joined: false },
+          ],
+        },
+      }
+    case 'payment_history': {
+      const rows = [
+        {
+          id_order: 'ORD-PAID-1',
+          price: '50000',
+          Payment_Method: 'zarinpal',
+          payment_Status: 'paid',
+          time: '2024/06/01 12:00:00',
+          reconciled: 'delivered',
+          refunded_at: null,
+        },
+        {
+          id_order: 'ORD-WAIT-2',
+          price: '100000',
+          Payment_Method: 'cart to cart',
+          payment_Status: state.paymentStatus['ORD-WAIT-2'],
+          time: '2024/06/02 13:00:00',
+          reconciled: null,
+          refunded_at: null,
+        },
+        {
+          id_order: 'ORD-REJ-3',
+          price: '20000',
+          Payment_Method: 'variza',
+          payment_Status: 'reject',
+          time: '2024/06/03 09:00:00',
+          reconciled: null,
+          refunded_at: null,
+        },
+      ]
+      return { status: true, msg: 'Successful', obj: rows }
+    }
+    case 'wallet_topup':
+      state.topUps.push({ amount: params.amount, method: params.method })
+      return {
+        status: true,
+        msg: 'Send the receipt in the bot chat',
+        obj: {
+          order_id: 'ORD-NEW-4',
+          method: 'cart_to_offline',
+          card_number: '6037991234567890',
+          card_name: 'Mirza Support',
+          receipt_url: 'https://t.me/mirzabot_test',
+        },
+      }
+    case 'ticket_status':
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: [
+          {
+            Tracking: 'TK-1001',
+            name_departman: 'Support',
+            text: 'My service is slow',
+            result: 'We are checking it',
+            time: '1403/05/01 12:00:00',
+            status: 'Answered',
+          },
+          {
+            Tracking: 'TK-1002',
+            name_departman: 'Billing',
+            text: 'Payment issue',
+            result: '',
+            time: '1403/05/02 09:30:00',
+            status: 'Unseen',
+          },
+        ],
+      }
+    case 'report_issue':
+      state.reports.push({ text: params.text })
+      return { status: true, msg: 'Successful', obj: { ticket: 'TK-2002' } }
+    case 'logout':
+      return { status: true, msg: 'Logged out', obj: {} }
+    default:
+      return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Telegram WebApp mock injected before the app bundle runs.
+// ---------------------------------------------------------------------------
+function mockTelegram() {
+  window.__test = { copied: [], openedLinks: [], haptics: [], closed: false, swipes: [] }
+  window.Telegram = {
+    WebApp: {
+      initData:
+        'query_id=smoke&user=%7B%22id%22%3A12345%2C%22first_name%22%3A%22Test%22%2C%22last_name%22%3A%22User%22%2C%22username%22%3A%22testuser%22%7D&hash=smoke',
+      initDataUnsafe: {
+        user: {
+          id: 12345,
+          first_name: 'Test',
+          last_name: 'User',
+          username: 'testuser',
+        },
+      },
+      themeParams: {
+        bg_color: '#f4f6fb',
+        text_color: '#0f172a',
+        hint_color: '#64748b',
+        link_color: '#2563eb',
+        button_color: '#2563eb',
+        button_text_color: '#ffffff',
+        secondary_bg_color: '#ffffff',
+        section_bg_color: '#ffffff',
+        section_separator_color: '#e2e8f0',
+        destructive_text_color: '#dc2626',
+      },
+      colorScheme: 'light',
+      platform: 'android',
+      version: '8.0',
+      viewportHeight: 844,
+      viewportStableHeight: 844,
+      isExpanded: true,
+      safeAreaInset: { top: 0, right: 0, bottom: 0, left: 0 },
+      contentSafeAreaInset: { top: 0, right: 0, bottom: 0, left: 0 },
+      ready() {},
+      expand() {},
+      close() {
+        window.__test.closed = true
+      },
+      openLink(url) {
+        window.__test.openedLinks.push(url)
+      },
+      openTelegramLink(url) {
+        window.__test.openedLinks.push(url)
+      },
+      onEvent() {},
+      offEvent() {},
+      disableVerticalSwipes() {
+        window.__test.swipes.push('disable')
+      },
+      enableVerticalSwipes() {
+        window.__test.swipes.push('enable')
+      },
+      BackButton: {
+        show() {},
+        hide() {},
+        onClick() {},
+        offClick() {},
+      },
+      MainButton: {
+        setText() {},
+        show() {},
+        hide() {},
+        enable() {},
+        disable() {},
+        showProgress() {},
+        hideProgress() {},
+        onClick() {},
+        offClick() {},
+      },
+      HapticFeedback: {
+        impactOccurred(style) {
+          window.__test.haptics.push(`impact:${style}`)
+        },
+        notificationOccurred(type) {
+          window.__test.haptics.push(`notification:${type}`)
+        },
+        selectionChanged() {
+          window.__test.haptics.push('selection')
+        },
+      },
+    },
+  }
+  try {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          window.__test.copied.push(text)
+        },
+      },
+    })
+  } catch {
+    // The app falls back to execCommand.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Test runner
+// ---------------------------------------------------------------------------
+async function waitForServer(url, timeoutMs = 30_000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const response = await fetch(url)
+      if (response.ok) return
+    } catch {
+      // Not up yet.
+    }
+    await delay(250)
+  }
+  throw new Error(`Vite dev server did not start at ${url}`)
+}
+
+async function run() {
+  const chromium = await loadPlaywright()
+  const screenshotDir = process.env.SMOKE_SCREENSHOTS
+  if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true })
+  const snap = async (page, name) => {
+    if (!screenshotDir) return
+    await page.screenshot({ path: path.join(screenshotDir, `${name}.png`), fullPage: true })
+  }
+  const vite = spawn(
+    path.join(appRoot, 'node_modules', '.bin', 'vite'),
+    ['--host', '127.0.0.1', '--port', String(PORT), '--strictPort'],
+    { cwd: appRoot, stdio: 'ignore' },
+  )
+
+  let browser
+  const failures = []
+  try {
+    await waitForServer(`${BASE_URL}/`)
+    browser = await chromium.launch({
+      executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+      headless: true,
+      args: ['--no-sandbox'],
+    })
+
+    const openContext = async (lang) => {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+        locale: lang === 'fa' ? 'fa-IR' : 'en-US',
+      })
+      await context.addInitScript(mockTelegram)
+      await context.addInitScript((value) => {
+        try {
+          localStorage.setItem('mirza.miniapp.lang', value)
+        } catch {
+          // Opaque origins have no localStorage.
+        }
+      }, lang)
+      await context.route('**/api/**', async (route) => {
+        const request = route.request()
+        const url = new URL(request.url())
+        if (url.pathname.endsWith('/api/verify')) {
+          return route.fulfill({ json: { status: true, token: 'smoke-token' } })
+        }
+        if (!url.pathname.endsWith('/api/miniapp')) {
+          return route.fulfill({ status: 404, json: { status: false, msg: 'not mocked' } })
+        }
+        const isPost = request.method() === 'POST'
+        const body = isPost ? (request.postDataJSON() ?? {}) : {}
+        const action = isPost ? body.actions : url.searchParams.get('actions')
+        const params = isPost ? body : Object.fromEntries(url.searchParams.entries())
+        state.requests.push({
+          action,
+          method: request.method(),
+          params,
+          idempotencyKey: request.headers()['idempotency-key'] ?? null,
+        })
+        return route.fulfill({ json: handleAction(action, params) })
+      })
+      const page = await context.newPage()
+      return { context, page }
+    }
+
+    const step = async (name, fn) => {
+      try {
+        await fn()
+        console.log(`ok   ${name}`)
+      } catch (error) {
+        failures.push({ name, error })
+        console.log(`FAIL ${name}: ${error.message}`)
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // English / LTR
+    // ------------------------------------------------------------------
+    const { context: enContext, page: en } = await openContext('en')
+    await en.goto(`${BASE_URL}/account`)
+
+    await step('account renders Telegram profile, stats and referral', async () => {
+      assert.equal(await en.evaluate(() => document.documentElement.dir), 'ltr')
+      await en.getByText('Test User', { exact: true }).waitFor()
+      await en.getByText('@testuser', { exact: true }).waitFor()
+      await en.getByText('12345', { exact: true }).waitFor()
+      await en.getByText('Normal', { exact: true }).waitFor()
+      await en.getByText('09120000000', { exact: true }).waitFor()
+      await en.getByText('invite123', { exact: true }).waitFor()
+      await en.getByText(/125,000/).first().waitFor()
+      // Jalali join date converted to Gregorian in English.
+      assert.doesNotMatch(await en.locator('body').innerText(), /1403\/01\/01/)
+      await snap(en, 'account-en')
+    })
+
+    await step('language switch flips the document direction and back', async () => {
+      await en.getByRole('button', { name: 'فارسی' }).click()
+      await en.waitForFunction(() => document.documentElement.dir === 'rtl')
+      await en.getByRole('button', { name: 'English' }).click()
+      await en.waitForFunction(() => document.documentElement.dir === 'ltr')
+    })
+
+    await step('referral copy and share use the cached bot link', async () => {
+      await en.getByRole('button', { name: 'Copy' }).click()
+      await en.getByText('Invite code copied', { exact: true }).waitFor()
+      assert.ok((await en.evaluate(() => window.__test.copied)).includes('invite123'))
+      await en.getByRole('button', { name: 'Share invite code' }).click()
+      const opened = await en.evaluate(() => window.__test.openedLinks)
+      assert.ok(
+        opened.some((url) => String(url).startsWith('https://t.me/share/url')),
+        'share URL not opened',
+      )
+    })
+
+    await step('terms accept posts terms_accept and shows the accepted badge', async () => {
+      await en.getByText('Sample terms', { exact: false }).waitFor()
+      await en.getByRole('button', { name: 'I accept' }).click()
+      await en.getByText('Terms accepted', { exact: true }).waitFor()
+      await en.getByText('Accepted', { exact: true }).waitFor()
+      assert.ok(state.requests.some((request) => request.action === 'terms_accept' && request.method === 'POST'))
+    })
+
+    await step('channel check lists membership and join opens the invite link', async () => {
+      await en.getByText('News', { exact: true }).waitFor()
+      await en.getByText('VPN', { exact: true }).waitFor()
+      await en.getByRole('button', { name: 'Join' }).click()
+      const opened = await en.evaluate(() => window.__test.openedLinks)
+      assert.ok(opened.includes('https://t.me/mirza_vpn'), 'channel join link not opened')
+      const before = state.requests.filter((request) => request.action === 'channel_check').length
+      await en.getByRole('button', { name: 'Check membership' }).click()
+      await delay(300)
+      assert.ok(
+        state.requests.filter((request) => request.action === 'channel_check').length > before,
+        'channel_check was not requested again',
+      )
+    })
+
+    await step('logout posts /logout then closes the WebView', async () => {
+      await en.getByRole('button', { name: 'Log out' }).click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      await dialog.getByRole('button', { name: 'Log out' }).click()
+      await en.getByText('You are logged out', { exact: true }).waitFor()
+      assert.ok(state.requests.some((request) => request.action === 'logout' && request.method === 'POST'))
+      assert.equal(await en.evaluate(() => window.__test.closed), true)
+    })
+
+    await en.goto(`${BASE_URL}/wallet`)
+
+    await step('wallet shows balance and payment history with status chips', async () => {
+      await en.getByText(/125,000/).first().waitFor()
+      await en.getByText('Zarinpal', { exact: true }).waitFor()
+      await en.getByText('Card to card', { exact: true }).waitFor()
+      await en.getByText('Paid', { exact: true }).waitFor()
+      await en.getByText('Waiting', { exact: true }).waitFor()
+      await en.getByText('Rejected', { exact: true }).waitFor()
+      await en.getByText('ORD-WAIT-2', { exact: true }).waitFor()
+      await en.getByText('1 payment(s) awaiting confirmation', { exact: true }).waitFor()
+      await snap(en, 'wallet-en')
+    })
+
+    await step('wallet pull-to-refresh refetches the payment history', async () => {
+      await en.evaluate(() => window.scrollTo(0, 0))
+      const client = await en.context().newCDPSession(en)
+      const before = state.requests.filter((request) => request.action === 'payment_history').length
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: 195, y: 500 }],
+      })
+      for (const y of [540, 580, 620, 660, 700]) {
+        await client.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: 195, y }],
+        })
+        await delay(30)
+      }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await en.waitForFunction(() => window.__test.swipes.includes('enable'))
+      await delay(200)
+      assert.ok(
+        state.requests.filter((request) => request.action === 'payment_history').length > before,
+        'pull-to-refresh did not refetch payment_history',
+      )
+      await client.detach()
+    })
+
+    await step('wallet top-up reuses the sheet and shows card info + receipt link', async () => {
+      await en.getByRole('button', { name: 'Top up' }).click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      await dialog.getByRole('button', { name: 'Continue to payment' }).click()
+      await en.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
+      await en.getByText('Mirza Support', { exact: true }).waitFor()
+      const topUp = state.requests.find((request) => request.action === 'wallet_topup')
+      assert.ok(topUp, 'wallet_topup was not called')
+      assert.ok(topUp.idempotencyKey, 'wallet_topup must send an Idempotency-Key')
+      assert.equal(topUp.params.method, 'cart_to_offline')
+      await en.getByRole('button', { name: 'Send receipt in bot' }).waitFor()
+      await en.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+    })
+
+    await step('check status reconciles a pending payment through the API', async () => {
+      state.paymentStatus['ORD-WAIT-2'] = 'paid'
+      state.balance = 225000
+      await en.getByRole('button', { name: 'Check status' }).click()
+      await en.getByText('Your payment was confirmed', { exact: true }).waitFor()
+      await en.getByText(/225,000/).first().waitFor()
+      await en.getByText('Paid', { exact: true }).first().waitFor()
+    })
+
+    await en.goto(`${BASE_URL}/support`)
+
+    await step('support lists tickets with status chips and admin answers', async () => {
+      await en.getByText('TK-1001', { exact: true }).waitFor()
+      await en.getByText('Answered', { exact: true }).waitFor()
+      await en.getByText('Unseen', { exact: true }).waitFor()
+      await en.getByText('We are checking it', { exact: true }).waitFor()
+      await en.getByText('No reply yet.', { exact: true }).waitFor()
+      await snap(en, 'support-en')
+    })
+
+    await step('support report is prefilled, submits and shows the tracking code', async () => {
+      const report = en.locator('#support-report')
+      const prefilled = await report.inputValue()
+      assert.match(prefilled, /mini app/, 'report template was not prefilled')
+      await report.fill(`${prefilled}The app freezes on the wallet screen.`)
+      await en.getByRole('button', { name: 'Send ticket' }).click()
+      await en.getByText('Your ticket was submitted', { exact: true }).waitFor()
+      await en.getByText('TK-2002', { exact: true }).waitFor()
+      assert.ok(
+        state.reports.some((report) => report.text.includes('The app freezes on the wallet screen.')),
+        'report_issue payload missing the message',
+      )
+    })
+
+    await step('support offers the bot chat link discovered from the top-up receipt', async () => {
+      const chat = en.getByRole('button', { name: /Chat in the bot/ })
+      await chat.waitFor()
+      await chat.click()
+      const opened = await en.evaluate(() => window.__test.openedLinks)
+      assert.ok(opened.includes('https://t.me/mirzabot_test'), 'bot chat link not opened')
+    })
+    await enContext.close()
+
+    // ------------------------------------------------------------------
+    // Persian / RTL
+    // ------------------------------------------------------------------
+    const { context: faContext, page: fa } = await openContext('fa')
+    await fa.goto(`${BASE_URL}/account`)
+
+    await step('account renders RTL with Persian digits and the Jalali join date', async () => {
+      assert.equal(await fa.evaluate(() => document.documentElement.dir), 'rtl')
+      assert.equal(await fa.evaluate(() => document.documentElement.lang), 'fa')
+      await fa.getByText('Test User', { exact: true }).waitFor()
+      await fa.getByText('invite123', { exact: true }).waitFor()
+      await fa.getByText(/۱۴۰۳\/۰۱\/۰۱/).waitFor()
+      assert.match(await fa.locator('body').innerText(), /[۰-۹]/, 'expected Persian digits')
+      await snap(fa, 'account-fa')
+    })
+
+    await step('wallet renders RTL in Persian', async () => {
+      await fa.goto(`${BASE_URL}/wallet`)
+      assert.equal(await fa.evaluate(() => document.documentElement.dir), 'rtl')
+      await fa.getByText('کیف پول', { exact: true }).first().waitFor()
+      assert.match(await fa.locator('body').innerText(), /[۰-۹]/)
+      await snap(fa, 'wallet-fa')
+    })
+
+    await step('support renders RTL in Persian', async () => {
+      await fa.goto(`${BASE_URL}/support`)
+      assert.equal(await fa.evaluate(() => document.documentElement.dir), 'rtl')
+      await fa.getByText('TK-1001', { exact: true }).waitFor()
+      assert.match(await fa.locator('body').innerText(), /[۰-۹]/)
+      await snap(fa, 'support-fa')
+    })
+    await faContext.close()
+  } finally {
+    if (browser) await browser.close()
+    vite.kill('SIGTERM')
+  }
+
+  if (failures.length > 0) {
+    console.error(`\n${failures.length} smoke step(s) failed.`)
+    process.exitCode = 1
+  } else {
+    console.log('\nAll smoke steps passed.')
+  }
+}
+
+run().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

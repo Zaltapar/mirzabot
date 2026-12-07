@@ -3,13 +3,17 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { action, type ActionParams } from './api'
 import type {
   Category,
+  ChannelCheck,
   Country,
   CustomPrice,
   FeatureStatus,
   InvoiceSummary,
   PaginationMeta,
+  PaymentHistoryItem,
   Plan,
   ServiceDetail,
+  SupportTicket,
+  TermsInfo,
   TimeRange,
   UserInfo,
 } from './types'
@@ -28,6 +32,9 @@ export const queryKeys = {
   customPrice: (countryId: string, trafficGb: number, timeDays: number) =>
     ['custom_price', countryId, trafficGb, timeDays] as const,
   paymentHistory: ['payment_history'] as const,
+  terms: ['terms'] as const,
+  channelCheck: ['channel_check'] as const,
+  tickets: ['tickets'] as const,
 }
 
 export interface InvoicesData {
@@ -92,6 +99,51 @@ export function useInvoicesInfinite(enabled: boolean, search = '') {
       if (!meta) return undefined
       return meta.currentPage < meta.totalPages ? meta.currentPage + 1 : undefined
     },
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** Wallet payments, newest first (the handler returns the last 20). */
+export function usePaymentHistory(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.paymentHistory,
+    queryFn: async () => (await action<PaymentHistoryItem[]>('payment_history')).obj ?? [],
+    enabled,
+    staleTime: 15_000,
+  })
+}
+
+/** Terms text plus the caller's acceptance state. */
+export function useTerms(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.terms,
+    queryFn: async () => (await action<TermsInfo>('terms')).obj,
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
+/**
+ * Channel membership, checked server-side against Telegram. This hits the
+ * Telegram API per configured channel, so it only runs when the account screen
+ * explicitly enables it.
+ */
+export function useChannelCheck(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.channelCheck,
+    queryFn: async () => (await action<ChannelCheck>('channel_check')).obj,
+    enabled,
+    staleTime: 30_000,
+    retry: false,
+  })
+}
+
+/** Support tickets of the caller with the admin answers. */
+export function useSupportTickets(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.tickets,
+    queryFn: async () => (await action<SupportTicket[]>('ticket_status')).obj ?? [],
     enabled,
     staleTime: 30_000,
   })

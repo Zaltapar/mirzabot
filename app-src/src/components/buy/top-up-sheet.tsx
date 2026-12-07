@@ -18,6 +18,7 @@ import {
   topUpWallet,
 } from '../../lib/buying'
 import { apiErrorMessage } from '../../lib/error-message'
+import { rememberBotLink } from '../../lib/bot-link'
 import { formatCardNumber, formatToman, parseAmount } from '../../lib/format'
 import { useI18n, type TFunction, type TranslationKey } from '../../lib/i18n'
 import { queryKeys } from '../../lib/queries'
@@ -105,6 +106,9 @@ export function TopUpSheet({ needed, balance, onClose, onCredited }: TopUpSheetP
     mutationFn: () => topUpWallet(amount, method, idempotencyKey),
     onSuccess: (data) => {
       setResult(data)
+      // The receipt deep link reveals the bot handle; cache it for support
+      // and referral sharing (the API exposes it nowhere else).
+      rememberBotLink(data.receipt_url)
       if (data.payment_url) openLink(data.payment_url)
     },
     onError: (error) => {
