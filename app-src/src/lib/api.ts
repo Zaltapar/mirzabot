@@ -1,0 +1,307 @@
+import { getInitData } from './telegram'
+import type { PaginationMeta } from './types'
+
+/**
+ * Fetch wrapper for the PHP mini app API.
+ *
+ * - GET actions go to /api/miniapp?actions=<name>&...
+ * - POST actions go to /api/miniapp with {actions: <name>, ...} JSON.
+ * - /api/verify is called with the raw Telegram initData body and returns a
+ *   bearer token, kept in memory and mirrored to localStorage.
+ * - A 403 clears the token and re-verifies exactly once before retrying.
+ */
+
+export const API_BASE = `${window.location.origin}/api`
+
+const TOKEN_KEY = 'mirza.miniapp.token'
+
+export type ApiErrorCode =
+  | 'network'
+  | 'unauthorized'
+  | 'blocked'
+  | 'rate_limited'
+  | 'invalid'
+  | 'server'
+  | 'no_init_data'
+  | 'unknown'
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: ApiErrorCode
+  readonly retryAfter?: number
+  readonly payload?: unknown
+
+  constructor(
+    message: string,
+    status = 0,
+    code: ApiErrorCode = 'unknown',
+    options: { retryAfter?: number; payload?: unknown } = {},
+  ) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.retryAfter = options.retryAfter
+    this.payload = options.payload
+  }
+}
+
+export interface ApiResponse<T> {
+  status: boolean
+  msg: string
+  obj: T
+  meta?: PaginationMeta
+}
+
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+
+/** GET params are serialized as scalars; POST bodies may contain nested JSON. */
+export type ActionParams = Record<string, JsonValue | undefined>
+
+export interface ActionOptions {
+  method?: 'GET' | 'POST'
+  retryOnAuth?: boolean
+  signal?: AbortSignal
+  /** Sent as Idempotency-Key for purchase/renew/top-up/test-account actions. */
+  idempotencyKey?: string
+}
+
+let memoryToken: string | null = null
+let verifyPromise: Promise<string> | null = null
+
+export function getToken(): string | null {
+  if (memoryToken) return memoryToken
+  try {
+    memoryToken = localStorage.getItem(TOKEN_KEY)
+  } catch {
+    memoryToken = null
+  }
+  return memoryToken
+}
+
+export function setToken(token: string | null): void {
+  memoryToken = token
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token)
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Storage can be unavailable (private mode); the in-memory token still works.
+  }
+}
+
+export function clearToken(): void {
+  setToken(null)
+}
+
+function mapStatus(status: number): ApiErrorCode {
+  if (status === 402) return 'blocked'
+  if (status === 403) return 'unauthorized'
+  if (status === 429) return 'rate_limited'
+  if (status === 400 || status === 404 || status === 409) return 'invalid'
+  if (status >= 500) return 'server'
+  return 'unknown'
+}
+
+async function readJson<T>(response: Response): Promise<T | null> {
+  const text = await response.text()
+  if (!text) return null
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    return null
+  }
+}
+
+/** Auth 403s from miniapp.php are exactly "Token invalid" / "Token expired". */
+async function isTokenError(response: Response): Promise<boolean> {
+  const payload = await readJson<{ msg?: string }>(response)
+  return payload?.msg === 'Token invalid' || payload?.msg === 'Token expired'
+}
+
+interface VerifyResponse {
+  status?: boolean
+  msg?: string
+  token?: string | null
+  retry_after?: number
+}
+
+/** Exchanges the raw Telegram initData for a bearer token. */
+export function verify(): Promise<string> {
+  if (verifyPromise) return verifyPromise
+
+  const initData = getInitData()
+  if (!initData) {
+    return Promise.reject(
+      new ApiError('Open this mini app inside Telegram to sign in.', 0, 'no_init_data'),
+    )
+  }
+
+  verifyPromise = (async () => {
+    let response: Response
+    try {
+      response = await fetch(`${API_BASE}/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: initData,
+      })
+    } catch {
+      throw new ApiError('Network error while verifying the Telegram session.', 0, 'network')
+    }
+
+    const payload = await readJson<VerifyResponse>(response)
+    if (!response.ok || payload?.status !== true || !payload.token) {
+      // verify.php reports 429 retry_after in the JSON body, not a header.
+      const retryAfter =
+        Number(response.headers.get('Retry-After')) ||
+        (typeof payload?.retry_after === 'number' ? payload.retry_after : undefined)
+      throw new ApiError(
+        payload?.msg || 'Telegram verification failed.',
+        response.status,
+        mapStatus(response.status),
+        { retryAfter },
+      )
+    }
+
+    setToken(payload.token)
+    return payload.token
+  })().finally(() => {
+    verifyPromise = null
+  })
+
+  return verifyPromise
+}
+
+/** Returns the stored token, verifying with initData when none exists yet. */
+export async function ensureSession(): Promise<string | null> {
+  const token = getToken()
+  if (token) return token
+  if (!getInitData()) return null
+  return verify()
+}
+
+async function request(
+  name: string,
+  params: ActionParams,
+  options: ActionOptions,
+  retried = false,
+): Promise<Record<string, unknown>> {
+  const method = options.method ?? 'GET'
+  const token = await ensureSession()
+  if (!token) {
+    throw new ApiError('Open this mini app inside Telegram to sign in.', 0, 'no_init_data')
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    Authorization: `Bearer ${token}`,
+  }
+  if (options.idempotencyKey) {
+    headers['Idempotency-Key'] = options.idempotencyKey
+  }
+
+  let url = `${API_BASE}/miniapp`
+  let body: string | undefined
+
+  if (method === 'GET') {
+    const search = new URLSearchParams()
+    search.set('actions', name)
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined || value === null || value === '') continue
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        search.set(key, String(value))
+      }
+    }
+    url += `?${search.toString()}`
+  } else {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify({ actions: name, ...params })
+  }
+
+  let response: Response
+  try {
+    response = await fetch(url, { method, headers, body, signal: options.signal })
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') throw error
+    throw new ApiError('Network error. Check your connection and try again.', 0, 'network')
+  }
+
+  // Invalid/expired token: re-verify once, then replay the request. Business
+  // 403s (purchase/renew permissions) must never wipe the session or replay.
+  if (response.status === 403 && !retried && options.retryOnAuth !== false) {
+    if (await isTokenError(response.clone())) {
+      try {
+        await verify()
+        return request(name, params, options, true)
+      } catch {
+        // Keep the existing token; surface the original 403 below.
+      }
+    }
+  }
+
+  const payload = await readJson<Record<string, unknown>>(response)
+
+  if (!response.ok) {
+    const retryAfter = Number(response.headers.get('Retry-After')) || undefined
+    throw new ApiError(
+      typeof payload?.msg === 'string' ? payload.msg : `Request failed (${response.status}).`,
+      response.status,
+      mapStatus(response.status),
+      { retryAfter, payload },
+    )
+  }
+
+  if (!payload) {
+    throw new ApiError('Empty response from the server.', response.status, 'server')
+  }
+
+  return payload
+}
+
+/**
+ * Calls a mini app action and unwraps the {status,msg,obj} envelope.
+ * Business failures (status:false with HTTP 200) become ApiError('invalid').
+ */
+export async function action<T>(
+  name: string,
+  params: ActionParams = {},
+  options: ActionOptions = {},
+): Promise<ApiResponse<T>> {
+  const payload = (await request(name, params, options)) as {
+    status?: boolean
+    msg?: string
+    obj?: unknown
+    meta?: PaginationMeta
+    success?: boolean
+    message?: string
+  }
+
+  if (payload.status === false) {
+    throw new ApiError(
+      typeof payload.msg === 'string' ? payload.msg : 'Request failed.',
+      200,
+      'invalid',
+      { payload },
+    )
+  }
+
+  if (payload.status === true) {
+    return {
+      status: true,
+      msg: typeof payload.msg === 'string' ? payload.msg : '',
+      obj: (payload.obj ?? {}) as T,
+      meta: payload.meta,
+    }
+  }
+
+  // The purchase endpoint is the only handler without the envelope:
+  // it answers {success,message,order_id,service}.
+  if (payload.success === true) {
+    return {
+      status: true,
+      msg: typeof payload.message === 'string' ? payload.message : '',
+      obj: payload as T,
+    }
+  }
+
+  throw new ApiError('Malformed response from the server.', 200, 'server', { payload })
+}

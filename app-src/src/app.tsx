@@ -1,0 +1,56 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { BrowserRouter, Route, Routes } from 'react-router'
+import { Toaster } from 'sonner'
+
+import { AppLayout } from './components/layout/app-layout'
+import { getAppBasename } from './lib/app-path'
+import { I18nProvider, useI18n } from './lib/i18n'
+import { SessionProvider } from './lib/session'
+import { AccountScreen } from './screens/account'
+import { HomeScreen } from './screens/home'
+import { NotFoundScreen } from './screens/not-found'
+import { PlansScreen } from './screens/plans'
+import { ServiceDetailScreen } from './screens/service-detail'
+import { ServicesScreen } from './screens/services'
+import { SupportScreen } from './screens/support'
+import { WalletScreen } from './screens/wallet'
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+})
+
+function AppToaster() {
+  const { dir } = useI18n()
+  return <Toaster position="top-center" theme="system" dir={dir} richColors closeButton />
+}
+
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider>
+        <SessionProvider>
+          <BrowserRouter basename={getAppBasename()}>
+            <Routes>
+              <Route element={<AppLayout />}>
+                <Route index element={<HomeScreen />} />
+                <Route path="plans" element={<PlansScreen />} />
+                <Route path="services" element={<ServicesScreen />} />
+                <Route path="services/:username" element={<ServiceDetailScreen />} />
+                <Route path="wallet" element={<WalletScreen />} />
+                <Route path="account" element={<AccountScreen />} />
+                <Route path="support" element={<SupportScreen />} />
+                <Route path="*" element={<NotFoundScreen />} />
+              </Route>
+            </Routes>
+            <AppToaster />
+          </BrowserRouter>
+        </SessionProvider>
+      </I18nProvider>
+    </QueryClientProvider>
+  )
+}

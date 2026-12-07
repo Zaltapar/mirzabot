@@ -1,0 +1,205 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+ * Fonts: self-hosted Vazir woff2 (the Vazirmatn family files shipped in app/).
+ * ------------------------------------------------------------------------- */
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("./assets/fonts/Vazir-Light.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("./assets/fonts/Vazir-Medium.woff2") format("woff2");
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("./assets/fonts/Vazir-Bold.woff2") format("woff2");
+  font-weight: 600 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ---------------------------------------------------------------------------
+ * Telegram theme variables with light/dark fallbacks. The Telegram host
+ * overrides these inline on <html> at runtime (see src/lib/telegram.ts).
+ * ------------------------------------------------------------------------- */
+:root {
+  color-scheme: light;
+
+  --tg-theme-bg-color: #f4f6fb;
+  --tg-theme-secondary-bg-color: #ffffff;
+  --tg-theme-section-bg-color: #ffffff;
+  --tg-theme-text-color: #0f172a;
+  --tg-theme-hint-color: #64748b;
+  --tg-theme-subtitle-text-color: #64748b;
+  --tg-theme-link-color: #2563eb;
+  --tg-theme-button-color: #2563eb;
+  --tg-theme-button-text-color: #ffffff;
+  --tg-theme-accent-text-color: #2563eb;
+  --tg-theme-destructive-text-color: #dc2626;
+  --tg-theme-header-bg-color: #f4f6fb;
+  --tg-theme-section-header-text-color: #64748b;
+  --tg-theme-section-separator-color: #e2e8f0;
+
+  /* Viewport / safe-area values. The Telegram SDK writes the
+   * --tg-viewport-* variables; these aliases also honour browser notches. */
+  --tg-viewport-height: 100dvh;
+  --tg-viewport-stable-height: 100dvh;
+  --tg-safe-area-inset-top: max(var(--tg-viewport-safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --tg-safe-area-inset-bottom: max(var(--tg-viewport-safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --tg-safe-area-inset-left: max(var(--tg-viewport-safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
+  --tg-safe-area-inset-right: max(var(--tg-viewport-safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
+  --tg-content-safe-area-inset-top: var(--tg-viewport-content-safe-area-inset-top, 0px);
+  --tg-content-safe-area-inset-bottom: var(--tg-viewport-content-safe-area-inset-bottom, 0px);
+
+  /* Semantic tokens used by the owned shadcn-style components. */
+  --background: var(--tg-theme-bg-color);
+  --foreground: var(--tg-theme-text-color);
+  --card: var(--tg-theme-section-bg-color);
+  --card-foreground: var(--tg-theme-text-color);
+  --popover: var(--tg-theme-section-bg-color);
+  --popover-foreground: var(--tg-theme-text-color);
+  --primary: var(--tg-theme-button-color);
+  --primary-foreground: var(--tg-theme-button-text-color);
+  --secondary: var(--tg-theme-secondary-bg-color);
+  --secondary-foreground: var(--tg-theme-text-color);
+  --muted: color-mix(in srgb, var(--tg-theme-hint-color) 12%, var(--tg-theme-bg-color));
+  --muted-foreground: var(--tg-theme-hint-color);
+  --accent: color-mix(in srgb, var(--tg-theme-link-color) 12%, var(--tg-theme-bg-color));
+  --accent-foreground: var(--tg-theme-link-color);
+  --destructive: var(--tg-theme-destructive-text-color);
+  --destructive-foreground: #ffffff;
+  --border: var(--tg-theme-section-separator-color);
+  --input: var(--tg-theme-section-separator-color);
+  --ring: var(--tg-theme-link-color);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --tg-theme-bg-color: #0b1220;
+    --tg-theme-secondary-bg-color: #111a2e;
+    --tg-theme-section-bg-color: #111a2e;
+    --tg-theme-text-color: #e5e7eb;
+    --tg-theme-hint-color: #94a3b8;
+    --tg-theme-subtitle-text-color: #94a3b8;
+    --tg-theme-link-color: #60a5fa;
+    --tg-theme-button-color: #3b82f6;
+    --tg-theme-button-text-color: #ffffff;
+    --tg-theme-accent-text-color: #60a5fa;
+    --tg-theme-destructive-text-color: #f87171;
+    --tg-theme-header-bg-color: #0b1220;
+    --tg-theme-section-header-text-color: #94a3b8;
+    --tg-theme-section-separator-color: #1e293b;
+  }
+}
+
+/* Telegram's own color scheme flag (set by telegram.ts) wins over the OS. */
+html[data-tg-color-scheme="light"] {
+  color-scheme: light;
+}
+html[data-tg-color-scheme="dark"] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --font-sans: "Vazirmatn", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  html {
+    height: 100%;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    min-height: 100%;
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    text-align: start;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #root {
+    min-height: var(--tg-viewport-stable-height, 100dvh);
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 25%, transparent);
+  }
+}
+
+/* Safe-area helpers: logical padding so RTL and LTR stay correct. The total
+ * inset is the OS safe area plus Telegram's own content safe area (bot API 8+). */
+@utility pb-safe {
+  padding-bottom: calc(
+    var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) +
+      var(--tg-content-safe-area-inset-bottom, 0px)
+  );
+}
+@utility pt-safe {
+  padding-top: calc(
+    var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) +
+      var(--tg-content-safe-area-inset-top, 0px)
+  );
+}
+@utility px-safe {
+  padding-inline: max(var(--tg-safe-area-inset-left, 0px), var(--tg-safe-area-inset-right, 0px));
+}

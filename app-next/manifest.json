@@ -1,0 +1,28 @@
+{
+  "index.html": {
+    "file": "assets/index-i41kbAY0.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "css": [
+      "assets/index-CeGzNE3s.css"
+    ],
+    "assets": [
+      "assets/Vazir-Light-lDH1vP6B.woff2",
+      "assets/Vazir-Medium-DWOBKhY5.woff2",
+      "assets/Vazir-Bold-DeBaVKnm.woff2"
+    ]
+  },
+  "src/assets/fonts/Vazir-Bold.woff2": {
+    "file": "assets/Vazir-Bold-DeBaVKnm.woff2",
+    "src": "src/assets/fonts/Vazir-Bold.woff2"
+  },
+  "src/assets/fonts/Vazir-Light.woff2": {
+    "file": "assets/Vazir-Light-lDH1vP6B.woff2",
+    "src": "src/assets/fonts/Vazir-Light.woff2"
+  },
+  "src/assets/fonts/Vazir-Medium.woff2": {
+    "file": "assets/Vazir-Medium-DWOBKhY5.woff2",
+    "src": "src/assets/fonts/Vazir-Medium.woff2"
+  }
+}

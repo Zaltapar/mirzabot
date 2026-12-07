@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Build output is committed to ../app-next, so ignore any local dist copies.
+dist/
+.vite/
+
+# Local env and editor files
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+*.tsbuildinfo
