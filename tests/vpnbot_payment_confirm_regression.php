@@ -228,6 +228,51 @@ foreach ($funcCopies as $funcPath) {
     );
 }
 
+echo "\n== vpnbot wallet file helper ==\n";
+foreach ($funcCopies as $funcPath) {
+    $func = src($funcPath);
+    $walletBody = functionBody($func, 'wallet_update');
+    check("{$funcPath} defines wallet_update", $walletBody !== '');
+    check(
+        "{$funcPath} wallet_update locks the wallet file",
+        strpos($walletBody, 'flock($handle, LOCK_EX)') !== false
+        && strpos($walletBody, 'flock($handle, LOCK_UN)') !== false
+    );
+    check(
+        "{$funcPath} wallet_update re-reads under the lock",
+        strpos($walletBody, 'stream_get_contents($handle)') !== false
+        && strpos($walletBody, 'json_decode($raw, true)') !== false
+    );
+    check(
+        "{$funcPath} wallet_update checks the write",
+        strpos($walletBody, '$written !== strlen($encoded)') !== false
+        && strpos($walletBody, '!fflush($handle)') !== false
+    );
+    check(
+        "{$funcPath} wallet_update restores the old contents on failure",
+        strpos($walletBody, '@fwrite($handle, $raw)') !== false
+    );
+}
+foreach (['vpnbot/Default/index.php', 'vpnbot/update/index.php'] as $indexPath) {
+    $index = src($indexPath);
+    check(
+        "{$indexPath} routes both wallet updates through the helper",
+        substr_count($index, 'wallet_update("data/$from_id/$from_id.json"') === 2
+    );
+    check(
+        "{$indexPath} has no unlocked wallet read-modify-write",
+        strpos($index, 'file_put_contents("data/$from_id/$from_id.json", json_encode') === false
+    );
+}
+foreach ($adminCopies as $adminPath) {
+    $admin = src($adminPath);
+    check("{$adminPath} routes both wallet updates through the helper", substr_count($admin, 'wallet_update(') === 2);
+    check(
+        "{$adminPath} has no unlocked wallet read-modify-write",
+        strpos($admin, 'file_put_contents("data/{$user[\'Processing_value\']}') === false
+    );
+}
+
 echo "\n";
 if ($failures > 0) {
     echo "FAILURES: {$failures}\n";

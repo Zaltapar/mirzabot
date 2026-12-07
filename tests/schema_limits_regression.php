@@ -223,5 +223,31 @@ check(
     resolve_group_limit(json_encode($allUsers, JSON_UNESCAPED_UNICODE), 'n', 20000) === 50000
 );
 
+echo "\n== migration 018 id_payment widen ==\n";
+$migration018 = src('db/migrations/018_id_payment_widen.php');
+check('migration 018 exists', $migration018 !== '');
+$parentWidenPos = strpos($migration018, "'Payment_report:widen'");
+$childWidenPos = strpos($migration018, '"$table:widen"');
+check(
+    'migration 018 widens the parent id_order before the child id_payment',
+    $parentWidenPos !== false && $childWidenPos !== false && $parentWidenPos < $childWidenPos
+);
+check(
+    'migration 018 re-checks the parent length before widening a child',
+    strpos($migration018, '(int) ($parent[\'CHARACTER_MAXIMUM_LENGTH\'] ?? 0) < 80') !== false
+);
+$widenRunPos = strpos($migration018, '$widened = $run(');
+$widenFailureBlock = $widenRunPos === false ? '' : substr($migration018, $widenRunPos, 800);
+check(
+    'migration 018 re-adds the foreign key when the child widen fails',
+    strpos($widenFailureBlock, 'if (!$widened)') !== false
+    && strpos($widenFailureBlock, '$ensureForeignKey($table, $fkName);') !== false
+);
+check(
+    'migration 018 verifies the foreign key after re-adding it',
+    strpos($migration018, 'if (!$foreignKeyExists($table, $fkName)) {') !== false
+    && strpos($migration018, 'does not exist after re-adding it') !== false
+);
+
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);

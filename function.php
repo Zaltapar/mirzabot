@@ -1276,6 +1276,60 @@ function generateUsername($from_id, $Metode, $username, $randomString, $text, $n
         $generated = $fallback;
     return $generated;
 }
+if (!function_exists('mirzaPanelTlsFailure')) {
+    /**
+     * Report a panel TLS certificate failure once per request.
+     *
+     * Verification is never disabled here: the admin is told to fix the
+     * certificate (or explicitly opt out in config.php for a self-signed one).
+     */
+    function mirzaPanelTlsFailure($url, int $errno, string $error): void
+    {
+        if ($errno !== 60 && stripos($error, 'SSL certificate') === false) {
+            return;
+        }
+        if (!empty($GLOBALS['panel_tls_notified'])) {
+            return;
+        }
+        $GLOBALS['panel_tls_notified'] = true;
+        $host = parse_url((string) $url, PHP_URL_HOST);
+        $host = is_string($host) ? $host : '';
+        $panelName = $host !== '' ? $host : 'panel';
+        try {
+            if (($GLOBALS['pdo'] ?? null) instanceof PDO) {
+                $stmt = $GLOBALS['pdo']->prepare("SELECT name_panel FROM marzban_panel WHERE url_panel LIKE ? ORDER BY id LIMIT 1");
+                $stmt->execute(['%' . $host . '%']);
+                $found = $stmt->fetchColumn();
+                if (is_string($found) && $found !== '') {
+                    $panelName = $found;
+                }
+            }
+        } catch (Throwable $ignored) {
+        }
+        $message = 'Panel ' . $panelName . ' TLS certificate is not trusted. Fix the certificate, or set $request_ssl_verify = false in config.php ONLY if the panel uses a self-signed certificate.';
+        error_log($message);
+        if (!function_exists('sendmessage')) {
+            return;
+        }
+        $adminIds = $GLOBALS['admin_ids'] ?? [];
+        if (!is_array($adminIds) || $adminIds === []) {
+            $adminIds = [];
+            try {
+                if (($GLOBALS['pdo'] ?? null) instanceof PDO) {
+                    $stmt = $GLOBALS['pdo']->query("SELECT id_admin FROM admin");
+                    $adminIds = $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
+                }
+            } catch (Throwable $ignored) {
+            }
+        }
+        foreach ($adminIds as $adminId) {
+            try {
+                sendmessage($adminId, $message, null, 'HTML');
+            } catch (Throwable $ignored) {
+            }
+        }
+    }
+}
 function outputlink($text)
 {
     $ch = curl_init();
@@ -1294,6 +1348,7 @@ function outputlink($text)
     curl_setopt($ch, CURLOPT_USERAGENT, $userAgent);
     $response = curl_exec($ch);
     if ($response === false) {
+        mirzaPanelTlsFailure($text, curl_errno($ch), curl_error($ch));
         return null;
     } else {
         return $response;
@@ -2428,23 +2483,39 @@ function DirectPayment($order_id, $image = 'images.jpg')
         };
     }
     if ($orderType != "topup") {
-        $paidAmount = intval($Payment_report['price']);
-        $walletPortion = max(0, $orderPrice - $paidAmount);
-        addBalance($Balance_id['id'], $paidAmount - $orderPrice);
-        if ($walletPortion > 0 && !deductBalance($Balance_id, $walletPortion)) {
-            addBalance($Balance_id['id'], min($paidAmount, $orderPrice));
-            mirzaMarkPaymentRefunded($order_id);
-            if ($orderType != "buy") {
-                update("service_other", "status", "failed", "id", $service_order['id']);
+        try {
+            $paidAmount = intval($Payment_report['price']);
+            $walletPortion = max(0, $orderPrice - $paidAmount);
+            addBalance($Balance_id['id'], $paidAmount - $orderPrice);
+            if ($walletPortion > 0 && !deductBalance($Balance_id, $walletPortion)) {
+                addBalance($Balance_id['id'], min($paidAmount, $orderPrice));
+                mirzaMarkPaymentRefunded($order_id);
+                if ($orderType != "buy") {
+                    update("service_other", "status", "failed", "id", $service_order['id']);
+                }
+                sendmessage($Balance_id['id'], $textbotlang['users']['Balance']['notEnoughBalance'], null, 'HTML');
+                sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format(min($paidAmount, $orderPrice))), $keyboard, 'HTML');
+                return ['ok' => false, 'code' => 'insufficient_balance', 'message' => 'Not enough wallet balance for the remaining order amount.'];
             }
-            sendmessage($Balance_id['id'], $textbotlang['users']['Balance']['notEnoughBalance'], null, 'HTML');
-            sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format(min($paidAmount, $orderPrice))), $keyboard, 'HTML');
-            return ['ok' => false, 'code' => 'insufficient_balance', 'message' => 'Not enough wallet balance for the remaining order amount.'];
+        } catch (Throwable $e) {
+            // The service claim was taken before the wallet settlement; release
+            // it so the row is never left paid but undelivered.
+            if (isset($revertServiceClaim)) {
+                $revertServiceClaim();
+            }
+            throw $e;
         }
     }
-    $stmtReset = $pdo->prepare("UPDATE user SET Processing_value = '0', Processing_value_one = '0', Processing_value_tow = '0', Processing_value_four = '0' WHERE id = ?");
-    $stmtReset->execute([$Balance_id['id']]);
-    clearSelectCache('user');
+    try {
+        $stmtReset = $pdo->prepare("UPDATE user SET Processing_value = '0', Processing_value_one = '0', Processing_value_tow = '0', Processing_value_four = '0' WHERE id = ?");
+        $stmtReset->execute([$Balance_id['id']]);
+        clearSelectCache('user');
+    } catch (Throwable $e) {
+        if (isset($revertServiceClaim)) {
+            $revertServiceClaim();
+        }
+        throw $e;
+    }
     if ($orderType == "buy") {
         $code_product_inv = trim((string) ($get_invoice['code_product'] ?? ''));
         $isCustomVolumeInvoice = in_array($code_product_inv, ['customvolume', 'custom_volume'], true) || $get_invoice['name_product'] == $textbotlang['users']['customSellVolume']['btnVolume'] || $get_invoice['name_product'] == $textbotlang['users']['customSellVolume']['btnService'];
@@ -2697,37 +2768,37 @@ function DirectPayment($order_id, $image = 'images.jpg')
         }
         return ['ok' => true, 'code' => 'delivered', 'message' => ''];
     } elseif ($orderType == "extend_user") {
-        $balanceformatsell = number_format(select("user", "Balance", "id", $Balance_id['id'], "select")['Balance'], 0);
-        $usernamepanel = $service_order['username'];
-        $codeproduct = $serviceParams['code_product'] ?? null;
-        if (!is_array($nameloc)) {
-            $nameloc = array('username' => $service_order['username'], 'Service_location' => null, 'name_product' => null, 'id_invoice' => null);
-        }
-        $marzban_list_get = is_array($nameloc) && !empty($nameloc['Service_location']) ? select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select") : null;
-        if (in_array($codeproduct, ["custom_volume", "customvolume"], true)) {
-            $prodcut['code_product'] = "custom_volume";
-            $prodcut['name_product'] = $nameloc['name_product'] ?? $service_order['username'];
-            $prodcut['price_product'] = $service_order['price'];
-            $prodcut['Service_time'] = $serviceParams['Service_time'] ?? 0;
-            $prodcut['Volume_constraint'] = $serviceParams['volumebuy'] ?? 0;
-        } else {
-            $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :mp2 OR Location = '/all') AND agent= :mp3 AND code_product = :mp4");
-            $stmt->execute([':mp2' => $nameloc['Service_location'], ':mp3' => $Balance_id['agent'], ':mp4' => $codeproduct]);
-            $prodcut = $stmt->fetch(PDO::FETCH_ASSOC);
-        }
-        if (!is_array($marzban_list_get) || !is_array($prodcut) || ($prodcut['code_product'] ?? '') === '') {
-            update("service_other", "status", "failed", "id", $service_order['id']);
-            addBalance($Balance_id['id'], $orderPrice);
-            mirzaMarkPaymentRefunded($order_id);
-            sendmessage($Balance_id['id'], $textbotlang['users']['sell']['errorConfig'] ?? 'Error', $keyboard, 'HTML');
-            return ['ok' => false, 'code' => 'product_gone', 'message' => 'The renewal product is no longer available.'];
-        }
-        if (is_array($nameloc) && $nameloc['name_product'] == $textbotlang['common']['labels']['testServiceFn']) {
-            if (is_array($nameloc) && !empty($nameloc['id_invoice'])) { update("invoice", "name_product", $prodcut['name_product'], "id_invoice", $nameloc['id_invoice']); }
-            if (is_array($nameloc) && !empty($nameloc['id_invoice'])) { update("invoice", "price_product", $prodcut['price_product'], "id_invoice", $nameloc['id_invoice']); }
-        }
-        $extendUsername = is_array($nameloc) ? ($nameloc['username'] ?? $service_order['username']) : $service_order['username'];
         try {
+            $balanceformatsell = number_format(select("user", "Balance", "id", $Balance_id['id'], "select")['Balance'], 0);
+            $usernamepanel = $service_order['username'];
+            $codeproduct = $serviceParams['code_product'] ?? null;
+            if (!is_array($nameloc)) {
+                $nameloc = array('username' => $service_order['username'], 'Service_location' => null, 'name_product' => null, 'id_invoice' => null);
+            }
+            $marzban_list_get = is_array($nameloc) && !empty($nameloc['Service_location']) ? select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select") : null;
+            if (in_array($codeproduct, ["custom_volume", "customvolume"], true)) {
+                $prodcut['code_product'] = "custom_volume";
+                $prodcut['name_product'] = $nameloc['name_product'] ?? $service_order['username'];
+                $prodcut['price_product'] = $service_order['price'];
+                $prodcut['Service_time'] = $serviceParams['Service_time'] ?? 0;
+                $prodcut['Volume_constraint'] = $serviceParams['volumebuy'] ?? 0;
+            } else {
+                $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :mp2 OR Location = '/all') AND agent= :mp3 AND code_product = :mp4");
+                $stmt->execute([':mp2' => $nameloc['Service_location'], ':mp3' => $Balance_id['agent'], ':mp4' => $codeproduct]);
+                $prodcut = $stmt->fetch(PDO::FETCH_ASSOC);
+            }
+            if (!is_array($marzban_list_get) || !is_array($prodcut) || ($prodcut['code_product'] ?? '') === '') {
+                update("service_other", "status", "failed", "id", $service_order['id']);
+                addBalance($Balance_id['id'], $orderPrice);
+                mirzaMarkPaymentRefunded($order_id);
+                sendmessage($Balance_id['id'], $textbotlang['users']['sell']['errorConfig'] ?? 'Error', $keyboard, 'HTML');
+                return ['ok' => false, 'code' => 'product_gone', 'message' => 'The renewal product is no longer available.'];
+            }
+            if (is_array($nameloc) && $nameloc['name_product'] == $textbotlang['common']['labels']['testServiceFn']) {
+                if (is_array($nameloc) && !empty($nameloc['id_invoice'])) { update("invoice", "name_product", $prodcut['name_product'], "id_invoice", $nameloc['id_invoice']); }
+                if (is_array($nameloc) && !empty($nameloc['id_invoice'])) { update("invoice", "price_product", $prodcut['price_product'], "id_invoice", $nameloc['id_invoice']); }
+            }
+            $extendUsername = is_array($nameloc) ? ($nameloc['username'] ?? $service_order['username']) : $service_order['username'];
             $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $extendUsername, $prodcut['code_product'], $marzban_list_get['code_panel']);
         } catch (Throwable $e) {
             $revertServiceClaim();

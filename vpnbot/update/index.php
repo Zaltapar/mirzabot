@@ -1236,9 +1236,10 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
     }
     if (intval($datafactor['price_product']) != 0) {
         $Balance_prim = $user['Balance'] - $datafactor['price_product'];
-        $userbalance = json_decode(file_get_contents("data/$from_id/$from_id.json"), true);
-        $userbalance['Balance'] = $Balance_prim;
-        file_put_contents("data/$from_id/$from_id.json", json_encode($userbalance));
+        wallet_update("data/$from_id/$from_id.json", static function (array $userbalance) use ($Balance_prim) {
+            $userbalance['Balance'] = $Balance_prim;
+            return $userbalance;
+        });
     }
     $Balancebot = $userbotbalance['Balance'] - $datafactor['price_productMain'];
     $stmt = $pdo->prepare("UPDATE user SET Balance = Balance - :price WHERE id = :id");
@@ -1892,9 +1893,10 @@ $output
     update("invoice", "Status", "active", "id_invoice", $id_invoice);
     if (intval($datafactor['price_product']) != 0) {
         $Balance_prim = $user['Balance'] - $datafactor['price_product'];
-        $userbalance = json_decode(file_get_contents("data/$from_id/$from_id.json"), true);
-        $userbalance['Balance'] = $Balance_prim;
-        file_put_contents("data/$from_id/$from_id.json", json_encode($userbalance));
+        wallet_update("data/$from_id/$from_id.json", static function (array $userbalance) use ($Balance_prim) {
+            $userbalance['Balance'] = $Balance_prim;
+            return $userbalance;
+        });
     }
     if (intval($userbotbalance['pricediscount']) != 0) {
         $resultper = ($datafactor['price_productMain'] * $userbotbalance['pricediscount']) / 100;

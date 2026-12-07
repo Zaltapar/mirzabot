@@ -402,10 +402,10 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     $invoice = null;
     $stmt->execute([$user['Processing_value'], $randomString, $dateacc, $text, $payment_Status, $Payment_Method, $invoice, $ApiToken]);
     sendmessage($from_id, $textbotlang['Admin']['manageUser']['addBalanced'], $keyboardadmin, 'html');
-    $userbalance = json_decode(file_get_contents("data/{$user['Processing_value']}/{$user['Processing_value']}.json"), true);
-    $Balance_add_user = $userbalance['Balance'] + $text;
-    $userbalance['Balance'] = $Balance_add_user;
-    file_put_contents("data/{$user['Processing_value']}/{$user['Processing_value']}.json", json_encode($userbalance));
+    wallet_update("data/{$user['Processing_value']}/{$user['Processing_value']}.json", static function (array $userbalance) use ($text) {
+        $userbalance['Balance'] = $userbalance['Balance'] + $text;
+        return $userbalance;
+    });
     $heibalanceuser = number_format($text, 0);
     $textadd = "💎 کاربر عزیز مبلغ $heibalanceuser تومان به موجودی کیف پول تان اضافه گردید.";
     sendmessage($user['Processing_value'], $textadd, null, 'HTML');
@@ -432,10 +432,10 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     $invoice = null;
     $stmt->execute([$user['Processing_value'], $randomString, $dateacc, $text, $payment_Status, $Payment_Method, $invoice, $ApiToken]);
     sendmessage($from_id, $textbotlang['Admin']['manageUser']['lowBalanced'], $keyboardadmin, 'html');
-    $userbalance = json_decode(file_get_contents("data/{$user['Processing_value']}/{$user['Processing_value']}.json"), true);
-    $Balance_add_user = intval($userbalance['Balance']) - intval($text);
-    $userbalance['Balance'] = $Balance_add_user;
-    file_put_contents("data/{$user['Processing_value']}/{$user['Processing_value']}.json", json_encode($userbalance));
+    wallet_update("data/{$user['Processing_value']}/{$user['Processing_value']}.json", static function (array $userbalance) use ($text) {
+        $userbalance['Balance'] = intval($userbalance['Balance']) - intval($text);
+        return $userbalance;
+    });
     $lowbalanceuser = number_format($text, 0);
     $textkam = "❌ کاربر عزیز مبلغ $lowbalanceuser تومان از  موجودی کیف پول تان کسر گردید.";
     sendmessage($user['Processing_value'], $textkam, null, 'HTML');

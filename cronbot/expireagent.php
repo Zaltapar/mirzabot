@@ -13,7 +13,7 @@ $otherreport = select("topicid","idreport","report","otherreport","select")['idr
 $expireCutoff = time();
 $stmt = $pdo->prepare("SELECT id, username FROM user WHERE expire IS NOT NULL AND CAST(expire AS UNSIGNED) < :now");
 $stmt->execute([':now' => $expireCutoff]);
-$stmtExpire = $pdo->prepare("UPDATE user SET agent = 'f', expire = NULL, pricediscount = '0', maxbuyagent = '0', minsaleagent = '0', maxsaleagent = '0', salecapagent = '0' WHERE id = ? AND CAST(expire AS UNSIGNED) < ?");
+$stmtExpire = $pdo->prepare("UPDATE user SET agent = 'f', expire = NULL, pricediscount = '0', maxbuyagent = '0', minsaleagent = '0', maxsaleagent = '0', saleperiodagent = 'none', salecapagent = '0' WHERE id = ? AND CAST(expire AS UNSIGNED) < ?");
 while ($user = $stmt->fetch(PDO::FETCH_ASSOC)) {
     // Re-check expiry in the UPDATE so a renewal between SELECT and UPDATE wins.
     $stmtExpire->execute([$user['id'], $expireCutoff]);

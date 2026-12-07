@@ -210,6 +210,7 @@ check(
 );
 check('expireagent resets pricediscount', strpos($expireagent, "pricediscount = '0'") !== false);
 check('expireagent resets maxbuyagent', strpos($expireagent, "maxbuyagent = '0'") !== false);
+check('expireagent resets saleperiodagent', strpos($expireagent, "saleperiodagent = 'none'") !== false);
 check(
     'expireagent re-checks expiry atomically in the UPDATE',
     strpos($expireagent, 'WHERE id = ? AND CAST(expire AS UNSIGNED) < ?') !== false
@@ -552,6 +553,17 @@ check(
     strpos($directPaymentBody, '$revertServiceClaim = static function ()') !== false
     && substr_count($directPaymentBody, '$revertServiceClaim();') >= 3
     && strpos($directPaymentBody, "UPDATE service_other SET status = 'unpaid' WHERE id = ? AND status = 'paid'") !== false
+);
+$settlementStart = strpos($directPaymentBody, 'if ($orderType != "topup")');
+$settlementBlock = $settlementStart === false ? '' : substr($directPaymentBody, $settlementStart, 1600);
+check(
+    'DirectPayment reverts the service claim when wallet settlement throws',
+    strpos($settlementBlock, 'catch (Throwable $e)') !== false
+    && strpos($settlementBlock, '$revertServiceClaim();') !== false
+);
+check(
+    'DirectPayment claim revert covers the settlement and every service panel call',
+    substr_count($directPaymentBody, '$revertServiceClaim();') >= 5
 );
 $terminalListPos = strpos($directPaymentBody, '$terminalStatuses');
 $terminalListBlock = $terminalListPos === false ? '' : substr($directPaymentBody, $terminalListPos, 400);

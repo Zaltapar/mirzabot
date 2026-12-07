@@ -44,7 +44,7 @@ $topupSrc = between($miniapp, 'function mini_wallet_topup', 'function mini_payme
 
 check('verify uses the shared rate limiter', strpos($verify, 'rate_limit_check(') !== false);
 check('verify rate-limits by telegram id and ip', strpos($verify, "'verify'") !== false && strpos($verify, "'verify_ip'") !== false);
-check('verify rejects future auth_date with skew', strpos($verify, 'auth_date') !== false && strpos($verify, '60') !== false);
+check('verify rejects future auth_date with skew', strpos($verify, 'auth_date') !== false && strpos($verify, 'time() + 300') !== false);
 check('token rotation is conditional', strpos($verify, 'token_expires_at') !== false && strpos($verify, "IS NULL OR") !== false);
 $verifyReRead = false;
 foreach (explode("\n", $verify) as $verifyLine) {
@@ -100,6 +100,18 @@ check('renew records the paid extension', strpos($renewSrc, "'extend_user'") !==
 check('renew reuses the shared panel visibility check', strpos($renewSrc, 'mini_panel_visible($panel, $usercheck)') !== false);
 check('renew only sells enabled products', strpos($renewSrc, "status_product != 'disable'") !== false);
 check('renew persists the new period on the invoice', strpos($renewSrc, 'update("invoice", "Service_time"') !== false && strpos($renewSrc, 'update("invoice", "Volume"') !== false);
+$renewExpirePos = strpos($renewSrc, 'is_numeric($fresh[\'expire\']');
+$renewServiceTimePos = strpos($renewSrc, 'update("invoice", "Service_time"');
+check(
+    'renew keeps Service_time at least the live panel expiry',
+    strpos($renewSrc, 'ceil(($expire - $timeSell) / 86400)') !== false
+    && strpos($renewSrc, 'max($serviceTime,') !== false
+);
+check('renew does not move time_sell', strpos($renewSrc, 'update("invoice", "time_sell"') === false);
+check(
+    'renew writes Service_time only after resolving the live expiry',
+    $renewExpirePos !== false && $renewServiceTimePos !== false && $renewExpirePos < $renewServiceTimePos
+);
 check('renew uses a checked service_other insert', strpos($renewSrc, 'INSERT IGNORE INTO service_other') === false && strpos($renewSrc, 'INSERT INTO service_other') !== false && strpos($renewSrc, 'CRITICAL') !== false && strpos($renewSrc, 'bookkeeping') !== false);
 
 // --- Task 7: service toggle guard and purchase gates ---

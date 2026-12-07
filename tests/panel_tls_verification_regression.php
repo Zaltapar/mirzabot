@@ -146,6 +146,34 @@ foreach ($panelSources as $path => $source) {
     );
 }
 
+echo "\n== 5. Certificate failures are reported, not silently swallowed ==\n";
+
+$requestSource = src('request.php');
+foreach (['request.php' => $requestSource, 'function.php' => $functionSource] as $path => $source) {
+    check(
+        "{$path} detects curl certificate failures (errno 60 or SSL certificate message)",
+        strpos($source, 'curl_errno(') !== false
+        && strpos($source, '$errno !== 60') !== false
+        && strpos($source, "stripos(\$error, 'SSL certificate')") !== false
+    );
+    check(
+        "{$path} tells the admin how to fix an untrusted panel certificate",
+        strpos($source, 'TLS certificate is not trusted. Fix the certificate, or set $request_ssl_verify = false in config.php ONLY if the panel uses a self-signed certificate.') !== false
+    );
+    check(
+        "{$path} reports the certificate problem once per request",
+        strpos($source, 'panel_tls_notified') !== false
+    );
+}
+check(
+    'outputlink reports certificate failures from curl',
+    strpos($outputlinkSource, 'mirzaPanelTlsFailure($text, curl_errno($ch), curl_error($ch))') !== false
+);
+check(
+    'request.php reports certificate failures from curl',
+    strpos($requestSource, 'mirzaPanelTlsFailure($this->url, $curlErrno, $error)') !== false
+);
+
 echo "\n----------------------------------------\n";
 echo "Passed: {$passed}  Failed: {$failures}\n";
 

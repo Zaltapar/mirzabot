@@ -110,7 +110,8 @@ function validate_telegram_init_data($rawData, string $botToken): array
     if ($authDate <= 0) {
         throw new RuntimeException('Telegram init data is missing auth_date');
     }
-    if ($authDate > time() + 60) {
+    // Allow a small amount of clock skew (5 minutes) between Telegram and the server.
+    if ($authDate > time() + 300) {
         throw new RuntimeException('Telegram init data is from the future');
     }
     if (time() - $authDate > 86400) {

@@ -1552,9 +1552,9 @@ function mini_renew(array $data, string $method): void
     bustPanelDataCache($panelName, $username);
     // Persist the renewed period on the invoice so expiry checks (including
     // mini_service_toggle) see the new period, exactly like the bot extend
-    // flows in cronbot/autoextend.php and admin.php.
+    // flows in cronbot/autoextend.php and admin.php. Service_time is finalized
+    // below once the live panel expiry is known.
     update("invoice", "Volume", (string) $product['Volume_constraint'], "id_invoice", $invoice['id_invoice']);
-    update("invoice", "Service_time", (string) $product['Service_time'], "id_invoice", $invoice['id_invoice']);
 
     $bookkeeping = true;
     try {
@@ -1600,6 +1600,16 @@ function mini_renew(array $data, string $method): void
     } elseif (is_numeric($extend['expire'] ?? null)) {
         $expire = (int) $extend['expire'];
     }
+
+    // Mikrotik derives expiry as time_sell + Service_time*86400, so never store
+    // a period shorter than the live panel expiry after the renewal. time_sell
+    // is the purchase anchor and must not move.
+    $timeSell = (int) ($invoice['time_sell'] ?? 0);
+    $serviceTime = (int) $product['Service_time'];
+    if ($expire > 0 && $timeSell > 0) {
+        $serviceTime = max($serviceTime, (int) ceil(($expire - $timeSell) / 86400));
+    }
+    update("invoice", "Service_time", (string) $serviceTime, "id_invoice", $invoice['id_invoice']);
 
     $renewObj = ['username' => $username, 'expire' => $expire, 'price' => $price, 'bookkeeping' => $bookkeeping];
     if (!$bookkeeping) {

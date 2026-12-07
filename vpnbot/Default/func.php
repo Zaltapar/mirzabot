@@ -15,6 +15,66 @@ function readJsonFileIfExists($path, $default = [])
     return is_array($decoded) ? $decoded : $default;
 }
 
+/**
+ * Atomically update a vpnbot wallet JSON file.
+ *
+ * Every read-modify-write of data/<id>/<id>.json must go through this helper:
+ * it locks the file, re-reads the current contents under the lock, and only
+ * replaces the file after a fully checked write.
+ */
+function wallet_update($path, callable $mutate)
+{
+    $handle = @fopen($path, 'c+');
+    if ($handle === false) {
+        error_log('wallet_update: could not open ' . $path);
+        return false;
+    }
+    $updated = false;
+    $lockAcquired = false;
+    try {
+        if (!flock($handle, LOCK_EX)) {
+            error_log('wallet_update: flock failed for ' . $path);
+        } else {
+            $lockAcquired = true;
+            $raw = stream_get_contents($handle);
+            $wallet = ($raw === false || trim($raw) === '') ? [] : json_decode($raw, true);
+            if (!is_array($wallet)) {
+                error_log('wallet_update: invalid JSON in ' . $path);
+            } else {
+                $wallet = $mutate($wallet);
+                $encoded = is_array($wallet) ? json_encode($wallet) : false;
+                if ($encoded === false) {
+                    error_log('wallet_update: encode failed for ' . $path);
+                } elseif (!rewind($handle) || !ftruncate($handle, 0)) {
+                    error_log('wallet_update: truncate failed for ' . $path);
+                } else {
+                    $written = fwrite($handle, $encoded);
+                    if ($written === false || $written !== strlen($encoded) || !fflush($handle)) {
+                        error_log('wallet_update: write failed for ' . $path);
+                    } else {
+                        $updated = true;
+                    }
+                }
+                if (!$updated) {
+                    // Keep the previous contents if the replacement failed.
+                    @rewind($handle);
+                    @ftruncate($handle, 0);
+                    @fwrite($handle, $raw);
+                    @fflush($handle);
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('wallet_update: ' . $path . ': ' . $e->getMessage());
+    } finally {
+        if ($lockAcquired) {
+            flock($handle, LOCK_UN);
+        }
+        fclose($handle);
+    }
+    return $updated;
+}
+
 function DirectPaymentbot($order_id,$image = 'images.jpg'){
     global $pdo,$ManagePanel,$textbotlang,$keyboardextendfnished,$keyboard,$Confirm_pay,$from_id,$message_id,$datatextbot;
     $setting = select("setting", "*");

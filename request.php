@@ -1,6 +1,61 @@
 <?php
 require_once 'config.php';
 
+if (!function_exists('mirzaPanelTlsFailure')) {
+    /**
+     * Report a panel TLS certificate failure once per request.
+     *
+     * Verification is never disabled here: the admin is told to fix the
+     * certificate (or explicitly opt out in config.php for a self-signed one).
+     */
+    function mirzaPanelTlsFailure($url, int $errno, string $error): void
+    {
+        if ($errno !== 60 && stripos($error, 'SSL certificate') === false) {
+            return;
+        }
+        if (!empty($GLOBALS['panel_tls_notified'])) {
+            return;
+        }
+        $GLOBALS['panel_tls_notified'] = true;
+        $host = parse_url((string) $url, PHP_URL_HOST);
+        $host = is_string($host) ? $host : '';
+        $panelName = $host !== '' ? $host : 'panel';
+        try {
+            if (($GLOBALS['pdo'] ?? null) instanceof PDO) {
+                $stmt = $GLOBALS['pdo']->prepare("SELECT name_panel FROM marzban_panel WHERE url_panel LIKE ? ORDER BY id LIMIT 1");
+                $stmt->execute(['%' . $host . '%']);
+                $found = $stmt->fetchColumn();
+                if (is_string($found) && $found !== '') {
+                    $panelName = $found;
+                }
+            }
+        } catch (Throwable $ignored) {
+        }
+        $message = 'Panel ' . $panelName . ' TLS certificate is not trusted. Fix the certificate, or set $request_ssl_verify = false in config.php ONLY if the panel uses a self-signed certificate.';
+        error_log($message);
+        if (!function_exists('sendmessage')) {
+            return;
+        }
+        $adminIds = $GLOBALS['admin_ids'] ?? [];
+        if (!is_array($adminIds) || $adminIds === []) {
+            $adminIds = [];
+            try {
+                if (($GLOBALS['pdo'] ?? null) instanceof PDO) {
+                    $stmt = $GLOBALS['pdo']->query("SELECT id_admin FROM admin");
+                    $adminIds = $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
+                }
+            } catch (Throwable $ignored) {
+            }
+        }
+        foreach ($adminIds as $adminId) {
+            try {
+                sendmessage($adminId, $message, null, 'HTML');
+            } catch (Throwable $ignored) {
+            }
+        }
+    }
+}
+
 class CurlRequest {
     private $url;
     private $headers = [];
@@ -64,8 +119,10 @@ class CurlRequest {
         }
 
         $response = curl_exec($ch);
-        if (curl_errno($ch)) {
+        $curlErrno = curl_errno($ch);
+        if ($curlErrno) {
             $error = curl_error($ch);
+            mirzaPanelTlsFailure($this->url, $curlErrno, $error);
             curl_close($ch);
             return [
                 'status' => null,
