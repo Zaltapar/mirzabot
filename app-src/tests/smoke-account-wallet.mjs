@@ -53,6 +53,7 @@ const state = {
   requests: [],
   reports: [],
   topUps: [],
+  channelChecks: 0,
 }
 
 /** API-style Gregorian timestamp (Tehran wall clock) offset from now. */
@@ -102,7 +103,9 @@ function handleAction(action, params) {
     case 'terms_accept':
       state.terms.accepted = true
       return { status: true, msg: 'Successful', obj: { accepted: true } }
-    case 'channel_check':
+    case 'channel_check': {
+      state.channelChecks += 1
+      const vpnJoined = state.channelChecks > 1
       return {
         status: true,
         msg: 'Successful',
@@ -110,11 +113,36 @@ function handleAction(action, params) {
           required: true,
           joined: false,
           channels: [
-            { id: '@mirza_news', join: 'https://t.me/mirza_news', remark: 'News', joined: true },
-            { id: '@mirza_vpn', join: 'https://t.me/mirza_vpn', remark: 'VPN', joined: false },
+            {
+              id: '@mirza_news',
+              chat_id: '@mirza_news',
+              join: 'https://t.me/mirza_news',
+              remark: 'News',
+              joined: true,
+              checkable: true,
+            },
+            {
+              id: '@mirza_vpn',
+              chat_id: '@mirza_vpn',
+              join: 'https://t.me/mirza_vpn',
+              remark: 'VPN',
+              joined: vpnJoined,
+              checkable: true,
+              ...(vpnJoined ? {} : { error: 'user is not a member of the channel' }),
+            },
+            {
+              id: '+AbCdEf',
+              chat_id: '',
+              join: '',
+              remark: 'Private',
+              joined: false,
+              checkable: false,
+              error: 'invite link cannot be checked; use the channel username or numeric id',
+            },
           ],
         },
       }
+    }
     case 'payment_history': {
       const rows = [
         {
@@ -441,15 +469,34 @@ async function run() {
       assert.ok(state.requests.some((request) => request.action === 'terms_accept' && request.method === 'POST'))
     })
 
-    await step('channel check lists membership and join opens the invite link', async () => {
-      await en.getByText('News', { exact: true }).waitFor()
-      await en.getByText('VPN', { exact: true }).waitFor()
-      await en.getByRole('button', { name: 'Join' }).click()
+    await step('channel check lists status and errors, then refreshes in place', async () => {
+      const newsRow = en.getByTestId('channel-@mirza_news')
+      const vpnRow = en.getByTestId('channel-@mirza_vpn')
+      const privateRow = en.getByTestId('channel-+AbCdEf')
+
+      // Per-channel status, the joined remark/name, and safe error reasons.
+      await newsRow.getByText('News', { exact: true }).waitFor()
+      await newsRow.getByText('@mirza_news', { exact: true }).waitFor()
+      await newsRow.getByText('Joined', { exact: true }).waitFor()
+      await vpnRow.getByText('Not joined', { exact: true }).waitFor()
+      await vpnRow.getByText('user is not a member of the channel', { exact: true }).waitFor()
+      await privateRow.getByText('Cannot verify', { exact: true }).waitFor()
+      await privateRow.getByText(/invite link cannot be checked/).waitFor()
+
+      await vpnRow.getByRole('button', { name: 'Join' }).click()
       const opened = await en.evaluate(() => window.__test.openedLinks)
       assert.ok(opened.includes('https://t.me/mirza_vpn'), 'channel join link not opened')
+
+      // Check membership refreshes the list: the fresh response flips the
+      // badge immediately, without a page reload.
       const before = state.requests.filter((request) => request.action === 'channel_check').length
       await en.getByRole('button', { name: 'Check membership' }).click()
-      await delay(300)
+      await vpnRow.getByText('Joined', { exact: true }).waitFor()
+      assert.equal(
+        await vpnRow.getByText('Not joined', { exact: true }).count(),
+        0,
+        'stale not-joined badge survived the refresh',
+      )
       assert.ok(
         state.requests.filter((request) => request.action === 'channel_check').length > before,
         'channel_check was not requested again',

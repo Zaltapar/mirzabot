@@ -77,6 +77,17 @@ function channelUrl(channel: ChannelCheck['channels'][number]): string {
   return ''
 }
 
+/**
+ * Per-channel fields added by the channel_check action. `checkable` is false
+ * for invite links the bot cannot resolve, and `error` carries the safe reason
+ * when Telegram rejected the membership lookup.
+ */
+type ChannelStatus = ChannelCheck['channels'][number] & {
+  chat_id?: string
+  checkable?: boolean
+  error?: string
+}
+
 const themeIcons = { auto: Monitor, light: Sun, dark: Moon } as const
 
 export function AccountScreen() {
@@ -91,7 +102,18 @@ export function AccountScreen() {
   const featureStatus = useFeatureStatus(ready)
   const terms = useTerms(ready)
   const channelCheck = useChannelCheck(ready && featureStatus.data?.channel_check === true)
+  // The channel_check payload also carries per-channel `checkable`/`error`
+  // fields that the shared ChannelCheck type does not model yet.
+  const channelStatuses: ChannelStatus[] = channelCheck.data?.channels ?? []
   const [logoutOpen, setLogoutOpen] = useState(false)
+
+  const refreshChannelCheck = () => {
+    haptic.selection()
+    // Invalidate rather than refetch a snapshot: the active query refetches and
+    // the per-channel badges plus the overall status update from the fresh
+    // response without a page reload.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.channelCheck })
+  }
 
   const themes: Array<{ value: ThemePreference; label: string }> = [
     { value: 'auto', label: t('theme.auto') },
@@ -431,36 +453,59 @@ export function AccountScreen() {
                     <p className="min-w-0 flex-1 text-[11px] text-destructive">
                       {apiErrorMessage(channelCheck.error, t)}
                     </p>
-                    <Button variant="outline" size="sm" onClick={() => void channelCheck.refetch()}>
+                    <Button variant="outline" size="sm" onClick={refreshChannelCheck}>
                       {t('common.retry')}
                     </Button>
                   </div>
                 ) : (
                   <>
                     {channelCheck.data?.required ? (
-                      (channelCheck.data.channels ?? []).map((channel) => {
+                      channelStatuses.map((channel) => {
                         const url = channelUrl(channel)
+                        const notCheckable = channel.checkable === false
                         return (
                           <div
                             key={`${channel.id}-${channel.remark}`}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background p-2.5"
+                            data-testid={`channel-${channel.id}`}
+                            className="rounded-xl border border-border bg-background p-2.5"
                           >
-                            <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                              {channel.remark || channel.id}
-                            </span>
-                            {channel.joined ? (
-                              <Badge variant="success">{t('account.channelJoined')}</Badge>
-                            ) : url ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-medium">
+                                  {channel.remark || channel.id}
+                                </p>
+                                {channel.remark && channel.id && channel.remark !== channel.id ? (
+                                  <bdi
+                                    dir="ltr"
+                                    className="block truncate text-[10px] text-muted-foreground"
+                                  >
+                                    {channel.id}
+                                  </bdi>
+                                ) : null}
+                              </div>
+                              {channel.joined ? (
+                                <Badge variant="success">{t('account.channelJoined')}</Badge>
+                              ) : notCheckable ? (
+                                <Badge variant="warning">{t('account.channelUncheckable')}</Badge>
+                              ) : (
+                                <Badge variant="warning">{t('account.channelNotJoined')}</Badge>
+                              )}
+                            </div>
+                            {channel.error ? (
+                              <p className="mt-1 text-[11px] leading-5 text-destructive">
+                                {channel.error}
+                              </p>
+                            ) : null}
+                            {!channel.joined && url ? (
                               <Button
                                 variant="outline"
                                 size="sm"
+                                className="mt-2 w-full"
                                 onClick={() => openTelegramLink(url)}
                               >
                                 {t('account.join')}
                               </Button>
-                            ) : (
-                              <Badge variant="warning">{t('account.channelNotJoined')}</Badge>
-                            )}
+                            ) : null}
                           </div>
                         )
                       })
@@ -474,10 +519,7 @@ export function AccountScreen() {
                       size="sm"
                       className="w-full"
                       disabled={channelCheck.isFetching}
-                      onClick={() => {
-                        haptic.selection()
-                        void channelCheck.refetch()
-                      }}
+                      onClick={refreshChannelCheck}
                     >
                       {channelCheck.isFetching
                         ? t('account.channelChecking')

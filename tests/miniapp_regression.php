@@ -141,6 +141,152 @@ check('service detail still fetches live panel data', strpos($serviceSrc, 'panel
 
 // --- Channel gate ---
 check('channel check writes the joinchannel gate for the purchase flow', strpos($channelSrc, 'update("user", "joinchannel"') !== false && strpos($channelSrc, '"active"') !== false);
+check('channel check clears the joinchannel gate when a channel is not joined', strpos($channelSrc, 'update("user", "joinchannel", "", "id", $user_id)') !== false);
+check('channel check normalizes the chat id before getChatMember', strpos($channelSrc, 'mini_channel_target(') !== false && strpos($channelSrc, "'chat_id' => \$target['chat_id']") !== false);
+check('channel check reports the telegram error per channel', strpos($channelSrc, 'mini_channel_error(') !== false && strpos($channelSrc, "\$result['error'] = \$error") !== false);
+
+// Behavioral: extract the channel helpers and exercise them.
+/**
+ * Extract a top-level function from a PHP source string with the tokenizer,
+ * so braces inside strings or comments cannot end the slice early.
+ */
+function extractFunction(string $source, string $name): string
+{
+    $tokens = token_get_all($source);
+    $count = count($tokens);
+    for ($i = 0; $i < $count; $i++) {
+        if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_FUNCTION) {
+            continue;
+        }
+        $j = $i + 1;
+        while ($j < $count && is_array($tokens[$j]) && in_array($tokens[$j][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+            $j++;
+        }
+        if ($j >= $count || !is_array($tokens[$j]) || $tokens[$j][1] !== $name) {
+            continue;
+        }
+        $out = '';
+        $depth = 0;
+        $started = false;
+        for ($k = $i; $k < $count; $k++) {
+            $text = is_array($tokens[$k]) ? $tokens[$k][1] : $tokens[$k];
+            $out .= $text;
+            if ($text === '{') {
+                $depth++;
+                $started = true;
+            } elseif ($text === '}') {
+                $depth--;
+            }
+            if ($started && $depth === 0) {
+                return $out;
+            }
+        }
+    }
+    return '';
+}
+
+$targetFn = extractFunction($miniapp, 'mini_channel_target');
+$errorFn = extractFunction($miniapp, 'mini_channel_error');
+$checkFn = extractFunction($miniapp, 'mini_channel_check');
+if ($targetFn === '' || $errorFn === '' || $checkFn === '') {
+    check('channel helpers are extractable from miniapp.php', false);
+} else {
+    eval($targetFn);
+    eval($errorFn);
+    eval($checkFn);
+
+    $channelCases = [
+        'bare username gets the @ prefix' => ['zaltivpn', '@zaltivpn', true],
+        '@handle is kept as-is' => ['@zaltivpn', '@zaltivpn', true],
+        't.me URL is unwrapped' => ['https://t.me/zaltivpn', '@zaltivpn', true],
+        'scheme-less t.me URL is unwrapped' => ['t.me/zaltivpn', '@zaltivpn', true],
+        't.me URL strips query and trailing slash' => ['https://t.me/zaltivpn/?x=1', '@zaltivpn', true],
+        't.me URL strips the fragment' => ['https://t.me/zaltivpn#top', '@zaltivpn', true],
+        'uppercase t.me URL is unwrapped' => ['HTTP://T.ME/zaltivpn', '@zaltivpn', true],
+        'numeric chat id is kept' => ['123456789', '123456789', true],
+        '-100 chat id is kept' => ['-1001234567890', '-1001234567890', true],
+        'invite hash is not checkable' => ['+AbCdEf', '', false],
+        'joinchat URL is not checkable' => ['https://t.me/joinchat/AbCdEf', '', false],
+        'uppercase joinchat URL is not checkable' => ['https://t.me/JOINCHAT/AbCdEf', '', false],
+        'empty link is not checkable' => ['', '', false],
+        'whitespace link is not checkable' => ['   ', '', false],
+        'empty t.me path is not checkable' => ['https://t.me/', '', false],
+        'query-only t.me URL is not checkable' => ['https://t.me/?x=1', '', false],
+    ];
+    foreach ($channelCases as $name => $case) {
+        $result = mini_channel_target($case[0]);
+        check(
+            'channel id: ' . $name,
+            $result['chat_id'] === $case[1] && $result['checkable'] === $case[2]
+        );
+    }
+    check('channel id: invite link reason explains why it cannot be checked', stripos(mini_channel_target('+AbCdEf')['error'], 'cannot be checked') !== false);
+    check('channel error: forbidden maps to not-administrator', mini_channel_error(['ok' => false, 'error_code' => 403, 'description' => 'Forbidden: bot is not a participant of the channel']) === 'bot is not an administrator of the channel');
+    check('channel error: inaccessible member list maps to not-administrator', mini_channel_error(['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: member list is inaccessible']) === 'bot is not an administrator of the channel');
+    check('channel error: chat not found is explained', stripos(mini_channel_error(['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: chat not found']), 'not found') !== false);
+    check('channel error: token shaped text is redacted', strpos(mini_channel_error(['ok' => false, 'description' => 'failed for 123456:AAHfake-token_value']), 'AAHfake') === false);
+    check('channel error: empty response has a fallback reason', mini_channel_error([]) === 'telegram request failed');
+    check('channel error: non-scalar description has a fallback reason', mini_channel_error(['description' => ['nested']]) === 'telegram request failed');
+
+    // mini_channel_check behaviour with stubbed Telegram/DB helpers.
+    if (!function_exists('select')) {
+        function select($table, $field, $whereField = null, $whereValue = null, $type = "select", $options = [])
+        {
+            return $GLOBALS['channelRows'];
+        }
+    }
+    if (!function_exists('update')) {
+        function update($table, $field, $newValue, $whereField = null, $whereValue = null)
+        {
+            $GLOBALS['channelUpdates'][] = [$table, $field, $newValue, $whereField, $whereValue];
+            return true;
+        }
+    }
+    if (!function_exists('telegram')) {
+        function telegram($method, $datas = [], $token = null, $allowEmojiFallback = true)
+        {
+            $GLOBALS['telegramCalls'][] = ['method' => $method, 'data' => $datas];
+            return $GLOBALS['telegramResponse'];
+        }
+    }
+    $runChannelCheck = function (array $rows, array $response): array {
+        $GLOBALS['channelRows'] = $rows;
+        $GLOBALS['telegramResponse'] = $response;
+        $GLOBALS['telegramCalls'] = [];
+        $GLOBALS['channelUpdates'] = [];
+        ob_start();
+        mini_channel_check(['user_id' => '42'], 'GET');
+        $decoded = json_decode((string) ob_get_clean(), true);
+        return [
+            'out' => is_array($decoded) ? $decoded : [],
+            'calls' => $GLOBALS['telegramCalls'],
+            'updates' => $GLOBALS['channelUpdates'],
+        ];
+    };
+
+    $member = $runChannelCheck(
+        [['link' => 'zaltivpn', 'linkjoin' => 'https://t.me/zaltivpn', 'remark' => 'VPN']],
+        ['ok' => true, 'result' => ['status' => 'member']]
+    );
+    check('channel check calls getChatMember with the normalized @username', ($member['calls'][0]['data']['chat_id'] ?? '') === '@zaltivpn');
+    check('channel check marks joinchannel active when the only channel is joined', ($member['updates'][0] ?? []) === ['user', 'joinchannel', 'active', 'id', '42']);
+    check('channel check reports the overall joined state', ($member['out']['obj']['joined'] ?? null) === true);
+
+    $forbidden = $runChannelCheck(
+        [['link' => '@zaltivpn', 'linkjoin' => '', 'remark' => 'VPN']],
+        ['ok' => false, 'error_code' => 403, 'description' => 'Forbidden: bot is not a participant of the channel']
+    );
+    check('channel check exposes the safe telegram error', ($forbidden['out']['obj']['channels'][0]['error'] ?? '') === 'bot is not an administrator of the channel');
+    check('channel check clears joinchannel on failure', ($forbidden['updates'][0][2] ?? null) === '');
+
+    $invite = $runChannelCheck(
+        [['link' => '+AbCdEf', 'linkjoin' => 'https://t.me/+AbCdEf', 'remark' => 'Invite']],
+        ['ok' => true, 'result' => ['status' => 'member']]
+    );
+    check('channel check never calls getChatMember for an invite link', $invite['calls'] === []);
+    check('channel check reports invite links as not checkable', ($invite['out']['obj']['channels'][0]['checkable'] ?? null) === false && isset($invite['out']['obj']['channels'][0]['error']));
+    check('channel check keeps joinchannel closed for unverifiable channels', ($invite['updates'][0][2] ?? null) === '');
+}
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

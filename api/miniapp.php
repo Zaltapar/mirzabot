@@ -1879,9 +1879,83 @@ function mini_ticket_status(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => is_array($rows) ? $rows : []]);
 }
 
+/**
+ * Turn a channels.link value into a getChatMember chat_id.
+ *
+ * Admins may store a bare username ("zaltivpn"), an @handle, a t.me URL, a
+ * numeric chat id or an invite link. getChatMember only accepts a numeric id
+ * or an @username, so URLs are unwrapped and bare usernames get the @ prefix.
+ * Invite links cannot be resolved to a chat id by the Bot API, so they are
+ * reported as not checkable instead of being sent to Telegram.
+ *
+ * @return array{chat_id: string, checkable: bool, error: string}
+ */
+function mini_channel_target(string $raw): array
+{
+    $value = trim($raw);
+    if (preg_match('~^(?:https?://)?t\.me/(.*)$~i', $value, $matches) === 1) {
+        $value = $matches[1];
+    }
+    // Drop the query/fragment and any trailing slash from the t.me path.
+    $value = (string) preg_split('/[?#]/', $value, 2)[0];
+    $value = trim($value, " \t\n\r\0\x0B/");
+    if ($value === '') {
+        return ['chat_id' => '', 'checkable' => false, 'error' => 'channel link is empty'];
+    }
+    // Private invite links (t.me/+hash or t.me/joinchat/hash) have no chat id
+    // the bot could query.
+    if ($value[0] === '+' || stripos($value, 'joinchat/') === 0) {
+        return [
+            'chat_id' => '',
+            'checkable' => false,
+            'error' => 'invite link cannot be checked; use the channel username or numeric id',
+        ];
+    }
+    // Numeric ids (including -100...) are passed through unchanged.
+    if (preg_match('/^-?\d+$/', $value) === 1) {
+        return ['chat_id' => $value, 'checkable' => true, 'error' => ''];
+    }
+    if ($value[0] !== '@') {
+        $value = '@' . $value;
+    }
+    return ['chat_id' => $value, 'checkable' => true, 'error' => ''];
+}
+
+/**
+ * Safe, human readable reason for a failed getChatMember call.
+ *
+ * The Telegram description is mapped to a short reason and any bot-token
+ * shaped text is redacted defensively before it reaches the client.
+ */
+function mini_channel_error(array $response): string
+{
+    $code = (int) ($response['error_code'] ?? 0);
+    $description = is_scalar($response['description'] ?? null) ? (string) $response['description'] : '';
+    $lower = strtolower($description);
+    if (
+        $code === 403
+        || strpos($lower, 'not a participant') !== false
+        || strpos($lower, 'not an administrator') !== false
+        || strpos($lower, 'member list is inaccessible') !== false
+        || strpos($lower, 'chat_admin_required') !== false
+    ) {
+        return 'bot is not an administrator of the channel';
+    }
+    if (strpos($lower, 'chat not found') !== false) {
+        return 'channel not found; check the username or numeric id';
+    }
+    if (strpos($lower, 'user not found') !== false) {
+        return 'user not found in this chat';
+    }
+    if ($description !== '') {
+        $safe = preg_replace('/\d{5,}:[A-Za-z0-9_-]{10,}/', '[redacted]', $description);
+        return substr((string) $safe, 0, 160);
+    }
+    return 'telegram request failed';
+}
+
 function mini_channel_check(array $data, string $method): void
 {
-    global $setting;
     if ($method !== "GET") {
         echo json_encode(['status' => false, 'msg' => "Method invalid; must be GET", 'obj' => []]);
         return;
@@ -1892,22 +1966,44 @@ function mini_channel_check(array $data, string $method): void
     $allJoined = true;
     $required = false;
     foreach ($channels as $row) {
-        $id = (string) ($row['link'] ?? '');
+        $id = trim((string) ($row['link'] ?? ''));
         if ($id === '') {
             continue;
         }
         $required = true;
-        $resp = telegram('getChatMember', ['chat_id' => $id, 'user_id' => $user_id]);
-        $joined = !empty($resp['ok']) && in_array($resp['result']['status'] ?? '', ['member', 'creator', 'administrator'], true);
+        $target = mini_channel_target($id);
+        $joined = false;
+        $error = $target['error'];
+        if ($target['checkable']) {
+            $resp = telegram('getChatMember', ['chat_id' => $target['chat_id'], 'user_id' => $user_id]);
+            if (!is_array($resp)) {
+                $resp = [];
+            }
+            $status = is_array($resp['result'] ?? null) && is_scalar($resp['result']['status'] ?? null)
+                ? (string) $resp['result']['status']
+                : '';
+            $joined = !empty($resp['ok']) && in_array($status, ['member', 'creator', 'administrator'], true);
+            if (empty($resp['ok'])) {
+                $error = mini_channel_error($resp);
+            } elseif (!$joined) {
+                $error = 'user is not a member of the channel';
+            }
+        }
         if (!$joined) {
             $allJoined = false;
         }
-        $results[] = [
+        $result = [
             'id' => $id,
+            'chat_id' => $target['chat_id'],
             'join' => (string) ($row['linkjoin'] ?? ''),
             'remark' => (string) ($row['remark'] ?? ''),
             'joined' => $joined,
+            'checkable' => $target['checkable'],
         ];
+        if ($error !== '') {
+            $result['error'] = $error;
+        }
+        $results[] = $result;
     }
     // Mirror the membership result so the purchase gate can be satisfied from
     // the mini app: 'active' only when every configured channel is joined.
