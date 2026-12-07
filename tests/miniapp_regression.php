@@ -245,6 +245,50 @@ check('wallet balance is read-only', strpos($agentWalletSrc, 'file_get_contents(
 check('wallet balance tolerates missing or corrupt json', strpos($agentWalletSrc, 'json_decode(') !== false && strpos($agentWalletSrc, 'is_numeric(') !== false && substr_count($agentWalletSrc, 'return null;') >= 4);
 check('wallet balance never echoes or returns a path', strpos($agentWalletSrc, 'echo') === false && preg_match('~[\'"]path[\'"]\s*=>~', $agentWalletSrc) === 0);
 
+// --- Agent console: naming settings ---
+$agentNamePatternSrc = between($miniapp, 'function mini_agent_namecustom_pattern', 'function mini_agent_namecustom_valid');
+$agentNameValidSrc = between($miniapp, 'function mini_agent_namecustom_valid', 'function mini_agent_naming_get');
+$agentNamingGetSrc = between($miniapp, 'function mini_agent_naming_get', 'function mini_agent_naming_set');
+$agentNamingSetSrc = extractFunction($miniapp, 'mini_agent_naming_set');
+check(
+    'agent naming actions are registered',
+    strpos($miniapp, "'agent_naming_get' => mini_agent_naming_get(") !== false
+    && strpos($miniapp, "'agent_naming_set' => mini_agent_naming_set(") !== false
+);
+check(
+    'agent naming reuses the selectname pattern',
+    strpos($agentNamePatternSrc, '~(?!_)^[a-z][a-z\d_]{2,32}(?<!_)$~i') !== false
+    && strpos(src($root . '/index.php'), '~(?!_)^[a-z][a-z\d_]{2,32}(?<!_)$~i') !== false
+);
+check('agent naming validator rejects none case-insensitively', strpos($agentNameValidSrc, 'strcasecmp(') !== false && strpos($agentNameValidSrc, "'none'") !== false);
+check('agent naming get requires GET', strpos($agentNamingGetSrc, "if (\$method !== 'GET')") !== false);
+check('agent naming set requires POST', strpos($agentNamingSetSrc, "if (\$method !== 'POST')") !== false);
+check(
+    'agent naming rejects non-representatives',
+    strpos($agentNamingGetSrc, 'mini_agent_context()') !== false
+    && strpos($agentNamingSetSrc, 'mini_agent_context()') !== false
+    && strpos($agentNamingGetSrc, "'not_agent'") !== false
+    && strpos($agentNamingSetSrc, "'not_agent'") !== false
+);
+check(
+    'agent naming set rejects empty, none and invalid names',
+    strpos($agentNamingSetSrc, "'name_required'") !== false
+    && strpos($agentNamingSetSrc, "'name_reserved'") !== false
+    && strpos($agentNamingSetSrc, "'name_invalid'") !== false
+    && strpos($agentNamingSetSrc, 'mini_agent_namecustom_valid(') !== false
+);
+check(
+    'agent naming set saves through update()',
+    strpos($agentNamingSetSrc, 'update("user", "namecustom", $name, "id", $context[\'user\'][\'id\'])') !== false
+);
+check('agent naming returns the saved value', strpos($agentNamingSetSrc, "'name' => \$name") !== false);
+check('agent naming is scoped to the authenticated caller', strpos($agentNamingGetSrc . $agentNamingSetSrc, 'user_id') === false);
+check(
+    'agent naming never returns bot secrets',
+    preg_match('~[\'"]bot_token[\'"]\s*=>~', $agentNamingGetSrc . $agentNamingSetSrc) === 0
+    && preg_match('~[\'"]webhook_secret[\'"]\s*=>~', $agentNamingGetSrc . $agentNamingSetSrc) === 0
+);
+
 // --- Channel gate ---
 check('channel check writes the joinchannel gate for the purchase flow', strpos($channelSrc, 'update("user", "joinchannel"') !== false && strpos($channelSrc, '"active"') !== false);
 check('channel check clears the joinchannel gate when a channel is not joined', strpos($channelSrc, 'update("user", "joinchannel", "", "id", $user_id)') !== false);
@@ -436,6 +480,37 @@ if ($customerIdFn === '') {
     ];
     foreach ($invalidCustomerIds as $name => $invalidId) {
         check('customer id: rejects ' . $name, mini_agent_customer_id($invalidId) === null);
+    }
+}
+
+// Behavioral: the naming validator mirrors the bot's selectname rule.
+$namePatternFn = extractFunction($miniapp, 'mini_agent_namecustom_pattern');
+$nameValidFn = extractFunction($miniapp, 'mini_agent_namecustom_valid');
+if ($namePatternFn === '' || $nameValidFn === '') {
+    check('naming validation helper is extractable', false);
+} else {
+    eval($namePatternFn);
+    eval($nameValidFn);
+    foreach (['zaltivpn', 'agent_12', 'A1b', str_repeat('a', 33)] as $validName) {
+        check('naming: accepts ' . $validName, mini_agent_namecustom_valid($validName));
+    }
+    $invalidNames = [
+        'empty' => '',
+        'reserved none' => 'none',
+        'reserved NONE' => 'NONE',
+        'leading underscore' => '_abc',
+        'trailing underscore' => 'abc_',
+        'too short' => 'ab',
+        'too long' => str_repeat('a', 34),
+        'leading digit' => '1abc',
+        'space' => 'a b',
+        'dash' => 'a-b',
+        'non-ascii' => 'نام',
+        'array' => ['abc'],
+        'null' => null,
+    ];
+    foreach ($invalidNames as $label => $invalidName) {
+        check('naming: rejects ' . $label, !mini_agent_namecustom_valid($invalidName));
     }
 }
 

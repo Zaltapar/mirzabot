@@ -2646,6 +2646,85 @@ function mini_agent_deposits(array $data, string $method): void
 }
 
 /**
+ * The representative naming prefix follows the same rule as the bot's
+ * selectname flow (index.php), so a value saved here is always accepted there.
+ */
+function mini_agent_namecustom_pattern(): string
+{
+    return '~(?!_)^[a-z][a-z\d_]{2,32}(?<!_)$~i';
+}
+
+/** A usable prefix: matching the bot rule and not the 'none' unset default. */
+function mini_agent_namecustom_valid($value): bool
+{
+    if (!is_scalar($value)) {
+        return false;
+    }
+    $name = (string) $value;
+    if ($name === '' || strcasecmp($name, 'none') === 0) {
+        return false;
+    }
+    return preg_match(mini_agent_namecustom_pattern(), $name) === 1;
+}
+
+function mini_agent_naming_get(array $data, string $method): void
+{
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    // Only the authenticated caller's own row is ever read.
+    $name = (string) ($context['user']['namecustom'] ?? '');
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'name' => $name,
+            'valid' => mini_agent_namecustom_valid($name),
+        ],
+    ]);
+}
+
+function mini_agent_naming_set(array $data, string $method): void
+{
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST']);
+        return;
+    }
+    $context = mini_agent_context();
+    if ($context === null) {
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+    $name = $data['name'] ?? null;
+    if (!is_scalar($name) || (string) $name === '') {
+        echo json_encode(['status' => false, 'msg' => 'name_required', 'obj' => []]);
+        return;
+    }
+    $name = (string) $name;
+    if (strcasecmp($name, 'none') === 0) {
+        echo json_encode(['status' => false, 'msg' => 'name_reserved', 'obj' => []]);
+        return;
+    }
+    if (!mini_agent_namecustom_valid($name)) {
+        echo json_encode(['status' => false, 'msg' => 'name_invalid', 'obj' => []]);
+        return;
+    }
+    // update() runs a prepared UPDATE; the id is the authenticated caller's.
+    update("user", "namecustom", $name, "id", $context['user']['id']);
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => ['name' => $name],
+    ]);
+}
+
+/**
  * Validate a customer id before it is ever used to build a wallet path.
  *
  * Customer ids are numeric Telegram ids. Anything else - traversal
@@ -2902,6 +2981,8 @@ match ($action) {
     'agent_deposits' => mini_agent_deposits($data, $method),
     'agent_customers' => mini_agent_customers($data, $method),
     'agent_customer' => mini_agent_customer($data, $method),
+    'agent_naming_get' => mini_agent_naming_get($data, $method),
+    'agent_naming_set' => mini_agent_naming_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

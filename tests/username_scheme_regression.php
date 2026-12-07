@@ -179,6 +179,26 @@ foreach (['index.php', 'api/miniapp.php', 'vpnbot/Default/index.php', 'vpnbot/up
     check($file . ': collision path refreshes the suffix', strpos(src($file), 'refreshUsernameSuffix(') !== false);
 }
 
+echo "\n== 5. sales-bot call sites use the owner's naming prefix ==\n";
+$ownerExpression = "usernameMethodKey(\$marzban_list_get['MethodUsername']) === 'agentCustomTextSequential' ? (\$userbot['namecustom'] ?? 'none') : \$user['namecustom']";
+foreach (['vpnbot/Default/index.php', 'vpnbot/update/index.php'] as $file) {
+    $source = src($file);
+    $calls = [];
+    foreach (explode("\n", $source) as $line) {
+        if (strpos($line, 'generateUsername(') !== false) {
+            $calls[] = $line;
+        }
+    }
+    check($file . ': has two generateUsername call sites', count($calls) === 2, (string) count($calls));
+    $ownerPrefixCalls = 0;
+    foreach ($calls as $call) {
+        if (strpos($call, $ownerExpression) !== false) {
+            $ownerPrefixCalls++;
+        }
+    }
+    check($file . ': agent naming passes the sales-bot owner namecustom', $ownerPrefixCalls === 2, (string) $ownerPrefixCalls);
+}
+
 echo "\n================ RESULT ================\n";
 echo "Passed: {$passed}, Failed: {$failures}\n";
 exit($failures === 0 ? 0 : 1);

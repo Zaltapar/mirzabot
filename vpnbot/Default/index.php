@@ -429,7 +429,7 @@ if ($user['step'] == "createusertest" || preg_match('/locationtest_(.*)/', $data
     $text = strtolower($text);
     $marzban_list_get = select("marzban_panel", "*", "code_panel", $name_panel, "select");
     $text = strtolower($text);
-    $username_ac = generateUsername($from_id, $marzban_list_get['MethodUsername'], $user['username'], $randomString, $text, $marzban_list_get['namecustom'], $user['namecustom']);
+    $username_ac = generateUsername($from_id, $marzban_list_get['MethodUsername'], $user['username'], $randomString, $text, $marzban_list_get['namecustom'], usernameMethodKey($marzban_list_get['MethodUsername']) === 'agentCustomTextSequential' ? ($userbot['namecustom'] ?? 'none') : $user['namecustom']);
     $username_ac = strtolower($username_ac);
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
     for ($attempt = 0; $attempt < 3 && (isset($DataUserOut['username']) || in_array($username_ac, $usernameinvoice)); $attempt++) {
@@ -899,7 +899,7 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
         );
     }
     $randomString = bin2hex(random_bytes(2));
-    $username_ac = generateUsername($from_id, $marzban_list_get['MethodUsername'], $username, $randomString, $text, $marzban_list_get['namecustom'], $user['namecustom']);
+    $username_ac = generateUsername($from_id, $marzban_list_get['MethodUsername'], $username, $randomString, $text, $marzban_list_get['namecustom'], usernameMethodKey($marzban_list_get['MethodUsername']) === 'agentCustomTextSequential' ? ($userbot['namecustom'] ?? 'none') : $user['namecustom']);
     $username_ac = strtolower($username_ac);
     savedata("save", "username", $username_ac);
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
