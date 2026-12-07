@@ -295,6 +295,22 @@ php sync.php /var/www/html/mirzaprobotconfig
 `sync.php` is safe to re-run and idempotent. Use `--no-db` / `--no-backup` to
 skip the respective snapshots.
 
+### Mini app frontend
+
+The Telegram Mini App frontend source lives in `app-src/` (React 19 + Vite +
+TypeScript). `app/index.php` reads `app/manifest.json` at runtime, so the served
+bundle is replaced without editing any PHP file:
+
+```bash
+cd app-src
+npm install
+npm run build       # tester build into app-next/
+npm run build:app   # production build into app/ (preserves the PHP shell and SDK shim)
+```
+
+The tester build in `app-next/` is served only when the shell is opened with
+`?next=1`; without it, `app/` is the default.
+
 ### Automated build health (CI)
 
 `.github/workflows/ci.yml` runs on every push/PR:

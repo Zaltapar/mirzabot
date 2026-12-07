@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:app": "tsc --noEmit && vite build --outDir ../app-build-tmp --emptyOutDir && node scripts/install-app-build.mjs",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },
