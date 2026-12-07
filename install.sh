@@ -1373,7 +1373,13 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.5.1
+- Mini app API: rate-limited verification, expiring tokens, logout, audit log.
+- Mini app API: idempotent purchase, renew, wallet top-up and test accounts.
+- Mini app API: wallet top-up (card-to-card receipt or gateway) and payment history.
+- Mini app API: purchase gates (terms, channel, feature flags) and safer toggles.
+- Mini app API: panel visibility, input validation, per-user language, ownership.
 v1.5.0
 - Security: panel API TLS certificate verification is now enabled by default
   (set $request_ssl_verify = false only for self-signed panels).
