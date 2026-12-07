@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from 'react'
 
+import { applyTelegramThemeFallback, syncTelegramChrome } from './telegram'
+
 /**
  * App theme preference.
  *
@@ -16,9 +18,9 @@ import {
  * timezone and light for the rest of the day. `light` and `dark` are explicit
  * user overrides that always win over the clock.
  *
- * The resolved theme only toggles the `.dark` / `.light` classes and
- * `color-scheme` on <html>; the Telegram host keeps owning the
- * `--tg-theme-*` color tokens, so this never fights the host palette.
+ * The resolved theme toggles the `.dark` / `.light` classes and `color-scheme`
+ * on <html>. Telegram's host palette is disabled once a theme is resolved, so
+ * the light/dark tokens in styles.css stay authoritative.
  */
 export type ThemePreference = 'auto' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
@@ -69,6 +71,15 @@ export function applyTheme(
   root.dataset.theme = preference
   root.dataset.themeResolved = resolved
   root.style.colorScheme = resolved
+
+  // Telegram's inline palette is a pre-resolution fallback only; the resolved
+  // light/dark tokens from styles.css must win from now on.
+  applyTelegramThemeFallback(false)
+
+  // Keep the host chrome (header, background, bottom bar) in step with the
+  // resolved palette. No-op outside Telegram or on clients without the APIs.
+  syncTelegramChrome()
+
   return resolved
 }
 

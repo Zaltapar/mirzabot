@@ -14,10 +14,12 @@ import {
  * Telegram host integration.
  *
  * Primary path: @tma.js/sdk-react (installed cleanly with React 19) mounts the
- * theme/viewport components and binds the --tg-theme-* / --tg-viewport-* CSS
- * variables. Fallback: the raw window.Telegram.WebApp that app/index.php loads,
- * used for old clients. In a normal browser every helper degrades to a no-op
- * and the CSS light/dark fallbacks from styles.css apply.
+ * theme/viewport components. The --tg-viewport-* CSS variables stay bound by
+ * the SDK; the --tg-theme-* colors are only a pre-resolution fallback, because
+ * the app resolves its own light/dark palette (see theme.tsx). Fallback: the
+ * raw window.Telegram.WebApp that app/index.php loads, used for old clients.
+ * In a normal browser every helper degrades to a no-op and the CSS light/dark
+ * fallbacks from styles.css apply.
  */
 
 type HapticImpact = 'light' | 'medium' | 'heavy' | 'rigid' | 'soft'
@@ -40,10 +42,27 @@ const THEME_KEYS = [
   'destructive_text_color',
 ] as const
 
+const TG_THEME_VAR_PREFIX = '--tg-theme-'
+
+type ThemeKey = (typeof THEME_KEYS)[number]
+
+/** Chrome color methods are optional: older clients do not implement them. */
+type ChromeWebApp = NonNullable<NonNullable<Window['Telegram']>['WebApp']> & {
+  setHeaderColor?: (color: string) => void
+  setBackgroundColor?: (color: string) => void
+  setBottomBarColor?: (color: string) => void
+}
+
 let sdkActive = false
 let initPromise: Promise<void> | null = null
 let rawThemeBound = false
 let rawViewportBound = false
+
+// Telegram's host palette is only a fallback until the app resolves its own
+// light/dark theme. Once theme.tsx disables it, it stays disabled for the
+// session so html.light / html.dark in styles.css is authoritative.
+let themeFallbackEnabled = true
+let hostThemeParams: Partial<Record<ThemeKey, string>> = {}
 
 export function getWebApp() {
   return window.Telegram?.WebApp
@@ -72,19 +91,70 @@ function safe(run: () => void): void {
   }
 }
 
-function applyRawTheme(): void {
+function readHostThemeParams(): Partial<Record<ThemeKey, string>> {
   const wa = getWebApp()
-  if (!wa) return
-  const root = document.documentElement
+  const params: Partial<Record<ThemeKey, string>> = {}
+  if (!wa) return params
   for (const key of THEME_KEYS) {
-    const value = wa.themeParams[key]
-    if (value) {
-      root.style.setProperty(`--tg-theme-${key.replaceAll('_', '-')}`, value)
-    }
+    const value = wa.themeParams?.[key]
+    if (value) params[key] = value
   }
-  if (wa.colorScheme) {
-    root.dataset.tgColorScheme = wa.colorScheme
+  return params
+}
+
+function clearInlineThemeVars(): void {
+  const style = document.documentElement.style
+  // Iterate backwards: removeProperty shifts the remaining indices.
+  for (let index = style.length - 1; index >= 0; index -= 1) {
+    const name = style.item(index)
+    if (name?.startsWith(TG_THEME_VAR_PREFIX)) style.removeProperty(name)
   }
+}
+
+function writeInlineThemeVars(params: Partial<Record<ThemeKey, string>>): void {
+  const root = document.documentElement
+  for (const [key, value] of Object.entries(params)) {
+    if (value) root.style.setProperty(`${TG_THEME_VAR_PREFIX}${key.replaceAll('_', '-')}`, value)
+  }
+}
+
+/**
+ * Keeps Telegram's inline --tg-theme-* colors only as a pre-resolution
+ * fallback. theme.tsx disables this as soon as a resolved light/dark theme is
+ * active, because inline custom properties beat the html.light / html.dark
+ * palette in styles.css.
+ */
+export function applyTelegramThemeFallback(enabled: boolean): void {
+  themeFallbackEnabled = enabled
+  if (enabled) writeInlineThemeVars(hostThemeParams)
+  else clearInlineThemeVars()
+}
+
+function handleHostThemeChanged(): void {
+  hostThemeParams = readHostThemeParams()
+  const colorScheme = getWebApp()?.colorScheme
+  if (colorScheme) document.documentElement.dataset.tgColorScheme = colorScheme
+  applyTelegramThemeFallback(themeFallbackEnabled)
+}
+
+/**
+ * Points Telegram's header/background/bottom bar at the app's resolved
+ * background color. Accepts an explicit color or reads the computed
+ * --background. No-op in a plain browser or on clients without the methods.
+ */
+export function syncTelegramChrome(color?: string): void {
+  const wa = getWebApp() as ChromeWebApp | undefined
+  if (!wa) return
+  const background =
+    color?.trim() ||
+    getComputedStyle(document.documentElement).getPropertyValue('--background').trim()
+  if (!background) return
+  // Telegram expects #RRGGBB (setHeaderColor also accepts bg_color /
+  // secondary_bg_color). The styles.css palette tokens are hex; clients reject
+  // anything else and safe() keeps that from breaking the app.
+  safe(() => wa.setHeaderColor?.(background))
+  safe(() => wa.setBackgroundColor?.(background))
+  safe(() => wa.setBottomBarColor?.(background))
 }
 
 function applyRawViewport(): void {
@@ -113,11 +183,7 @@ function bindRawThemeListener(): void {
   const wa = getWebApp()
   if (!wa || rawThemeBound) return
   rawThemeBound = true
-  safe(() =>
-    wa.onEvent('themeChanged', () => {
-      applyRawTheme()
-    }),
-  )
+  safe(() => wa.onEvent('themeChanged', handleHostThemeChanged))
 }
 
 function bindRawViewportListener(): void {
@@ -150,14 +216,15 @@ export function initTelegram(): Promise<void> {
     try {
       init()
 
-      // Theme first: bindCssVars keeps --tg-theme-* in sync from now on.
-      let themeBound = false
+      // Theme first: keep the SDK state mounted, but do not bind its CSS vars
+      // for colors - inline --tg-theme-* values would override the resolved
+      // light/dark palette from styles.css. The raw host params are kept only
+      // as a pre-resolution fallback.
+      hostThemeParams = readHostThemeParams()
       try {
         await themeParams.mount()
-        themeParams.bindCssVars()
-        themeBound = true
       } catch {
-        applyRawTheme()
+        // Raw WebApp params captured above remain the fallback.
       }
 
       try {
@@ -173,13 +240,9 @@ export function initTelegram(): Promise<void> {
       safe(() => wa.expand())
 
       sdkActive = true
-      document.documentElement.dataset.tgColorScheme = wa.colorScheme
-      safe(() =>
-        wa.onEvent('themeChanged', () => {
-          document.documentElement.dataset.tgColorScheme = wa.colorScheme
-        }),
-      )
-      if (!themeBound) bindRawThemeListener()
+      if (wa.colorScheme) document.documentElement.dataset.tgColorScheme = wa.colorScheme
+      bindRawThemeListener()
+      applyTelegramThemeFallback(themeFallbackEnabled)
 
       await Promise.allSettled([backButton.mount(), mainButton.mount()])
 
@@ -192,9 +255,13 @@ export function initTelegram(): Promise<void> {
           applyRawViewport()
           bindRawViewportListener()
         })
+
+      // applyTheme() may have run before the host was ready to accept colors.
+      syncTelegramChrome()
     } catch {
       sdkActive = false
-      applyRawTheme()
+      hostThemeParams = readHostThemeParams()
+      applyTelegramThemeFallback(themeFallbackEnabled)
       applyRawViewport()
       bindRawThemeListener()
       bindRawViewportListener()

@@ -30,8 +30,9 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Telegram theme variables with light/dark fallbacks. The Telegram host
- * overrides these inline on <html> at runtime (see src/lib/telegram.ts).
+ * Theme variables with light/dark palettes. Telegram's host palette is only
+ * used before the app resolves its theme (see src/lib/telegram.ts); once
+ * resolved, html.light / html.dark below is authoritative.
  * ------------------------------------------------------------------------- */
 :root {
   color-scheme: light;
@@ -85,7 +86,7 @@
 }
 
 /* Resolved theme from src/lib/theme.tsx: auto/light/dark. Telegram's inline
- * --tg-theme-* variables (when present) still win over these fallbacks. */
+ * --tg-theme-* variables are cleared once a theme resolves, so these win. */
 html.dark {
   color-scheme: dark;
 
