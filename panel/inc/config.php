@@ -40,6 +40,179 @@ function db_count(PDO $pdo, string $sql, array $params = []): int
     return (int) db_query($pdo, $sql, $params)->fetchColumn();
 }
 
+// Trusted reverse proxies for this panel. X-Forwarded-For is honored only when
+// REMOTE_ADDR matches one of these IPs/CIDRs. Empty = never trust XFF.
+$TRUSTED_PROXY_IPS = [];
+
+function panel_ip_in_cidr(string $ip, string $entry): bool
+{
+    $ip = trim($ip);
+    $entry = trim($entry);
+    if ($ip === '' || $entry === '') {
+        return false;
+    }
+
+    $bits = null;
+    if (str_contains($entry, '/')) {
+        [$entry, $bitsRaw] = explode('/', $entry, 2);
+        if (!ctype_digit($bitsRaw)) {
+            return false;
+        }
+        $bits = (int) $bitsRaw;
+    }
+
+    $ipBin = @inet_pton($ip);
+    $netBin = @inet_pton(trim($entry));
+    if ($ipBin === false || $netBin === false) {
+        return false;
+    }
+
+    // Dual-stack servers report IPv4 clients as ::ffff:a.b.c.d. Treat that as
+    // plain IPv4 so IPv4 allow-list entries and trusted proxies still match.
+    $mappedPrefix = "\0\0\0\0\0\0\0\0\0\0\xff\xff";
+    if (strlen($ipBin) === 16 && str_starts_with($ipBin, $mappedPrefix)) {
+        $ipBin = substr($ipBin, 12);
+    }
+    if (strlen($netBin) === 16 && str_starts_with($netBin, $mappedPrefix) && ($bits === null || $bits >= 96)) {
+        $netBin = substr($netBin, 12);
+        if ($bits !== null) {
+            $bits -= 96;
+        }
+    }
+    if (strlen($ipBin) !== strlen($netBin)) {
+        return false;
+    }
+
+    $maxBits = strlen($ipBin) * 8;
+    if ($bits === null) {
+        $bits = $maxBits;
+    }
+    if ($bits > $maxBits) {
+        return false;
+    }
+
+    $fullBytes = intdiv($bits, 8);
+    if ($fullBytes > 0 && strncmp($ipBin, $netBin, $fullBytes) !== 0) {
+        return false;
+    }
+    $remaining = $bits % 8;
+    if ($remaining === 0) {
+        return true;
+    }
+    $mask = (0xFF << (8 - $remaining)) & 0xFF;
+    return (ord($ipBin[$fullBytes]) & $mask) === (ord($netBin[$fullBytes]) & $mask);
+}
+
+function panel_valid_ip_entry(string $entry): bool
+{
+    $entry = trim($entry);
+    if ($entry === '') {
+        return false;
+    }
+    $bits = null;
+    if (str_contains($entry, '/')) {
+        [$entry, $bitsRaw] = explode('/', $entry, 2);
+        if (!ctype_digit($bitsRaw)) {
+            return false;
+        }
+        $bits = (int) $bitsRaw;
+    }
+    $packed = @inet_pton(trim($entry));
+    if ($packed === false) {
+        return false;
+    }
+    return $bits === null || $bits <= strlen($packed) * 8;
+}
+
+function panel_ip_allowed(string $ip, string $list): bool
+{
+    $entries = preg_split('/[\s,]+/', trim($list), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    if (!$entries) {
+        return true;
+    }
+    foreach ($entries as $entry) {
+        if (panel_ip_in_cidr($ip, $entry)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function panel_client_ip(): string
+{
+    $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    global $TRUSTED_PROXY_IPS;
+    $trusted = is_array($TRUSTED_PROXY_IPS ?? null) ? $TRUSTED_PROXY_IPS : [];
+    if ($remote === '' || !$trusted) {
+        return $remote;
+    }
+
+    $isTrusted = false;
+    foreach ($trusted as $proxy) {
+        if (panel_ip_in_cidr($remote, (string) $proxy)) {
+            $isTrusted = true;
+            break;
+        }
+    }
+    if (!$isTrusted) {
+        return $remote;
+    }
+
+    $xff = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
+    if (!is_string($xff) || trim($xff) === '') {
+        return $remote;
+    }
+
+    // Walk right to left: the right-most untrusted hop is the real client.
+    $chain = preg_split('/[\s,]+/', trim($xff), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    for ($i = count($chain) - 1; $i >= 0; $i--) {
+        $candidate = trim($chain[$i]);
+        if (@inet_pton($candidate) === false) {
+            // A malformed hop means the chain cannot be trusted; never walk
+            // further left into values the client could have supplied.
+            return $remote;
+        }
+        $candidateTrusted = false;
+        foreach ($trusted as $proxy) {
+            if (panel_ip_in_cidr($candidate, (string) $proxy)) {
+                $candidateTrusted = true;
+                break;
+            }
+        }
+        if (!$candidateTrusted) {
+            return $candidate;
+        }
+    }
+    return $remote;
+}
+
+/* ------------------------------------------------------------------ *
+ * Optional web-panel IP allow-list. Empty list = allow everyone.
+ * Enforced before any authentication or session work.
+ * ------------------------------------------------------------------ */
+try {
+    $panelAllowedIps = (string) (db_fetch($pdo, "SELECT panel_allowed_ips FROM setting LIMIT 1")['panel_allowed_ips'] ?? '');
+} catch (PDOException $e) {
+    if ($e->getCode() === '42S22') {
+        // Column not migrated yet: keep the pre-feature allow-everyone behavior.
+        $panelAllowedIps = '';
+    } else {
+        // Never silently disable the access control on an unexpected DB error.
+        error_log('Panel IP allow-list read failed: ' . $e->getMessage());
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo 'Internal Server Error';
+        exit;
+    }
+}
+if (trim($panelAllowedIps) !== '' && !panel_ip_allowed(panel_client_ip(), $panelAllowedIps)) {
+    http_response_code(403);
+    header('Content-Type: text/html; charset=utf-8');
+    $panelDeniedMessage = htmlspecialchars($textbotlang['panel']['panelIpAccessDenied'] ?? 'Access denied.', ENT_QUOTES, 'UTF-8');
+    echo "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>403</title></head><body><h1>403</h1><p>{$panelDeniedMessage}</p></body></html>";
+    exit;
+}
+
 function move_display_order(PDO $pdo, string $table, int $id, int $position): void
 {
     $current = $pdo->query("SELECT id, display_order FROM `$table` ORDER BY display_order, id FOR UPDATE")->fetchAll(PDO::FETCH_KEY_PAIR);

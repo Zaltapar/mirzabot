@@ -2100,7 +2100,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $service_order_id = $pdo->lastInsertId();
             update("user", "Processing_value", $Balance_prim, "id", $from_id);
             update("user", "Processing_value_one", $service_order_id, "id", $from_id);
-            sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $step_payment, 'HTML');
+            $orderPaymentKeyboard = paymentKeyboardWithFullAmount($step_payment, $pricelastextend, $Balance_prim, $user['Balance']);
+            sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $orderPaymentKeyboard, 'HTML');
             step('get_step_payment_service', $from_id);
             return;
         }
@@ -2400,7 +2401,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $service_order_id = $pdo->lastInsertId();
             update("user", "Processing_value", $Balance_prim, "id", $from_id);
             update("user", "Processing_value_one", $service_order_id, "id", $from_id);
-            Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['noCredit'], $step_payment);
+            $orderPaymentKeyboard = paymentKeyboardWithFullAmount($step_payment, $volume, $Balance_prim, $user['Balance']);
+            Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['noCredit'], $orderPaymentKeyboard);
             step('get_step_payment_service', $from_id);
             return;
         }
@@ -2969,7 +2971,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 $service_order_id = $pdo->lastInsertId();
                 update("user", "Processing_value", $Balance_prim, "id", $from_id);
                 update("user", "Processing_value_one", $service_order_id, "id", $from_id);
-                Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['noCredit'], $step_payment);
+                $orderPaymentKeyboard = paymentKeyboardWithFullAmount($step_payment, $pricelasttime, $Balance_prim, $user['Balance']);
+                Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['noCredit'], $orderPaymentKeyboard);
                 step('get_step_payment_service', $from_id);
                 return;
             }
@@ -4384,7 +4387,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             update("invoice", "payable_amount", $Balance_prim, "id_invoice", $randomString);
             update("user", "Processing_value", $Balance_prim, "id", $from_id);
             update("user", "Processing_value_one", $randomString, "id", $from_id);
-            sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $step_payment, 'HTML');
+            $orderPaymentKeyboard = paymentKeyboardWithFullAmount($step_payment, $priceproduct, $Balance_prim, $user['Balance']);
+            sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $orderPaymentKeyboard, 'HTML');
             step('get_step_payment_buy', $from_id);
             if ($datain == "confirmandgetserviceDiscount")
                 update("user", "Processing_value_four", "dis_{$partsdic[0]}", "id", $from_id);
@@ -5120,6 +5124,53 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     update("user", "Processing_value", $amount, "id", $from_id);
     sendmessage($from_id, $textbotlang['users']['Balance']['selectPayment'], $step_payment, 'HTML');
     step('get_step_payment', $from_id);
+} elseif ($datain == "payfull") {
+    // Switch an order with a wallet shortfall to "pay the full amount with a
+    // gateway". The wallet is left untouched; settlement derives the wallet
+    // portion from price_product - paid amount, which becomes zero.
+    if (!in_array($user['step'], ['get_step_payment_buy', 'get_step_payment_service'], true)) {
+        return;
+    }
+    $orderId = (string) ($user['Processing_value_one'] ?? '');
+    if ($orderId === '') {
+        sendmessage($from_id, $textbotlang['users']['sell']['restartFromStart'], $keyboard, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    $freshUser = select("user", "*", "id", $from_id, "select");
+    $balance = (int) ($freshUser['Balance'] ?? $user['Balance']);
+    $isBuyOrder = $user['step'] === 'get_step_payment_buy';
+    if ($isBuyOrder) {
+        $order = select("invoice", "*", "id_invoice", $orderId, "select");
+        $isOwner = is_array($order) && (string) ($order['id_user'] ?? '') === (string) $from_id;
+        $isUnpaid = is_array($order) && strcasecmp(trim((string) ($order['Status'] ?? '')), 'unpaid') === 0;
+        $fullPrice = is_array($order) ? (int) round((float) ($order['price_product'] ?? 0)) : 0;
+        $payableAmount = is_array($order) ? (int) ($order['payable_amount'] ?? 0) : 0;
+        $pendingPaymentId = is_array($order) ? trim((string) ($order['id_payment'] ?? '')) : '';
+    } else {
+        $order = select("service_other", "*", "id", $orderId, "select");
+        $isOwner = is_array($order) && (string) ($order['id_user'] ?? '') === (string) $from_id;
+        $isUnpaid = is_array($order) && strcasecmp(trim((string) ($order['status'] ?? '')), 'unpaid') === 0;
+        $fullPrice = is_array($order) ? (int) round((float) ($order['price'] ?? 0)) : 0;
+        $payableAmount = is_array($order) ? (int) ($order['payable_amount'] ?? 0) : 0;
+        $pendingPaymentId = is_array($order) ? trim((string) ($order['id_payment'] ?? '')) : '';
+    }
+    $pendingPayment = $pendingPaymentId === '' ? false : select("Payment_report", "*", "id_order", $pendingPaymentId, "select");
+    $pendingStatus = is_array($pendingPayment) ? strtolower(trim((string) ($pendingPayment['payment_Status'] ?? ''))) : '';
+    if (!$isOwner || !$isUnpaid || $fullPrice <= 0 || $payableAmount > $fullPrice || in_array($pendingStatus, ['unpaid', 'waiting'], true) || $balance >= $fullPrice) {
+        sendmessage($from_id, $textbotlang['users']['sell']['restartFromStart'], $keyboard, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    if ($payableAmount < $fullPrice) {
+        if ($isBuyOrder) {
+            update("invoice", "payable_amount", $fullPrice, "id_invoice", $orderId);
+        } else {
+            update("service_other", "payable_amount", $fullPrice, "id", $orderId);
+        }
+        update("user", "Processing_value", $fullPrice, "id", $from_id);
+    }
+    Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['fullAmountSelected'], paymentKeyboardWithFullAmount($step_payment, $fullPrice, $fullPrice, $balance), 'HTML');
 } elseif (in_array($user['step'], ["get_step_payment", "get_step_payment_buy", "get_step_payment_service"], true) && in_array($datain, ["cart_to_offline", "aqayepardakht", "zarinpal", "variza", "plisio", "nowpayment", "iranpay1", "iranpay2", "iranpay4", "iranpay3", "digitaltron", "startelegrams"], true)) {
     $allowed_payment_steps = ["get_step_payment", "get_step_payment_buy", "get_step_payment_service"];
     if (!in_array($user['step'], $allowed_payment_steps, true)) {
@@ -7281,7 +7332,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $service_order_id = $pdo->lastInsertId();
             update("user", "Processing_value", $Balance_prim, "id", $from_id);
             update("user", "Processing_value_one", $service_order_id, "id", $from_id);
-            sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $step_payment, 'HTML');
+            $orderPaymentKeyboard = paymentKeyboardWithFullAmount($step_payment, $prodcut['price_product'], $Balance_prim, $user['Balance']);
+            sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $orderPaymentKeyboard, 'HTML');
             step('get_step_payment_service', $from_id);
             return;
         }

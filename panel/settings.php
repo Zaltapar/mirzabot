@@ -31,6 +31,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_allowed_ips') {
+    csrf_check_post();
+    $rawIps = is_string($_POST['panel_allowed_ips'] ?? null) ? $_POST['panel_allowed_ips'] : '';
+    $entries = preg_split('/[\s,]+/', trim($rawIps), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $invalid = [];
+    foreach ($entries as $entry) {
+        if (!panel_valid_ip_entry($entry)) {
+            $invalid[] = $entry;
+        }
+    }
+    $currentIp = panel_client_ip();
+    if ($invalid) {
+        flash('error', $textbotlang['panel']['settingsAllowedIpsInvalid'] . ' ' . implode(', ', array_unique($invalid)));
+    } elseif ($entries && !panel_ip_allowed($currentIp, implode(', ', $entries))) {
+        flash('error', sprintf($textbotlang['panel']['settingsAllowedIpsWouldLockOut'], $currentIp));
+    } else {
+        try {
+            db_query($pdo, "UPDATE setting SET panel_allowed_ips = ?", [implode(', ', $entries)]);
+            flash('success', $textbotlang['panel']['settingsAllowedIpsSaved']);
+        } catch (Throwable $e) {
+            flash('error', $textbotlang['panel']['settingsAllowedIpsSaveFailed']);
+        }
+    }
+    header('Location: settings.php?tab=security');
+    exit;
+}
+
+$panelAllowedIps = '';
+try {
+    $panelAllowedIps = (string) (db_fetch($pdo, "SELECT panel_allowed_ips FROM setting LIMIT 1")['panel_allowed_ips'] ?? '');
+} catch (Throwable $e) {
+}
+
 $tab = $_GET['tab'] ?? 'appearance';
 
 $themes = [
@@ -222,6 +255,27 @@ include __DIR__ . '/inc/layout_head.php';
                 </div>
             </div>
         </div>
+    </div>
+
+    <div class="card fade-up d2" style="margin-top:14px">
+        <div class="card-head">
+            <div>
+                <div class="card-title"><?= $textbotlang['panel']['settingsAllowedIpsTitle'] ?></div>
+                <div class="card-subtitle"><?= $textbotlang['panel']['settingsAllowedIpsSubtitle'] ?></div>
+            </div>
+        </div>
+        <form method="POST" class="card-body">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <input type="hidden" name="action" value="save_allowed_ips">
+            <div class="field" style="margin-bottom:14px">
+                <label><?= $textbotlang['panel']['settingsAllowedIpsLabel'] ?></label>
+                <textarea name="panel_allowed_ips" class="input" rows="4" dir="ltr"
+                    placeholder="203.0.113.7, 10.0.0.0/8, 2001:db8::/32"><?= htmlspecialchars($panelAllowedIps) ?></textarea>
+                <span class="field-hint"><?= $textbotlang['panel']['settingsAllowedIpsHint'] ?></span>
+            </div>
+            <div class="notice notice-warn" style="margin-bottom:14px"><?= $textbotlang['panel']['settingsAllowedIpsWarning'] ?></div>
+            <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> <?= $textbotlang['panel']['settingsAllowedIpsSaveBtn'] ?></button>
+        </form>
     </div>
 
 <?php elseif ($tab === 'system'): ?>

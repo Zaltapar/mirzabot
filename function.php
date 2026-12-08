@@ -1484,6 +1484,40 @@ function cancelPendingGatewayOrders($id_user): void
     clearSelectCache('invoice');
     clearSelectCache('service_other');
 }
+/**
+ * Adds the "pay the full order amount with a gateway" choice to an order
+ * payment keyboard. It is only offered while the customer has a wallet
+ * shortfall and the order is still only partly covered, so the normal
+ * shortfall and wallet-only paths keep their exact keyboard.
+ */
+function paymentKeyboardWithFullAmount($keyboardJson, $orderPrice, $payableAmount, $balance)
+{
+    global $textbotlang;
+    $orderPrice = (int) $orderPrice;
+    $payableAmount = (int) $payableAmount;
+    $balance = (int) $balance;
+    if ($orderPrice <= 0 || $payableAmount <= 0 || $payableAmount >= $orderPrice || $balance >= $orderPrice) {
+        return $keyboardJson;
+    }
+    $keyboard = json_decode((string) $keyboardJson, true);
+    if (!is_array($keyboard) || !isset($keyboard['inline_keyboard']) || !is_array($keyboard['inline_keyboard'])) {
+        return $keyboardJson;
+    }
+    $label = $textbotlang['users']['sell']['payFullWithGateway'] ?? '💳 Pay the full amount with the gateway';
+    $rows = $keyboard['inline_keyboard'];
+    $insertAt = count($rows);
+    if ($insertAt > 0) {
+        $lastRow = $rows[$insertAt - 1];
+        if (is_array($lastRow) && (($lastRow[0]['callback_data'] ?? '') === 'colselist')) {
+            $insertAt--;
+        }
+    }
+    array_splice($rows, $insertAt, 0, [[
+        ['text' => $label, 'callback_data' => 'payfull'],
+    ]]);
+    $keyboard['inline_keyboard'] = $rows;
+    return json_encode($keyboard, JSON_UNESCAPED_UNICODE);
+}
 function linkPaymentToOrder(string $order_id, $user): bool
 {
     global $pdo;

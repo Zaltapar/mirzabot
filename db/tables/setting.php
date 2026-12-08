@@ -188,5 +188,6 @@ return [
         ['import_min_traffic_gb', '0', 'VARCHAR(50)'],
         ['import_min_days', '0', 'VARCHAR(50)'],
         ['import_sub_enabled', '1', 'VARCHAR(10)'],
+        ['panel_allowed_ips', '', 'TEXT NULL'],
     ],
 ];
