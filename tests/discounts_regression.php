@@ -155,6 +155,7 @@ check('mini renew applies the sale', strpos(between($miniapp, 'function mini_ren
 check('mini product list applies the sale', strpos(between($miniapp, 'function mini_services', 'function mini_custom_price'), "applyGlobalSale(\$result['price_product'])") !== false);
 check('mini extra purchase passes the sale into the shared price helper', strpos(between($miniapp, 'function mini_extra_purchase', 'function mini_renew'), 'mini_extra_price($unitPrice, $amount, (int) ($usercheck[\'pricediscount\'] ?? 0), globalSalePercent()') !== false);
 check('mini extra price helper accepts sale/code percentages', strpos($miniapp, 'function mini_extra_price(int $unitPrice, int $amount, int $discountPercent, int $salePercent = 0, int $codePercent = 0): int') !== false);
+check('auto-renew custom volume picker applies the global sale', strpos($index, '$specPrice = applyGlobalSale($spec[\'volume\'] * $volumePrice + $spec[\'days\'] * $timePrice);') !== false);
 
 /* ------------------------------------------------------------------ *
  * 2b. Auto-renew charges the sale-adjusted price
@@ -192,6 +193,12 @@ check('mini purchase rejects codes while off', strpos(between($miniapp, 'functio
 check('admin menu can toggle the code entry setting', strpos($admin, 'editshops-discountentry-') !== false && strpos($admin, "setShopSettingValue('statusdiscountcode'") !== false);
 check('admin menu can toggle the global sale', strpos($admin, 'editshops-globalsale-') !== false && strpos($admin, "setShopSettingValue('statusglobalsale'") !== false);
 check('admin validates the global sale percent 0-100', strpos($admin, 'ctype_digit($percentText)') !== false && strpos($admin, 'intval($percentText) > 100') !== false);
+$globalSaleToggle = between($admin, 'if ($type == "globalsale") {', '} elseif ($type == "discountentry") {');
+check('global sale toggle requires the administrator role', strpos($globalSaleToggle, "\$adminrulecheck['rule'] != \"administrator\"") !== false);
+$manualCodeStep = between($admin, '} elseif ($user[\'step\'] == "get_codesell") {', '} elseif ($user[\'step\'] == "get_price_codesell") {');
+check('manual code creation rejects an existing discount code', strpos($manualCodeStep, 'select("DiscountSell", "codeDiscount", "codeDiscount", $manualCode, "select")') !== false);
+$manualInsert = between($admin, '} elseif ($user[\'step\'] == "getproductdiscount" && preg_match', '$stmt->bindParam(\':codeDiscount\'');
+check('manual code insert re-checks for a duplicate', strpos($manualInsert, 'select("DiscountSell", "codeDiscount", "codeDiscount", $createdCode, "select")') !== false);
 
 /* ------------------------------------------------------------------ *
  * 4. Codes on extra volume/time
@@ -283,10 +290,33 @@ if (!class_exists('PDO') || !in_array('sqlite', PDO::getAvailableDrivers(), true
         check('the first-purchase flag is enforced', resolveDiscountSellCode('FIRSTONLY', 'prod1', 'panel1', 'f', ['all'], 'user1')['error'] === 'firstdiscount');
 
         $insert->execute(['CONSUME', '10', '2', 'f', '0', '2', 'all', '/all', '0', 'all', '0']);
-        check('consuming a code succeeds', consumeDiscountSellCode('CONSUME', 'user2') === true);
+        $consumeFirst = consumeDiscountSellCode('CONSUME', 'user2');
+        check('consuming a code succeeds', $consumeFirst['ok'] === true);
         check('consuming increments usedDiscount', (int) $pdo->query("SELECT usedDiscount FROM DiscountSell WHERE codeDiscount = 'CONSUME'")->fetchColumn() === 1);
         check('consuming records the user', (int) $pdo->query("SELECT COUNT(*) FROM Giftcodeconsumed WHERE code = 'CONSUME' AND id_user = 'user2'")->fetchColumn() === 1);
-        check('consuming past the limit fails', consumeDiscountSellCode('CONSUME', 'user2') === true && consumeDiscountSellCode('CONSUME', 'user2') === false);
+        $consumeSecond = consumeDiscountSellCode('CONSUME', 'user2');
+        $consumeThird = consumeDiscountSellCode('CONSUME', 'user2');
+        check('consuming past the limit returns a structured failure', $consumeSecond['ok'] === true && $consumeThird['ok'] === false && $consumeThird['code'] === 'no_remaining_use');
+        check('consuming an empty code returns a structured failure', (consumeDiscountSellCode('', 'user2')['code'] ?? '') === 'empty_code');
+
+        // Duplicate rows are possible because codeDiscount has no unique
+        // constraint. Exactly one row must be spent and the grant recorded.
+        $insert->execute(['DUPECODE', '10', '1', 'f', '0', '1', 'all', '/all', '0', 'all', '0']);
+        $insert->execute(['DUPECODE', '10', '1', 'f', '0', '1', 'all', '/all', '0', 'all', '0']);
+        $dupeFirst = consumeDiscountSellCode('DUPECODE', 'user4');
+        check('duplicate rows: consuming succeeds instead of failing on rowCount > 1', $dupeFirst['ok'] === true);
+        check('duplicate rows: exactly one row is burned', (int) $pdo->query("SELECT SUM(CAST(usedDiscount AS UNSIGNED)) FROM DiscountSell WHERE codeDiscount = 'DUPECODE'")->fetchColumn() === 1);
+        check('duplicate rows: the lowest id is consumed first', (int) $pdo->query("SELECT usedDiscount FROM DiscountSell WHERE codeDiscount = 'DUPECODE' ORDER BY id ASC LIMIT 1")->fetchColumn() === 1);
+        check('duplicate rows: the grant is recorded for the per-user limit', (int) $pdo->query("SELECT COUNT(*) FROM Giftcodeconsumed WHERE code = 'DUPECODE' AND id_user = 'user4'")->fetchColumn() === 1);
+        $dupeSecond = consumeDiscountSellCode('DUPECODE', 'user4');
+        $dupeThird = consumeDiscountSellCode('DUPECODE', 'user4');
+        check('duplicate rows: the remaining row is consumed next', $dupeSecond['ok'] === true);
+        check('duplicate rows: exhaustion is a structured failure', $dupeThird['ok'] === false && $dupeThird['code'] === 'no_remaining_use');
+        check('duplicate rows: no Giftcodeconsumed row is written on failure', (int) $pdo->query("SELECT COUNT(*) FROM Giftcodeconsumed WHERE code = 'DUPECODE' AND id_user = 'user4'")->fetchColumn() === 2);
+
+        $insert->execute(['PERUSER2', '10', '5', 'f', '0', '1', 'all', '/all', '0', 'all', '0']);
+        $perUserConsume = consumeDiscountSellCode('PERUSER2', 'user6');
+        check('a consumed grant counts toward the per-user limit', $perUserConsume['ok'] === true && resolveDiscountSellCode('PERUSER2', 'prod1', 'panel1', 'f', ['all'], 'user6')['error'] === 'useLimit');
     }
 }
 
@@ -302,6 +332,24 @@ foreach (glob($root . '/lang/*.php') as $localeFile) {
         check(basename($localeFile) . " defines '$key'", (bool) preg_match('/\'' . preg_quote($key, '/') . '\'\s*=>/', $locale));
     }
 }
+
+/* ------------------------------------------------------------------ *
+ * 7. A failed consumption is never silently treated as success
+ * ------------------------------------------------------------------ */
+
+echo "\n== 7. Discount consumption failures are handled ==\n";
+foreach (['index.php' => $index, 'api/miniapp.php' => $miniapp, 'function.php' => $functions] as $sourceFile => $sourceCode) {
+    check($sourceFile . ' never treats consumeDiscountSellCode() as a bare boolean', preg_match('/(?:&&\s*|if\s*\(\s*)consumeDiscountSellCode\s*\(/', $sourceCode) === 0);
+}
+$buyConsume = between($index, "Editmessagetext(\$from_id, \$message_id, \$textbotlang['users']['sell']['creating'], null);", '$datetimestep = strtotime');
+check('the wallet purchase refunds and stops when the code cannot be consumed',
+    strpos($buyConsume, "if (!\$discountConsume['ok']) {") !== false
+    && strpos($buyConsume, 'addBalance($from_id, $priceproduct);') !== false
+    && strpos($buyConsume, "DELETE FROM invoice WHERE id_invoice = ? AND id_user = ? AND Status = 'unpaid'") !== false);
+check('post-delivery failures are logged instead of ignored',
+    substr_count($index, 'logDiscountConsumeFailure(') >= 4
+    && substr_count($miniapp, 'logDiscountConsumeFailure(') === 2
+    && substr_count($functions, 'logDiscountConsumeFailure(') >= 5);
 
 echo "\n----------------------------------------\n";
 echo "Passed: {$passed}  Failed: {$failures}\n";

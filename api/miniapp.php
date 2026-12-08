@@ -1273,7 +1273,8 @@ function mini_purchase(array $data, string $method): void
     }
 
     if ($discount['code'] !== '') {
-        consumeDiscountSellCode($discount['code'], $user_info['id']);
+        $discountConsume = consumeDiscountSellCode($discount['code'], $user_info['id']);
+        logDiscountConsumeFailure($discountConsume, 'mini purchase', $user_info['id']);
     }
     $config = "";
     $output_config_link = $panel['sublink'] == "onsublink" ? ($dataoutput['subscription_url'] ?? "") : "";
@@ -1724,7 +1725,8 @@ function mini_extra_purchase(array $data, string $method): void
 
     bustPanelDataCache($panelName, $username);
     if ($discount['code'] !== '') {
-        consumeDiscountSellCode($discount['code'], $usercheck['id']);
+        $discountConsume = consumeDiscountSellCode($discount['code'], $usercheck['id']);
+        logDiscountConsumeFailure($discountConsume, 'mini extra purchase', $usercheck['id']);
     }
 
     // Persist the purchase exactly like index.php's wallet-paid extra flow.

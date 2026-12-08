@@ -1656,7 +1656,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         'volume' => intval($userdate['volume']),
         'days' => intval($text),
     ];
-    $specPrice = $spec['volume'] * $volumePrice + $spec['days'] * $timePrice;
+    $specPrice = applyGlobalSale($spec['volume'] * $volumePrice + $spec['days'] * $timePrice);
     promptAutoExtendPricePolicy($from_id, $nameloc, $user, $spec, $specPrice, $textbotlang);
     return;
 } elseif (preg_match('/^autoexttime_(\d+)_(\w+)/', $datain, $dataget)) {
@@ -2116,15 +2116,20 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         update("invoice", "price_product", $prodcut['price_product'], "id_invoice", $nameloc['id_invoice']);
     }
     bustPanelDataCache($marzban_list_get['name_panel'], $nameloc['username']);
-    if ($datain == "confirmserdiscount" && consumeDiscountSellCode($partsdic[1] ?? '', $from_id)) {
-        $text_report = strtr($textbotlang['Admin']['reportgroup']['discountUsedRenew'], ['{username}' => $username, '{from_id}' => $from_id, '{discount_code}' => $partsdic[1]]);
-        if (strlen($setting['Channel_Report']) > 0) {
-            telegram('sendmessage', [
-                'chat_id' => $setting['Channel_Report'],
-                'message_thread_id' => $otherreport,
-                'text' => $text_report,
-                'parse_mode' => "HTML"
-            ]);
+    if ($datain == "confirmserdiscount") {
+        $discountConsume = consumeDiscountSellCode($partsdic[1] ?? '', $from_id);
+        if ($discountConsume['ok']) {
+            $text_report = strtr($textbotlang['Admin']['reportgroup']['discountUsedRenew'], ['{username}' => $username, '{from_id}' => $from_id, '{discount_code}' => $partsdic[1]]);
+            if (strlen($setting['Channel_Report']) > 0) {
+                telegram('sendmessage', [
+                    'chat_id' => $setting['Channel_Report'],
+                    'message_thread_id' => $otherreport,
+                    'text' => $text_report,
+                    'parse_mode' => "HTML"
+                ]);
+            }
+        } else {
+            logDiscountConsumeFailure($discountConsume, 'renew', $from_id);
         }
     }
     if ($cashbackextend) {
@@ -2472,8 +2477,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
-    if ($discountCodeUsed !== null && consumeDiscountSellCode($discountCodeUsed, $from_id)) {
-        update("user", "Processing_value_four", "none", "id", $from_id);
+    if ($discountCodeUsed !== null) {
+        $discountConsume = consumeDiscountSellCode($discountCodeUsed, $from_id);
+        if ($discountConsume['ok']) {
+            update("user", "Processing_value_four", "none", "id", $from_id);
+        } else {
+            logDiscountConsumeFailure($discountConsume, 'extra volume', $from_id);
+        }
     }
     $stmt = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output) VALUES (:id_user, :username, :value, :type, :time, :price, :output)");
     $value = $data_for_database;
@@ -3110,8 +3120,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
-    if ($discountCodeUsed !== null && consumeDiscountSellCode($discountCodeUsed, $from_id)) {
-        update("user", "Processing_value_four", "none", "id", $from_id);
+    if ($discountCodeUsed !== null) {
+        $discountConsume = consumeDiscountSellCode($discountCodeUsed, $from_id);
+        if ($discountConsume['ok']) {
+            update("user", "Processing_value_four", "none", "id", $from_id);
+        } else {
+            logDiscountConsumeFailure($discountConsume, 'extra time', $from_id);
+        }
     }
     $stmt = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output) VALUES (:id_user, :username, :value, :type, :time, :price, :output)");
     $value = $data_for_database;
@@ -4502,7 +4517,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['creating'], null);
-    if ($datain == "confirmandgetserviceDiscount" && consumeDiscountSellCode($partsdic[0] ?? '', $from_id)) {
+    if ($datain == "confirmandgetserviceDiscount") {
+        $discountConsume = consumeDiscountSellCode($partsdic[0] ?? '', $from_id);
+        if (!$discountConsume['ok']) {
+            // Do not keep the discounted price when the code could not be
+            // spent: refund the wallet charge and drop this unpaid invoice.
+            addBalance($from_id, $priceproduct);
+            $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ? AND Status = 'unpaid'");
+            $stmt->execute([$randomString, $from_id]);
+            clearSelectCache('invoice');
+            sendmessage($from_id, $textbotlang['users']['Discount']['invalidCode'], null, 'HTML');
+            step('home', $from_id);
+            return;
+        }
         $text_report = strtr($textbotlang['Admin']['reportgroup']['discountUsed'], ['{username}' => $username, '{from_id}' => $from_id, '{discount_code}' => $partsdic[0]]);
         if (strlen($setting['Channel_Report']) > 0) {
             telegram('sendmessage', [
@@ -6756,8 +6783,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     bustPanelDataCache($marzban_list_get['name_panel'], $user['Processing_value']);
-    if ($discountCodeUsed !== null && consumeDiscountSellCode($discountCodeUsed, $from_id)) {
-        update("user", "Processing_value_four", "none", "id", $from_id);
+    if ($discountCodeUsed !== null) {
+        $discountConsume = consumeDiscountSellCode($discountCodeUsed, $from_id);
+        if ($discountConsume['ok']) {
+            update("user", "Processing_value_four", "none", "id", $from_id);
+        } else {
+            logDiscountConsumeFailure($discountConsume, 'service extra volume', $from_id);
+        }
     }
     $back = json_encode([
         'inline_keyboard' => [

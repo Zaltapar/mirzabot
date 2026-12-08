@@ -272,6 +272,11 @@ if ($normalizeFn !== '') {
         't.me post link keeps the chat' => ['https://t.me/zaltivpn/123', '@zaltivpn'],
         't.me preview link keeps the chat' => ['https://t.me/s/zaltivpn', '@zaltivpn'],
         'telegram.me URL is unwrapped' => ['https://telegram.me/zaltivpn', '@zaltivpn'],
+        't.me private message link is rejected' => ['https://t.me/c/1234567890/42', ''],
+        'scheme-less t.me private message link is rejected' => ['t.me/c/123', ''],
+        't.me share sheet is rejected' => ['https://t.me/share/url?url=https://example.com', ''],
+        't.me folder link is rejected' => ['https://t.me/addlist/AbCdEf', ''],
+        't.me boost link is rejected' => ['https://t.me/boost/zaltivpn', ''],
     ];
     foreach ($chatIdCases as $label => $case) {
         $got = normalizeTelegramChatId($case[0]);

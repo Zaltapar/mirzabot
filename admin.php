@@ -4519,7 +4519,13 @@ elseif ($datain == "systemsms") {
         editFlowMessage($textbotlang['Admin']['Discount']['errorCode'], $discountCodeFlowKeyboard);
         return;
     }
-    savedata("save", "code", strtolower($text));
+    $manualCode = strtolower($text);
+    if (select("DiscountSell", "codeDiscount", "codeDiscount", $manualCode, "select")
+        ?: select("Discount", "code", "code", $manualCode, "select")) {
+        editFlowMessage($textbotlang['Admin']['Discount']['errorCode'], $discountCodeFlowKeyboard);
+        return;
+    }
+    savedata("save", "code", $manualCode);
     editFlowMessage($textbotlang['Admin']['Discount']['priceCodeSell'], $discountCodeFlowKeyboard);
     step('get_price_codesell', $from_id);
 } elseif ($user['step'] == "get_price_codesell") {
@@ -4634,6 +4640,14 @@ elseif ($datain == "systemsms") {
     if (!$product)
         return;
     $userdata = json_decode($user['Processing_value'], true);
+    $createdCode = strtolower(trim((string) ($userdata['code'] ?? '')));
+    if ($createdCode === ''
+        || select("DiscountSell", "codeDiscount", "codeDiscount", $createdCode, "select")
+        || select("Discount", "code", "code", $createdCode, "select")) {
+        step('home', $from_id);
+        Editmessagetext($from_id, $message_id, $textbotlang['Admin']['Discount']['errorCode'], $discountCodeFlowKeyboard);
+        return;
+    }
     $stmt = $pdo->prepare("INSERT INTO DiscountSell (codeDiscount, usedDiscount, price, limitDiscount, agent, usefirst, useuser, code_panel, code_product, time,type) VALUES (:codeDiscount, :usedDiscount, :price, :limitDiscount, :agent, :usefirst, :useuser, :code_panel, :code_product, :time,:type)");
     $values = "0";
     $code_product = "0";
@@ -5816,6 +5830,9 @@ elseif ($datain == "systemsms") {
     $type = $dataget[1];
     $value = $dataget[2];
     if ($type == "globalsale") {
+        if ($adminrulecheck['rule'] != "administrator") {
+            return;
+        }
         $valuenew = $value == "onglobalsale" ? "offglobalsale" : "onglobalsale";
         setShopSettingValue('statusglobalsale', $valuenew);
     } elseif ($type == "discountentry") {

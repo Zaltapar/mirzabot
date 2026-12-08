@@ -858,30 +858,115 @@ function resolveDiscountSellCode($code, $productCode, $panelCode, $agent, array 
     return $result;
 }
 
-/** Atomically spend one use of a code and record it for the per-user limit. */
-function consumeDiscountSellCode($code, $userId): bool
+/**
+ * Atomically spend one use of a code and record it for the per-user limit.
+ *
+ * DiscountSell has no unique constraint on codeDiscount, so duplicate rows are
+ * possible. Exactly one row is picked deterministically (lowest id with a
+ * remaining use) and updated by id; the used count and the per-user record are
+ * written in the same transaction. Returns
+ * ['ok' => true, 'code' => '', 'message' => '', 'id' => int] on success or
+ * ['ok' => false, 'code' => reason, 'message' => text] on failure.
+ */
+function consumeDiscountSellCode($code, $userId): array
 {
     global $pdo;
 
+    $failure = static function (string $reason): array {
+        return [
+            'ok' => false,
+            'code' => $reason,
+            'message' => 'The discount code could not be consumed.',
+        ];
+    };
+
     $code = trim((string) $code);
     if ($code === '') {
-        return false;
+        return $failure('empty_code');
     }
-    try {
-        $stmt = $pdo->prepare("UPDATE DiscountSell SET usedDiscount = CAST(usedDiscount AS UNSIGNED) + 1 WHERE codeDiscount = ? AND CAST(usedDiscount AS UNSIGNED) < CAST(limitDiscount AS UNSIGNED)");
-        $stmt->execute([$code]);
-        if ($stmt->rowCount() !== 1) {
-            return false;
+
+    $ownsTransaction = !$pdo->inTransaction();
+    $savepoint = null;
+    $finished = false;
+    $rollback = static function () use (&$finished, &$savepoint, $pdo, $ownsTransaction): void {
+        if ($finished) {
+            return;
         }
+        $finished = true;
+        if ($ownsTransaction) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return;
+        }
+        if ($savepoint !== null) {
+            $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+            $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+        }
+    };
+
+    try {
+        if ($ownsTransaction) {
+            $pdo->beginTransaction();
+        } else {
+            $savepoint = 'consume_discount_' . bin2hex(random_bytes(4));
+            $pdo->exec('SAVEPOINT ' . $savepoint);
+        }
+
+        // MySQL locks the picked row until commit; SQLite serializes writers.
+        $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $stmt = $pdo->prepare("SELECT id FROM DiscountSell WHERE codeDiscount = ? AND CAST(usedDiscount AS UNSIGNED) < CAST(limitDiscount AS UNSIGNED) ORDER BY id ASC LIMIT 1" . $lock);
+        $stmt->execute([$code]);
+        $rowId = $stmt->fetchColumn();
+        if ($rowId === false || $rowId === null) {
+            $rollback();
+            return $failure('no_remaining_use');
+        }
+
+        $stmt = $pdo->prepare("UPDATE DiscountSell SET usedDiscount = CAST(usedDiscount AS UNSIGNED) + 1 WHERE id = ? AND CAST(usedDiscount AS UNSIGNED) < CAST(limitDiscount AS UNSIGNED)");
+        $stmt->execute([$rowId]);
+        if ($stmt->rowCount() !== 1) {
+            $rollback();
+            return $failure('not_consumed');
+        }
+
         $stmt = $pdo->prepare("INSERT INTO Giftcodeconsumed (id_user, code) VALUES (?, ?)");
         $stmt->execute([(string) $userId, $code]);
-        clearSelectCache('DiscountSell');
 
-        return true;
+        if ($ownsTransaction) {
+            $pdo->commit();
+        } elseif ($savepoint !== null) {
+            $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+        }
+        $finished = true;
+        clearSelectCache('DiscountSell');
+        clearSelectCache('Giftcodeconsumed');
+
+        return ['ok' => true, 'code' => '', 'message' => '', 'id' => (int) $rowId];
     } catch (Throwable $e) {
+        try {
+            $rollback();
+        } catch (Throwable $rollbackError) {
+            error_log('Discount code consume rollback failed: ' . $rollbackError->getMessage());
+        }
         error_log('Discount code consume failed: ' . $e->getMessage());
-        return false;
+
+        return $failure('storage_error');
     }
+}
+
+/** Log a failed discount consumption without leaking the code itself. */
+function logDiscountConsumeFailure(array $result, string $context, $userId): void
+{
+    if (!empty($result['ok'])) {
+        return;
+    }
+    error_log(sprintf(
+        'Discount consume failed (%s) for user %s: %s',
+        $context,
+        (string) $userId,
+        (string) ($result['code'] ?? 'unknown')
+    ));
 }
 
 function discountSellErrorText($error, $row, $textbotlang)
@@ -1208,6 +1293,11 @@ function normalizeTelegramChatId(string $value): string
         }
         // Post links look like t.me/<username>/<message_id>: keep the chat part.
         $value = explode('/', $value)[0];
+        // Reserved paths are not usernames: private message links (t.me/c/...),
+        // share sheets, folder links and boosts cannot be resolved to a chat.
+        if (in_array(strtolower($value), ['c', 'share', 'addlist', 'boost'], true)) {
+            return '';
+        }
     }
     if ($value === '') {
         return '';
@@ -2987,20 +3077,18 @@ function DirectPayment($order_id, $image = 'images.jpg')
         sendMessageService($marzban_list_get, $dataoutput['configs'], $output_config_link, $dataoutput['username'], $Shoppinginfo, $textcreatuser, $get_invoice['id_invoice'], $get_invoice['id_user'], $image, wireguard: $dataoutput['wireguard'] ?? []);
         $partsdic = explode("_", $Balance_id['Processing_value_four']);
         if ($partsdic[0] == "dis") {
-            $SellDiscountlimit = select("DiscountSell", "*", "codeDiscount", $partsdic[1], "select");
-            $value = intval($SellDiscountlimit['usedDiscount']) + 1;
-            update("DiscountSell", "usedDiscount", $value, "codeDiscount", $partsdic[1]);
-            $stmt = $pdo->prepare("INSERT INTO Giftcodeconsumed (id_user,code) VALUES (:id_user,:code)");
-            $stmt->bindParam(':id_user', $Balance_id['id']);
-            $stmt->bindParam(':code', $partsdic[1]);
-            $stmt->execute();
-            $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsed'], $Balance_id['username'], $Balance_id['id'], $partsdic[1]);
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $otherreport,
-                    'text' => $text_report,
-                ]);
+            $discountConsume = consumeDiscountSellCode($partsdic[1] ?? '', $Balance_id['id']);
+            if ($discountConsume['ok']) {
+                $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsed'], $Balance_id['username'], $Balance_id['id'], $partsdic[1]);
+                if (strlen($setting['Channel_Report']) > 0) {
+                    telegram('sendmessage', [
+                        'chat_id' => $setting['Channel_Report'],
+                        'message_thread_id' => $otherreport,
+                        'text' => $text_report,
+                    ]);
+                }
+            } else {
+                logDiscountConsumeFailure($discountConsume, 'buy payment', $Balance_id['id']);
             }
         }
         $affiliatescommission = select("affiliates", "*", null, null, "select");
@@ -3172,20 +3260,18 @@ function DirectPayment($order_id, $image = 'images.jpg')
         bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
         $partsdic = explode("_", $Balance_id['Processing_value_four']);
         if ($partsdic[0] == "dis") {
-            $SellDiscountlimit = select("DiscountSell", "*", "codeDiscount", $partsdic[1], "select");
-            $value = intval($SellDiscountlimit['usedDiscount']) + 1;
-            update("DiscountSell", "usedDiscount", $value, "codeDiscount", $partsdic[1]);
-            $stmt = $pdo->prepare("INSERT INTO Giftcodeconsumed (id_user,code) VALUES (:id_user,:code)");
-            $stmt->bindParam(':id_user', $Balance_id['id']);
-            $stmt->bindParam(':code', $partsdic[1]);
-            $stmt->execute();
-            $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsedFn'], $Balance_id['username'], $Balance_id['id'], $partsdic[1]);
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $otherreport,
-                    'text' => $text_report,
-                ]);
+            $discountConsume = consumeDiscountSellCode($partsdic[1] ?? '', $Balance_id['id']);
+            if ($discountConsume['ok']) {
+                $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsedFn'], $Balance_id['username'], $Balance_id['id'], $partsdic[1]);
+                if (strlen($setting['Channel_Report']) > 0) {
+                    telegram('sendmessage', [
+                        'chat_id' => $setting['Channel_Report'],
+                        'message_thread_id' => $otherreport,
+                        'text' => $text_report,
+                    ]);
+                }
+            } else {
+                logDiscountConsumeFailure($discountConsume, 'renew payment', $Balance_id['id']);
             }
         }
         $keyboardextendfnished = json_encode([
@@ -3268,7 +3354,8 @@ function DirectPayment($order_id, $image = 'images.jpg')
         update("service_other", "output", json_encode($extra_volume), "id", $service_order['id']);
         update("service_other", "status", "paid", "id", $service_order['id']);
         if (!empty($serviceParams['discount_code'])) {
-            consumeDiscountSellCode((string) $serviceParams['discount_code'], $Balance_id['id']);
+            $discountConsume = consumeDiscountSellCode((string) $serviceParams['discount_code'], $Balance_id['id']);
+            logDiscountConsumeFailure($discountConsume, 'extra volume payment', $Balance_id['id']);
         }
         trackUserAction($nameloc['id_user'] ?? $Balance_id['id'], 'service', 'Extra_volume');
         bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
@@ -3338,7 +3425,8 @@ function DirectPayment($order_id, $image = 'images.jpg')
         update("service_other", "output", json_encode($extra_time), "id", $service_order['id']);
         update("service_other", "status", "paid", "id", $service_order['id']);
         if (!empty($serviceParams['discount_code'])) {
-            consumeDiscountSellCode((string) $serviceParams['discount_code'], $Balance_id['id']);
+            $discountConsume = consumeDiscountSellCode((string) $serviceParams['discount_code'], $Balance_id['id']);
+            logDiscountConsumeFailure($discountConsume, 'extra time payment', $Balance_id['id']);
         }
         trackUserAction($nameloc['id_user'] ?? $Balance_id['id'], 'service', 'Extra_time');
         bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
