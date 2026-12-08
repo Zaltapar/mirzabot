@@ -1,0 +1,1 @@
+import{At as e,J as t,kt as n,rn as r}from"./index-hJan9ntY.js";var i=r();function a({value:r,showUnit:a=!0,className:o}){let{t:s,lang:c}=n();return(0,i.jsxs)(`span`,{className:e(`tabular-nums`,o),children:[t(r,c),a?(0,i.jsx)(`span`,{className:`ms-1 text-xs font-normal text-muted-foreground`,children:s(`common.toman`)}):null]})}export{a as t};
