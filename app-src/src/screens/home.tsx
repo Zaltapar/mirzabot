@@ -34,6 +34,7 @@ import { useI18n } from '../lib/i18n'
 import { daysLeftFromExpire } from '../lib/jalali'
 import {
   queryKeys,
+  serviceQueryOptions,
   useFeatureStatus,
   useInvoicesInfinite,
   useService,
@@ -67,7 +68,16 @@ export function HomeScreen() {
 
   // Most relevant service: the first active one, else the newest listed.
   const primary = useMemo(() => rows.find(isActive) ?? rows[0], [rows])
-  const service = useService(primary?.username ?? '', ready && Boolean(primary))
+  const serviceUsername = primary?.username ?? ''
+  const service = useService(serviceUsername, ready && Boolean(primary))
+
+  // Warm the detail screen as soon as the active service is known. This is the
+  // same query key/queryFn the detail screen uses, so prefetchQuery dedupes
+  // with the card's own query and its staleTime prevents repeat requests.
+  useEffect(() => {
+    if (!ready || !serviceUsername) return
+    void queryClient.prefetchQuery(serviceQueryOptions(serviceUsername))
+  }, [ready, serviceUsername, queryClient])
 
   // The invoice list is paginated: walk a bounded number of pages until an
   // active service is found, so home never shows an expired service while an
@@ -216,7 +226,16 @@ export function HomeScreen() {
               onRetry={() => void invoices.refetch()}
             />
           ) : primary ? (
-            <Card>
+            <Card className="relative">
+              {/* Stretched link: the whole card opens the service detail, while
+                  the Connect/Renew buttons below stay above it (z-10) and keep
+                  their own actions. */}
+              <Link
+                to={`/services/${encodeURIComponent(primary.username)}`}
+                onClick={() => haptic.selection()}
+                aria-label={t('home.openService', { username: primary.username })}
+                className="absolute inset-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              />
               <CardContent className="pt-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -273,7 +292,7 @@ export function HomeScreen() {
                   </div>
                 </div>
 
-                <div className="mt-4 grid grid-cols-2 gap-2">
+                <div className="relative z-10 mt-4 grid grid-cols-2 gap-2">
                   <Button
                     onClick={() => {
                       haptic.selection()

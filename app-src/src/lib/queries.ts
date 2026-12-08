@@ -172,13 +172,24 @@ export function useCountries(enabled: boolean) {
   })
 }
 
-export function useService(username: string, enabled: boolean) {
-  return useQuery({
+/**
+ * Shared options for the service detail. Home prefetches this exact object
+ * (same key and queryFn) so the detail screen opens from cache, and both
+ * callers respect the same staleTime instead of refetching on every mount.
+ */
+export function serviceQueryOptions(username: string) {
+  return {
     queryKey: queryKeys.service(username),
     queryFn: async () => (await action<ServiceDetail>('service', { username })).obj,
-    enabled: enabled && username.length > 0,
     retry: false,
     staleTime: 20_000,
+  }
+}
+
+export function useService(username: string, enabled: boolean) {
+  return useQuery({
+    ...serviceQueryOptions(username),
+    enabled: enabled && username.length > 0,
   })
 }
 

@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import {
   CalendarClock,
   ChevronRight,
@@ -20,7 +21,7 @@ import { cn } from '../lib/cn'
 import { apiErrorMessage } from '../lib/error-message'
 import { localizeDigits } from '../lib/format'
 import { useI18n, type TranslationKey } from '../lib/i18n'
-import { useInvoicesInfinite } from '../lib/queries'
+import { serviceQueryOptions, useInvoicesInfinite } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { statusBadgeVariant, statusLabelKey } from '../lib/status'
 import { haptic } from '../lib/telegram'
@@ -45,10 +46,19 @@ function matchesFilter(status: string, filter: StatusFilter): boolean {
 
 function ServiceCard({ invoice }: { invoice: InvoiceSummary }) {
   const { t, lang } = useI18n()
+  const queryClient = useQueryClient()
+  // Hover/focus warms the same cached detail the screen will use; staleTime
+  // keeps it from refetching when the card is actually opened.
+  const prefetchDetail = () => {
+    if (!invoice.username) return
+    void queryClient.prefetchQuery(serviceQueryOptions(invoice.username))
+  }
   return (
     <Link
       to={`/services/${encodeURIComponent(invoice.username)}`}
       onClick={() => haptic.selection()}
+      onMouseEnter={prefetchDetail}
+      onFocus={prefetchDetail}
       className="block rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted active:opacity-80"
     >
       <div className="flex items-start justify-between gap-3">
