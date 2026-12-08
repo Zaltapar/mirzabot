@@ -189,5 +189,11 @@ return [
         ['import_min_days', '0', 'VARCHAR(50)'],
         ['import_sub_enabled', '1', 'VARCHAR(10)'],
         ['panel_allowed_ips', '', 'TEXT NULL'],
+        // 0 = off. When > 0, cronbot/owner_inactive.php disables the bot after
+        // the owner has sent no message for that many days.
+        ['owner_inactive_days', '0', 'VARCHAR(10)'],
+        // Protect card-number messages from forwarding/saving (Telegram
+        // protect_content). Default on: it does not change what users can read.
+        ['card_protect_content', '1', 'VARCHAR(10)'],
     ],
 ];

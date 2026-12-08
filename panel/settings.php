@@ -58,10 +58,100 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_automation') {
+    csrf_check_post();
+    $days = filter_var($_POST['owner_inactive_days'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 3650]]);
+    if ($days === false) {
+        flash('error', 'Owner inactivity days must be a whole number between 0 and 3650.');
+    } else {
+        try {
+            update("setting", "owner_inactive_days", (string) $days);
+            update("setting", "card_protect_content", isset($_POST['card_protect_content']) ? '1' : '0');
+            flash('success', 'Automation settings saved.');
+        } catch (Throwable $e) {
+            error_log('settings automation save: ' . $e->getMessage());
+            flash('error', 'Could not save automation settings.');
+        }
+    }
+    header('Location: settings.php?tab=automation');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_discount') {
+    csrf_check_post();
+    $code = trim((string) ($_POST['discount_code'] ?? ''));
+    $limitRaw = trim((string) ($_POST['discount_limit'] ?? ''));
+    $timeRaw = trim((string) ($_POST['discount_time'] ?? ''));
+    $timeValue = 0;
+    $timeValid = true;
+    if ($timeRaw !== '' && $timeRaw !== '0') {
+        if (ctype_digit($timeRaw)) {
+            $timeValue = (int) $timeRaw;
+        } else {
+            $parsed = strtotime($timeRaw);
+            if ($parsed === false || $parsed <= 0) {
+                // 0 means "never expires", so a non-positive parsed time is invalid.
+                $timeValid = false;
+            } else {
+                $timeValue = $parsed;
+            }
+        }
+    }
+
+    if ($code === '' || !preg_match('/^[A-Za-z0-9]+$/', $code)) {
+        flash('error', 'Enter a valid discount code (letters and digits only).');
+    } elseif ($limitRaw === '' || !ctype_digit($limitRaw)) {
+        flash('error', 'The use limit must be a non-negative whole number.');
+    } elseif (!$timeValid) {
+        flash('error', 'The expiry time is not valid.');
+    } else {
+        try {
+            $summary = db_fetch(
+                $pdo,
+                "SELECT COUNT(*) AS rows_count, COALESCE(MAX(CAST(usedDiscount AS UNSIGNED)), 0) AS used_max FROM DiscountSell WHERE codeDiscount = ?",
+                [$code]
+            ) ?: [];
+            if ((int) ($summary['rows_count'] ?? 0) < 1) {
+                flash('error', 'No discount code with that value exists.');
+            } elseif ((int) $limitRaw < (int) ($summary['used_max'] ?? 0)) {
+                flash('error', 'The limit cannot be lower than the number of times the code was already used.');
+            } else {
+                $stmt = db_query(
+                    $pdo,
+                    "UPDATE DiscountSell SET time = ?, limitDiscount = ? WHERE codeDiscount = ?",
+                    [(string) $timeValue, (string) $limitRaw, $code]
+                );
+                flash('success', sprintf('Discount code %s updated on %d row(s).', $code, $stmt->rowCount()));
+            }
+        } catch (Throwable $e) {
+            error_log('settings discount save: ' . $e->getMessage());
+            flash('error', 'Could not update the discount code.');
+        }
+    }
+    header('Location: settings.php?tab=automation');
+    exit;
+}
+
 $panelAllowedIps = '';
 try {
     $panelAllowedIps = (string) (db_fetch($pdo, "SELECT panel_allowed_ips FROM setting LIMIT 1")['panel_allowed_ips'] ?? '');
 } catch (Throwable $e) {
+}
+
+$automationSettings = [];
+try {
+    $automationSettings = db_fetch($pdo, "SELECT owner_inactive_days, card_protect_content FROM setting LIMIT 1") ?: [];
+} catch (Throwable $e) {
+    $automationSettings = [];
+}
+$ownerInactiveDays = (int) ($automationSettings['owner_inactive_days'] ?? 0);
+$cardProtectContent = (string) ($automationSettings['card_protect_content'] ?? '1');
+
+$discountCodes = [];
+try {
+    $discountCodes = db_fetchAll($pdo, "SELECT id, codeDiscount, time, limitDiscount, usedDiscount, type FROM DiscountSell ORDER BY id DESC LIMIT 50");
+} catch (Throwable $e) {
+    error_log('settings discount list: ' . $e->getMessage());
 }
 
 $tab = $_GET['tab'] ?? 'appearance';
@@ -82,6 +172,7 @@ $tabs = [
     'appearance' => ['icon' => 'settings', 'label' => $textbotlang['panel']['settingsTabAppearance']],
     'security' => ['icon' => 'block', 'label' => $textbotlang['panel']['settingsTabSecurity']],
     'system' => ['icon' => 'dashboard', 'label' => $textbotlang['panel']['settingsTabSystem']],
+    'automation' => ['icon' => 'card', 'label' => 'Automation'],
 ];
 
 $pageTitle = $textbotlang['panel']['settingsTitle'];
@@ -313,6 +404,111 @@ include __DIR__ . '/inc/layout_head.php';
                 <span class="kv-key"><?= $textbotlang['panel']['settingsReportIssue'] ?></span>
                 <span class="kv-val cm" style="font-size:.78rem"><?= $textbotlang['panel']['settingsReportIssueLink'] ?></span>
             </div>
+        </div>
+    </div>
+
+<?php elseif ($tab === 'automation'): ?>
+
+    <div class="two-col">
+        <div class="card fade-up">
+            <div class="card-head">
+                <div>
+                    <div class="card-title">Discount codes</div>
+                    <div class="card-subtitle">Update the expiry time and use limit of an existing code.</div>
+                </div>
+            </div>
+            <form method="POST" class="card-body">
+                <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+                <input type="hidden" name="action" value="save_discount">
+                <div style="display:flex;flex-direction:column;gap:14px">
+                    <div class="field">
+                        <label>Discount code</label>
+                        <input type="text" name="discount_code" class="input" dir="ltr" required
+                            pattern="[A-Za-z0-9]+" placeholder="e.g. SAVE10">
+                    </div>
+                    <div class="field">
+                        <label>Expiry time</label>
+                        <input type="datetime-local" name="discount_time" class="input" dir="ltr">
+                        <span class="field-hint">Leave empty (or 0) for a code that never expires.</span>
+                    </div>
+                    <div class="field">
+                        <label>Use limit</label>
+                        <input type="number" name="discount_limit" class="input" min="0" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save discount</button>
+                </div>
+            </form>
+        </div>
+
+        <div class="card fade-up d1" style="height:fit-content">
+            <div class="card-head">
+                <div>
+                    <div class="card-title">Bot protection</div>
+                    <div class="card-subtitle">Owner inactivity and card message protection.</div>
+                </div>
+            </div>
+            <form method="POST" class="card-body">
+                <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+                <input type="hidden" name="action" value="save_automation">
+                <div class="field" style="margin-bottom:14px">
+                    <label>Owner inactivity (days, 0 = off)</label>
+                    <input type="number" name="owner_inactive_days" class="input" min="0" max="3650"
+                        value="<?= (int) $ownerInactiveDays ?>">
+                    <span class="field-hint">When exceeded, the bot is switched off once. It is never re-enabled
+                        automatically.</span>
+                </div>
+                <div class="field" style="margin-bottom:14px">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                        <input type="checkbox" name="card_protect_content" value="1"
+                            <?= $cardProtectContent === '1' ? 'checked' : '' ?>>
+                        Protect card-number messages (no forwarding/saving)
+                    </label>
+                </div>
+                <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="card fade-up d2" style="margin-top:14px">
+        <div class="card-head">
+            <div>
+                <div class="card-title">Existing discount codes</div>
+                <div class="card-subtitle">Latest 50 codes. The editor above updates every row with the same code.</div>
+            </div>
+        </div>
+        <div class="tbl-wrap">
+            <table class="tbl-xl">
+                <thead>
+                    <tr>
+                        <th style="width:56px">#</th>
+                        <th>Code</th>
+                        <th>Expiry</th>
+                        <th>Limit</th>
+                        <th>Used</th>
+                        <th>Type</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (empty($discountCodes)): ?>
+                        <tr>
+                            <td colspan="6">
+                                <div class="empty">
+                                    <p>No discount codes found.</p>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php else: foreach ($discountCodes as $discountRow): ?>
+                        <tr>
+                            <td class="cf"><?= (int) ($discountRow['id'] ?? 0) ?></td>
+                            <td class="cm" dir="ltr"><?= htmlspecialchars((string) ($discountRow['codeDiscount'] ?? '')) ?></td>
+                            <td><?= (int) ($discountRow['time'] ?? 0) > 0 ? safe_date((int) $discountRow['time'], 'Y/m/d H:i') : '—' ?></td>
+                            <td class="cn"><?= (int) ($discountRow['limitDiscount'] ?? 0) ?></td>
+                            <td class="cn"><?= (int) ($discountRow['usedDiscount'] ?? 0) ?></td>
+                            <td class="cf"><?= htmlspecialchars((string) ($discountRow['type'] ?? '')) ?></td>
+                        </tr>
+                    <?php endforeach; endif; ?>
+                </tbody>
+            </table>
         </div>
     </div>
 

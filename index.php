@@ -5403,12 +5403,17 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 sendvideo($from_id, $data['videoid'], $data['text']);
             }
         }
-        $message_id = telegram('sendmessage', [
+        $cardMessagePayload = [
             'chat_id' => $from_id,
             'text' => $textcart,
             'reply_markup' => $sendresidcart,
             'parse_mode' => "html",
-        ]);
+        ];
+        if (($setting['card_protect_content'] ?? '1') == '1') {
+            // Block forwarding/saving of the message that carries the card number.
+            $cardMessagePayload['protect_content'] = true;
+        }
+        $message_id = telegram('sendmessage', $cardMessagePayload);
         updatePaymentMessageId($message_id, $randomString);
     } elseif ($datain == "aqayepardakht") {
         if ($purpose === 'order') {

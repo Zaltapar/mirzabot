@@ -12,6 +12,54 @@ $role = $_GET['role'] ?? '';
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 25;
 
+// Sortable columns: URL value => SQL expression. Only these keys ever reach
+// the ORDER BY clause, so the request cannot inject SQL.
+$sortable = [
+    'id' => 'CAST(id AS UNSIGNED)',
+    'username' => 'username',
+    'register' => 'CAST(register AS UNSIGNED)',
+    'Balance' => 'CAST(Balance AS SIGNED)',
+    'User_Status' => 'User_Status',
+    'agent' => 'agent',
+];
+$sortDefaults = [
+    'id' => 'desc',
+    'username' => 'asc',
+    'register' => 'desc',
+    'Balance' => 'desc',
+    'User_Status' => 'asc',
+    'agent' => 'asc',
+];
+$sort = (string) ($_GET['sort'] ?? '');
+if (!isset($sortable[$sort])) {
+    $sort = '';
+}
+$dir = strtolower((string) ($_GET['dir'] ?? '')) === 'asc' ? 'ASC' : 'DESC';
+$orderSQL = $sort === ''
+    ? 'ORDER BY register DESC'
+    : 'ORDER BY ' . $sortable[$sort] . ' ' . $dir . ', id ASC';
+
+$queryLink = function (array $overrides = []) use ($search, $status, $role, $sort, $dir): string {
+    $params = array_merge([
+        'q' => $search,
+        'status' => $status,
+        'role' => $role,
+        'sort' => $sort,
+        'dir' => $sort === '' ? '' : strtolower($dir),
+    ], $overrides);
+    $params = array_filter($params, static fn($value) => $value !== '' && $value !== null);
+    return '?' . http_build_query($params);
+};
+$sortLink = function (string $key, string $label) use ($sort, $dir, $sortDefaults, $queryLink): string {
+    $nextDir = $sort === $key
+        ? ($dir === 'ASC' ? 'desc' : 'asc')
+        : ($sortDefaults[$key] ?? 'desc');
+    $indicator = $sort === $key ? ($dir === 'ASC' ? '▲' : '▼') : '⇅';
+    $url = $queryLink(['sort' => $key, 'dir' => $nextDir, 'page' => 1]);
+    return '<a href="' . htmlspecialchars($url) . '" style="color:inherit;text-decoration:none;white-space:nowrap">'
+        . $label . ' <span style="opacity:.55">' . $indicator . '</span></a>';
+};
+
 $where = [];
 $params = [];
 
@@ -44,7 +92,7 @@ $page = min($page, max(1, $totalPages));
 $offset = ($page - 1) * $perPage;
 
 try {
-    $users = db_fetchAll($pdo, "SELECT * FROM user $whereSQL ORDER BY register DESC LIMIT $perPage OFFSET $offset", $params);
+    $users = db_fetchAll($pdo, "SELECT * FROM user $whereSQL $orderSQL LIMIT $perPage OFFSET $offset", $params);
 } catch (Exception $e) {
     $users = [];
     error_log('users.php: ' . $e->getMessage());
@@ -84,6 +132,10 @@ include __DIR__ . '/inc/layout_head.php';
         </div>
 
         <form method="GET" id="usersForm" class="toolbar-end">
+            <?php if ($sort !== ''): ?>
+                <input type="hidden" name="sort" value="<?= htmlspecialchars($sort) ?>">
+                <input type="hidden" name="dir" value="<?= strtolower($dir) ?>">
+            <?php endif; ?>
             <select name="status" class="select" style="width:auto"
                 onchange="document.getElementById('usersForm').submit()">
                 <option value=""><?= $textbotlang['panel']['usersColBalance'] ?></option>
@@ -120,14 +172,18 @@ include __DIR__ . '/inc/layout_head.php';
             <thead>
                 <tr>
                     <th style="width:36px">#</th>
-                    <th><?= $textbotlang['panel']['usersSearchBtn'] ?></th>
-                    <th><?= $textbotlang['panel']['usersClearBtn'] ?></th>
+                    <th><?= $sortLink('id', $textbotlang['panel']['usersSearchBtn']) ?></th>
+                    <th><?= $sortLink('username', $textbotlang['panel']['usersClearBtn']) ?></th>
                     <th><?= $textbotlang['panel']['usersGroupFreeUser'] ?></th>
                     <th><?= $textbotlang['panel']['usersGroupNormalAgent'] ?></th>
-                    <th><?= $textbotlang['panel']['usersGroupAdvancedAgent'] ?></th>
+                    <th><?= $sortLink('Balance', $textbotlang['panel']['usersGroupAdvancedAgent']) ?></th>
                     <th><?= $textbotlang['panel']['usersStatusActiveFilter'] ?></th>
-                    <th><?= $textbotlang['panel']['usersStatusBlockedFilter'] ?></th>
-                    <th><?= $textbotlang['panel']['usersPaginationPrev'] ?></th>
+                    <th><?= $sortLink('register', $textbotlang['panel']['usersStatusBlockedFilter']) ?></th>
+                    <th>
+                        <?= $sortLink('agent', $textbotlang['panel']['usersPaginationPrev']) ?>
+                        <span style="opacity:.4">/</span>
+                        <?= $sortLink('User_Status', $textbotlang['panel']['usersColStatus']) ?>
+                    </th>
                     <th style="width:72px"></th>
                 </tr>
             </thead>
@@ -222,10 +278,8 @@ include __DIR__ . '/inc/layout_head.php';
         <span><?= number_format($total) ?> <?= $textbotlang['panel']['usersColReferrer'] ?> <?= $page ?> <?= $textbotlang['panel']['usersColAffiliateCount'] ?> <?= $totalPages ?></span>
         <div class="pager">
             <?php
-            $qs = fn($p) => '?q=' . urlencode($search)
-                . '&status=' . urlencode($status)
-                . '&role=' . urlencode($role)
-                . '&page=' . $p;
+            // Keep search, filters and the active sort on every page link.
+            $qs = fn($p) => $queryLink(['page' => $p]);
             ?>
             <a class="<?= $page <= 1 ? 'dis' : '' ?>" href="<?= $qs(max(1, $page - 1)) ?>">‹</a>
             <?php for ($p = max(1, $page - 2); $p <= min($totalPages, $page + 2); $p++): ?>

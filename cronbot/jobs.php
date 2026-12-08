@@ -26,6 +26,7 @@ function mirza_cron_jobs(): array
         ['job' => 'expireagent', 'schedule' => '*/30 * * * *', 'title' => 'انقضای اشتراک نمایندگان'],
         ['job' => 'backupbot', 'schedule' => '0 */5 * * *', 'title' => 'پشتیبان‌گیری ربات‌ساز'],
         ['job' => 'lottery', 'schedule' => '*/1 * * * *', 'title' => 'قرعه‌کشی و امتیازات'],
+        ['job' => 'owner_inactive', 'schedule' => '0 4 * * *', 'title' => 'غیرفعال‌سازی ربات در صورت عدم فعالیت مدیر'],
     ];
 }
 

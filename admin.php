@@ -3409,11 +3409,51 @@ elseif ($datain == "systemsms") {
     step('confirmremovepanel', $from_id);
 } elseif ($user['step'] == "confirmremovepanel") {
     if ($text == $textbotlang['keyboard']['confirm']) {
-        sendmessage($from_id, $textbotlang['Admin']['managepanel']['removedPanel'], $keyboardadmin, 'HTML');
-        $marzban = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
-        $stmt = $pdo->prepare("DELETE FROM marzban_panel WHERE name_panel = :name_panel");
-        $stmt->bindParam(':name_panel', $user['Processing_value'], PDO::PARAM_STR);
-        $stmt->execute();
+        $panelName = (string) ($user['Processing_value'] ?? '');
+        $marzban = $panelName === '' ? false : select("marzban_panel", "*", "name_panel", $panelName, "select");
+        if (!is_array($marzban)) {
+            sendmessage($from_id, 'Panel not found.', $keyboardadmin, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+
+        // Hard delete is refused while invoices still reference the panel:
+        // invoices/payments/history must never be removed by a panel delete.
+        $invoiceRefStmt = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE Service_location = ?");
+        $invoiceRefStmt->execute([$panelName]);
+        $invoiceRefCount = (int) $invoiceRefStmt->fetchColumn();
+        if ($invoiceRefCount > 0) {
+            error_log(sprintf('panel delete refused: %s is referenced by %d invoice(s)', $panelName, $invoiceRefCount));
+            sendmessage(
+                $from_id,
+                sprintf('This panel is referenced by %d invoice(s) and was not deleted. Products and billing history were left untouched.', $invoiceRefCount),
+                $keyboardadmin,
+                'HTML'
+            );
+            step('home', $from_id);
+            return;
+        }
+
+        $pdo->beginTransaction();
+        try {
+            // Products of the panel are disabled, never deleted.
+            $disableProducts = $pdo->prepare("UPDATE product SET status_product = 'disable' WHERE Location = ?");
+            $disableProducts->execute([$panelName]);
+
+            $stmt = $pdo->prepare("DELETE FROM marzban_panel WHERE name_panel = :name_panel");
+            $stmt->bindParam(':name_panel', $panelName, PDO::PARAM_STR);
+            $stmt->execute();
+            $pdo->commit();
+            clearSelectCache('marzban_panel');
+            clearSelectCache('product');
+            sendmessage($from_id, $textbotlang['Admin']['managepanel']['removedPanel'], $keyboardadmin, 'HTML');
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('panel delete failed: ' . $e->getMessage());
+            sendmessage($from_id, 'Deleting the panel failed. Nothing was changed.', $keyboardadmin, 'HTML');
+        }
     }
     step('home', $from_id);
 } elseif ($text == $textbotlang['Admin']['btnKeyboard']['manageUser'] || $datain == "backlistuser") {
