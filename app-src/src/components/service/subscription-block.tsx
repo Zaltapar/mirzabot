@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { copyText } from '../../lib/clipboard'
 import { useI18n } from '../../lib/i18n'
 import { IMPORT_CLIENTS } from '../../lib/import-links'
+import { safeSubscriptionLink } from '../../lib/subscription-link'
 import { haptic, openLink } from '../../lib/telegram'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -21,11 +22,13 @@ interface SubscriptionBlockProps {
  * Subscription link + locally rendered QR + client import links. The QR is
  * always drawn by qrcode.react on-device - never by a remote QR service.
  */
-export function SubscriptionBlock({ link, cached = false, showQr = true }: SubscriptionBlockProps) {
+export function SubscriptionBlock({ link: rawLink, cached = false, showQr = true }: SubscriptionBlockProps) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const copiedTimer = useRef<number | null>(null)
 
+  // Panel-supplied: only http(s) links are rendered, copied or opened.
+  const link = safeSubscriptionLink(rawLink)
   if (!link) {
     return <p className="text-xs leading-6 text-muted-foreground">{t('service.noSubscription')}</p>
   }
@@ -99,7 +102,7 @@ export function SubscriptionBlock({ link, cached = false, showQr = true }: Subsc
         <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">
           {t('service.importTo')}
         </p>
-        <div className="grid grid-cols-5 gap-2">
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
           {IMPORT_CLIENTS.map((client) => (
             <a
               key={client.id}

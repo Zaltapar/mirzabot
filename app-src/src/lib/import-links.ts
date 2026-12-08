@@ -38,9 +38,11 @@ export const IMPORT_CLIENTS: ImportClient[] = [
   {
     id: 'happ',
     label: 'Happ',
-    // Happ imports a subscription from the tail of happ://add/<url>; its parser
-    // percent-decodes the tail, so the subscription URL is encoded here.
+    // Happ imports a subscription from the tail of happ://add/<url> and consumes
+    // that tail verbatim: upstream 3x-ui reverted its encoding, Remnawave builds
+    // happ://add/<raw URL>, and the happ-sub parser keeps the tail raw. Encoding
+    // it here would make Happ subscribe to a percent-encoded (broken) URL.
     // https://docs.happ.info/main/faq/adding-configuration-subscription
-    build: (url) => `happ://add/${encodeURIComponent(url)}`,
+    build: (url) => `happ://add/${url}`,
   },
 ]

@@ -471,8 +471,8 @@ async function run() {
       await happLink.waitFor()
       assert.equal(
         await happLink.getAttribute('href'),
-        `happ://add/${encodeURIComponent('https://sub.example.com/alpha')}`,
-        'Happ import link must carry the encoded subscription URL',
+        'happ://add/https://sub.example.com/alpha',
+        'Happ import link must carry the raw subscription URL',
       )
       assert.equal(await happLink.locator('bdi').getAttribute('dir'), 'ltr', 'client label must stay LTR')
       assert.equal((await happLink.locator('bdi').innerText()).trim(), 'Happ')
@@ -544,6 +544,19 @@ async function run() {
     await step('expired detail: report issue then delete expired service', async () => {
       await en.locator('a[href*="/services/beta"]').click()
       await en.getByRole('heading', { name: 'Service details' }).waitFor()
+
+      // beta has no subscription link: the import grid must not render at all.
+      await en.getByText('No subscription link is available for this service.').waitFor()
+      assert.equal(
+        await en
+          .locator(
+            'a[href^="v2rayng://"], a[href^="streisand://"], a[href^="hiddify://"], a[href^="sing-box://"], a[href^="happ://"]',
+          )
+          .count(),
+        0,
+        'import grid rendered without a subscription link',
+      )
+
       await en.getByRole('button', { name: 'Report an issue' }).click()
       await en.locator('#report-text').fill('It will not connect at all')
       await en.getByRole('button', { name: 'Send report' }).click()
@@ -607,8 +620,8 @@ async function run() {
       await detailHapp.waitFor()
       assert.equal(
         await detailHapp.getAttribute('href'),
-        `happ://add/${encodeURIComponent('https://sub.example.com/alpha-new')}`,
-        'Happ import link must use the rotated subscription link',
+        'happ://add/https://sub.example.com/alpha-new',
+        'Happ import link must use the raw rotated subscription link',
       )
 
       await en.getByText('pass-alpha').waitFor({ state: 'detached' })
