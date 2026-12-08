@@ -1890,42 +1890,27 @@ function mini_ticket_status(array $data, string $method): void
  * Turn a channels.link value into a getChatMember chat_id.
  *
  * Admins may store a bare username ("zaltivpn"), an @handle, a t.me URL, a
- * numeric chat id or an invite link. getChatMember only accepts a numeric id
- * or an @username, so URLs are unwrapped and bare usernames get the @ prefix.
- * Invite links cannot be resolved to a chat id by the Bot API, so they are
- * reported as not checkable instead of being sent to Telegram.
+ * numeric chat id or an invite link. The shared normalizeTelegramChatId()
+ * helper unwraps URLs, prefixes bare usernames with @, keeps numeric ids and
+ * rejects invite links (the Bot API cannot resolve them to a chat id), so they
+ * are reported as not checkable instead of being sent to Telegram.
  *
  * @return array{chat_id: string, checkable: bool, error: string}
  */
 function mini_channel_target(string $raw): array
 {
-    $value = trim($raw);
-    if (preg_match('~^(?:https?://)?t\.me/(.*)$~i', $value, $matches) === 1) {
-        $value = $matches[1];
+    $chatId = normalizeTelegramChatId($raw);
+    if ($chatId !== '') {
+        return ['chat_id' => $chatId, 'checkable' => true, 'error' => ''];
     }
-    // Drop the query/fragment and any trailing slash from the t.me path.
-    $value = (string) preg_split('/[?#]/', $value, 2)[0];
-    $value = trim($value, " \t\n\r\0\x0B/");
-    if ($value === '') {
-        return ['chat_id' => '', 'checkable' => false, 'error' => 'channel link is empty'];
-    }
-    // Private invite links (t.me/+hash or t.me/joinchat/hash) have no chat id
-    // the bot could query.
-    if ($value[0] === '+' || stripos($value, 'joinchat/') === 0) {
-        return [
-            'chat_id' => '',
-            'checkable' => false,
-            'error' => 'invite link cannot be checked; use the channel username or numeric id',
-        ];
-    }
-    // Numeric ids (including -100...) are passed through unchanged.
-    if (preg_match('/^-?\d+$/', $value) === 1) {
-        return ['chat_id' => $value, 'checkable' => true, 'error' => ''];
-    }
-    if ($value[0] !== '@') {
-        $value = '@' . $value;
-    }
-    return ['chat_id' => $value, 'checkable' => true, 'error' => ''];
+    $looksLikeInvite = strpos($raw, '+') !== false || stripos($raw, 'joinchat') !== false;
+    return [
+        'chat_id' => '',
+        'checkable' => false,
+        'error' => $looksLikeInvite
+            ? 'invite link cannot be checked; use the channel username or numeric id'
+            : 'channel link is empty',
+    ];
 }
 
 /**

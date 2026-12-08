@@ -242,6 +242,121 @@ check('jdf() is not defined in function.php (owned file; no fix applicable)', st
 check('function.php jdate() call sites use safe fixed formats',
     strpos($functionSrc, "jdate('Y/m/d H:i:s')") !== false || strpos($functionSrc, "jdate(\$format['fa'], \$ts)") !== false);
 
+echo "\n== 7. channel chat-id normalization (bare username bug) ==\n";
+function functionSource(string $source, string $name): string
+{
+    if (preg_match('/^function ' . preg_quote($name, '/') . '\([^\n]*\n?\{.*?^\}/ms', $source, $m) === 1) {
+        return $m[0];
+    }
+    return '';
+}
+
+$normalizeFn = functionSource($functionSrc, 'normalizeTelegramChatId');
+check('normalizeTelegramChatId() is defined in function.php', $normalizeFn !== '');
+if ($normalizeFn !== '') {
+    eval($normalizeFn);
+    $chatIdCases = [
+        'bare username gets the @ prefix' => ['zaltivpn', '@zaltivpn'],
+        '@handle is kept as-is' => ['@zaltivpn', '@zaltivpn'],
+        't.me URL is unwrapped' => ['https://t.me/zaltivpn', '@zaltivpn'],
+        'scheme-less t.me URL is unwrapped' => ['t.me/zaltivpn', '@zaltivpn'],
+        't.me URL strips query and trailing slash' => ['https://t.me/zaltivpn?x=1', '@zaltivpn'],
+        't.me URL strips the fragment' => ['https://t.me/zaltivpn#top', '@zaltivpn'],
+        'numeric chat id is kept' => ['123456789', '123456789'],
+        '-100 chat id is kept' => ['-100123', '-100123'],
+        'invite hash is rejected' => ['+abc', ''],
+        'joinchat URL is rejected' => ['https://t.me/joinchat/AbCdEf', ''],
+        'empty link stays empty' => ['', ''],
+        'whitespace link stays empty' => ['   ', ''],
+        'empty t.me path stays empty' => ['https://t.me/', ''],
+        't.me post link keeps the chat' => ['https://t.me/zaltivpn/123', '@zaltivpn'],
+        't.me preview link keeps the chat' => ['https://t.me/s/zaltivpn', '@zaltivpn'],
+        'telegram.me URL is unwrapped' => ['https://telegram.me/zaltivpn', '@zaltivpn'],
+    ];
+    foreach ($chatIdCases as $label => $case) {
+        $got = normalizeTelegramChatId($case[0]);
+        check('chat id: ' . $label, $got === $case[1], 'got=' . var_export($got, true));
+    }
+}
+
+$channelBody = functionSource($functionSrc, 'channel');
+check('function.php channel() normalizes before calling getChatMember',
+    strpos($channelBody, 'normalizeTelegramChatId(') !== false && strpos($channelBody, "'chat_id' => \$chat_id") !== false);
+check('function.php channel() logs a failed getChatMember lookup',
+    strpos($channelBody, 'error_log(') !== false);
+
+foreach (['vpnbot/Default/func.php', 'vpnbot/update/func.php'] as $vpnFuncPath) {
+    $vpnChannelBody = functionSource(src($vpnFuncPath), 'channel_check');
+    check("{$vpnFuncPath} channel_check normalizes the chat id",
+        $vpnChannelBody !== ''
+        && strpos($vpnChannelBody, 'normalizeTelegramChatId(') !== false
+        && strpos($vpnChannelBody, "'chat_id' => \$chat_id") !== false);
+}
+
+$miniTargetBody = functionSource(src('api/miniapp.php'), 'mini_channel_target');
+check('api/miniapp.php channel target reuses the shared normalizer',
+    $miniTargetBody !== '' && strpos($miniTargetBody, 'normalizeTelegramChatId(') !== false);
+
+// Behavioral: channel()/channel_check() with stubbed Telegram and DB-free helpers.
+$channelFn = functionSource($functionSrc, 'channel');
+$emptyFn = functionSource(src('botapi.php'), 'isTelegramChatIdEmpty');
+if ($channelFn !== '' && $emptyFn !== '' && function_exists('normalizeTelegramChatId')) {
+    eval($emptyFn);
+    if (!function_exists('telegram')) {
+        function telegram($method, $datas = [], $token = null, $allowEmojiFallback = true)
+        {
+            $GLOBALS['telegramCalls'][] = ['method' => $method, 'data' => $datas];
+            return $GLOBALS['telegramResponse'];
+        }
+    }
+    eval($channelFn);
+    $GLOBALS['from_id'] = 42;
+
+    $GLOBALS['telegramCalls'] = [];
+    $GLOBALS['telegramResponse'] = ['ok' => true, 'result' => ['status' => 'member']];
+    $pending = channel(['zaltivpn']);
+    check('channel() calls getChatMember with the normalized @username',
+        ($GLOBALS['telegramCalls'][0]['data']['chat_id'] ?? '') === '@zaltivpn');
+    check('channel() has no pending channels when the user is a member', $pending === []);
+
+    $GLOBALS['telegramCalls'] = [];
+    $GLOBALS['telegramResponse'] = ['ok' => true, 'result' => ['status' => 'left']];
+    $pending = channel(['https://t.me/zaltivpn/123']);
+    check('channel() reports a non-member as pending with the stored value',
+        $pending === ['https://t.me/zaltivpn/123']);
+
+    $GLOBALS['telegramCalls'] = [];
+    channel(['', '0']);
+    check('channel() skips empty ids', $GLOBALS['telegramCalls'] === []);
+
+    $logFile = tempnam(sys_get_temp_dir(), 'mirza-channel-');
+    $previousLog = ini_get('error_log');
+    ini_set('error_log', $logFile);
+    $GLOBALS['telegramCalls'] = [];
+    $GLOBALS['telegramResponse'] = ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: chat not found'];
+    $pending = channel(['zaltivpn']);
+    ini_set('error_log', $previousLog === false ? '' : $previousLog);
+    $logged = is_file($logFile) ? (string) file_get_contents($logFile) : '';
+    @unlink($logFile);
+    check('channel() does not block the user when Telegram fails the lookup', $pending === []);
+    check('channel() logs a failed lookup once', substr_count($logged, 'getChatMember failed') === 1, 'log=' . trim($logged));
+
+    $vpnChannelFn = functionSource(src('vpnbot/Default/func.php'), 'channel_check');
+    if ($vpnChannelFn !== '') {
+        eval($vpnChannelFn);
+        $GLOBALS['telegramCalls'] = [];
+        $GLOBALS['telegramResponse'] = ['ok' => true, 'result' => ['status' => 'left']];
+        $pending = channel_check('zaltivpn');
+        check('vpnbot channel_check calls getChatMember with the normalized @username',
+            ($GLOBALS['telegramCalls'][0]['data']['chat_id'] ?? '') === '@zaltivpn');
+        check('vpnbot channel_check reports the pending channel', $pending === ['zaltivpn']);
+
+        $GLOBALS['telegramCalls'] = [];
+        $pending = channel_check('+AbCdEf');
+        check('vpnbot channel_check skips invite links', $pending === [] && $GLOBALS['telegramCalls'] === []);
+    }
+}
+
 echo "\n================ RESULT ================\n";
 echo "Passed: {$passed}, Failed: {$failures}\n";
 exit($failures === 0 ? 0 : 1);

@@ -190,9 +190,13 @@ function channel_check($id_channel){
         if (isTelegramChatIdEmpty($id_channel)) {
             return [];
         }
+        $chat_id = normalizeTelegramChatId((string) $id_channel);
+        if ($chat_id === '' || isTelegramChatIdEmpty($chat_id)) {
+            return [];
+        }
         $channel_link = array();
          $response = telegram('getChatMember',[
-                'chat_id' => $id_channel,
+                'chat_id' => $chat_id,
                 'user_id' => $from_id
                 ]);
             if($response['ok']){

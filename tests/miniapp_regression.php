@@ -33,6 +33,7 @@ function stores_before_echo(string $source): bool {
 }
 $verify = src($root . '/api/verify.php');
 $miniapp = src($root . '/api/miniapp.php');
+$functions = src($root . '/function.php');
 $rate = src($root . '/lib/rate_limit.php');
 
 $purchaseSrc = between($miniapp, 'function mini_purchase', 'function mini_owns_service');
@@ -459,9 +460,11 @@ function extractFunction(string $source, string $name): string
 $targetFn = extractFunction($miniapp, 'mini_channel_target');
 $errorFn = extractFunction($miniapp, 'mini_channel_error');
 $checkFn = extractFunction($miniapp, 'mini_channel_check');
-if ($targetFn === '' || $errorFn === '' || $checkFn === '') {
+$normalizeFn = extractFunction($functions, 'normalizeTelegramChatId');
+if ($targetFn === '' || $errorFn === '' || $checkFn === '' || $normalizeFn === '') {
     check('channel helpers are extractable from miniapp.php', false);
 } else {
+    eval($normalizeFn);
     eval($targetFn);
     eval($errorFn);
     eval($checkFn);

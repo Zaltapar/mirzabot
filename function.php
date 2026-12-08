@@ -967,6 +967,50 @@ function StatusPayment($paymentid)
     $response = json_decode($response, true);
     return $response;
 }
+/**
+ * Normalize a stored channel reference into a getChatMember chat_id.
+ *
+ * Accepts a bare username ("zaltivpn"), an @handle, a t.me URL, a numeric
+ * chat id (including -100... supergroup ids). Private invite links cannot be
+ * resolved by the Bot API, so they normalize to an empty string.
+ */
+function normalizeTelegramChatId(string $value): string
+{
+    $value = trim($value);
+    if ($value === '') {
+        return '';
+    }
+    // Drop the query/fragment and any surrounding slashes/whitespace.
+    $value = (string) preg_split('/[?#]/', $value, 2)[0];
+    $value = trim($value, " \t\n\r\0\x0B/");
+    // Unwrap t.me/telegram.me URLs, with or without the scheme.
+    if (preg_match('~^(?:https?://)?(?:www\.)?(?:t|telegram)\.me(?:/(.*))?$~i', $value, $matches) === 1) {
+        $value = trim((string) ($matches[1] ?? ''), " \t\n\r\0\x0B/");
+        // Web preview links look like t.me/s/<username>.
+        if (stripos($value, 's/') === 0) {
+            $value = substr($value, 2);
+        }
+        // Post links look like t.me/<username>/<message_id>: keep the chat part.
+        $value = explode('/', $value)[0];
+    }
+    if ($value === '') {
+        return '';
+    }
+    // Private invite links (t.me/+hash or t.me/joinchat/hash) have no chat id
+    // the Bot API could query.
+    if ($value[0] === '+' || stripos($value, 'joinchat') === 0) {
+        return '';
+    }
+    // Numeric ids (including -100...) are passed through unchanged.
+    if (preg_match('/^-?\d+$/', $value) === 1) {
+        return $value;
+    }
+    $username = ltrim($value, '@');
+    if ($username === '') {
+        return '';
+    }
+    return '@' . $username;
+}
 function channel(array $id_channel)
 {
     global $from_id;
@@ -975,14 +1019,22 @@ function channel(array $id_channel)
         if (isTelegramChatIdEmpty($channel)) {
             continue;
         }
+        $chat_id = normalizeTelegramChatId((string) $channel);
+        if ($chat_id === '' || isTelegramChatIdEmpty($chat_id)) {
+            continue;
+        }
         $response = telegram('getChatMember', [
-            'chat_id' => $channel,
+            'chat_id' => $chat_id,
             'user_id' => $from_id
         ]);
-        if ($response['ok']) {
-            if (!in_array($response['result']['status'], ['member', 'creator', 'administrator'])) {
+        if (is_array($response) && !empty($response['ok'])) {
+            $status = $response['result']['status'] ?? '';
+            if (!in_array($status, ['member', 'creator', 'administrator'], true)) {
                 $channel_link[] = $channel;
             }
+        } else {
+            $description = is_array($response) ? (string) ($response['description'] ?? '') : '';
+            error_log('channel(): getChatMember failed for chat_id ' . $chat_id . ($description !== '' ? ': ' . $description : ''));
         }
     }
     if (count($channel_link) == 0) {
