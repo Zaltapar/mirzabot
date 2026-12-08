@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, CreditCard, Wallet } from 'lucide-react'
+import { AlertTriangle, CreditCard, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -17,6 +17,7 @@ import { useSession } from '../../lib/session'
 import { haptic, isTelegram } from '../../lib/telegram'
 import type { Country, Plan, PurchaseResult, RenewResult } from '../../lib/types'
 import { useMainButton } from '../../lib/use-telegram'
+import { PurchaseSuccessArt } from '../brand/PurchaseSuccessArt'
 import { Amount } from '../ui/amount'
 import { Button } from '../ui/button'
 import { Input, Label, Textarea } from '../ui/input'
@@ -246,9 +247,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
         {outcome ? (
           outcome.kind === 'renew' ? (
             <div className="space-y-4 text-center">
-              <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
-                <CheckCircle2 className="size-8" aria-hidden />
-              </span>
+              <PurchaseSuccessArt size={72} className="mx-auto" />
               <div>
                 <p className="text-lg font-bold">{t('checkout.renewSuccessTitle')}</p>
                 <p className="mt-1 text-sm leading-6 text-muted-foreground">
@@ -297,9 +296,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
             </div>
           ) : (
             <div className="space-y-4 text-center">
-              <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
-                <CheckCircle2 className="size-8" aria-hidden />
-              </span>
+              <PurchaseSuccessArt size={72} className="mx-auto" />
               <div>
                 <p className="text-lg font-bold">{t('checkout.successTitle')}</p>
                 <p className="mt-1 text-sm leading-6 text-muted-foreground">

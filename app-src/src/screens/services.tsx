@@ -11,6 +11,7 @@ import {
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
+import { EmptyServiceArt } from '../components/brand/EmptyServiceArt'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { Badge } from '../components/ui/badge'
@@ -198,7 +199,7 @@ export function ServicesScreen() {
           />
         ) : rows.length === 0 ? (
           <EmptyState
-            icon={CreditCard}
+            art={<EmptyServiceArt size={112} />}
             title={t('services.empty')}
             description={t('services.emptyDesc')}
             action={

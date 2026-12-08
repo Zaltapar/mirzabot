@@ -7,6 +7,8 @@ import { Skeleton } from './skeleton'
 
 interface EmptyStateProps {
   icon?: LucideIcon
+  /** Custom illustration rendered instead of the icon bubble (e.g. brand art). */
+  art?: ReactNode
   title: string
   description?: string
   action?: ReactNode
@@ -15,6 +17,7 @@ interface EmptyStateProps {
 
 export function EmptyState({
   icon: Icon = Inbox,
+  art,
   title,
   description,
   action,
@@ -27,9 +30,13 @@ export function EmptyState({
         className,
       )}
     >
-      <span className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        <Icon className="size-5" aria-hidden />
-      </span>
+      {art ? (
+        <div className="mb-1">{art}</div>
+      ) : (
+        <span className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <Icon className="size-5" aria-hidden />
+        </span>
+      )}
       <p className="text-sm font-medium">{title}</p>
       {description ? (
         <p className="max-w-xs text-xs leading-6 text-muted-foreground">{description}</p>

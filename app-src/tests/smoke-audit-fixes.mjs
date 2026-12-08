@@ -604,6 +604,13 @@ async function run() {
       assert.equal(await dialog.count(), 1, 'pending checkout was dismissed')
 
       await page.getByRole('button', { name: 'View service' }).waitFor({ timeout: 15_000 })
+      const successArt = page.locator('svg[data-brand="purchase-success"]')
+      assert.equal(await successArt.count(), 1, 'purchase success art missing')
+      assert.equal(
+        await successArt.getAttribute('aria-hidden'),
+        'true',
+        'purchase success art must be decorative',
+      )
       const purchaseRequests = requests.filter((request) => request.action === 'purchase')
       assert.equal(purchaseRequests.length, 2, 'expected two purchase attempts')
       assert.ok(purchaseRequests[0].idempotencyKey, 'purchase must send an Idempotency-Key')

@@ -16,6 +16,8 @@ import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
 import { AgentEntry } from '../components/agent/agent-entry'
+import { BrandMark } from '../components/brand/BrandMark'
+import { EmptyServiceArt } from '../components/brand/EmptyServiceArt'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { ConnectSheet } from '../components/service/connect-sheet'
@@ -182,6 +184,7 @@ export function HomeScreen() {
     <Page
       title={firstName ? `${t('home.greeting')} ${firstName}` : t('home.title')}
       subtitle={t('home.subtitle')}
+      action={<BrandMark size={40} />}
     >
       {!ready ? (
         <SessionNotice rows={1} icon={CreditCard} />
@@ -319,7 +322,7 @@ export function HomeScreen() {
             </Card>
           ) : (
             <EmptyState
-              icon={CreditCard}
+              art={<EmptyServiceArt size={112} />}
               title={t('home.servicesEmpty')}
               description={t('services.emptyDesc')}
               action={
