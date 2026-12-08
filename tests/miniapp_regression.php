@@ -89,6 +89,167 @@ check('wallet topup stores the zarinpal authority for verification', strpos($top
 check('card-to-card returns the card info and bot receipt link', strpos($topupSrc, 'card_number') !== false && strpos($topupSrc, 't.me/') !== false);
 check('card-to-card refuses when no card is configured', strpos($topupSrc, 'Card-to-card payment is not available right now') !== false);
 check('card-to-card arms the receipt handler with step and order id', strpos($topupSrc, "step('cart_to_cart_user'") !== false && strpos($topupSrc, 'update("user", "Processing_value", $orderId') !== false);
+$cardReceiptSrc = between($topupSrc, "\$obj['card_number']", '$responseJson = json_encode');
+$cardStepPos = strpos($cardReceiptSrc, "step('cart_to_cart_user'");
+$cardSendPos = strpos($cardReceiptSrc, 'sendmessage(');
+$cardGuidePos = strpos($topupSrc, 'cartReceiptGuide');
+check('card-to-card sends exactly one receipt guide', $cardReceiptSrc !== '' && substr_count($topupSrc, 'sendmessage(') === 1 && strpos($cardReceiptSrc, 'cartReceiptGuide') !== false);
+check('card-to-card receipt guide includes formatted amount, card and holder', strpos($cardReceiptSrc, "'{price}' => number_format(\$amount)") !== false && strpos($cardReceiptSrc, "'{card_number}' => htmlspecialchars(\$obj['card_number']") !== false && strpos($cardReceiptSrc, "'{name_card}' => htmlspecialchars(\$obj['card_name']") !== false);
+check('card-to-card sends the guide after arming the receipt step', $cardStepPos !== false && $cardSendPos !== false && $cardStepPos < $cardSendPos);
+check('card-to-card honors the card protection setting', strpos($cardReceiptSrc, 'card_protect_content') !== false && strpos($cardReceiptSrc, 'protect_content') !== false);
+check('card-to-card never sends the guide on replay or payment failure', $cardGuidePos !== false && $cardGuidePos > strpos($topupSrc, "'state'] === 'replay'") && $cardGuidePos > strpos($topupSrc, 'if (!($payment[\'ok\'] ?? false)'));
+foreach (['fa', 'en', 'ru', 'zh'] as $guideLang) {
+    $langSrc = src($root . '/lang/' . $guideLang . '.php');
+    $keyPos = strpos($langSrc, "'cartReceiptGuide' =>");
+    $guideKeySrc = $keyPos === false ? '' : substr($langSrc, $keyPos, 600);
+    check(
+        'lang ' . $guideLang . ' has the card receipt guide with placeholders',
+        $guideKeySrc !== ''
+        && strpos($guideKeySrc, '{price}') !== false
+        && strpos($guideKeySrc, '{card_number}') !== false
+        && strpos($guideKeySrc, '{name_card}') !== false
+    );
+}
+
+// Behavioral: the card-to-card top-up sends exactly one guide for a newly
+// created payment, honors card protection, and stays silent on replay/errors.
+$topupFn = extractFunction($miniapp, 'mini_wallet_topup');
+if ($topupFn === '') {
+    check('wallet topup function is extractable', false);
+} else {
+    if (!class_exists('MiniTopupFakeStmt')) {
+        class MiniTopupFakeStmt
+        {
+            public function execute() { return true; }
+            public function fetch($mode = null)
+            {
+                return $GLOBALS['topupCard'] ?? ['cardnumber' => '6037-1234-5678', 'namecard' => 'Ali & Co'];
+            }
+        }
+        class MiniTopupFakePdo
+        {
+            public function prepare($sql) { return new MiniTopupFakeStmt(); }
+        }
+    }
+    if (!function_exists('step')) {
+        function step($name, $chatId = null)
+        {
+            $GLOBALS['topupEvents'][] = 'step';
+            return true;
+        }
+    }
+    if (!function_exists('sendmessage')) {
+        function sendmessage($chat_id, $text, $keyboard, $parse_mode, $bot_token = null)
+        {
+            $GLOBALS['topupEvents'][] = 'send';
+            $GLOBALS['topupSends'][] = ['text' => $text, 'parse_mode' => $parse_mode];
+            return ['ok' => true];
+        }
+    }
+    if (!function_exists('telegram')) {
+        function telegram($method, $datas = [], $token = null, $allowEmojiFallback = true)
+        {
+            $GLOBALS['telegramCalls'][] = ['method' => $method, 'data' => $datas];
+            $GLOBALS['topupEvents'][] = 'telegram';
+            return $GLOBALS['telegramResponse'] ?? null;
+        }
+    }
+    if (!function_exists('update')) {
+        function update($table, $field, $newValue, $whereField = null, $whereValue = null)
+        {
+            $GLOBALS['channelUpdates'][] = [$table, $field, $newValue, $whereField, $whereValue];
+            $GLOBALS['topupEvents'][] = 'update';
+            return true;
+        }
+    }
+    if (!function_exists('payment_method_enabled')) {
+        function payment_method_enabled($method) { return true; }
+    }
+    if (!function_exists('validate_topup_amount')) {
+        function validate_topup_amount($userId, $amount, $method, $extra = '', $source = '') { return ['ok' => true]; }
+    }
+    if (!function_exists('create_payment_report')) {
+        function create_payment_report($userId, $amount, $label, $step, $purpose, $user) { return $GLOBALS['topupPayment']; }
+    }
+    if (!function_exists('mini_idempotency_key')) {
+        function mini_idempotency_key(array $data): string { return 'topup-key-1'; }
+    }
+    if (!function_exists('mini_idempotency_claim')) {
+        function mini_idempotency_claim($pdo, string $userId, string $action, string $key): array { return $GLOBALS['topupClaim']; }
+    }
+    if (!function_exists('mini_idempotency_store')) {
+        function mini_idempotency_store($pdo, string $userId, string $action, string $key, string $response): void
+        {
+            $GLOBALS['topupStored'][] = $response;
+        }
+    }
+    eval($topupFn);
+    $runTopup = function (array $claim, array $payment, string $protect, ?array $card = null): array {
+        $GLOBALS['topupClaim'] = $claim;
+        $GLOBALS['topupPayment'] = $payment;
+        $GLOBALS['topupCard'] = $card ?? ['cardnumber' => '6037-1234-5678', 'namecard' => 'Ali & Co'];
+        $GLOBALS['setting'] = ['card_protect_content' => $protect];
+        $GLOBALS['textbotlang'] = ['textbot' => ['cartReceiptGuide' => 'Pay {price} Toman to {card_number} ({name_card}) and send the receipt photo.']];
+        $GLOBALS['usercheck'] = ['id' => '42'];
+        $GLOBALS['usernamebot'] = '@mirzabot';
+        $GLOBALS['pdo'] = new MiniTopupFakePdo();
+        $GLOBALS['topupSends'] = [];
+        $GLOBALS['topupEvents'] = [];
+        $GLOBALS['topupStored'] = [];
+        $GLOBALS['telegramCalls'] = [];
+        $GLOBALS['channelUpdates'] = [];
+        ob_start();
+        mini_wallet_topup(['amount' => 50000, 'method' => 'cart_to_offline'], 'POST');
+        $raw = (string) ob_get_clean();
+        return [
+            'raw' => $raw,
+            'json' => json_decode($raw, true),
+            'sends' => $GLOBALS['topupSends'],
+            'events' => $GLOBALS['topupEvents'],
+            'telegram' => $GLOBALS['telegramCalls'],
+            'stored' => $GLOBALS['topupStored'],
+        ];
+    };
+    $newProtected = $runTopup(['state' => 'new', 'response' => null], ['ok' => true, 'id_order' => 'ORD1'], '1');
+    $guideText = (string) ($newProtected['telegram'][0]['data']['text'] ?? '');
+    check(
+        'topup guide behavior: one protected message for a new payment',
+        count($newProtected['telegram']) === 1
+        && ($newProtected['telegram'][0]['data']['protect_content'] ?? false) === true
+        && $newProtected['sends'] === []
+    );
+    check(
+        'topup guide behavior: formatted amount, card, escaped holder and photo instruction',
+        strpos($guideText, '50,000') !== false
+        && strpos($guideText, '6037-1234-5678') !== false
+        && strpos($guideText, 'Ali &amp; Co') !== false
+        && strpos($guideText, 'receipt photo') !== false
+    );
+    check(
+        'topup guide behavior: step and order are armed before sending',
+        $newProtected['events'] === ['step', 'update', 'telegram']
+        && $newProtected['json']['status'] === true
+        && ($newProtected['json']['obj']['order_id'] ?? '') === 'ORD1'
+        && strpos($newProtected['raw'], '"receipt_url"') !== false
+    );
+    check('topup guide behavior: the response is stored unchanged', count($newProtected['stored']) === 1 && $newProtected['stored'][0] === $newProtected['raw']);
+    $newUnprotected = $runTopup(['state' => 'new', 'response' => null], ['ok' => true, 'id_order' => 'ORD2'], '0');
+    check(
+        'topup guide behavior: protection off uses the shared sendmessage helper',
+        count($newUnprotected['sends']) === 1
+        && $newUnprotected['telegram'] === []
+        && strpos((string) $newUnprotected['sends'][0]['text'], '50,000') !== false
+    );
+    $replay = $runTopup(['state' => 'replay', 'response' => '{"status":true,"msg":"stored"}'], ['ok' => true, 'id_order' => 'ORD3'], '1');
+    check(
+        'topup guide behavior: replay sends nothing and returns the stored body',
+        $replay['sends'] === [] && $replay['telegram'] === [] && $replay['raw'] === '{"status":true,"msg":"stored"}'
+    );
+    $failed = $runTopup(['state' => 'new', 'response' => null], ['ok' => false, 'message' => 'Payment failed'], '1');
+    check('topup guide behavior: payment failure sends nothing', $failed['sends'] === [] && $failed['telegram'] === [] && $failed['json']['status'] === false);
+    $noCard = $runTopup(['state' => 'new', 'response' => null], ['ok' => true, 'id_order' => 'ORD4'], '1', ['cardnumber' => '', 'namecard' => '']);
+    check('topup guide behavior: missing card sends nothing', $noCard['sends'] === [] && $noCard['telegram'] === []);
+}
 check('payment history is scoped to the authenticated user', strpos(between($miniapp, 'function mini_payment_history', 'match ($action)'), 'id_user = ?') !== false && strpos(between($miniapp, 'function mini_payment_history', 'match ($action)'), '$usercheck') !== false);
 
 // --- Task 6: renew reusing the extend flow ---

@@ -2581,7 +2581,7 @@ function mini_logout(array $data, string $method): void
 
 function mini_wallet_topup(array $data, string $method): void
 {
-    global $pdo, $usercheck, $usernamebot;
+    global $pdo, $usercheck, $usernamebot, $setting, $textbotlang;
     if ($method !== 'POST') {
         echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST']);
         return;
@@ -2649,6 +2649,36 @@ function mini_wallet_topup(array $data, string $method): void
         // the user's step and Processing_value, exactly like the bot flow.
         step('cart_to_cart_user', $usercheck['id']);
         update("user", "Processing_value", $orderId, "id", $usercheck['id']);
+        // The mini app leaves the user in the bot chat with the step armed:
+        // send the deposit details once so the chat is not empty. Replays and
+        // failures returned earlier, so this only runs for a new payment.
+        $guideTemplate = trim((string) ($textbotlang['textbot']['cartReceiptGuide'] ?? ''));
+        if ($guideTemplate === '') {
+            $guideTemplate = trim((string) ($textbotlang['textbot']['cart'] ?? ''));
+        }
+        if ($guideTemplate !== '') {
+            // The card fields are free text: escape them for parse_mode HTML
+            // so an "&" or "<" in the holder name cannot make Telegram reject
+            // the message. The JSON response keeps the raw values.
+            $receiptGuide = strtr($guideTemplate, [
+                '{price}' => number_format($amount),
+                '{card_number}' => htmlspecialchars($obj['card_number'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                '{name_card}' => htmlspecialchars($obj['card_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+            ]);
+            if (($setting['card_protect_content'] ?? '1') == '1') {
+                // The sendmessage helper has no protect_content option, so the
+                // sensitive card message goes through the Telegram client
+                // directly, the same way index.php sends the bot's card message.
+                telegram('sendmessage', [
+                    'chat_id' => $usercheck['id'],
+                    'text' => $receiptGuide,
+                    'parse_mode' => 'HTML',
+                    'protect_content' => true,
+                ]);
+            } else {
+                sendmessage($usercheck['id'], $receiptGuide, null, 'HTML');
+            }
+        }
         $responseJson = json_encode(['status' => true, 'msg' => 'Send the receipt in the bot chat', 'obj' => $obj]);
         if ($responseJson !== false) {
             mini_idempotency_store($pdo, (string) $usercheck['id'], 'wallet_topup', $idemKey, $responseJson);

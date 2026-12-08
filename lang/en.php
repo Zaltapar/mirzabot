@@ -3874,6 +3874,12 @@ Connection link:
 ‼️Responsibility for incorrect deposits is yours.
 🔝After payment, press the I have paid button, then send the receipt image
 💵After your payment is approved by the admin, your wallet will be charged, and if you have an order, it will be processed',
+                'cartReceiptGuide' => '💳 To top up your wallet, transfer <code>{price}</code> Toman to the card below:
+
+<code>{card_number}</code>
+{name_card}
+
+📸 After paying, send a <b>photo of the payment receipt</b> in this chat.',
                 'cartToCart' => '💳 Card to card',
                 'channel' => '   
         ⚠️ Dear user; you are not a member of our channel
