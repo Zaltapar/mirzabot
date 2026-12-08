@@ -1373,7 +1373,18 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.9.0
+- Representative web panel (one-time-code login, self-scoped dashboard,
+  customers, deposits, settings).
+- PAYG settlement: periodically settles a representative's debt from their
+  sales-bot customer wallets (off by default, dry-run supported).
+- Happ client import link in the mini app.
+- Optional SOCKS5 proxy for panel and subscription requests.
+- Card-to-card top-up now guides the user in the bot chat to send the receipt.
+- Quick wins: owner-inactivity protection, card content protection, sortable
+  web user list, discount expiry editor, safe panel delete, subscription
+  usage header.
 v1.8.0
 - Full gateway checkout: pay the entire order with a gateway and keep the wallet.
 - Web panel: optional IP/CIDR allow-list, administrator-only sale toggle.
