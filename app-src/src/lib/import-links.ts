@@ -6,7 +6,7 @@
  */
 
 export interface ImportClient {
-  id: 'v2rayng' | 'streisand' | 'hiddify' | 'singbox'
+  id: 'v2rayng' | 'streisand' | 'hiddify' | 'singbox' | 'happ'
   /** Client brand name (proper noun, not translated). */
   label: string
   build: (subscriptionUrl: string) => string
@@ -34,5 +34,13 @@ export const IMPORT_CLIENTS: ImportClient[] = [
     id: 'singbox',
     label: 'sing-box',
     build: (url) => `sing-box://import-remote-profile?url=${encodeURIComponent(url)}#${encodeURIComponent(NAME)}`,
+  },
+  {
+    id: 'happ',
+    label: 'Happ',
+    // Happ imports a subscription from the tail of happ://add/<url>; its parser
+    // percent-decodes the tail, so the subscription URL is encoded here.
+    // https://docs.happ.info/main/faq/adding-configuration-subscription
+    build: (url) => `happ://add/${encodeURIComponent(url)}`,
   },
 ]

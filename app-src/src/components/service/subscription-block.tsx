@@ -99,7 +99,7 @@ export function SubscriptionBlock({ link, cached = false, showQr = true }: Subsc
         <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">
           {t('service.importTo')}
         </p>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-5 gap-2">
           {IMPORT_CLIENTS.map((client) => (
             <a
               key={client.id}
@@ -108,9 +108,9 @@ export function SubscriptionBlock({ link, cached = false, showQr = true }: Subsc
               className="flex min-w-0 flex-col items-center gap-1 rounded-xl border border-border bg-background px-1 py-2 text-[10px] font-medium transition-colors hover:bg-muted active:opacity-70"
             >
               <Smartphone className="size-4 text-primary" aria-hidden />
-              <span className="w-full truncate text-center" dir="ltr">
+              <bdi dir="ltr" className="w-full truncate text-center">
                 {client.label}
-              </span>
+              </bdi>
             </a>
           ))}
         </div>

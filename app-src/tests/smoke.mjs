@@ -467,6 +467,15 @@ async function run() {
       await dialog.locator('a[href^="streisand://"]').waitFor()
       await dialog.locator('a[href^="hiddify://"]').waitFor()
       await dialog.locator('a[href^="sing-box://"]').waitFor()
+      const happLink = dialog.locator('a[href^="happ://"]')
+      await happLink.waitFor()
+      assert.equal(
+        await happLink.getAttribute('href'),
+        `happ://add/${encodeURIComponent('https://sub.example.com/alpha')}`,
+        'Happ import link must carry the encoded subscription URL',
+      )
+      assert.equal(await happLink.locator('bdi').getAttribute('dir'), 'ltr', 'client label must stay LTR')
+      assert.equal((await happLink.locator('bdi').innerText()).trim(), 'Happ')
       await dialog.getByRole('button', { name: 'Copy link' }).click()
       await en.getByText('Copied', { exact: true }).waitFor()
       const copied = await en.evaluate(() => window.__test.copied)
@@ -594,6 +603,13 @@ async function run() {
 
       assert.equal(await en.locator('svg title').filter({ hasText: 'Subscription QR' }).count() > 0, true)
       await en.locator('a[href^="v2rayng://"]').waitFor()
+      const detailHapp = en.locator('a[href^="happ://"]')
+      await detailHapp.waitFor()
+      assert.equal(
+        await detailHapp.getAttribute('href'),
+        `happ://add/${encodeURIComponent('https://sub.example.com/alpha-new')}`,
+        'Happ import link must use the rotated subscription link',
+      )
 
       await en.getByText('pass-alpha').waitFor({ state: 'detached' })
       await en.getByRole('button', { name: 'Password' }).click()
@@ -636,6 +652,9 @@ async function run() {
       await fa.getByRole('heading', { name: 'جزئیات سرویس' }).waitFor()
       assert.equal(await fa.evaluate(() => document.documentElement.dir), 'rtl')
       assert.equal(await fa.getByRole('switch').count(), 1)
+      const faHapp = fa.locator('a[href^="happ://"]')
+      await faHapp.waitFor()
+      assert.equal(await faHapp.locator('bdi').getAttribute('dir'), 'ltr', 'fa client labels must stay LTR')
       await snap(fa, 'detail-fa')
     })
     await faContext.close()
