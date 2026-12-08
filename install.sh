@@ -1373,7 +1373,17 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.8.0
+- Full gateway checkout: pay the entire order with a gateway and keep the wallet.
+- Web panel: optional IP/CIDR allow-list, administrator-only sale toggle.
+- Discounts: site-wide sale, codes for extra volume/time, code-entry toggle,
+  per-row consumption fixes, sale-aware auto-renew.
+- Mini app: extra volume/time purchase, rep console, ZaltiVPN branding with
+  generated art, home card opens the service with prefetch, buy CTA promoted,
+  auto day/night theme, Persian default, channel membership fix.
+- Subscription names use a random suffix (no numeric prefix).
+- Channel chat ids are normalized before membership checks.
 v1.7.0
 - Mini app representative console (n/n2): overview with balance, expiry,
   discount, purchase cap, sale limits and current/remaining turnover.
