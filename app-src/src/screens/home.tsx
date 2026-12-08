@@ -322,7 +322,7 @@ export function HomeScreen() {
             </Card>
           ) : (
             <EmptyState
-              art={<EmptyServiceArt size={112} />}
+              art={<EmptyServiceArt size={160} />}
               title={t('home.servicesEmpty')}
               description={t('services.emptyDesc')}
               action={

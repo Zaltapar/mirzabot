@@ -451,9 +451,10 @@ async function run() {
       await en.locator('bdi', { hasText: 'alpha' }).first().waitFor()
       await en.getByRole('button', { name: 'Connect' }).waitFor()
       await en.getByRole('link', { name: /Support/ }).first().waitFor()
-      const brand = en.locator('header svg[data-brand="mark"]')
+      const brand = en.locator('header img[data-brand="mark"]')
       assert.equal(await brand.count(), 1, 'home header brand mark missing')
       assert.equal(await brand.getAttribute('aria-hidden'), 'true', 'decorative brand mark must be aria-hidden')
+      await en.getByRole('navigation', { name: 'ZaltiVPN' }).waitFor()
       await snap(en, 'home-en')
     })
 
@@ -648,7 +649,7 @@ async function run() {
 
     await step('services empty state shows the decorative brand illustration', async () => {
       await empty.goto(`${BASE_URL}/services`)
-      const servicesArt = empty.locator('svg[data-brand="empty-service"]')
+      const servicesArt = empty.locator('img[data-brand="empty-service"]')
       await servicesArt.waitFor()
       assert.equal(
         await servicesArt.getAttribute('aria-hidden'),
@@ -660,7 +661,7 @@ async function run() {
     })
 
     await step('empty home offers the trial CTA and sends an Idempotency-Key', async () => {
-      const emptyArt = empty.locator('svg[data-brand="empty-service"]')
+      const emptyArt = empty.locator('img[data-brand="empty-service"]')
       await emptyArt.waitFor()
       assert.equal(await emptyArt.getAttribute('aria-hidden'), 'true', 'empty art must be decorative')
       await empty.getByRole('button', { name: 'Free trial' }).click()

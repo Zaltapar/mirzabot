@@ -54,8 +54,9 @@ $version = trim((string) @file_get_contents($appRoot . '/version'));
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0b1220" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="ZaltiVPN mini app for managing VPN services and purchases in Telegram." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 6l20 8v16c0 13-8.6 22.8-20 28C20.6 52.8 12 43 12 30V14z' fill='%234f46e5'/%3E%3Cpath d='M24 32a8 8 0 1 1 16 0' stroke='%2334d399' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
-    <title>Mirza Miniapp</title>
+    <title>ZaltiVPN Miniapp</title>
     <script src="<?= $assetUrl('js/telegram-web-app.js') ?>" defer></script>
     <?php if ($entryJs !== ''): ?>
     <script type="module" crossorigin src="<?= $assetUrl($entryJs) ?>"></script>
@@ -70,7 +71,7 @@ $version = trim((string) @file_get_contents($appRoot . '/version'));
     <div id="root"></div>
     <?php if ($entryJs === ''): ?>
     <main>
-      <h1>Mirza Miniapp</h1>
+      <h1>ZaltiVPN Miniapp</h1>
       <p>No build found<?= $version !== '' ? ' (version ' . htmlspecialchars($version, ENT_QUOTES, 'UTF-8') . ')' : '' ?>.</p>
     </main>
     <?php endif; ?>

@@ -427,7 +427,7 @@ async function startShellServer(port) {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Mirza Miniapp</title>
+    <title>ZaltiVPN Miniapp</title>
     <script src="${base}/js/telegram-web-app.js" defer></script>
     <script type="module" crossorigin src="${base}/${entry.file}"></script>
     ${css}
@@ -604,12 +604,16 @@ async function run() {
       assert.equal(await dialog.count(), 1, 'pending checkout was dismissed')
 
       await page.getByRole('button', { name: 'View service' }).waitFor({ timeout: 15_000 })
-      const successArt = page.locator('svg[data-brand="purchase-success"]')
+      const successArt = page.locator('img[data-brand="purchase-success"]')
       assert.equal(await successArt.count(), 1, 'purchase success art missing')
       assert.equal(
         await successArt.getAttribute('aria-hidden'),
         'true',
         'purchase success art must be decorative',
+      )
+      assert.ok(
+        await successArt.evaluate((image) => image.complete && image.naturalWidth > 0),
+        'purchase success art failed to load',
       )
       const purchaseRequests = requests.filter((request) => request.action === 'purchase')
       assert.equal(purchaseRequests.length, 2, 'expected two purchase attempts')
@@ -622,6 +626,39 @@ async function run() {
       await page.keyboard.press('Escape')
       await page.getByRole('dialog').waitFor({ state: 'detached' })
       assert.equal(await page.evaluate(() => document.body.style.overflow), '')
+      await context.close()
+    })
+
+    // ------------------------------------------------------------------
+    // Brand: the ZaltiVPN name and the generated art are actually rendered
+    // ------------------------------------------------------------------
+    await step('brand: ZaltiVPN name and generated art render', async () => {
+      const state = createState({ invoices: [] })
+      const { context, page } = await openContext(browser, { state, user, lang: 'en' })
+      await page.goto(`${BASE_URL}/`)
+      await page.getByRole('navigation', { name: 'ZaltiVPN' }).waitFor()
+
+      const mark = page.locator('header img[data-brand="mark"]')
+      await mark.waitFor()
+      assert.ok(
+        await mark.evaluate((image) => image.complete && image.naturalWidth > 0),
+        'header brand mark failed to load',
+      )
+
+      const emptyArt = page.locator('img[data-brand="empty-service"]')
+      await emptyArt.waitFor()
+      assert.equal(
+        await emptyArt.getAttribute('aria-hidden'),
+        'true',
+        'empty-state art must be decorative',
+      )
+      assert.ok(
+        await emptyArt.evaluate((image) => image.complete && image.naturalWidth > 0),
+        'empty-state art failed to load',
+      )
+
+      const body = await page.locator('body').innerText()
+      assert.ok(!body.includes('Mirza'), 'the old brand name is still rendered')
       await context.close()
     })
 

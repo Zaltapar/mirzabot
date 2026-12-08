@@ -247,7 +247,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
         {outcome ? (
           outcome.kind === 'renew' ? (
             <div className="space-y-4 text-center">
-              <PurchaseSuccessArt size={72} className="mx-auto" />
+              <PurchaseSuccessArt size={96} className="mx-auto" />
               <div>
                 <p className="text-lg font-bold">{t('checkout.renewSuccessTitle')}</p>
                 <p className="mt-1 text-sm leading-6 text-muted-foreground">
@@ -296,7 +296,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
             </div>
           ) : (
             <div className="space-y-4 text-center">
-              <PurchaseSuccessArt size={72} className="mx-auto" />
+              <PurchaseSuccessArt size={96} className="mx-auto" />
               <div>
                 <p className="text-lg font-bold">{t('checkout.successTitle')}</p>
                 <p className="mt-1 text-sm leading-6 text-muted-foreground">

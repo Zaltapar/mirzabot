@@ -199,7 +199,7 @@ export function ServicesScreen() {
           />
         ) : rows.length === 0 ? (
           <EmptyState
-            art={<EmptyServiceArt size={112} />}
+            art={<EmptyServiceArt size={160} />}
             title={t('services.empty')}
             description={t('services.emptyDesc')}
             action={

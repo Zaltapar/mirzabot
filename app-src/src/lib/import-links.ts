@@ -12,7 +12,7 @@ export interface ImportClient {
   build: (subscriptionUrl: string) => string
 }
 
-const NAME = 'Mirza'
+const NAME = 'ZaltiVPN'
 
 export const IMPORT_CLIENTS: ImportClient[] = [
   {
