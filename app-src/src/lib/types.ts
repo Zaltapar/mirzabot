@@ -175,6 +175,47 @@ export interface RenewResult {
   warning?: string
 }
 
+/** One add-on (extra volume or extra time) offered for a service. */
+export interface ExtraOffer {
+  enabled: boolean
+  /** Toman per GB (volume) or per day (time), before the account discount. */
+  unit_price: number
+  min: number
+  /** 0 means the panel has no configured maximum. */
+  max: number
+}
+
+export interface ExtraOptions {
+  username: string
+  balance: number
+  /** Account discount percentage applied at purchase. */
+  discount: number
+  volume: ExtraOffer
+  time: ExtraOffer
+}
+
+/** Live panel snapshot returned after an extra purchase. */
+export interface ExtraServiceSummary {
+  username: string
+  product_name: string
+  status: string
+  total_traffic_gb: number
+  used_traffic_gb: number
+  remaining_traffic_gb: number
+  expiration_time: string
+}
+
+export interface ExtraPurchaseResult {
+  type: 'volume' | 'time'
+  amount: number
+  unit_price: number
+  price: number
+  balance: number
+  service: ExtraServiceSummary
+  bookkeeping: boolean
+  warning?: string
+}
+
 /** Result objects of the service-management actions in api/miniapp.php. */
 export interface ServiceToggleResult {
   status: string

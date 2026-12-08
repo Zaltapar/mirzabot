@@ -115,6 +115,71 @@ check(
 );
 check('renew uses a checked service_other insert', strpos($renewSrc, 'INSERT IGNORE INTO service_other') === false && strpos($renewSrc, 'INSERT INTO service_other') !== false && strpos($renewSrc, 'CRITICAL') !== false && strpos($renewSrc, 'bookkeeping') !== false);
 
+// --- Extra volume/time purchase ---
+$extraConfigSrc = between($miniapp, 'function mini_extra_config', 'function mini_extra_service_state');
+$extraStateSrc = between($miniapp, 'function mini_extra_service_state', 'function mini_extra_price');
+$extraOptionsSrc = between($miniapp, 'function mini_extra_options', 'function mini_extra_purchase');
+$extraPurchaseSrc = between($miniapp, 'function mini_extra_purchase', 'function mini_renew');
+check('miniapp exposes extra_options and extra_purchase', strpos($miniapp, "'extra_options' => mini_extra_options(") !== false && strpos($miniapp, "'extra_purchase' => mini_extra_purchase(") !== false);
+check('extra options check ownership', strpos($extraOptionsSrc, 'mini_owns_service(') !== false);
+check('extra purchase checks ownership', strpos($extraPurchaseSrc, 'mini_owns_service(') !== false);
+check('extra options read the main bot switches', strpos($extraConfigSrc, 'extravol_status') !== false && strpos($extraConfigSrc, 'extratime_status') !== false && strpos($extraConfigSrc, 'status_extend') !== false);
+check('extra options price by role', strpos($extraConfigSrc, "panelAgentValue(\$panel['priceextravolume']") !== false && strpos($extraConfigSrc, "panelAgentValue(\$panel['priceextratime']") !== false);
+check('extra options expose the panel limits', strpos($extraConfigSrc, "panelAgentValue(\$panel['maxvolume']") !== false && strpos($extraConfigSrc, "panelAgentValue(\$panel['maxtime']") !== false);
+check('extra purchase validates type and amount as scalars', strpos($extraPurchaseSrc, "mini_scalar_str(\$data, 'type')") !== false && strpos($extraPurchaseSrc, "mini_scalar_int(\$data, 'amount')") !== false && strpos($extraPurchaseSrc, "['volume', 'time']") !== false);
+check('extra purchase only accepts the bot service states', strpos($extraPurchaseSrc, 'mini_extra_service_state(') !== false && strpos($extraStateSrc, "'send_on_hold'") !== false && strpos($extraStateSrc, "'active'") !== false);
+check('extra purchase debits atomically', strpos($extraPurchaseSrc, 'deductBalance(') !== false);
+check('extra purchase reports the shortfall', strpos($extraPurchaseSrc, "'insufficient_balance'") !== false && strpos($extraPurchaseSrc, "'shortfall'") !== false);
+check('extra purchase refunds panel failures', substr_count($extraPurchaseSrc, 'addBalance(') >= 2);
+check('extra purchase calls the panel extra flows', strpos($extraPurchaseSrc, '->extra_volume(') !== false && strpos($extraPurchaseSrc, '->extra_time(') !== false);
+check('extra purchase records the purchase like the bot', strpos($extraPurchaseSrc, "'extra_user'") !== false && strpos($extraPurchaseSrc, "'extra_time_user'") !== false && strpos($extraPurchaseSrc, "'volume_value'") !== false && strpos($extraPurchaseSrc, "'priceـper_gig'") !== false && strpos($extraPurchaseSrc, "'priceـper_day'") !== false && strpos($extraPurchaseSrc, "'old_volume'") !== false && strpos($extraPurchaseSrc, "'expire_old'") !== false);
+check('extra purchase returns the updated service summary', strpos($extraPurchaseSrc, 'mini_extra_service_summary(') !== false && strpos($extraPurchaseSrc, "'service' =>") !== false && strpos(between($miniapp, 'function mini_extra_service_summary', 'function mini_extra_options'), "'remaining_traffic_gb'") !== false);
+check('extra purchase claims and stores idempotency', strpos($extraPurchaseSrc, 'mini_idempotency_claim($pdo,') !== false && strpos($extraPurchaseSrc, "'extra_purchase'") !== false && substr_count($extraPurchaseSrc, 'mini_idempotency_store($pdo,') === 1);
+check('extra purchase stores the response before echoing it', stores_before_echo($extraPurchaseSrc));
+check('extra purchase does not leak panel credentials', strpos($extraPurchaseSrc, 'password_panel') === false && strpos($extraPurchaseSrc, 'username_panel') === false && strpos($extraOptionsSrc, 'password_panel') === false);
+
+// Behavioral: the extra config/price helpers with a stubbed role lookup.
+if (!function_exists('panelAgentValue')) {
+    function panelAgentValue($json, $agent, $default = 0)
+    {
+        $decoded = json_decode((string) $json, true);
+        return is_array($decoded) && array_key_exists($agent, $decoded) ? $decoded[$agent] : $default;
+    }
+}
+$extraConfigFn = extractFunction($miniapp, 'mini_extra_config');
+$extraPriceFn = extractFunction($miniapp, 'mini_extra_price');
+$extraStateFn = extractFunction($miniapp, 'mini_extra_service_state');
+if ($extraConfigFn === '' || $extraPriceFn === '' || $extraStateFn === '') {
+    check('extra helpers are extractable from miniapp.php', false);
+} else {
+    eval($extraConfigFn);
+    eval($extraPriceFn);
+    eval($extraStateFn);
+    $extraPanel = [
+        'status_extend' => 'on_extend',
+        'extravol_status' => 'onextravol',
+        'extratime_status' => 'offextratime',
+        'priceextravolume' => '{"f":"4000","n":"3000","n2":"2000"}',
+        'priceextratime' => '{"f":"5000","n":"4000","n2":"3000"}',
+        'maxvolume' => '{"f":"100","n":"50","n2":"25"}',
+        'maxtime' => '{"f":"30","n":"20","n2":"10"}',
+    ];
+    $extraOffer = mini_extra_config($extraPanel, 'f');
+    check('extra config: volume uses the role price and panel limit', $extraOffer['volume'] === ['enabled' => true, 'unit_price' => 4000, 'min' => 1, 'max' => 100]);
+    check('extra config: a disabled switch hides the time offer', $extraOffer['time']['enabled'] === false && $extraOffer['time']['unit_price'] === 5000 && $extraOffer['time']['max'] === 30);
+    check('extra config: another role gets its own price', mini_extra_config($extraPanel, 'n2')['volume']['unit_price'] === 2000);
+    check('extra config: a missing role key disables the offer', mini_extra_config($extraPanel, 'unknown')['volume']['enabled'] === false);
+    $extraOff = mini_extra_config(array_merge($extraPanel, ['status_extend' => 'off_extend']), 'f');
+    check('extra config: off_extend disables both offers', $extraOff['volume']['enabled'] === false && $extraOff['time']['enabled'] === false);
+    check('extra config: a zero price disables the offer', mini_extra_config(array_merge($extraPanel, ['priceextravolume' => '{"f":"0"}']), 'f')['volume']['enabled'] === false);
+    check('extra config: a zero limit means no configured maximum', mini_extra_config(array_merge($extraPanel, ['maxvolume' => '{"f":"0"}']), 'f')['volume']['max'] === 0);
+    check('extra price: no discount is unit price x amount', mini_extra_price(4000, 3, 0) === 12000);
+    check('extra price: the account discount is applied', mini_extra_price(4000, 3, 10) === 10800);
+    check('extra price: a huge discount never goes negative', mini_extra_price(4000, 3, 150) === 0);
+    check('extra state: live states are purchasable', mini_extra_service_state('active') && mini_extra_service_state('send_on_hold'));
+    check('extra state: removed and unpaid services are rejected', !mini_extra_service_state('removebyuser') && !mini_extra_service_state('unpaid'));
+}
+
 // --- Task 7: service toggle guard and purchase gates ---
 check('toggle accepts only active/disabled invoice status', strpos($toggleSrc, "in_array(\$invoiceStatus, ['active', 'disabled'], true)") !== false && strpos($toggleSrc, '$terminalStatuses') === false && strpos($toggleSrc, 'service_not_toggleable') !== false);
 check('toggle validates its request fields as scalars', strpos($toggleSrc, "mini_scalar_str(\$data, 'username')") !== false && strpos($toggleSrc, "mini_scalar_str(\$data, 'active')") !== false);

@@ -1368,6 +1368,336 @@ function mini_owns_service(string $user_id, string $username): ?array
     return $row === false ? null : $row;
 }
 
+/**
+ * Extra volume/time offer of one panel, mirroring the main bot's service
+ * keyboard: status_extend plus the per-panel extra*_status switch. Prices are
+ * role-keyed ({f,n,n2}) and the configured limits are the panel's own
+ * maxvolume/maxtime values.
+ */
+function mini_extra_config(array $panel, string $agent): array
+{
+    $extendEnabled = (string) ($panel['status_extend'] ?? '') !== 'off_extend';
+    $volumeEnabled = $extendEnabled && (string) ($panel['extravol_status'] ?? 'onextravol') !== 'offextravol';
+    $timeEnabled = $extendEnabled && (string) ($panel['extratime_status'] ?? 'onextratime') !== 'offextratime';
+    $volumePrice = (int) panelAgentValue($panel['priceextravolume'] ?? '', $agent);
+    $timePrice = (int) panelAgentValue($panel['priceextratime'] ?? '', $agent);
+    $volumeMax = (int) panelAgentValue($panel['maxvolume'] ?? '', $agent);
+    $timeMax = (int) panelAgentValue($panel['maxtime'] ?? '', $agent);
+
+    return [
+        // A zero price would hand out free volume/time; treat it as disabled.
+        'volume' => [
+            'enabled' => $volumeEnabled && $volumePrice > 0,
+            'unit_price' => max(0, $volumePrice),
+            'min' => 1,
+            'max' => max(0, $volumeMax),
+        ],
+        'time' => [
+            'enabled' => $timeEnabled && $timePrice > 0,
+            'unit_price' => max(0, $timePrice),
+            'min' => 1,
+            'max' => max(0, $timeMax),
+        ],
+    ];
+}
+
+/** Service states the bot's extra volume/time flows accept. */
+function mini_extra_service_state(string $status): bool
+{
+    return in_array($status, ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true);
+}
+
+/** Same formula as index.php: role unit price x amount, then the account discount. */
+function mini_extra_price(int $unitPrice, int $amount, int $discountPercent): int
+{
+    $gross = $unitPrice * $amount;
+    if ($discountPercent <= 0) {
+        return $gross;
+    }
+    return max(0, (int) round($gross - ($gross * $discountPercent) / 100));
+}
+
+/** Post-purchase panel snapshot with the same field names as the service detail. */
+function mini_extra_service_summary(string $panelName, string $username, array $invoice, array $fallback = []): array
+{
+    global $textbotlang;
+
+    $fresh = panelUserCached($panelName, $username, 30, true);
+    // A transient lookup failure must not report zeros over a working service:
+    // keep the pre-purchase snapshot instead.
+    $snapshot = is_array($fresh) && ($fresh['status'] ?? '') !== 'Unsuccessful' ? $fresh : $fallback;
+    $dataLimit = is_numeric($snapshot['data_limit'] ?? null) ? (float) $snapshot['data_limit'] : 0;
+    $used = is_numeric($snapshot['used_traffic'] ?? null) ? (float) $snapshot['used_traffic'] : 0;
+    $expire = is_numeric($snapshot['expire'] ?? null) ? (int) $snapshot['expire'] : 0;
+
+    return [
+        'username' => is_scalar($snapshot['username'] ?? null) ? (string) $snapshot['username'] : $username,
+        'product_name' => is_scalar($invoice['name_product'] ?? null) ? (string) $invoice['name_product'] : '',
+        'status' => is_scalar($snapshot['status'] ?? null) ? (string) $snapshot['status'] : '',
+        'total_traffic_gb' => round($dataLimit / pow(1024, 3), 2),
+        'used_traffic_gb' => round($used / pow(1024, 3), 2),
+        'remaining_traffic_gb' => round(max($dataLimit - $used, 0) / pow(1024, 3), 2),
+        'expiration_time' => $expire
+            ? jdate('Y/m/d', $expire)
+            : (string) ($textbotlang['common']['labels']['unlimited'] ?? ''),
+    ];
+}
+
+function mini_extra_options(array $data, string $method): void
+{
+    global $usercheck;
+
+    if ($method !== "GET") {
+        echo json_encode(['status' => false, 'msg' => "Method invalid; must be GET", 'obj' => []]);
+        return;
+    }
+    $username = mini_scalar_str($data, 'username');
+    if ($username === '') {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Username invalid", 'obj' => []]);
+        return;
+    }
+    $invoice = mini_owns_service((string) $usercheck['id'], $username);
+    if (!$invoice) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    $panel = select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
+    if (!$panel) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Panel Not Found", 'obj' => []]);
+        return;
+    }
+    if (!mini_panel_visible($panel, $usercheck)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => "Panel unavailable", 'obj' => []]);
+        return;
+    }
+    $config = mini_extra_config($panel, (string) $usercheck['agent']);
+    // The purchase handler only accepts live states; do not advertise add-ons
+    // for a service the bot would refuse (e.g. disabled or unpaid).
+    if (!mini_extra_service_state((string) ($invoice['Status'] ?? ''))) {
+        $config['volume']['enabled'] = false;
+        $config['time']['enabled'] = false;
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => "Successful",
+        'obj' => [
+            'username' => $username,
+            'balance' => (int) ($usercheck['Balance'] ?? 0),
+            'discount' => (int) ($usercheck['pricediscount'] ?? 0),
+            'volume' => $config['volume'],
+            'time' => $config['time'],
+        ],
+    ]);
+}
+
+function mini_extra_purchase(array $data, string $method): void
+{
+    global $pdo, $textbotlang, $ManagePanel, $usercheck;
+
+    if ($method !== "POST") {
+        echo json_encode(['status' => false, 'msg' => "Method invalid; must be POST", 'obj' => []]);
+        return;
+    }
+    $username = mini_scalar_str($data, 'username');
+    $type = mini_scalar_str($data, 'type');
+    $amount = mini_scalar_int($data, 'amount');
+    if ($username === '') {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Username invalid", 'obj' => []]);
+        return;
+    }
+    if (!in_array($type, ['volume', 'time'], true)) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Type invalid; must be volume or time", 'obj' => []]);
+        return;
+    }
+    if ($amount < 1) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Amount invalid", 'obj' => []]);
+        return;
+    }
+
+    $idemKey = mini_idempotency_key($data);
+    $idem = mini_idempotency_claim($pdo, (string) $data['user_id'], 'extra_purchase', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful purchases are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $invoice = mini_owns_service((string) $usercheck['id'], $username);
+    if (!$invoice) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    if (!mini_extra_service_state((string) ($invoice['Status'] ?? ''))) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => "Service is not in a purchasable state", 'obj' => []]);
+        return;
+    }
+    $panelName = (string) $invoice['Service_location'];
+    $panel = select("marzban_panel", "*", "name_panel", $panelName, "select");
+    if (!$panel) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Panel Not Found", 'obj' => []]);
+        return;
+    }
+    if (!mini_panel_visible($panel, $usercheck)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => "Panel unavailable", 'obj' => []]);
+        return;
+    }
+    $config = mini_extra_config($panel, (string) $usercheck['agent']);
+    $offer = $config[$type];
+    if (!$offer['enabled']) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => 'extra_unavailable', 'obj' => []]);
+        return;
+    }
+    $max = (int) $offer['max'];
+    // The configured panel limit wins; without one keep a sane upper bound.
+    if (($max > 0 && $amount > $max) || $amount > 10000) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => 'amount_out_of_range', 'obj' => ['min' => 1, 'max' => $max]]);
+        return;
+    }
+
+    $unitPrice = (int) $offer['unit_price'];
+    $price = mini_extra_price($unitPrice, $amount, (int) ($usercheck['pricediscount'] ?? 0));
+
+    // Atomic debit: the UPDATE only succeeds when the balance (or the n2
+    // credit line) covers the price, so two requests can never overdraw.
+    if (!deductBalance($usercheck, $price)) {
+        $balance = (float) ($usercheck['Balance'] ?? 0);
+        $agent = (string) ($usercheck['agent'] ?? '');
+        $creditLimit = $agent === 'n2' ? (int) ($usercheck['maxbuyagent'] ?? 0) : 0;
+        // n2 may overdraw up to maxbuyagent; a zero limit means no cap.
+        $shortfall = ($agent === 'n2' && $creditLimit === 0)
+            ? 0
+            : max(0, $price - ($balance + $creditLimit));
+        http_response_code(402);
+        echo json_encode([
+            'status' => false,
+            'msg' => 'insufficient_balance',
+            'obj' => ['shortfall' => (int) ceil($shortfall)],
+        ]);
+        return;
+    }
+
+    $panelUser = panelUserCached($panelName, $username, 30);
+    if (!is_array($panelUser) || ($panelUser['status'] ?? '') === 'Unsuccessful') {
+        addBalance($usercheck['id'], $price);
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'extra_purchase_failed', 'obj' => ['refunded' => true]]);
+        return;
+    }
+
+    try {
+        $extra = $type === 'volume'
+            ? $ManagePanel->extra_volume($username, $panel['code_panel'], $amount)
+            : $ManagePanel->extra_time($username, $panel['code_panel'], $amount);
+    } catch (Throwable $e) {
+        error_log("mini extra {$type} failed for {$username}: " . $e->getMessage());
+        $extra = ['status' => false, 'msg' => 'operation failed'];
+    }
+    if (!is_array($extra) || ($extra['status'] ?? false) == false) {
+        // The panel change did not happen: give the money back before replying.
+        addBalance($usercheck['id'], $price);
+        $panelMsg = 'operation failed';
+        if (is_array($extra) && isset($extra['msg']) && is_scalar($extra['msg'])) {
+            $panelMsg = trim(strip_tags((string) $extra['msg']));
+        }
+        // Panel errors can echo credentials; redact URLs with userinfo, bearer
+        // headers and token-shaped text before it reaches logs or the client.
+        $panelMsg = (string) preg_replace('#https?://[^@\s/]+@#i', 'https://[redacted]@', $panelMsg);
+        $panelMsg = (string) preg_replace('/\bBearer\s+\S+/i', 'Bearer [redacted]', $panelMsg);
+        $panelMsg = (string) preg_replace('/\d{5,}:[A-Za-z0-9_-]{10,}/', '[redacted]', $panelMsg);
+        if ($panelMsg === '') {
+            $panelMsg = 'operation failed';
+        }
+        error_log("mini extra {$type} panel failure for {$username}: {$panelMsg}");
+        http_response_code(502);
+        echo json_encode([
+            'status' => false,
+            'msg' => 'extra_purchase_failed',
+            'obj' => ['refunded' => true, 'reason' => mb_substr($panelMsg, 0, 300)],
+        ]);
+        return;
+    }
+
+    bustPanelDataCache($panelName, $username);
+
+    // Persist the purchase exactly like index.php's wallet-paid extra flow.
+    $recordValue = $type === 'volume'
+        ? json_encode([
+            'volume_value' => $amount,
+            'priceـper_gig' => $unitPrice,
+            'old_volume' => $panelUser['data_limit'] ?? 0,
+            'expire_old' => $panelUser['expire'] ?? 0,
+        ])
+        : json_encode([
+            'day' => $amount,
+            'priceـper_day' => $unitPrice,
+            'old_volume' => $panelUser['data_limit'] ?? 0,
+            'expire_old' => $panelUser['expire'] ?? 0,
+        ]);
+    $recordType = $type === 'volume' ? 'extra_user' : 'extra_time_user';
+    $bookkeeping = true;
+    try {
+        $stmt = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output) VALUES (:id_user, :username, :value, :type, :time, :price, :output)");
+        $stmt->execute([
+            ':id_user' => $usercheck['id'],
+            ':username' => $username,
+            ':value' => $recordValue,
+            ':type' => $recordType,
+            ':time' => date('Y/m/d H:i:s'),
+            ':price' => $price,
+            ':output' => json_encode($extra),
+        ]);
+        if ($stmt->rowCount() < 1) {
+            $bookkeeping = false;
+            error_log('mini extra service_other ignored: ' . json_encode($stmt->errorInfo()));
+        }
+    } catch (Throwable $e) {
+        $bookkeeping = false;
+        error_log("mini extra service_other insert failed for {$username}: " . $e->getMessage());
+    }
+    if (!$bookkeeping) {
+        // The panel change succeeded and is not refunded; only the paid record
+        // is missing, so surface it loudly and in the reply.
+        error_log("CRITICAL: mini extra {$type} applied for {$username} (user {$usercheck['id']}) but the service_other record was not written (price {$price})");
+    }
+
+    $freshUser = select("user", "*", "id", $usercheck['id'], "select");
+    $balance = is_array($freshUser)
+        ? (int) ($freshUser['Balance'] ?? 0)
+        : (int) $usercheck['Balance'] - $price;
+    $responseObj = [
+        'type' => $type,
+        'amount' => $amount,
+        'unit_price' => $unitPrice,
+        'price' => $price,
+        'balance' => $balance,
+        'service' => mini_extra_service_summary($panelName, $username, $invoice, $panelUser),
+        'bookkeeping' => $bookkeeping,
+    ];
+    if (!$bookkeeping) {
+        $responseObj['warning'] = 'bookkeeping_failed';
+    }
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $responseObj]);
+    if ($responseJson !== false) {
+        mini_idempotency_store($pdo, (string) $data['user_id'], 'extra_purchase', $idemKey, $responseJson);
+    }
+    echo $responseJson;
+}
+
 function mini_renew(array $data, string $method): void
 {
     global $pdo, $textbotlang, $ManagePanel, $usercheck;
@@ -3096,6 +3426,8 @@ match ($action) {
     'custom_price' => mini_custom_price($data, $method),
     'purchase' => mini_purchase($data, $method),
     'renew' => mini_renew($data, $method),
+    'extra_options' => mini_extra_options($data, $method),
+    'extra_purchase' => mini_extra_purchase($data, $method),
     'service_toggle' => mini_service_toggle($data, $method),
     'edit_note' => mini_edit_note($data, $method),
     'report_issue' => mini_report_issue($data, $method),

@@ -249,6 +249,14 @@ function handleAction(action, params) {
         ? envelope(payload)
         : { status: false, msg: 'Service Not Found', obj: {} }
     }
+    case 'extra_options':
+      return envelope({
+        username: String(params.username ?? ''),
+        balance: 125000,
+        discount: 0,
+        volume: { enabled: false, unit_price: 0, min: 1, max: 0 },
+        time: { enabled: false, unit_price: 0, min: 1, max: 0 },
+      })
     case 'countries':
       return envelope([])
     default:

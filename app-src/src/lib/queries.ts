@@ -13,6 +13,7 @@ import type {
   ChannelCheck,
   Country,
   CustomPrice,
+  ExtraOptions,
   FeatureStatus,
   InvoiceSummary,
   PaginationMeta,
@@ -32,6 +33,7 @@ export const queryKeys = {
   featureStatus: ['feature_status'] as const,
   countries: ['countries'] as const,
   service: (username: string) => ['service', username] as const,
+  extraOptions: (username: string) => ['extra_options', username] as const,
   categories: (countryId: string) => ['categories', countryId] as const,
   timeRanges: (countryId: string) => ['time_ranges', countryId] as const,
   plans: (countryId: string, categoryId: string, durationDay: number) =>
@@ -190,6 +192,20 @@ export function useService(username: string, enabled: boolean) {
   return useQuery({
     ...serviceQueryOptions(username),
     enabled: enabled && username.length > 0,
+  })
+}
+
+/**
+ * Add-on offers of the service's panel. Failures (panel off, service gone)
+ * simply hide the add-on card, so there is no retry storm.
+ */
+export function useExtraOptions(username: string, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.extraOptions(username),
+    queryFn: async () => (await action<ExtraOptions>('extra_options', { username })).obj,
+    enabled: enabled && username.length > 0,
+    retry: false,
+    staleTime: 30_000,
   })
 }
 

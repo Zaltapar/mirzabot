@@ -309,6 +309,14 @@ async function handleAction(action, params, state) {
         ? envelope(payload)
         : { status: false, msg: 'Service Not Found', obj: {} }
     }
+    case 'extra_options':
+      return envelope({
+        username: String(params.username ?? ''),
+        balance: state.balance,
+        discount: 0,
+        volume: { enabled: false, unit_price: 0, min: 1, max: 0 },
+        time: { enabled: false, unit_price: 0, min: 1, max: 0 },
+      })
     case 'countries':
       return envelope(state.countries)
     case 'categories':

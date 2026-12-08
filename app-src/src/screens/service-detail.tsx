@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
+  CalendarClock,
   ChevronRight,
   Copy,
   Eye,
@@ -16,6 +17,7 @@ import {
   RefreshCw,
   RotateCw,
   Trash2,
+  Wallet,
   WifiOff,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -25,6 +27,7 @@ import { toast } from 'sonner'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { ConfirmSheet } from '../components/service/confirm-sheet'
+import { ExtraPurchaseSheet } from '../components/service/extra-purchase-sheet'
 import { NoteSheet } from '../components/service/note-sheet'
 import { ReportSheet } from '../components/service/report-sheet'
 import { SubscriptionBlock } from '../components/service/subscription-block'
@@ -38,7 +41,7 @@ import { apiErrorMessage } from '../lib/error-message'
 import { formatNumber, formatTraffic, localizeDigits } from '../lib/format'
 import { useI18n, type TranslationKey } from '../lib/i18n'
 import { daysLeftFromExpire } from '../lib/jalali'
-import { queryKeys, useFeatureStatus, useInvoices, useInvoicesInfinite, useService } from '../lib/queries'
+import { queryKeys, useExtraOptions, useFeatureStatus, useInvoices, useInvoicesInfinite, useService } from '../lib/queries'
 import { useSession } from '../lib/session'
 import {
   deleteExpiredService,
@@ -110,6 +113,7 @@ export function ServiceDetailScreen() {
   const service = useService(username, ready)
   const features = useFeatureStatus(ready)
   const invoices = useInvoicesInfinite(ready, '')
+  const extraOptions = useExtraOptions(username, ready)
 
   const invoiceRow = useMemo(() => {
     if (!username) return undefined
@@ -140,6 +144,7 @@ export function ServiceDetailScreen() {
   const [rotateOpen, setRotateOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
+  const [extraType, setExtraType] = useState<'volume' | 'time' | null>(null)
   const [revealedPasswords, setRevealedPasswords] = useState<Record<number, boolean>>({})
 
   const data: ServiceDetail | undefined = service.data
@@ -487,6 +492,68 @@ export function ServiceDetailScreen() {
             </CardContent>
           </Card>
 
+          {extraOptions.data &&
+          (extraOptions.data.volume.enabled || extraOptions.data.time.enabled) ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <Wallet className="size-4 text-primary" aria-hidden />
+                  {t('service.extraTitle')}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {extraOptions.data.volume.enabled ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic.selection()
+                      setExtraType('volume')
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Gauge className="size-4 shrink-0 text-primary" aria-hidden />
+                      <span className="truncate">{t('service.extraVolume')}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                      <span className="hidden sm:inline" dir="auto">
+                        {t('service.extraUnitHint', {
+                          price: formatNumber(extraOptions.data.volume.unit_price, lang),
+                          unit: t('service.extraVolumeUnit'),
+                        })}
+                      </span>
+                      <ChevronRight className="size-4 rtl:rotate-180" aria-hidden />
+                    </span>
+                  </button>
+                ) : null}
+                {extraOptions.data.time.enabled ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic.selection()
+                      setExtraType('time')
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <CalendarClock className="size-4 shrink-0 text-primary" aria-hidden />
+                      <span className="truncate">{t('service.extraTime')}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                      <span className="hidden sm:inline" dir="auto">
+                        {t('service.extraUnitHint', {
+                          price: formatNumber(extraOptions.data.time.unit_price, lang),
+                          unit: t('service.extraTimeUnit'),
+                        })}
+                      </span>
+                      <ChevronRight className="size-4 rtl:rotate-180" aria-hidden />
+                    </span>
+                  </button>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
+
           <Card>
             <CardHeader className="flex-row items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2 text-sm">
@@ -668,6 +735,24 @@ export function ServiceDetailScreen() {
           </Card>
         </div>
       )}
+
+      {extraType && extraOptions.data ? (
+        <ExtraPurchaseSheet
+          username={username}
+          type={extraType}
+          options={extraOptions.data}
+          onClose={() => setExtraType(null)}
+          onPurchased={(result) => {
+            queryClient.setQueryData<ServiceDetail>(queryKeys.service(username), (old) =>
+              old ? { ...old, ...result.service } : old,
+            )
+            // The summary can fall back to the pre-purchase snapshot if the
+            // panel refresh failed: refetch so the screen never shows stale data.
+            void queryClient.invalidateQueries({ queryKey: queryKeys.service(username) })
+            setExtraType(null)
+          }}
+        />
+      ) : null}
 
       {noteOpen ? (
         <NoteSheet

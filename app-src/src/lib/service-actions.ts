@@ -3,6 +3,8 @@ import type {
   ChangeLinkResult,
   DeleteExpiredResult,
   EditNoteResult,
+  ExtraOptions,
+  ExtraPurchaseResult,
   RenewResult,
   ReportIssueResult,
   ServiceToggleResult,
@@ -143,5 +145,36 @@ export async function renewService(
     method: 'POST',
     idempotencyKey,
   })
+  return response.obj
+}
+
+export type ExtraType = 'volume' | 'time'
+
+/** Which add-ons the service's panel offers, with role prices and limits. */
+export async function getExtraOptions(username: unknown): Promise<ExtraOptions> {
+  const clean = requireUsername(username)
+  const response = await action<ExtraOptions>('extra_options', { username: clean })
+  return response.obj
+}
+
+/**
+ * Buys extra volume or time for an owned service. The server re-prices the
+ * order, debits the wallet atomically and refunds it if the panel fails; a
+ * retry with the same idempotency key replays the stored success.
+ */
+export async function purchaseExtra(
+  input: { username: string; type: ExtraType; amount: number },
+  idempotencyKey: string,
+): Promise<ExtraPurchaseResult> {
+  const clean = requireUsername(input.username)
+  const amount = Math.floor(input.amount)
+  if (!Number.isFinite(amount) || amount < 1) {
+    throw new ApiError('Invalid amount.', 0, 'invalid')
+  }
+  const response = await action<ExtraPurchaseResult>(
+    'extra_purchase',
+    { username: clean, type: input.type, amount },
+    { method: 'POST', idempotencyKey },
+  )
   return response.obj
 }

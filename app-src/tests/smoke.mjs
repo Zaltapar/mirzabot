@@ -169,6 +169,18 @@ function handleAction(action, params) {
         ? { status: true, msg: 'Successful', obj: payload }
         : { status: false, msg: 'Service Not Found', obj: {} }
     }
+    case 'extra_options':
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: {
+          username: String(params.username ?? ''),
+          balance: 125000,
+          discount: 0,
+          volume: { enabled: false, unit_price: 0, min: 1, max: 0 },
+          time: { enabled: false, unit_price: 0, min: 1, max: 0 },
+        },
+      }
     case 'service_toggle': {
       const enabled = params.active === true || String(params.active) === 'true' || String(params.active) === '1'
       state.status[String(params.username)] = enabled ? 'active' : 'disabled'
