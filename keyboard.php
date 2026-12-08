@@ -1068,13 +1068,14 @@ if ($admin_idss != 0) {
 } else {
     $json_list_product_list_admin = json_encode(['keyboard' => [], 'resize_keyboard' => true]);
 }
-$payment = json_encode([
-    'inline_keyboard' => [
-        [['text' => $textbotlang['keyboard']['payAndGetService'], 'callback_data' => "confirmandgetservice"]],
-        [['text' => $textbotlang['keyboard']['registerDiscountCode'], 'callback_data' => "aptdc"]],
-        [['text' => $textbotlang['users']['backbtn'], 'callback_data' => "backuser"]]
-    ]
-]);
+$paymentRows = [
+    [['text' => $textbotlang['keyboard']['payAndGetService'], 'callback_data' => "confirmandgetservice"]],
+];
+if (discountCodeEntryEnabled()) {
+    $paymentRows[] = [['text' => $textbotlang['keyboard']['registerDiscountCode'], 'callback_data' => "aptdc"]];
+}
+$paymentRows[] = [['text' => $textbotlang['users']['backbtn'], 'callback_data' => "backuser"]];
+$payment = json_encode(['inline_keyboard' => $paymentRows]);
 $paymentom = json_encode([
     'inline_keyboard' => [
         [['text' => $textbotlang['keyboard']['payAndGetService'], 'callback_data' => "confirmandgetservice"]],

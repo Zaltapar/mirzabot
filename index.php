@@ -1515,6 +1515,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $hide_panel = json_decode($result['hide_panel'], true);
             if (in_array($nameloc['Service_location'], $hide_panel))
                 continue;
+            $result['price_product'] = applyGlobalSale($result['price_product']);
             if (intval($user['pricediscount']) != 0) {
                 $resultper = ($result['price_product'] * $user['pricediscount']) / 100;
                 $result['price_product'] = $result['price_product'] - $resultper;
@@ -1677,10 +1678,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
         $planLabel = $row['name_product'];
         if ($statusshowprice != "offshowprice") {
-            $planPrice = number_format($row['price_product']);
+            $planPriceValue = applyGlobalSale($row['price_product']);
             if (intval($user['pricediscount']) != 0) {
-                $planPrice = number_format($row['price_product'] - ($row['price_product'] * intval($user['pricediscount'])) / 100);
+                $planPriceValue = $planPriceValue - ($planPriceValue * intval($user['pricediscount'])) / 100;
             }
+            $planPrice = number_format($planPriceValue);
             $planLabel .= " - " . $planPrice . $textbotlang['common']['labels']['tomanUnit'];
         }
         $autoextplans['inline_keyboard'][] = [
@@ -1711,7 +1713,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, $textbotlang['users']['extend']['planNotAvailable'], $backuser, 'HTML');
         return;
     }
-    $specPrice = $product['price_product'];
+    $specPrice = applyGlobalSale($product['price_product']);
     if (intval($user['pricediscount']) != 0) {
         $specPrice = $specPrice - ($specPrice * intval($user['pricediscount'])) / 100;
     }
@@ -1787,6 +1789,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $statusshowprice = select("shopSetting", "*", "Namevalue", "statusshowprice", "select")['value'];
     $extendPlanRows = [];
     while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        $result['price_product'] = applyGlobalSale($result['price_product']);
         if (intval($user['pricediscount']) != 0) {
             $resultper = ($result['price_product'] * $user['pricediscount']) / 100;
             $result['price_product'] = $result['price_product'] - $resultper;
@@ -1895,22 +1898,24 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     savedata("save", "data_limit", $product['Volume_constraint']);
     savedata("save", "price_product", $product['price_product']);
     savedata("save", "code_product", $product['code_product']);
-    $keyboardextend = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $textbotlang['users']['extend']['confirm'], 'callback_data' => "confirmserivce"],
-                ['text' => $textbotlang['users']['extend']['discount'], 'callback_data' => "discountextend"],
-            ],
-            [
-                ['text' => $textbotlang['users']['backbtn'], 'callback_data' => "backuser"]
-            ]
-        ]
-    ]);
+    $extendActionRows = [
+        [
+            ['text' => $textbotlang['users']['extend']['confirm'], 'callback_data' => "confirmserivce"],
+        ],
+    ];
+    if (discountCodeEntryEnabled()) {
+        $extendActionRows[0][] = ['text' => $textbotlang['users']['extend']['discount'], 'callback_data' => "discountextend"];
+    }
+    $extendActionRows[] = [
+        ['text' => $textbotlang['users']['backbtn'], 'callback_data' => "backuser"]
+    ];
+    $keyboardextend = json_encode(['inline_keyboard' => $extendActionRows]);
+    $salePrice = applyGlobalSale($product['price_product']);
     if (intval($user['pricediscount']) != 0) {
-        $result = ($product['price_product'] * $user['pricediscount']) / 100;
-        $pricelastextend = number_format(round($product['price_product'] - $result, 0));
+        $result = ($salePrice * $user['pricediscount']) / 100;
+        $pricelastextend = number_format(round($salePrice - $result, 0));
     } else {
-        $pricelastextend = $product['price_product'];
+        $pricelastextend = $salePrice;
     }
     $textextend = sprintf($textbotlang['users']['extend']['invoiceCreated'], $nameloc['username'], $product['name_product'], $pricelastextend, $product['Service_time'], $product['Volume_constraint'], $product['note'], $user['Balance']);
     if ($user['step'] == "getvolumecustomuserforextend") {
@@ -1919,54 +1924,28 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         Editmessagetext($from_id, $message_id, $textextend, $keyboardextend);
     }
 } elseif ($datain == "discountextend") {
+    if (!discountCodeEntryEnabled()) {
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
     sendmessage($from_id, $textbotlang['users']['Discount']['getcodesell'], $backuser, 'HTML');
     step('getcodesellDiscountextend', $from_id);
     deletemessage($from_id, $message_id);
 } elseif ($user['step'] == "getcodesellDiscountextend") {
+    if (!discountCodeEntryEnabled()) {
+        step('home', $from_id);
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
     $userdate = json_decode($user['Processing_value'], true);
     $nameloc = select("invoice", "*", "id_invoice", $userdate['id_invoice'], "select");
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-    if (!rowExists("DiscountSell", "codeDiscount", $text)) {
-        sendmessage($from_id, $textbotlang['users']['Discount']['notcode'], $backuser, 'HTML');
+    $resolvedCode = resolveDiscountSellCode($text, (string) ($userdate['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'extend'], $from_id);
+    if (!$resolvedCode['ok']) {
+        sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), null, 'HTML');
         return;
     }
-    $stmt = $pdo->prepare("SELECT * FROM DiscountSell WHERE (code_product = :code_product OR code_product = 'all') AND (code_panel = :code_panel OR code_panel = '/all') AND codeDiscount = :codeDiscount AND (agent = :agent OR agent = 'allusers') AND (type = 'all' OR type = 'extend')");
-    $stmt->bindParam(':code_product', $userdate['code_product'], PDO::PARAM_STR);
-    $stmt->bindParam(':code_panel', $marzban_list_get['code_panel'], PDO::PARAM_STR);
-    $stmt->bindParam(':agent', $user['agent'], PDO::PARAM_STR);
-    $stmt->bindParam(':codeDiscount', $text, PDO::PARAM_STR);
-    $stmt->execute();
-    $SellDiscountlimit = $stmt->fetch(PDO::FETCH_ASSOC);
-    $stmt = $pdo->prepare("SELECT * FROM Giftcodeconsumed WHERE id_user = :from_id AND code = :code");
-    $stmt->bindParam(':from_id', $from_id, PDO::PARAM_STR);
-    $stmt->bindParam(':code', $text, PDO::PARAM_STR);
-    $stmt->execute();
-    $Checkcodesql = $stmt->rowCount();
-    if (intval($SellDiscountlimit['time']) != 0 and time() >= intval($SellDiscountlimit['time'])) {
-        sendmessage($from_id, $textbotlang['users']['Discount']['expired'], null, 'HTML');
-        return;
-    }
-    if ($SellDiscountlimit == 0) {
-        sendmessage($from_id, $textbotlang['users']['Discount']['invalidCode'], null, 'HTML');
-        return;
-    }
-    if (($SellDiscountlimit['limitDiscount'] <= $SellDiscountlimit['usedDiscount'])) {
-        sendmessage($from_id, $textbotlang['users']['Discount']['errorLimit'], null, 'HTML');
-        return;
-    }
-    if (intval($Checkcodesql) >= $SellDiscountlimit['useuser']) {
-        $textoncode = strtr($textbotlang['users']['Discount']['useLimit'], ['{useuser}' => $SellDiscountlimit['useuser']]);
-        sendmessage($from_id, $textoncode, $keyboard, 'HTML');
-        step('home', $from_id);
-        return;
-    }
-    if ($SellDiscountlimit['usefirst'] == "1") {
-        $countinvoice = select("invoice", "*", "id_user", $from_id, "count");
-        if ($countinvoice != 0) {
-            sendmessage($from_id, $textbotlang['users']['Discount']['firstdiscount'], null, 'HTML');
-            return;
-        }
-    }
+    $SellDiscountlimit = $resolvedCode['row'];
     sendmessage($from_id, strtr($textbotlang['users']['Discount']['applied'], ['{discount_price}' => $SellDiscountlimit['price']]), $keyboard, 'HTML');
     $eextraprice = json_decode($marzban_list_get['pricecustomvolume'], true);
     $custompricevalue = $eextraprice[$user['agent']];
@@ -1985,9 +1964,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $stmt->execute();
         $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
     }
-    $result = ($SellDiscountlimit['price'] / 100) * $info_product['price_product'];
-    $info_product['price_product'] = $info_product['price_product'] - $result;
-    $info_product['price_product'] = round($info_product['price_product']);
+    $info_product['price_product'] = applyDiscountPercent(applyGlobalSale($info_product['price_product']), $SellDiscountlimit['price']);
     if (intval($info_product['Service_time']) == 0)
         $info_product['Service_time'] = $textbotlang['users']['status']['unlimited'];
     if ($info_product['price_product'] < 0)
@@ -2001,7 +1978,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ]
     ]);
     sendmessage($from_id, $textextend, $keyboardextend, 'HTML');
-    $parametrsendvalue = "dis_" . $text . "_" . $info_product['price_product'];
+    $parametrsendvalue = "dis_" . trim($text) . "_" . $info_product['price_product'];
     update("user", "Processing_value_four", $parametrsendvalue, "id", $from_id);
     step("home", $from_id);
 } elseif ($datain == "confirmserivce" || $datain == "confirmserdiscount") {
@@ -2044,23 +2021,20 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, $textbotlang['users']['extend']['error'], null, 'HTML');
         return;
     }
-    $pricelastextend = $prodcut['price_product'];
+    $pricelastextend = applyGlobalSale($prodcut['price_product']);
     trackUserAction($from_id, 'extend', (string) $prodcut['code_product'], (string) ($prodcut['name_product'] ?? ''));
     trackUserAction($from_id, 'duration', (string) $prodcut['Service_time']);
     if ($datain == "confirmserdiscount") {
-        $stmt = $pdo->prepare("SELECT * FROM DiscountSell WHERE (code_product = :code_product OR code_product = 'all') AND (code_panel = :code_panel OR code_panel = '/all') AND codeDiscount = :codeDiscount AND (agent = :agent OR agent = 'allusers') AND (type = 'all' OR type = 'extend')");
-        $stmt->execute([
-            ':code_product' => $userdata['code_product'],
-            ':code_panel' => $marzban_list_get['code_panel'],
-            ':codeDiscount' => $partsdic[1],
-            ':agent' => $user['agent']
-        ]);
-        $SellDiscountlimit = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($SellDiscountlimit == false || (intval($SellDiscountlimit['time']) != 0 && time() >= intval($SellDiscountlimit['time'])) || $SellDiscountlimit['limitDiscount'] <= $SellDiscountlimit['usedDiscount']) {
-            sendmessage($from_id, $textbotlang['users']['Discount']['notAllowed'], null, 'HTML');
+        if (!discountCodeEntryEnabled()) {
+            sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
             return;
         }
-        $pricelastextend = max(0, round($pricelastextend - ($SellDiscountlimit['price'] / 100) * $pricelastextend));
+        $resolvedCode = resolveDiscountSellCode($partsdic[1] ?? '', (string) ($prodcut['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'extend'], $from_id);
+        if (!$resolvedCode['ok']) {
+            sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), null, 'HTML');
+            return;
+        }
+        $pricelastextend = applyDiscountPercent($pricelastextend, $resolvedCode['row']['price']);
     }
     if (intval($user['pricediscount']) != 0) {
         $result = ($pricelastextend * $user['pricediscount']) / 100;
@@ -2142,22 +2116,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         update("invoice", "price_product", $prodcut['price_product'], "id_invoice", $nameloc['id_invoice']);
     }
     bustPanelDataCache($marzban_list_get['name_panel'], $nameloc['username']);
-    if ($datain == "confirmserdiscount") {
-        $SellDiscountlimit = select("DiscountSell", "*", "codeDiscount", $partsdic[1], "select");
-        if ($SellDiscountlimit != false) {
-            $value = intval($SellDiscountlimit['usedDiscount']) + 1;
-            update("DiscountSell", "usedDiscount", $value, "codeDiscount", $partsdic[1]);
-            $stmt = $pdo->prepare("INSERT INTO Giftcodeconsumed (id_user,code) VALUES (?,?)");
-            $stmt->execute([$from_id, $partsdic[1]]);
-            $text_report = strtr($textbotlang['Admin']['reportgroup']['discountUsedRenew'], ['{username}' => $username, '{from_id}' => $from_id, '{discount_code}' => $partsdic[1]]);
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $otherreport,
-                    'text' => $text_report,
-                    'parse_mode' => "HTML"
-                ]);
-            }
+    if ($datain == "confirmserdiscount" && consumeDiscountSellCode($partsdic[1] ?? '', $from_id)) {
+        $text_report = strtr($textbotlang['Admin']['reportgroup']['discountUsedRenew'], ['{username}' => $username, '{from_id}' => $from_id, '{discount_code}' => $partsdic[1]]);
+        if (strlen($setting['Channel_Report']) > 0) {
+            telegram('sendmessage', [
+                'chat_id' => $setting['Channel_Report'],
+                'message_thread_id' => $otherreport,
+                'text' => $text_report,
+                'parse_mode' => "HTML"
+            ]);
         }
     }
     if ($cashbackextend) {
@@ -2317,6 +2284,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $eextraprice = json_decode($marzban_list_get['priceextravolume'], true);
     $extrapricevalue = $eextraprice[$user['agent']];
     update("user", "Processing_value", $nameloc['id_invoice'], "id", $from_id);
+    update("user", "Processing_value_one", "0", "id", $from_id);
+    update("user", "Processing_value_four", "none", "id", $from_id);
     $textextra = sprintf($textbotlang['users']['extraVolume']['prompt'], $extrapricevalue);
     $bakinfos = json_encode([
         'inline_keyboard' => [
@@ -2341,20 +2310,63 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $eextraprice = json_decode($marzban_list_get['priceextravolume'], true);
     $extrapricevalue = $eextraprice[$user['agent']];
     $priceextra = $extrapricevalue * $text;
-    $keyboardsetting = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $textbotlang['users']['extraVolume']['extracheck'], 'callback_data' => 'confirmaextra-' . $extrapricevalue * $text],
-            ]
+    update("user", "Processing_value_one", $text, "id", $from_id);
+    $extraInvoiceRows = [
+        [
+            ['text' => $textbotlang['users']['extraVolume']['extracheck'], 'callback_data' => 'confirmaextra-' . $priceextra],
         ]
-    ]);
-    $priceextra = number_format($priceextra, 0);
+    ];
+    if (discountCodeEntryEnabled()) {
+        $extraInvoiceRows[] = [
+            ['text' => $textbotlang['users']['Discount']['extraCodeBtn'], 'callback_data' => 'extravolumediscount'],
+        ];
+    }
+    $keyboardsetting = json_encode(['inline_keyboard' => $extraInvoiceRows]);
+    $priceextraformat = number_format($priceextra, 0);
     $extrapricevalues = number_format($extrapricevalue, 0);
-    $textextra = sprintf($textbotlang['users']['extraVolume']['invoiceCreated'], $extrapricevalues, $text, $priceextra);
+    $textextra = sprintf($textbotlang['users']['extraVolume']['invoiceCreated'], $extrapricevalues, $text, $priceextraformat);
+    if (globalSalePercent() > 0) {
+        $textextra .= "\n" . strtr($textbotlang['users']['Discount']['globalsaleapplied'], ['{p}' => globalSalePercent(), '{amount}' => number_format($priceextra - applyGlobalSale($priceextra))]);
+    }
     sendmessage($from_id, $textextra, $keyboardsetting, 'HTML');
     step('home', $from_id);
+} elseif ($datain == "extravolumediscount") {
+    if (!discountCodeEntryEnabled()) {
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
+    sendmessage($from_id, $textbotlang['users']['Discount']['getcodesell'], $backuser, 'HTML');
+    step('getcodeextravolume', $from_id);
+} elseif ($user['step'] == "getcodeextravolume") {
+    if (!discountCodeEntryEnabled()) {
+        step('home', $from_id);
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
+    $nameloc = select("invoice", "*", "id_invoice", $user['Processing_value'], "select");
+    if (!invoiceBelongsToUser($nameloc, $from_id)) {
+        step('home', $from_id);
+        return;
+    }
+    $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
+    $resolvedCode = resolveDiscountSellCode($text, (string) ($nameloc['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'extend'], $from_id);
+    if (!$resolvedCode['ok']) {
+        sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), $backuser, 'HTML');
+        return;
+    }
+    update("user", "Processing_value_four", "dis_" . trim($text), "id", $from_id);
+    $extrapricevalue = json_decode($marzban_list_get['priceextravolume'], true)[$user['agent']] ?? 0;
+    $amount = intval($user['Processing_value_one']);
+    $gross = $extrapricevalue * $amount;
+    $finalExtra = applyDiscountPercent(applyDiscountPercent(applyGlobalSale($gross), $resolvedCode['row']['price']), $user['pricediscount']);
+    $confirmKeyboard = json_encode(['inline_keyboard' => [[['text' => $textbotlang['users']['extraVolume']['extracheck'], 'callback_data' => 'confirmaextra-' . $gross]]]]);
+    $textextra = strtr($textbotlang['users']['Discount']['applied'], ['{discount_price}' => $resolvedCode['row']['price']])
+        . "\n" . sprintf($textbotlang['users']['extraVolume']['invoiceCreated'], number_format($extrapricevalue, 0), $amount, number_format($finalExtra, 0));
+    sendmessage($from_id, $textextra, $confirmKeyboard, 'HTML');
+    step('home', $from_id);
 } elseif (preg_match('/confirmaextra-(\w+)/', $datain, $dataget)) {
-    $volume = $dataget[1];
+    $grossVolumePrice = intval($dataget[1]);
+    $volume = applyGlobalSale($grossVolumePrice);
     $nameloc = select("invoice", "*", "id_invoice", $user['Processing_value'], "select");
     if (!invoiceBelongsToUser($nameloc, $from_id)) {
         return;
@@ -2366,6 +2378,21 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
     $eextraprice = json_decode($marzban_list_get['priceextravolume'], true);
     $extrapricevalue = $eextraprice[$user['agent']];
+    $discountCodeUsed = null;
+    $partsdic = explode("_", (string) $user['Processing_value_four']);
+    if (($partsdic[0] ?? '') === 'dis' && ($partsdic[1] ?? '') !== '') {
+        if (!discountCodeEntryEnabled()) {
+            sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+            return;
+        }
+        $resolvedCode = resolveDiscountSellCode($partsdic[1], (string) ($nameloc['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'extend'], $from_id);
+        if (!$resolvedCode['ok']) {
+            sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), null, 'HTML');
+            return;
+        }
+        $volume = applyDiscountPercent($volume, $resolvedCode['row']['price']);
+        $discountCodeUsed = $partsdic[1];
+    }
     if ($user['Balance'] < $volume && $user['agent'] != "n2") {
         $marzbandirectpay = select('shopSetting', "*", "Namevalue", "statusdirectpabuy", "select")['value'];
         if ($marzbandirectpay == "offdirectbuy") {
@@ -2382,7 +2409,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             step('getprice', $from_id);
             return;
         } else {
-            $valuevolume = intval($volume) / intval($extrapricevalue);
+            $valuevolume = intval($grossVolumePrice) / intval($extrapricevalue);
             if (intval($user['pricediscount']) != 0) {
                 $result = ($volume * $user['pricediscount']) / 100;
                 $volume = $volume - $result;
@@ -2396,7 +2423,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 'volume_value' => $valuevolume,
                 'priceـper_gig' => $extrapricevalue,
                 'old_volume' => $DataUserOut['data_limit'] ?? 0,
-                'expire_old' => $DataUserOut['expire'] ?? 0
+                'expire_old' => $DataUserOut['expire'] ?? 0,
+                'discount_code' => $discountCodeUsed
             ]), 'extra_user', date('Y/m/d H:i:s'), $volume, $Balance_prim]);
             $service_order_id = $pdo->lastInsertId();
             update("user", "Processing_value", $Balance_prim, "id", $from_id);
@@ -2420,12 +2448,12 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     $DataUserOut = panelUserCached($nameloc['Service_location'], $nameloc['username'], 30);
     $data_for_database = json_encode(array(
-        'volume_value' => intval($volume) / intval($extrapricevalue),
+        'volume_value' => intval($grossVolumePrice) / intval($extrapricevalue),
         'priceـper_gig' => $extrapricevalue,
         'old_volume' => $DataUserOut['data_limit'] ?? 0,
         'expire_old' => $DataUserOut['expire'] ?? 0
     ));
-    $data_limit = intval($volume) / intval($extrapricevalue);
+    $data_limit = intval($grossVolumePrice) / intval($extrapricevalue);
     $extra_volume = $ManagePanel->extra_volume($nameloc['username'], $marzban_list_get['code_panel'], $data_limit);
     if (!is_array($extra_volume) || ($extra_volume['status'] ?? false) == false) {
         addBalance($from_id, $volumepricelast);
@@ -2444,6 +2472,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
+    if ($discountCodeUsed !== null && consumeDiscountSellCode($discountCodeUsed, $from_id)) {
+        update("user", "Processing_value_four", "none", "id", $from_id);
+    }
     $stmt = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output) VALUES (:id_user, :username, :value, :type, :time, :price, :output)");
     $value = $data_for_database;
     $dateacc = date('Y/m/d H:i:s');
@@ -2470,7 +2501,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         update("user", "score", $scorenew, "id", $from_id);
     }
     $volumesformat = number_format($volumepricelast, 0);
-    $volumes = $volume / $extrapricevalue;
+    $volumes = $grossVolumePrice / max(1, intval($extrapricevalue));
     $textvolume = sprintf($textbotlang['users']['extraVolume']['success'], $nameloc['username'], $volumes, $volumesformat);
     sendmessage($from_id, $textvolume, $keyboardextrafnished, 'HTML');
     $text_report = sprintf($textbotlang['Admin']['reportgroup']['extraVolume'], $from_id, $volumes, $volumesformat, $nameloc['username'], $user['Balance']);
@@ -2887,6 +2918,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $eextraprice = json_decode($marzban_list_get['priceextratime'], true);
     $extratimepricevalue = $eextraprice[$user['agent']];
     update("user", "Processing_value", $nameloc['id_invoice'], "id", $from_id);
+    update("user", "Processing_value_one", "0", "id", $from_id);
+    update("user", "Processing_value_four", "none", "id", $from_id);
     $textextra = sprintf($textbotlang['users']['extraTime']['prompt'], $extratimepricevalue);
     $bakinfos = json_encode([
         'inline_keyboard' => [
@@ -2909,20 +2942,63 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $eextraprice = json_decode($marzban_list_get['priceextravolume'], true);
     $extrapricevalue = $eextraprice[$user['agent']];
     $priceextratime = $extratimepricevalue * $text;
-    $keyboardsetting = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $textbotlang['users']['extraTime']['extratimecheck'], 'callback_data' => 'confirmaextratime-' . $extratimepricevalue * $text],
-            ]
+    update("user", "Processing_value_one", $text, "id", $from_id);
+    $extratimeInvoiceRows = [
+        [
+            ['text' => $textbotlang['users']['extraTime']['extratimecheck'], 'callback_data' => 'confirmaextratime-' . $priceextratime],
         ]
-    ]);
-    $priceextratime = number_format($priceextratime, 0);
+    ];
+    if (discountCodeEntryEnabled()) {
+        $extratimeInvoiceRows[] = [
+            ['text' => $textbotlang['users']['Discount']['extraCodeBtn'], 'callback_data' => 'extratimediscount'],
+        ];
+    }
+    $keyboardsetting = json_encode(['inline_keyboard' => $extratimeInvoiceRows]);
+    $priceextratimeformat = number_format($priceextratime, 0);
     $extrapricevalues = number_format($extrapricevalue, 0);
-    $textextra = sprintf($textbotlang['users']['extraTime']['invoiceCreated'], $extratimepricevalue, $text, $priceextratime);
+    $textextra = sprintf($textbotlang['users']['extraTime']['invoiceCreated'], $extratimepricevalue, $text, $priceextratimeformat);
+    if (globalSalePercent() > 0) {
+        $textextra .= "\n" . strtr($textbotlang['users']['Discount']['globalsaleapplied'], ['{p}' => globalSalePercent(), '{amount}' => number_format($priceextratime - applyGlobalSale($priceextratime))]);
+    }
     sendmessage($from_id, $textextra, $keyboardsetting, 'HTML');
     step('home', $from_id);
+} elseif ($datain == "extratimediscount") {
+    if (!discountCodeEntryEnabled()) {
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
+    sendmessage($from_id, $textbotlang['users']['Discount']['getcodesell'], $backuser, 'HTML');
+    step('getcodeextratime', $from_id);
+} elseif ($user['step'] == "getcodeextratime") {
+    if (!discountCodeEntryEnabled()) {
+        step('home', $from_id);
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
+    $nameloc = select("invoice", "*", "id_invoice", $user['Processing_value'], "select");
+    if (!invoiceBelongsToUser($nameloc, $from_id)) {
+        step('home', $from_id);
+        return;
+    }
+    $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
+    $resolvedCode = resolveDiscountSellCode($text, (string) ($nameloc['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'extend'], $from_id);
+    if (!$resolvedCode['ok']) {
+        sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), $backuser, 'HTML');
+        return;
+    }
+    update("user", "Processing_value_four", "dis_" . trim($text), "id", $from_id);
+    $extratimepricevalue = json_decode($marzban_list_get['priceextratime'], true)[$user['agent']] ?? 0;
+    $amount = intval($user['Processing_value_one']);
+    $gross = $extratimepricevalue * $amount;
+    $finalExtra = applyDiscountPercent(applyDiscountPercent(applyGlobalSale($gross), $resolvedCode['row']['price']), $user['pricediscount']);
+    $confirmKeyboard = json_encode(['inline_keyboard' => [[['text' => $textbotlang['users']['extraTime']['extratimecheck'], 'callback_data' => 'confirmaextratime-' . $gross]]]]);
+    $textextra = strtr($textbotlang['users']['Discount']['applied'], ['{discount_price}' => $resolvedCode['row']['price']])
+        . "\n" . sprintf($textbotlang['users']['extraTime']['invoiceCreated'], $extratimepricevalue, $amount, number_format($finalExtra, 0));
+    sendmessage($from_id, $textextra, $confirmKeyboard, 'HTML');
+    step('home', $from_id);
 } elseif (preg_match('/confirmaextratime-(\w+)/', $datain, $dataget)) {
-    $tmieextra = $dataget[1];
+    $grossTimePrice = intval($dataget[1]);
+    $tmieextra = applyGlobalSale($grossTimePrice);
     $pricelasttime = $tmieextra;
     $nameloc = select("invoice", "*", "id_invoice", $user['Processing_value'], "select");
     if (!invoiceBelongsToUser($nameloc, $from_id)) {
@@ -2935,6 +3011,22 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
     $eextraprice = json_decode($marzban_list_get['priceextratime'], true);
     $extratimepricevalue = $eextraprice[$user['agent']];
+    $discountCodeUsed = null;
+    $partsdic = explode("_", (string) $user['Processing_value_four']);
+    if (($partsdic[0] ?? '') === 'dis' && ($partsdic[1] ?? '') !== '') {
+        if (!discountCodeEntryEnabled()) {
+            sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+            return;
+        }
+        $resolvedCode = resolveDiscountSellCode($partsdic[1], (string) ($nameloc['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'extend'], $from_id);
+        if (!$resolvedCode['ok']) {
+            sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), null, 'HTML');
+            return;
+        }
+        $tmieextra = applyDiscountPercent($tmieextra, $resolvedCode['row']['price']);
+        $pricelasttime = $tmieextra;
+        $discountCodeUsed = $partsdic[1];
+    }
     if ($user['Balance'] < $tmieextra && $user['agent'] != "n2") {
         $marzbandirectpay = select('shopSetting', "*", "Namevalue", "statusdirectpabuy", "select")['value'];
         if ($marzbandirectpay == "offdirectbuy") {
@@ -2951,7 +3043,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             step('getprice', $from_id);
             return;
         } else {
-            $valuetime = $tmieextra / $extratimepricevalue;
+            $valuetime = $grossTimePrice / max(1, intval($extratimepricevalue));
             if (intval($user['pricediscount']) != 0) {
                 $result = ($tmieextra * $user['pricediscount']) / 100;
                 $pricelasttime = $tmieextra - $result;
@@ -2966,7 +3058,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                     'day' => $valuetime,
                     'priceـper_day' => $extratimepricevalue,
                     'old_volume' => $DataUserOut['data_limit'] ?? 0,
-                    'expire_old' => $DataUserOut['expire'] ?? 0
+                    'expire_old' => $DataUserOut['expire'] ?? 0,
+                    'discount_code' => $discountCodeUsed
                 ]), 'extra_time_user', date('Y/m/d H:i:s'), $pricelasttime, $Balance_prim]);
                 $service_order_id = $pdo->lastInsertId();
                 update("user", "Processing_value", $Balance_prim, "id", $from_id);
@@ -2989,7 +3082,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
-    $extratimeday = $tmieextra / $extratimepricevalue;
+    $extratimeday = $grossTimePrice / max(1, intval($extratimepricevalue));
     $DataUserOut = panelUserCached($nameloc['Service_location'], $nameloc['username'], 30);
     $data_for_database = json_encode(array(
         'day' => $extratimeday,
@@ -3017,6 +3110,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
+    if ($discountCodeUsed !== null && consumeDiscountSellCode($discountCodeUsed, $from_id)) {
+        update("user", "Processing_value_four", "none", "id", $from_id);
+    }
     $stmt = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output) VALUES (:id_user, :username, :value, :type, :time, :price, :output)");
     $value = $data_for_database;
     $dateacc = date('Y/m/d H:i:s');
@@ -3046,7 +3142,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $volumesformat = number_format($tmieextra);
     $textextratime = sprintf($textbotlang['users']['extraTime']['success'], $nameloc['username'], $extratimeday, $volumesformat);
     sendmessage($from_id, $textextratime, $keyboardextrafnished, 'HTML');
-    $volumes = $tmieextra / $extratimepricevalue;
+    $volumes = $grossTimePrice / max(1, intval($extratimepricevalue));
     $text_report = sprintf($textbotlang['Admin']['reportgroup']['extraTime'], $from_id, $volumes, $volumesformat, $nameloc['username']);
     if (strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [
@@ -4186,10 +4282,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     $originalPrice = $info_product['price_product'];
+    $salePrice = applyGlobalSale($originalPrice);
+    $globalSalePct = globalSalePercent();
     $userDiscountPct = intval($user['pricediscount']);
+    $info_product['price_product'] = $salePrice;
     if ($userDiscountPct != 0) {
-        $resultper = ($info_product['price_product'] * $userDiscountPct) / 100;
-        $info_product['price_product'] = $info_product['price_product'] - $resultper;
+        $resultper = ($salePrice * $userDiscountPct) / 100;
+        $info_product['price_product'] = $salePrice - $resultper;
     }
     $randomString = bin2hex(random_bytes(2));
     $text = strtolower($text);
@@ -4210,9 +4309,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $info_product_price_product = number_format($info_product['price_product']);
     $userBalance = number_format($user['Balance']);
     $discountBlock = "";
+    if ($globalSalePct > 0) {
+        $discountBlock .= strtr($textbotlang['users']['Discount']['globalsaleapplied'], [
+            '{p}' => $globalSalePct,
+            '{amount}' => number_format($originalPrice - $salePrice),
+        ]) . "\n";
+    }
     if ($userDiscountPct != 0) {
-        $discountAmount = $originalPrice - $info_product['price_product'];
-        $discountBlock = strtr($textbotlang['users']['sell']['discountBlock'], [
+        $discountAmount = $salePrice - $info_product['price_product'];
+        $discountBlock .= strtr($textbotlang['users']['sell']['discountBlock'], [
             '{orig}' => number_format($originalPrice),
             '{p}' => $userDiscountPct,
             '{amount}' => number_format($discountAmount),
@@ -4310,21 +4415,18 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     if ($datain == "confirmandgetserviceDiscount") {
-        $stmt = $pdo->prepare("SELECT * FROM DiscountSell WHERE (code_product = :code_product OR code_product = 'all') AND (code_panel = :code_panel OR code_panel = '/all') AND codeDiscount = :codeDiscount AND (agent = :agent OR agent = 'allusers') AND (type = 'all' OR type = 'buy')");
-        $stmt->execute([
-            ':code_product' => $info_product['code_product'],
-            ':code_panel' => $marzban_list_get['code_panel'],
-            ':codeDiscount' => $partsdic[0],
-            ':agent' => $user['agent']
-        ]);
-        $discountcode = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($discountcode == false || (intval($discountcode['time']) != 0 && time() >= intval($discountcode['time'])) || $discountcode['limitDiscount'] <= $discountcode['usedDiscount']) {
-            sendmessage($from_id, $textbotlang['users']['Discount']['notAllowed'], null, 'HTML');
+        if (!discountCodeEntryEnabled()) {
+            sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
             return;
         }
-        $priceproduct = max(0, round($info_product['price_product'] - ($discountcode['price'] / 100) * $info_product['price_product']));
+        $resolvedCode = resolveDiscountSellCode($partsdic[0] ?? '', (string) ($info_product['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'buy'], $from_id);
+        if (!$resolvedCode['ok']) {
+            sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), null, 'HTML');
+            return;
+        }
+        $priceproduct = applyDiscountPercent(applyGlobalSale($info_product['price_product']), $resolvedCode['row']['price']);
     } else {
-        $priceproduct = $info_product['price_product'];
+        $priceproduct = applyGlobalSale($info_product['price_product']);
     }
     cancelPendingGatewayOrders($from_id);
     $username_ac = strtolower($user['Processing_value_tow']);
@@ -4391,7 +4493,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, $textbotlang['users']['sell']['noCredit'], $orderPaymentKeyboard, 'HTML');
             step('get_step_payment_buy', $from_id);
             if ($datain == "confirmandgetserviceDiscount")
-                update("user", "Processing_value_four", "dis_{$partsdic[0]}", "id", $from_id);
+                update("user", "Processing_value_four", "dis_" . trim($partsdic[0]), "id", $from_id);
         }
         return;
     }
@@ -4400,22 +4502,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['creating'], null);
-    if ($datain == "confirmandgetserviceDiscount") {
-        $SellDiscountlimit = select("DiscountSell", "*", "codeDiscount", $partsdic[0], "select");
-        if ($SellDiscountlimit != false) {
-            $value = intval($SellDiscountlimit['usedDiscount']) + 1;
-            $stmt = $pdo->prepare("INSERT INTO Giftcodeconsumed (id_user,code) VALUES (?,?)");
-            $stmt->execute([$from_id, $partsdic[0]]);
-            update("DiscountSell", "usedDiscount", $value, "codeDiscount", $partsdic[0]);
-            $text_report = strtr($textbotlang['Admin']['reportgroup']['discountUsed'], ['{username}' => $username, '{from_id}' => $from_id, '{discount_code}' => $partsdic[0]]);
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $otherreport,
-                    'text' => $text_report,
-                    'parse_mode' => "HTML"
-                ]);
-            }
+    if ($datain == "confirmandgetserviceDiscount" && consumeDiscountSellCode($partsdic[0] ?? '', $from_id)) {
+        $text_report = strtr($textbotlang['Admin']['reportgroup']['discountUsed'], ['{username}' => $username, '{from_id}' => $from_id, '{discount_code}' => $partsdic[0]]);
+        if (strlen($setting['Channel_Report']) > 0) {
+            telegram('sendmessage', [
+                'chat_id' => $setting['Channel_Report'],
+                'message_thread_id' => $otherreport,
+                'text' => $text_report,
+                'parse_mode' => "HTML"
+            ]);
         }
     }
     $datetimestep = strtotime("+" . $info_product['Service_time'] . "days");
@@ -4598,10 +4693,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     update("user", "Processing_value_four", "none", "id", $from_id);
     step('home', $from_id);
 } elseif ($datain == "aptdc") {
+    if (!discountCodeEntryEnabled()) {
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
     sendmessage($from_id, $textbotlang['users']['Discount']['getcodesell'], $backuser, 'HTML');
     step('getcodesellDiscount', $from_id);
     deletemessage($from_id, $message_id);
 } elseif ($user['step'] == "getcodesellDiscount") {
+    if (!discountCodeEntryEnabled()) {
+        step('home', $from_id);
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
     $userdate = json_decode($user['Processing_value'], true);
     if (!isset($userdate['name_panel'])) {
         sendmessage($from_id, $textbotlang['users']['sell']['restartFromStart'], $keyboard, 'HTML');
@@ -4613,48 +4717,12 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $stmt->execute();
     $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $userdate['name_panel'], "select");
-    if (!rowExists("DiscountSell", "codeDiscount", $text)) {
-        sendmessage($from_id, $textbotlang['users']['Discount']['notcode'], $backuser, 'HTML');
+    $resolvedCode = resolveDiscountSellCode($text, (string) ($info_product['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'buy'], $from_id);
+    if (!$resolvedCode['ok']) {
+        sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), null, 'HTML');
         return;
     }
-    $stmt = $pdo->prepare("SELECT * FROM DiscountSell WHERE (code_product = :code_product OR code_product = 'all') AND (code_panel = :code_panel OR code_panel = '/all') AND codeDiscount = :codeDiscount AND (agent = :agent OR agent = 'allusers') AND (type = 'all' OR type = 'buy')");
-    $stmt->bindParam(':code_product', $info_product['code_product'], PDO::PARAM_STR);
-    $stmt->bindParam(':code_panel', $marzban_list_get['code_panel'], PDO::PARAM_STR);
-    $stmt->bindParam(':agent', $user['agent'], PDO::PARAM_STR);
-    $stmt->bindParam(':codeDiscount', $text, PDO::PARAM_STR);
-    $stmt->execute();
-    $SellDiscountlimit = $stmt->fetch(PDO::FETCH_ASSOC);
-    $stmt = $pdo->prepare("SELECT * FROM Giftcodeconsumed WHERE id_user = :from_id AND code = :code");
-    $stmt->bindParam(':from_id', $from_id, PDO::PARAM_STR);
-    $stmt->bindParam(':code', $text, PDO::PARAM_STR);
-    $stmt->execute();
-    $Checkcodesql = $stmt->rowCount();
-    if ($SellDiscountlimit == 0) {
-        sendmessage($from_id, $textbotlang['users']['Discount']['invalidCode'], null, 'HTML');
-        return;
-    }
-    if (intval($SellDiscountlimit['time']) != 0 and time() >= intval($SellDiscountlimit['time'])) {
-        sendmessage($from_id, $textbotlang['users']['Discount']['expired'], null, 'HTML');
-        return;
-    }
-    if (($SellDiscountlimit['limitDiscount'] <= $SellDiscountlimit['usedDiscount'])) {
-        sendmessage($from_id, $textbotlang['users']['Discount']['errorLimit'], null, 'HTML');
-        return;
-    }
-    if ($Checkcodesql >= $SellDiscountlimit['useuser']) {
-        $textoncode = strtr($textbotlang['users']['Discount']['useLimit'], ['{useuser}' => $SellDiscountlimit['useuser']]);
-        sendmessage($from_id, $textoncode, $keyboard, 'HTML');
-        step('home', $from_id);
-        return;
-    }
-    if ($SellDiscountlimit['usefirst'] == "1") {
-        $countinvoice = $pdo->prepare("SELECT * FROM invoice WHERE id_user = ? AND name_product != ? AND  (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold')");
-        $countinvoice->execute([$from_id, $textbotlang['common']['labels']['testServiceName']]);
-        if (($countinvoice)->rowCount() != 0) {
-            sendmessage($from_id, $textbotlang['users']['Discount']['firstdiscount'], null, 'HTML');
-            return;
-        }
-    }
+    $SellDiscountlimit = $resolvedCode['row'];
     sendmessage($from_id, strtr($textbotlang['users']['Discount']['applied'], ['{discount_price}' => $SellDiscountlimit['price']]), null, 'HTML');
     step('payment', $from_id);
     $parts = explode("_", $user['Processing_value_one']);
@@ -4675,11 +4743,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $stmt->execute();
         $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
     }
-    $result = ($SellDiscountlimit['price'] / 100) * $info_product['price_product'];
-
     $info_productmain = $info_product['price_product'];
-    $info_product['price_product'] = $info_product['price_product'] - $result;
-    $info_product['price_product'] = round($info_product['price_product']);
+    $info_product['price_product'] = applyDiscountPercent(applyGlobalSale($info_productmain), $SellDiscountlimit['price']);
     if ($info_product['Service_time'] == 0)
         $info_product['Service_time'] = $textbotlang['users']['status']['unlimited'];
     if (intval($info_product['Volume_constraint']) == 0)
@@ -4693,7 +4758,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             [['text' => $textbotlang['users']['backbtn'], 'callback_data' => "backuser"]]
         ]
     ]);
-    $parametrsendvalue = $text . "_" . $info_product['price_product'];
+    $parametrsendvalue = trim($text) . "_" . $info_product['price_product'];
     update("user", "Processing_value_four", $parametrsendvalue, "id", $from_id);
     sendmessage($from_id, $textin, $paymentDiscount, 'HTML');
 } elseif ($text == $textbotlang['keyboard']['bulkPurchase'] || $datain == "kharidanbuh") {
@@ -4878,7 +4943,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $info_product['Volume_constraint'] = $textbotlang['users']['status']['unlimited'];
     if ($info_product['Service_time'] == 0)
         $info_product['Service_time'] = $textbotlang['users']['status']['unlimited'];
-    $info_product['price_product'] = intval($info_product['price_product']) * intval($user['Processing_value_four']);
+    $info_product['price_product'] = applyGlobalSale(intval($info_product['price_product']) * intval($user['Processing_value_four']));
     $price_product_format = number_format($info_product['price_product']);
     $userbalancepish = number_format($user['Balance']);
     $textin = sprintf($textbotlang['users']['sell']['preInvoice2'], $username_ac, $info_product['name_product'], $info_product['Service_time'], $price_product_format, $info_product['Volume_constraint'], $userbalancepish, $user['Processing_value_four']);
@@ -4908,7 +4973,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     if (empty($info_product['price_product']) || empty($info_product['price_product']))
         return;
-    $priceproduct = $info_product['price_product'] * $user['Processing_value_four'];
+    $priceproduct = applyGlobalSale($info_product['price_product'] * $user['Processing_value_four']);
     Editmessagetext($from_id, $message_id, $text_inline, null);
     $username_ac = $user['Processing_value_tow'];
     $date = time();
@@ -6503,6 +6568,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $extrapricevalue = $eextraprice[$user['agent']];
     update("user", "Processing_value", $usernamepanel, "id", $from_id);
     update("user", "Processing_value_one", $location, "id", $from_id);
+    update("user", "Processing_value_four", "none", "id", $from_id);
 
     $textextra = sprintf($textbotlang['users']['extraVolume']['enterextravolume'], $extrapricevalue);
     sendmessage($from_id, $textextra, $backuser, 'HTML');
@@ -6520,23 +6586,82 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $eextraprice = json_decode($marzban_list_get['priceextravolume'], true);
     $extrapricevalue = $eextraprice[$user['agent']];
     $priceextra = $extrapricevalue * $text;
-    $keyboardsetting = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $textbotlang['users']['extraVolume']['extracheck'], 'callback_data' => 'confirmaextras_' . $priceextra],
-            ]
+    update("user", "Processing_value_tow", $text, "id", $from_id);
+    $extraInvoiceRows = [
+        [
+            ['text' => $textbotlang['users']['extraVolume']['extracheck'], 'callback_data' => 'confirmaextras_' . $priceextra],
         ]
-    ]);
-    $priceextra = number_format($priceextra, 0);
+    ];
+    if (discountCodeEntryEnabled()) {
+        $extraInvoiceRows[] = [
+            ['text' => $textbotlang['users']['Discount']['extraCodeBtn'], 'callback_data' => 'extravolumesdiscount'],
+        ];
+    }
+    $keyboardsetting = json_encode(['inline_keyboard' => $extraInvoiceRows]);
+    $priceextraformat = number_format($priceextra, 0);
     $extrapricevalues = number_format($extrapricevalue, 0);
-    $textextra = sprintf($textbotlang['users']['extraVolume']['extravolumeinvoice'], $extrapricevalues, $priceextra, $text);
+    $textextra = sprintf($textbotlang['users']['extraVolume']['extravolumeinvoice'], $extrapricevalues, $priceextraformat, $text);
+    if (globalSalePercent() > 0) {
+        $textextra .= "\n" . strtr($textbotlang['users']['Discount']['globalsaleapplied'], ['{p}' => globalSalePercent(), '{amount}' => number_format($priceextra - applyGlobalSale($priceextra))]);
+    }
     sendmessage($from_id, $textextra, $keyboardsetting, 'HTML');
     step('home', $from_id);
+} elseif ($datain == "extravolumesdiscount") {
+    if (!discountCodeEntryEnabled()) {
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
+    sendmessage($from_id, $textbotlang['users']['Discount']['getcodesell'], $backuser, 'HTML');
+    step('getcodeextras', $from_id);
+} elseif ($user['step'] == "getcodeextras") {
+    if (!discountCodeEntryEnabled()) {
+        step('home', $from_id);
+        sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+        return;
+    }
+    $invoice_owner = select("invoice", "*", "username", $user['Processing_value'], "select");
+    if (!invoiceBelongsToUser($invoice_owner, $from_id)) {
+        step('home', $from_id);
+        return;
+    }
+    $marzban_list_get = select("marzban_panel", "*", "name_panel", $user['Processing_value_one'], "select");
+    $resolvedCode = resolveDiscountSellCode($text, (string) ($invoice_owner['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'extend'], $from_id);
+    if (!$resolvedCode['ok']) {
+        sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), $backuser, 'HTML');
+        return;
+    }
+    update("user", "Processing_value_four", "dis_" . trim($text), "id", $from_id);
+    $extrapricevalue = json_decode($marzban_list_get['priceextravolume'], true)[$user['agent']] ?? 0;
+    $amount = intval($user['Processing_value_tow']);
+    $gross = $extrapricevalue * $amount;
+    $finalExtra = applyDiscountPercent(applyDiscountPercent(applyGlobalSale($gross), $resolvedCode['row']['price']), $user['pricediscount']);
+    $confirmKeyboard = json_encode(['inline_keyboard' => [[['text' => $textbotlang['users']['extraVolume']['extracheck'], 'callback_data' => 'confirmaextras_' . $gross]]]]);
+    $textextra = strtr($textbotlang['users']['Discount']['applied'], ['{discount_price}' => $resolvedCode['row']['price']])
+        . "\n" . sprintf($textbotlang['users']['extraVolume']['extravolumeinvoice'], number_format($extrapricevalue, 0), number_format($finalExtra, 0), $amount);
+    sendmessage($from_id, $textextra, $confirmKeyboard, 'HTML');
+    step('home', $from_id);
 } elseif (preg_match('/confirmaextras_(\w+)/', $datain, $dataget)) {
-    $volume = $dataget[1];
+    $grossVolume = intval($dataget[1]);
+    $volume = applyGlobalSale($grossVolume);
     $invoice_owner = select("invoice", "*", "username", $user['Processing_value'], "select");
     if (!invoiceBelongsToUser($invoice_owner, $from_id)) {
         return;
+    }
+    $marzban_list_get = select("marzban_panel", "*", "name_panel", $user['Processing_value_one'], "select");
+    $discountCodeUsed = null;
+    $partsdic = explode("_", (string) $user['Processing_value_four']);
+    if (($partsdic[0] ?? '') === 'dis' && ($partsdic[1] ?? '') !== '') {
+        if (!discountCodeEntryEnabled()) {
+            sendmessage($from_id, $textbotlang['users']['Discount']['discountEntryDisabled'], null, 'HTML');
+            return;
+        }
+        $resolvedCode = resolveDiscountSellCode($partsdic[1], (string) ($invoice_owner['code_product'] ?? 'all'), (string) $marzban_list_get['code_panel'], (string) $user['agent'], ['all', 'extend'], $from_id);
+        if (!$resolvedCode['ok']) {
+            sendmessage($from_id, discountSellErrorText($resolvedCode['error'], $resolvedCode['row'], $textbotlang), null, 'HTML');
+            return;
+        }
+        $volume = applyDiscountPercent($volume, $resolvedCode['row']['price']);
+        $discountCodeUsed = $partsdic[1];
     }
     if ($user['Balance'] < $volume && $user['agent'] != "n2") {
         $marzbandirectpay = select('shopSetting', "*", "Namevalue", "statusdirectpabuy", "select")['value'];
@@ -6599,7 +6724,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     $DataUserOut = panelUserCached($user['Processing_value_one'], $user['Processing_value'], 30);
-    $data_limit = ($DataUserOut['data_limit'] ?? 0) + (intval($volume) / intval($extrapricevalue) * pow(1024, 3));
+    $data_limit = ($DataUserOut['data_limit'] ?? 0) + ($grossVolume / max(1, intval($extrapricevalue)) * pow(1024, 3));
     $stmt = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price) VALUES (:id_user, :username, :value, :type, :time, :price)");
     $value = $data_limit;
     $dateacc = date('Y/m/d H:i:s');
@@ -6612,7 +6737,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ':time' => $dateacc,
         ':price' => $volume,
     ]);
-    $data_limit_new = (intval($volume) / intval($extrapricevalue));
+    $data_limit_new = ($grossVolume / max(1, intval($extrapricevalue)));
     $extra_volume = $ManagePanel->extra_volume($user['Processing_value'], $marzban_list_get['code_panel'], $data_limit_new);
     if (!is_array($extra_volume) || ($extra_volume['status'] ?? false) == false) {
         addBalance($from_id, $volume);
@@ -6631,6 +6756,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     bustPanelDataCache($marzban_list_get['name_panel'], $user['Processing_value']);
+    if ($discountCodeUsed !== null && consumeDiscountSellCode($discountCodeUsed, $from_id)) {
+        update("user", "Processing_value_four", "none", "id", $from_id);
+    }
     $back = json_encode([
         'inline_keyboard' => [
             [
@@ -6639,7 +6767,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ]
     ]);
     sendmessage($from_id, $textbotlang['users']['extend']['thanks'], $back, 'HTML');
-    $volumes = $volume / $extrapricevalue;
+    $volumes = $grossVolume / max(1, intval($extrapricevalue));
     $volumes = number_format($volumes, 0);
     $text_report = sprintf($textbotlang['Admin']['reportgroup']['volumePurchase'], $from_id, $volumes, $volume, $user['Balance'], $user['Processing_value']);
     if (strlen($setting['Channel_Report']) > 0) {
@@ -7265,7 +7393,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             ]
         ]
     ]);
-    sendmessage($from_id, sprintf($textbotlang['users']['extend']['renewalinvoice'], $username, $prodcut['name_product'], $prodcut['price_product'], $prodcut['Service_time'], $prodcut['Volume_constraint'], $prodcut['note'], $user['Balance']), $keyboardextend, 'html');
+    sendmessage($from_id, sprintf($textbotlang['users']['extend']['renewalinvoice'], $username, $prodcut['name_product'], applyGlobalSale($prodcut['price_product']), $prodcut['Service_time'], $prodcut['Volume_constraint'], $prodcut['note'], $user['Balance']), $keyboardextend, 'html');
 } elseif (preg_match('/^confirmserivces-(.*)-(.*)/', $datain, $dataget)) {
     $codeproduct = $dataget[1];
     $usernamePanelExtends = $dataget[2];
@@ -7291,6 +7419,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, $textbotlang['users']['extend']['renewalerror'], $keyboard, 'HTML');
         return;
     }
+    $prodcut['price_product'] = applyGlobalSale($prodcut['price_product']);
     if ($user['Balance'] < $prodcut['price_product'] && $user['agent'] != "n2") {
         $marzbandirectpay = select('shopSetting', "*", "Namevalue", "statusdirectpabuy", "select")['value'];
         if ($marzbandirectpay == "offdirectbuy") {

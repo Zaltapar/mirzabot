@@ -796,6 +796,7 @@ function mini_services(array $data, string $method): void
                 if ($countorder != 0)
                     continue;
             }
+            $result['price_product'] = applyGlobalSale($result['price_product']);
             if (intval($user_info['pricediscount']) != 0) {
                 $resultper = ($result['price_product'] * $user_info['pricediscount']) / 100;
                 $result['price_product'] = $result['price_product'] - $resultper;
@@ -816,6 +817,7 @@ function mini_services(array $data, string $method): void
         echo json_encode([
             'status' => true,
             'msg' => "Successful",
+            'discount_entry' => discountCodeEntryEnabled(),
             'obj' => $product_list
         ]);
     } else {
@@ -857,7 +859,7 @@ function mini_custom_price(array $data, string $method): void
         $traffic_price = panelAgentValue($panel['pricecustomvolume'], $agentKey);
         $time_price = panelAgentValue($panel['pricecustomtime'], $agentKey);
         if (intval($statuscustomvolume) == 1 && $panel['type'] != "Manualsale") {
-            $price = ($traffic_price * mini_scalar_int($data, 'traffic_gb')) + ($time_price * mini_scalar_int($data, 'time_days'));
+            $price = applyGlobalSale(($traffic_price * mini_scalar_int($data, 'traffic_gb')) + ($time_price * mini_scalar_int($data, 'time_days')));
         } else {
             $price = false;
         }
@@ -921,6 +923,48 @@ function mini_idempotency_store(PDO $pdo, string $userId, string $action, string
     } catch (Throwable $e) {
         error_log('idempotency store: ' . $e->getMessage());
     }
+}
+
+/**
+ * Validate the optional `discount_code` field of a purchase request.
+ * Returns ['ok' => bool, 'code' => string, 'percent' => float,
+ * 'error' => string, 'row' => array|null].
+ */
+function mini_resolve_discount(array $data, array $user, array $panel, string $productCode, array $types): array
+{
+    $result = ['ok' => true, 'code' => '', 'percent' => 0.0, 'error' => '', 'row' => null];
+    $raw = $data['discount_code'] ?? null;
+    if (!is_scalar($raw) || trim((string) $raw) === '') {
+        return $result;
+    }
+    if (!discountCodeEntryEnabled()) {
+        $result['ok'] = false;
+        $result['error'] = 'discount_disabled';
+        return $result;
+    }
+    $code = trim((string) $raw);
+    $resolved = resolveDiscountSellCode($code, $productCode, (string) ($panel['code_panel'] ?? ''), (string) ($user['agent'] ?? ''), $types, $user['id']);
+    if (!$resolved['ok']) {
+        $result['ok'] = false;
+        $result['error'] = (string) $resolved['error'];
+        $result['row'] = $resolved['row'];
+        return $result;
+    }
+    $result['code'] = $code;
+    $result['percent'] = (float) $resolved['row']['price'];
+    $result['row'] = $resolved['row'];
+
+    return $result;
+}
+
+function mini_discount_error_message(array $discount): string
+{
+    global $textbotlang;
+    if (($discount['error'] ?? '') === 'discount_disabled') {
+        return (string) ($textbotlang['users']['Discount']['discountEntryDisabled'] ?? 'Discount code entry is disabled.');
+    }
+
+    return discountSellErrorText($discount['error'] ?? '', $discount['row'] ?? null, $textbotlang);
 }
 
 function mini_purchase(array $data, string $method): void
@@ -1094,6 +1138,16 @@ function mini_purchase(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
         return;
     }
+    $discount = mini_resolve_discount($data, $user_info, $panel, (string) ($product['code_product'] ?? 'all'), ['all', 'buy']);
+    if (!$discount['ok']) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => mini_discount_error_message($discount), 'obj' => []]);
+        return;
+    }
+    $product['price_product'] = applyGlobalSale($product['price_product']);
+    if ($discount['percent'] > 0) {
+        $product['price_product'] = applyDiscountPercent($product['price_product'], $discount['percent']);
+    }
     if (intval($user_info['pricediscount']) != 0) {
         $result = ($product['price_product'] * $user_info['pricediscount']) / 100;
         $product['price_product'] = $product['price_product'] - $result;
@@ -1218,6 +1272,9 @@ function mini_purchase(array $data, string $method): void
         return;
     }
 
+    if ($discount['code'] !== '') {
+        consumeDiscountSellCode($discount['code'], $user_info['id']);
+    }
     $config = "";
     $output_config_link = $panel['sublink'] == "onsublink" ? ($dataoutput['subscription_url'] ?? "") : "";
     if ($panel['config'] == "onconfig" && is_array($dataoutput['configs'] ?? null)) {
@@ -1407,14 +1464,29 @@ function mini_extra_service_state(string $status): bool
     return in_array($status, ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true);
 }
 
-/** Same formula as index.php: role unit price x amount, then the account discount. */
-function mini_extra_price(int $unitPrice, int $amount, int $discountPercent): int
+/**
+ * Same formula as index.php: role unit price x amount, then each discount in
+ * order (global sale, discount code, account discount). The last two
+ * arguments are optional so existing 3-argument callers keep their result.
+ */
+function mini_extra_price(int $unitPrice, int $amount, int $discountPercent, int $salePercent = 0, int $codePercent = 0): int
 {
-    $gross = $unitPrice * $amount;
-    if ($discountPercent <= 0) {
-        return $gross;
+    $price = (float) ($unitPrice * $amount);
+    foreach ([$salePercent, $codePercent, $discountPercent] as $percent) {
+        $percent = (float) $percent;
+        if ($percent <= 0) {
+            continue;
+        }
+        if (function_exists('applyDiscountPercent')) {
+            $price = (float) applyDiscountPercent($price, $percent);
+        } else {
+            // Keep this helper self-contained when it is evaluated in isolation.
+            $percent = min($percent, 100);
+            $price = max(0, $price - ($price * $percent) / 100);
+        }
     }
-    return max(0, (int) round($gross - ($gross * $discountPercent) / 100));
+
+    return (int) max(0, round($price));
 }
 
 /** Post-purchase panel snapshot with the same field names as the service detail. */
@@ -1489,6 +1561,8 @@ function mini_extra_options(array $data, string $method): void
             'username' => $username,
             'balance' => (int) ($usercheck['Balance'] ?? 0),
             'discount' => (int) ($usercheck['pricediscount'] ?? 0),
+            'sale' => globalSalePercent(),
+            'discount_entry' => discountCodeEntryEnabled(),
             'volume' => $config['volume'],
             'time' => $config['time'],
         ],
@@ -1569,8 +1643,14 @@ function mini_extra_purchase(array $data, string $method): void
         return;
     }
 
+    $discount = mini_resolve_discount($data, $usercheck, $panel, (string) ($invoice['code_product'] ?? 'all'), ['all', 'extend']);
+    if (!$discount['ok']) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => mini_discount_error_message($discount), 'obj' => []]);
+        return;
+    }
     $unitPrice = (int) $offer['unit_price'];
-    $price = mini_extra_price($unitPrice, $amount, (int) ($usercheck['pricediscount'] ?? 0));
+    $price = mini_extra_price($unitPrice, $amount, (int) ($usercheck['pricediscount'] ?? 0), globalSalePercent(), (int) round($discount['percent']));
 
     // Atomic debit: the UPDATE only succeeds when the balance (or the n2
     // credit line) covers the price, so two requests can never overdraw.
@@ -1633,6 +1713,9 @@ function mini_extra_purchase(array $data, string $method): void
     }
 
     bustPanelDataCache($panelName, $username);
+    if ($discount['code'] !== '') {
+        consumeDiscountSellCode($discount['code'], $usercheck['id']);
+    }
 
     // Persist the purchase exactly like index.php's wallet-paid extra flow.
     $recordValue = $type === 'volume'
@@ -1844,7 +1927,7 @@ function mini_renew(array $data, string $method): void
             return;
         }
     }
-    $price = max(0, (float) $product['price_product']);
+    $price = applyGlobalSale(max(0, (float) $product['price_product']));
     if (intval($usercheck['pricediscount']) != 0) {
         $price = max(0, $price - ($price * (float) $usercheck['pricediscount']) / 100);
     }

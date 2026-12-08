@@ -5798,11 +5798,30 @@ elseif ($datain == "systemsms") {
             ],
         ]
     ]);
+    $statusglobalsale = (string) getShopSettingValue('statusglobalsale', 'offglobalsale');
+    $statusdiscountcode = (string) getShopSettingValue('statusdiscountcode', 'ondiscountcode');
+    $globalsalepercent = intval(getShopSettingValue('globalsalepercent', 0));
+    $Bot_StatusRows = json_decode($Bot_Status, true);
+    $Bot_StatusRows['inline_keyboard'][] = [
+        ['text' => $statusglobalsale === 'onglobalsale' ? $textbotlang['Admin']['Status']['statuson'] : $textbotlang['Admin']['Status']['statusoff'], 'callback_data' => "editshops-globalsale-" . $statusglobalsale],
+        ['text' => sprintf($textbotlang['keyboard']['globalSalePercent'], $globalsalepercent), 'callback_data' => "globalsalepercent"],
+    ];
+    $Bot_StatusRows['inline_keyboard'][] = [
+        ['text' => $statusdiscountcode === 'ondiscountcode' ? $textbotlang['Admin']['Status']['statuson'] : $textbotlang['Admin']['Status']['statusoff'], 'callback_data' => "editshops-discountentry-" . $statusdiscountcode],
+        ['text' => $textbotlang['keyboard']['manageDiscountCode'], 'callback_data' => "discountcode_list"],
+    ];
+    $Bot_Status = json_encode($Bot_StatusRows);
     sendmessage($from_id, $textbotlang['Admin']['Status']['botTitle'], $Bot_Status, 'HTML');
 } elseif (preg_match('/^editshops-(.*)-(.*)/', $datain, $dataget)) {
     $type = $dataget[1];
     $value = $dataget[2];
-    if ($type == "extravolunme") {
+    if ($type == "globalsale") {
+        $valuenew = $value == "onglobalsale" ? "offglobalsale" : "onglobalsale";
+        setShopSettingValue('statusglobalsale', $valuenew);
+    } elseif ($type == "discountentry") {
+        $valuenew = $value == "ondiscountcode" ? "offdiscountcode" : "ondiscountcode";
+        setShopSettingValue('statusdiscountcode', $valuenew);
+    } elseif ($type == "extravolunme") {
         if ($value == "onextra") {
             $valuenew = "offextra";
         } else {
@@ -5970,7 +5989,32 @@ elseif ($datain == "systemsms") {
             ],
         ]
     ]);
+    $statusglobalsale = (string) getShopSettingValue('statusglobalsale', 'offglobalsale');
+    $statusdiscountcode = (string) getShopSettingValue('statusdiscountcode', 'ondiscountcode');
+    $globalsalepercent = intval(getShopSettingValue('globalsalepercent', 0));
+    $Bot_StatusRows = json_decode($Bot_Status, true);
+    $Bot_StatusRows['inline_keyboard'][] = [
+        ['text' => $statusglobalsale === 'onglobalsale' ? $textbotlang['Admin']['Status']['statuson'] : $textbotlang['Admin']['Status']['statusoff'], 'callback_data' => "editshops-globalsale-" . $statusglobalsale],
+        ['text' => sprintf($textbotlang['keyboard']['globalSalePercent'], $globalsalepercent), 'callback_data' => "globalsalepercent"],
+    ];
+    $Bot_StatusRows['inline_keyboard'][] = [
+        ['text' => $statusdiscountcode === 'ondiscountcode' ? $textbotlang['Admin']['Status']['statuson'] : $textbotlang['Admin']['Status']['statusoff'], 'callback_data' => "editshops-discountentry-" . $statusdiscountcode],
+        ['text' => $textbotlang['keyboard']['manageDiscountCode'], 'callback_data' => "discountcode_list"],
+    ];
+    $Bot_Status = json_encode($Bot_StatusRows);
     Editmessagetext($from_id, $message_id, $textbotlang['Admin']['Status']['botTitle'], $Bot_Status);
+} elseif ($datain == "globalsalepercent" && $adminrulecheck['rule'] == "administrator") {
+    sendmessage($from_id, $textbotlang['Admin']['Status']['askGlobalSalePercent'], $backadmin, 'HTML');
+    step('get_globalsale_percent', $from_id);
+} elseif ($user['step'] == "get_globalsale_percent") {
+    $percentText = trim((string) $text);
+    if (!ctype_digit($percentText) || intval($percentText) > 100) {
+        sendmessage($from_id, $textbotlang['Admin']['Status']['invalidPercent'], $backadmin, 'HTML');
+        return;
+    }
+    setShopSettingValue('globalsalepercent', (string) intval($percentText));
+    step('home', $from_id);
+    sendmessage($from_id, sprintf($textbotlang['Admin']['Status']['globalSalePercentSaved'], intval($percentText)), $shopkeyboard, 'HTML');
 } elseif (preg_match('/rejectremoceserviceadmin-(\w+)/', $datain, $dataget)) {
     $id_invoice = $dataget[1];
     $invoice = select("invoice", "*", "id_invoice", $id_invoice, "select");

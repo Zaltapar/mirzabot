@@ -686,6 +686,222 @@ function getPaySettingValue($name, $default = null)
 
     return $default;
 }
+/**
+ * Per-request cache for shopSetting values (same idea as getSelectCacheStore).
+ */
+function &getShopSettingCache()
+{
+    static $cache = [];
+
+    return $cache;
+}
+
+function getShopSettingValue($name, $default = null)
+{
+    $key = (string) $name;
+    $cache = &getShopSettingCache();
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
+    }
+
+    $row = select("shopSetting", "value", "Namevalue", $key, "select");
+    $value = is_array($row) && array_key_exists('value', $row) ? $row['value'] : $default;
+    $cache[$key] = $value;
+
+    return $value;
+}
+
+/**
+ * Write a shopSetting value, creating the row on installs that predate it.
+ * update() is a plain UPDATE, so a missing row would silently save nothing.
+ */
+function setShopSettingValue($name, $value): void
+{
+    global $pdo;
+
+    $name = (string) $name;
+    if (rowExists("shopSetting", "Namevalue", $name)) {
+        update("shopSetting", "value", $value, "Namevalue", $name);
+    } else {
+        $stmt = $pdo->prepare("INSERT INTO shopSetting (Namevalue, value) VALUES (?, ?)");
+        $stmt->execute([$name, (string) $value]);
+        clearSelectCache('shopSetting');
+    }
+
+    $cache = &getShopSettingCache();
+    $cache[$name] = $value;
+}
+
+/**
+ * Site-wide sale percentage. 0 when the sale is off, so callers can treat it
+ * as "no discount" without a separate status check.
+ */
+function globalSalePercent(): int
+{
+    if ((string) getShopSettingValue('statusglobalsale', 'offglobalsale') !== 'onglobalsale') {
+        return 0;
+    }
+    $percent = (int) getShopSettingValue('globalsalepercent', 0);
+
+    return max(0, min(100, $percent));
+}
+
+/**
+ * The single percentage-discount calculation used by every price site.
+ * Prices are integer Toman, so the final value is rounded once.
+ */
+function applyDiscountPercent($price, $percent)
+{
+    $price = (float) $price;
+    $percent = (float) $percent;
+    if ($price <= 0) {
+        return 0;
+    }
+    if ($percent <= 0) {
+        return (int) round($price);
+    }
+    if ($percent > 100) {
+        $percent = 100;
+    }
+
+    return (int) max(0, round($price - ($price * $percent) / 100));
+}
+
+/**
+ * Apply the global sale exactly once. Always call this on a base price,
+ * never on a value it already returned.
+ */
+function applyGlobalSale($price)
+{
+    return applyDiscountPercent($price, globalSalePercent());
+}
+
+function discountCodeEntryEnabled(): bool
+{
+    // Codes existed before this switch, so the default must stay enabled.
+    return (string) getShopSettingValue('statusdiscountcode', 'ondiscountcode') !== 'offdiscountcode';
+}
+
+/**
+ * Validate a DiscountSell code for one order context.
+ *
+ * Scope mirrors the existing buy/renew handlers: product (or all), panel
+ * (or /all), agent (or allusers) and section type. Returns
+ * ['ok' => bool, 'row' => array|null, 'error' => string].
+ */
+function resolveDiscountSellCode($code, $productCode, $panelCode, $agent, array $types, $userId)
+{
+    global $pdo, $textbotlang;
+
+    $result = ['ok' => false, 'row' => null, 'error' => 'invalidCode'];
+    $code = trim((string) $code);
+    if ($code === '' || !preg_match('/^[A-Za-z0-9]+$/', $code)) {
+        return $result;
+    }
+
+    $types = array_values(array_unique(array_filter(array_map('strval', $types), static function ($type) {
+        return $type !== '';
+    })));
+    if ($types === []) {
+        $types = ['all'];
+    }
+
+    $params = [
+        ':code_product' => (string) $productCode,
+        ':code_panel' => (string) $panelCode,
+        ':codeDiscount' => $code,
+        ':agent' => (string) $agent,
+    ];
+    $placeholders = [];
+    foreach ($types as $index => $type) {
+        $placeholder = ':type' . $index;
+        $placeholders[] = $placeholder;
+        $params[$placeholder] = $type;
+    }
+
+    $stmt = $pdo->prepare("SELECT * FROM DiscountSell WHERE (code_product = :code_product OR code_product = 'all') AND (code_panel = :code_panel OR code_panel = '/all') AND codeDiscount = :codeDiscount AND (agent = :agent OR agent = 'allusers') AND type IN (" . implode(', ', $placeholders) . ") LIMIT 1");
+    $stmt->execute($params);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        return $result;
+    }
+    $result['row'] = $row;
+
+    if (intval($row['time']) != 0 && time() >= intval($row['time'])) {
+        $result['error'] = 'expired';
+        return $result;
+    }
+    if (intval($row['limitDiscount']) <= intval($row['usedDiscount'])) {
+        $result['error'] = 'errorLimit';
+        return $result;
+    }
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM Giftcodeconsumed WHERE id_user = ? AND code = ?");
+    $stmt->execute([(string) $userId, $code]);
+    if ((int) $stmt->fetchColumn() >= intval($row['useuser'])) {
+        $result['error'] = 'useLimit';
+        return $result;
+    }
+
+    if ((string) $row['usefirst'] === '1') {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE id_user = ? AND name_product != ? AND LOWER(COALESCE(Status, '')) IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold')");
+        $stmt->execute([(string) $userId, (string) ($textbotlang['common']['labels']['testServiceName'] ?? '')]);
+        if ((int) $stmt->fetchColumn() > 0) {
+            $result['error'] = 'firstdiscount';
+            return $result;
+        }
+    }
+
+    $result['ok'] = true;
+    $result['error'] = '';
+
+    return $result;
+}
+
+/** Atomically spend one use of a code and record it for the per-user limit. */
+function consumeDiscountSellCode($code, $userId): bool
+{
+    global $pdo;
+
+    $code = trim((string) $code);
+    if ($code === '') {
+        return false;
+    }
+    try {
+        $stmt = $pdo->prepare("UPDATE DiscountSell SET usedDiscount = CAST(usedDiscount AS UNSIGNED) + 1 WHERE codeDiscount = ? AND CAST(usedDiscount AS UNSIGNED) < CAST(limitDiscount AS UNSIGNED)");
+        $stmt->execute([$code]);
+        if ($stmt->rowCount() !== 1) {
+            return false;
+        }
+        $stmt = $pdo->prepare("INSERT INTO Giftcodeconsumed (id_user, code) VALUES (?, ?)");
+        $stmt->execute([(string) $userId, $code]);
+        clearSelectCache('DiscountSell');
+
+        return true;
+    } catch (Throwable $e) {
+        error_log('Discount code consume failed: ' . $e->getMessage());
+        return false;
+    }
+}
+
+function discountSellErrorText($error, $row, $textbotlang)
+{
+    switch ((string) $error) {
+        case 'expired':
+            return $textbotlang['users']['Discount']['expired'];
+        case 'errorLimit':
+            return $textbotlang['users']['Discount']['errorLimit'];
+        case 'useLimit':
+            return strtr($textbotlang['users']['Discount']['useLimit'], ['{useuser}' => is_array($row) ? ($row['useuser'] ?? '') : '']);
+        case 'firstdiscount':
+            return $textbotlang['users']['Discount']['firstdiscount'];
+        case 'notcode':
+            return $textbotlang['users']['Discount']['notcode'];
+        default:
+            return $textbotlang['users']['Discount']['invalidCode'];
+    }
+}
+
 function generateUUID()
 {
     $data = openssl_random_pseudo_bytes(16);
@@ -3051,6 +3267,9 @@ function DirectPayment($order_id, $image = 'images.jpg')
         }
         update("service_other", "output", json_encode($extra_volume), "id", $service_order['id']);
         update("service_other", "status", "paid", "id", $service_order['id']);
+        if (!empty($serviceParams['discount_code'])) {
+            consumeDiscountSellCode((string) $serviceParams['discount_code'], $Balance_id['id']);
+        }
         trackUserAction($nameloc['id_user'] ?? $Balance_id['id'], 'service', 'Extra_volume');
         bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
         $keyboardextrafnished = json_encode([
@@ -3118,6 +3337,9 @@ function DirectPayment($order_id, $image = 'images.jpg')
         }
         update("service_other", "output", json_encode($extra_time), "id", $service_order['id']);
         update("service_other", "status", "paid", "id", $service_order['id']);
+        if (!empty($serviceParams['discount_code'])) {
+            consumeDiscountSellCode((string) $serviceParams['discount_code'], $Balance_id['id']);
+        }
         trackUserAction($nameloc['id_user'] ?? $Balance_id['id'], 'service', 'Extra_time');
         bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
         $keyboardextrafnished = json_encode([
@@ -5371,7 +5593,7 @@ function extend_product_keyboard(array $invoice, array $user, ?string $category,
         $hidden = json_decode((string) ($row['hide_panel'] ?? ''), true);
         if (is_array($hidden) && in_array($invoice['Service_location'], $hidden))
             continue;
-        $price = $row['price_product'];
+        $price = applyGlobalSale($row['price_product']);
         if (intval($user['pricediscount']) != 0)
             $price = $price - ($price * $user['pricediscount']) / 100;
         $label = $row['name_product'];
