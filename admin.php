@@ -3419,23 +3419,27 @@ elseif ($datain == "systemsms") {
 
         // Hard delete is refused while invoices still reference the panel:
         // invoices/payments/history must never be removed by a panel delete.
-        $invoiceRefStmt = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE Service_location = ?");
-        $invoiceRefStmt->execute([$panelName]);
-        $invoiceRefCount = (int) $invoiceRefStmt->fetchColumn();
-        if ($invoiceRefCount > 0) {
-            error_log(sprintf('panel delete refused: %s is referenced by %d invoice(s)', $panelName, $invoiceRefCount));
-            sendmessage(
-                $from_id,
-                sprintf('This panel is referenced by %d invoice(s) and was not deleted. Products and billing history were left untouched.', $invoiceRefCount),
-                $keyboardadmin,
-                'HTML'
-            );
-            step('home', $from_id);
-            return;
-        }
-
+        // The count runs inside the transaction so a concurrent invoice insert
+        // cannot slip in between the check and the delete.
         $pdo->beginTransaction();
+        $committed = false;
         try {
+            $invoiceRefStmt = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE Service_location = ?");
+            $invoiceRefStmt->execute([$panelName]);
+            $invoiceRefCount = (int) $invoiceRefStmt->fetchColumn();
+            if ($invoiceRefCount > 0) {
+                $pdo->rollBack();
+                error_log(sprintf('panel delete refused: %s is referenced by %d invoice(s)', $panelName, $invoiceRefCount));
+                sendmessage(
+                    $from_id,
+                    sprintf('This panel is referenced by %d invoice(s) and was not deleted. Products and billing history were left untouched.', $invoiceRefCount),
+                    $keyboardadmin,
+                    'HTML'
+                );
+                step('home', $from_id);
+                return;
+            }
+
             // Products of the panel are disabled, never deleted.
             $disableProducts = $pdo->prepare("UPDATE product SET status_product = 'disable' WHERE Location = ?");
             $disableProducts->execute([$panelName]);
@@ -3444,15 +3448,28 @@ elseif ($datain == "systemsms") {
             $stmt->bindParam(':name_panel', $panelName, PDO::PARAM_STR);
             $stmt->execute();
             $pdo->commit();
-            clearSelectCache('marzban_panel');
-            clearSelectCache('product');
+            $committed = true;
+            try {
+                clearSelectCache('marzban_panel');
+                clearSelectCache('product');
+            } catch (Throwable $cacheError) {
+                // The delete is committed; a cache failure is not a delete failure.
+                error_log('panel delete cache clear failed: ' . $cacheError->getMessage());
+            }
             sendmessage($from_id, $textbotlang['Admin']['managepanel']['removedPanel'], $keyboardadmin, 'HTML');
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             error_log('panel delete failed: ' . $e->getMessage());
-            sendmessage($from_id, 'Deleting the panel failed. Nothing was changed.', $keyboardadmin, 'HTML');
+            sendmessage(
+                $from_id,
+                $committed
+                    ? 'The panel was deleted, but the confirmation message could not be sent.'
+                    : 'Deleting the panel failed. Nothing was changed.',
+                $keyboardadmin,
+                'HTML'
+            );
         }
     }
     step('home', $from_id);

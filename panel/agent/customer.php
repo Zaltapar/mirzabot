@@ -36,8 +36,7 @@ if ($customerId !== null) {
     if ($botsaz !== null) {
         // The caller id is authenticated and equals botsaz.id_user; the bot
         // username comes from the caller's own row, never from the request.
-        $instanceName = $repId . $botsaz['username'];
-        $balance = agent_wallet_balance(dirname(__DIR__, 2), $instanceName, $customerId);
+        $balance = agent_wallet_balance(dirname(__DIR__, 2), $repId, (string) $botsaz['username'], $customerId);
     }
 }
 

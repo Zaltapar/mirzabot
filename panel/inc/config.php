@@ -251,6 +251,38 @@ function auth_denied_response(): void
     exit;
 }
 
+/**
+ * Record web-panel activity for the authenticated admin.
+ *
+ * cronbot/owner_inactive.php measures inactivity of ALL admin accounts
+ * combined (the newest activity of any admin keeps the bot alive). That is
+ * intentional: a managed bot is active if any admin is active. The main bot
+ * writes user.last_message_time on every admin message; this function makes
+ * web-panel use count as activity too, writing the same timestamp at most
+ * once per 5 minutes per admin row.
+ */
+function record_admin_panel_activity(PDO $pdo, string $adminId): void
+{
+    $adminId = trim($adminId);
+    if ($adminId === '') {
+        return;
+    }
+    $now = time();
+    try {
+        // Conditional UPDATE: the row is only written when its stored
+        // activity is older than the throttle window, so concurrent panel
+        // requests cannot produce more than one write per window.
+        $stmt = $pdo->prepare(
+            "UPDATE user SET last_message_time = ?
+             WHERE id = ? AND (last_message_time IS NULL OR CAST(last_message_time AS UNSIGNED) < ?)"
+        );
+        $stmt->execute([$now, $adminId, $now - 300]);
+    } catch (Throwable $e) {
+        // Activity tracking is best effort: never break the panel for it.
+        error_log('panel activity update failed: ' . $e->getMessage());
+    }
+}
+
 function require_auth(): void
 {
     if (session_status() === PHP_SESSION_NONE)
@@ -265,6 +297,7 @@ function require_auth(): void
             session_destroy();
             auth_denied_response();
         }
+        record_admin_panel_activity($pdo, (string) $admin['id_admin']);
     } catch (Exception $e) {
         session_destroy();
         auth_denied_response();
@@ -290,7 +323,8 @@ function csrf_check_value(string $token): bool
 function csrf_check_post(): void
 {
     global $textbotlang;
-    if (!csrf_check_value($_POST['_csrf'] ?? '')) {
+    $token = $_POST['_csrf'] ?? null;
+    if (!csrf_check_value(is_string($token) ? $token : '')) {
         http_response_code(403);
         die($textbotlang['panel']['configInvalidRequest']);
     }
@@ -299,7 +333,8 @@ function csrf_check_post(): void
 function csrf_check_get(): void
 {
     global $textbotlang;
-    if (!csrf_check_value($_GET['_csrf'] ?? '')) {
+    $token = $_GET['_csrf'] ?? null;
+    if (!csrf_check_value(is_string($token) ? $token : '')) {
         http_response_code(403);
         die($textbotlang['panel']['configInvalidRequest']);
     }

@@ -9,11 +9,14 @@ require_once __DIR__ . '/../function.php';
 /*
  * Disable the bot when the owner has not interacted with it for too long.
  *
- * owner_inactive_days = 0 (default) keeps the job a no-op. Owner activity is
- * the newest user.last_message_time among the rows whose id matches an admin
- * id_admin (admins talk to the bot through the same user rows). When the
- * threshold is exceeded Bot_Status is switched to botstatusoff and reported.
- * This job NEVER sets Bot_Status back on: re-enabling is a manual admin action.
+ * owner_inactive_days = 0 (default) keeps the job a no-op. Activity is the
+ * newest user.last_message_time among the rows whose id matches an admin
+ * id_admin (admins talk to the bot through the same user rows, and the web
+ * panel records its own activity there too). This intentionally measures
+ * inactivity of ALL admin accounts combined: a managed bot is active if any
+ * admin is active. When the threshold is exceeded Bot_Status is switched to
+ * botstatusoff and reported. This job NEVER sets Bot_Status back on:
+ * re-enabling is a manual admin action (the web panel settings page offers it).
  */
 (static function (PDO $pdo): void {
     $setting = select("setting", "*");
@@ -40,7 +43,9 @@ require_once __DIR__ . '/../function.php';
         return;
     }
 
-    $update = $pdo->prepare("UPDATE setting SET Bot_Status = ? WHERE Bot_Status <> ?");
+    // A NULL Bot_Status means "not off": match it explicitly, because
+    // `NULL <> 'botstatusoff'` is NULL and would update zero rows.
+    $update = $pdo->prepare("UPDATE setting SET Bot_Status = ? WHERE Bot_Status IS NULL OR Bot_Status <> ?");
     $update->execute(['botstatusoff', 'botstatusoff']);
     if ($update->rowCount() < 1) {
         return;

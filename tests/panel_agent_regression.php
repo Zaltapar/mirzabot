@@ -104,6 +104,10 @@ check(
     strpos($requireAgent, 'agent_is_agent(') !== false
 );
 check(
+    'require_agent refuses blocked representatives',
+    strpos($requireAgent, "User_Status") !== false && strpos($requireAgent, "=== 'block'") !== false
+);
+check(
     'require_agent loads the sales bot by session id',
     strpos($requireAgent, 'FROM botsaz WHERE id_user = ?') !== false
 );
@@ -208,10 +212,11 @@ check(
     strpos($issueFn, 'SET used_at = ? WHERE user_id = ? AND used_at IS NULL') !== false
 );
 check(
-    'wrong attempts are capped',
+    'wrong attempts are capped atomically before the hash check',
     strpos($helper, 'const AGENT_OTP_MAX_ATTEMPTS = 5;') !== false
     && strpos($verifyFn, 'attempts = attempts + 1') !== false
-    && strpos($verifyFn, 'attempts >= AGENT_OTP_MAX_ATTEMPTS') !== false
+    && strpos($verifyFn, 'attempts < ?') !== false
+    && strpos($verifyFn, 'rowCount() !== 1') !== false
 );
 check(
     'codes are single use',
@@ -224,6 +229,12 @@ check(
     && strpos($helper, 'const AGENT_OTP_RATE_MAX = 3;') !== false
     && strpos($rateFn, 'WHERE user_id = ? AND ip = ? AND created_at >= ?') !== false
     && strpos($rateFn, '>= AGENT_OTP_RATE_MAX') !== false
+);
+check(
+    'issuance is also capped globally per IP',
+    strpos($helper, 'const AGENT_OTP_RATE_MAX_IP = 10;') !== false
+    && strpos($rateFn, 'WHERE ip = ? AND created_at >= ?') !== false
+    && strpos($rateFn, '>= AGENT_OTP_RATE_MAX_IP') !== false
 );
 check(
     'the login page checks the rate limit before issuing',
@@ -253,6 +264,10 @@ check(
     strpos($login, "agent IN ('n', 'n2')") !== false
 );
 check(
+    'blocked representatives get no code',
+    strpos($login, "User_Status <> 'block'") !== false
+);
+check(
     'the login response does not reveal whether the id is a representative',
     strpos($login, 'agentLoginSent') !== false
     && strpos($login, 'not found') === false
@@ -264,8 +279,14 @@ check(
 
 check(
     'the login form POST is CSRF checked',
-    strpos($login, "csrf_check_value(\$_POST['_csrf'] ?? '')") !== false
+    strpos($login, "\$csrfToken = \$_POST['_csrf'] ?? null;") !== false
+    && strpos($login, 'is_string($csrfToken)') !== false
+    && strpos($login, 'csrf_check_value(is_string($csrfToken) ? $csrfToken : \'\')') !== false
     && strpos($login, 'name="_csrf"') !== false
+);
+check(
+    'csrf_check_post guards a non-string token',
+    strpos($helper, "is_string(\$token) ? \$token : ''") !== false
 );
 check(
     'settings POSTs are CSRF checked',
@@ -336,7 +357,13 @@ check(
     'the settings page merges into a locked fresh setting before writing',
     strpos($pageFiles['settings.php'], 'agent_prices_merge($lockedSetting, $updates)') !== false
     && strpos($pageFiles['settings.php'], 'FOR UPDATE') !== false
-    && strpos($pageFiles['settings.php'], 'UPDATE botsaz SET setting = ? WHERE id_user = ?') !== false
+    && strpos($pageFiles['settings.php'], 'UPDATE botsaz SET setting = ? WHERE id = ?') !== false
+);
+check(
+    'the settings page updates one row and checks rowCount',
+    strpos($pageFiles['settings.php'], 'WHERE id = ?') !== false
+    && strpos($pageFiles['settings.php'], 'rowCount() < 1') !== false
+    && strpos($pageFiles['settings.php'], 'UPDATE botsaz SET setting = ? WHERE id_user = ?') === false
 );
 check(
     'a price below its minimum is rejected',
@@ -369,9 +396,21 @@ check(
  * ------------------------------------------------------------------ */
 
 $wallet = function_body($helper, 'agent_wallet_balance');
-check('the wallet path is realpath-confined', substr_count($wallet, 'realpath(') >= 2);
+check('the wallet path is realpath-confined', substr_count($wallet, 'realpath(') >= 4);
 check('the wallet file is read-only', strpos($wallet, 'file_get_contents(') !== false && strpos($wallet, 'file_put_contents(') === false);
 check('the customer id is validated before path use', strpos($wallet, 'agent_customer_id($customerId) === null') !== false);
+check('the rep id and bot username are validated before path use', strpos($wallet, 'agent_id_valid($repId) === null') !== false && strpos($wallet, 'preg_match(') !== false);
+check(
+    'the instance dir must be a direct child named {id_user}{username}',
+    strpos($wallet, '$instanceName = $repId . $username;') !== false
+    && strpos($wallet, 'dirname($instance) !== $vpnbotRoot') !== false
+    && strpos($wallet, 'basename($instance) !== $instanceName') !== false
+);
+check(
+    'the customer dir and wallet file stay direct children',
+    strpos($wallet, 'dirname($customerDir) !== $dataDir') !== false
+    && strpos($wallet, 'dirname($walletPath) !== $customerDir') !== false
+);
 check('the customer id rule is 1-20 digits', strpos($helper, "'/^[0-9]{1,20}$/D'") !== false);
 
 /* ------------------------------------------------------------------ *

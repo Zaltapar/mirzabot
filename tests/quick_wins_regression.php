@@ -54,6 +54,32 @@ check('owner job uses a prepared statement for activity', strpos($ownerJob, '$pd
 check('owner job disables the bot', strpos($ownerJob, "'botstatusoff'") !== false);
 check('owner job never re-enables the bot', strpos($ownerJob, 'botstatuson') === false);
 check('owner job skips when no activity was recorded', strpos($ownerJob, '$lastActive <= 0') !== false);
+check(
+    'owner job treats a NULL Bot_Status as not off',
+    strpos($ownerJob, 'Bot_Status IS NULL OR Bot_Status <> ?') !== false
+);
+$panelConfig = src('panel/inc/config.php');
+$panelSettingsPage = src('panel/settings.php');
+check(
+    'web-panel activity is recorded for the logged-in admin',
+    strpos($panelConfig, 'record_admin_panel_activity(') !== false
+    && strpos($panelConfig, 'last_message_time') !== false
+);
+check(
+    'web-panel activity is throttled to once per 5 minutes',
+    strpos($panelConfig, '$now - 300') !== false
+);
+check(
+    'settings page can re-enable the bot after auto-disable',
+    strpos($panelSettingsPage, 'name="bot_enabled"') !== false
+    && strpos($panelSettingsPage, "'botstatuson'") !== false
+);
+check(
+    'settings page can toggle PAYG settlement',
+    strpos($panelSettingsPage, 'name="payg_enabled"') !== false
+    && strpos($panelSettingsPage, "'onpayg'") !== false
+    && strpos($panelSettingsPage, "'offpayg'") !== false
+);
 
 echo "\n== 2. sec_card_screenshot ==\n";
 $index = src('index.php');
@@ -106,6 +132,20 @@ check('panel delete block is extractable', $panelDeleteBlock !== '');
 check('delete flow never deletes invoices', $panelDeleteBlock !== '' && strpos($panelDeleteBlock, 'DELETE FROM invoice') === false);
 check('delete flow runs inside a transaction', preg_match('/beginTransaction\(\);.*?DELETE FROM marzban_panel/s', $admin) === 1);
 check('delete flow is bound with a prepared statement', strpos($admin, "bindParam(':name_panel', \$panelName, PDO::PARAM_STR)") !== false);
+$beginInBlock = $panelDeleteBlock === '' ? false : strpos($panelDeleteBlock, 'beginTransaction();');
+$guardInBlock = $panelDeleteBlock === '' ? false : strpos($panelDeleteBlock, 'SELECT COUNT(*) FROM invoice WHERE Service_location = ?');
+check(
+    'the invoice guard runs inside the transaction',
+    $beginInBlock !== false && $guardInBlock !== false && $beginInBlock < $guardInBlock
+);
+check(
+    'the committed state is tracked before notifying',
+    strpos($panelDeleteBlock, '$committed = true;') !== false
+);
+check(
+    'a post-commit notification error does not claim nothing changed',
+    strpos($panelDeleteBlock, 'The panel was deleted, but the confirmation message could not be sent.') !== false
+);
 
 echo "\n== 6. other_sub_link_header ==\n";
 $sub = src('sub/index.php');

@@ -77,6 +77,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_switches') {
+    csrf_check_post();
+    $botStatus = isset($_POST['bot_enabled']) ? 'botstatuson' : 'botstatusoff';
+    $paygStatus = isset($_POST['payg_enabled']) ? 'onpayg' : 'offpayg';
+    try {
+        // Both switches commit together or not at all.
+        $pdo->beginTransaction();
+        db_query($pdo, "UPDATE setting SET Bot_Status = ?", [$botStatus]);
+
+        // PaySetting rows are seeded, but upsert defensively on old installs.
+        $stmt = db_query($pdo, "UPDATE PaySetting SET ValuePay = ? WHERE NamePay = ?", [$paygStatus, 'statuspayg']);
+        if (
+            $stmt->rowCount() < 1
+            && db_count($pdo, "SELECT COUNT(*) FROM PaySetting WHERE NamePay = ?", ['statuspayg']) < 1
+        ) {
+            db_query($pdo, "INSERT INTO PaySetting (NamePay, ValuePay) VALUES (?, ?)", ['statuspayg', $paygStatus]);
+        }
+        $pdo->commit();
+        clearSelectCache('setting');
+        clearSelectCache('PaySetting');
+        flash('success', 'Bot and PAYG switches saved.');
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('settings switches save: ' . $e->getMessage());
+        flash('error', 'Could not save the switches.');
+    }
+    header('Location: settings.php?tab=automation');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_discount') {
     csrf_check_post();
     $code = trim((string) ($_POST['discount_code'] ?? ''));
@@ -146,6 +178,22 @@ try {
 }
 $ownerInactiveDays = (int) ($automationSettings['owner_inactive_days'] ?? 0);
 $cardProtectContent = (string) ($automationSettings['card_protect_content'] ?? '1');
+
+$botStatus = 'botstatuson';
+try {
+    $botStatus = (string) (db_fetch($pdo, "SELECT Bot_Status FROM setting LIMIT 1")['Bot_Status'] ?? 'botstatuson');
+} catch (Throwable $e) {
+    // Keep the safe default when the column is not migrated yet.
+}
+$botEnabled = strtolower(trim($botStatus)) !== 'botstatusoff';
+
+$paygStatus = 'offpayg';
+try {
+    $paygStatus = (string) getPaySettingValue('statuspayg', 'offpayg');
+} catch (Throwable $e) {
+    // Default off matches the cron job's own default.
+}
+$paygEnabled = in_array(strtolower(trim($paygStatus)), ['on', 'onpayg', '1', 'true', 'yes', 'enabled', 'active'], true);
 
 $discountCodes = [];
 try {
@@ -467,6 +515,34 @@ include __DIR__ . '/inc/layout_head.php';
                 <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save</button>
             </form>
         </div>
+    </div>
+
+    <div class="card fade-up d2" style="margin-top:14px">
+        <div class="card-head">
+            <div>
+                <div class="card-title">Runtime switches</div>
+                <div class="card-subtitle">Turn the main bot and PAYG settlement on or off. Administrators only.</div>
+            </div>
+        </div>
+        <form method="POST" class="card-body">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <input type="hidden" name="action" value="save_switches">
+            <div class="field" style="margin-bottom:14px">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                    <input type="checkbox" name="bot_enabled" value="1" <?= $botEnabled ? 'checked' : '' ?>>
+                    Bot enabled (Bot_Status = botstatuson)
+                </label>
+                <span class="field-hint">The owner-inactivity job can switch the bot off. Re-enable it here.</span>
+            </div>
+            <div class="field" style="margin-bottom:14px">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                    <input type="checkbox" name="payg_enabled" value="1" <?= $paygEnabled ? 'checked' : '' ?>>
+                    PAYG settlement enabled (statuspayg = onpayg)
+                </label>
+                <span class="field-hint">Settles a representative's debt from their sales-bot customer wallets every 10 minutes.</span>
+            </div>
+            <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save switches</button>
+        </form>
     </div>
 
     <div class="card fade-up d2" style="margin-top:14px">

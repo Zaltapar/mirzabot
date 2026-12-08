@@ -132,14 +132,52 @@ $GLOBALS['payg_test'] = [
 
 class PaygFakeStmt
 {
+    private string $sql;
+    private $last = 1;
+    private int $rowCount = 0;
+
+    public function __construct(string $sql)
+    {
+        $this->sql = $sql;
+    }
+
     public function execute($params = []): bool
     {
+        $this->rowCount = 0;
+        if (strpos($this->sql, 'GET_LOCK') !== false || strpos($this->sql, 'RELEASE_LOCK') !== false) {
+            $this->last = 1; // the lock is always available in the harness
+
+            return true;
+        }
+        if (strpos($this->sql, 'SELECT 1 FROM user WHERE id = ?') !== false) {
+            $this->last = isset($GLOBALS['payg_test']['users'][(string) ($params[0] ?? '')]) ? 1 : false;
+
+            return true;
+        }
+        if (strpos($this->sql, 'UPDATE user SET Balance = Balance + ? WHERE id = ?') !== false) {
+            if (!empty($GLOBALS['payg_test']['credit_throws'])) {
+                throw new RuntimeException('database unavailable');
+            }
+            $userId = (string) ($params[1] ?? '');
+            if (empty($GLOBALS['payg_test']['credit_missing']) && isset($GLOBALS['payg_test']['users'][$userId])) {
+                $GLOBALS['payg_test']['credits'][] = [$userId, (int) ($params[0] ?? 0)];
+                $this->rowCount = 1;
+            }
+
+            return true;
+        }
+
         return true;
     }
 
     public function fetchColumn()
     {
-        return 1; // GET_LOCK always succeeds in the harness
+        return $this->last;
+    }
+
+    public function rowCount(): int
+    {
+        return $this->rowCount;
     }
 }
 
@@ -147,8 +185,12 @@ class PaygFakePdo
 {
     public function prepare($sql)
     {
-        return new PaygFakeStmt();
+        return new PaygFakeStmt((string) $sql);
     }
+}
+
+function clearSelectCache($table = null): void
+{
 }
 
 $GLOBALS['pdo'] = new PaygFakePdo();
@@ -180,12 +222,16 @@ function log_balance_change(string $userId, int $amount, int $before, int $after
 $paygSrc = src($root . '/cronbot/agent_payg.php');
 $jobsSrc = src($root . '/cronbot/jobs.php');
 
-check('cron job is registered hourly', strpos($jobsSrc, "'job' => 'agent_payg'") !== false && strpos($jobsSrc, "'schedule' => '0 * * * *'") !== false);
+check('cron job is registered every 10 minutes', strpos($jobsSrc, "'job' => 'agent_payg'") !== false && strpos($jobsSrc, "'schedule' => '*/10 * * * *'") !== false);
 check('feature defaults to off', strpos($paygSrc, "getPaySettingValue('statuspayg', 'offpayg')") !== false);
 check('minimum balance defaults to 0', strpos($paygSrc, "getPaySettingValue('paygminbalance', 0)") !== false);
 check('notifications default to on', strpos($paygSrc, "getPaySettingValue('paygnotify', 'onpayg')") !== false);
 check('enabled check happens before the rep loop', strpos($paygSrc, "getPaySettingValue('statuspayg'") < strpos($paygSrc, 'foreach ($paygReps'));
-check('uses a per-rep GET_LOCK guard', strpos($paygSrc, 'GET_LOCK') !== false && strpos($paygSrc, "'mirza_user_'") !== false);
+check('uses a per-rep GET_LOCK guard with a short wait', strpos($paygSrc, 'GET_LOCK') !== false && strpos($paygSrc, "'mirza_user_'") !== false && strpos($paygSrc, 'GET_LOCK(?, 3)') !== false);
+check('the rep lock is explicitly released', strpos($paygSrc, 'RELEASE_LOCK') !== false);
+check('the rep row is verified before taking money', strpos($paygSrc, 'SELECT 1 FROM user WHERE id = ?') !== false);
+check('the rep credit is a checked UPDATE', strpos($paygSrc, 'UPDATE user SET Balance = Balance + ? WHERE id = ?') !== false && strpos($paygSrc, 'rowCount() === 1') !== false && strpos($paygSrc, 'addBalance(') === false);
+check('a failed credit restores the taken wallet amounts', strpos($paygSrc, 'payg_restore_wallets($summary[\'takes\'])') !== false);
 check('wallet helper uses an exclusive flock', strpos($walletFn, 'flock($handle, LOCK_EX | LOCK_NB)') !== false && strpos($walletFn, 'LOCK_UN') !== false);
 check('wallet helper re-reads under the lock', strpos($walletFn, 'stream_get_contents($handle)') !== false);
 check('wallet helper has a checked write', strpos($walletFn, 'ftruncate') !== false && strpos($walletFn, 'fflush') !== false && strpos($walletFn, 'strlen($encoded)') !== false);
@@ -363,6 +409,15 @@ $creditFailed = payg_settle_rep('42', 0, $vpnCredit, 'agentbot');
 $GLOBALS['payg_test']['credit_throws'] = false;
 check('failed rep credit refunds the wallets', $creditFailed['credit_failed'] === true && $creditFailed['refunded'] === true && wallet_balance($vpnCredit . '/42agentbot/data/8008/8008.json') === 1000);
 check('failed rep credit is not logged as settled', $GLOBALS['payg_test']['logs'] === [] && $creditFailed['ok'] === false);
+
+// A credit UPDATE that matches no row is just as fatal as an exception.
+$GLOBALS['payg_test']['credits'] = [];
+$GLOBALS['payg_test']['logs'] = [];
+$GLOBALS['payg_test']['credit_missing'] = true;
+$creditNoRow = payg_settle_rep('42', 0, $vpnCredit, 'agentbot');
+$GLOBALS['payg_test']['credit_missing'] = false;
+check('a credit that updates no row refunds the wallets', $creditNoRow['credit_failed'] === true && $creditNoRow['refunded'] === true && wallet_balance($vpnCredit . '/42agentbot/data/8008/8008.json') === 1000);
+check('a credit that updates no row is not logged', $GLOBALS['payg_test']['logs'] === [] && $GLOBALS['payg_test']['credits'] === []);
 
 // No customer balance at all: log and skip, no credit.
 $GLOBALS['payg_test']['users']['42'] = ['id' => '42', 'Balance' => -500];

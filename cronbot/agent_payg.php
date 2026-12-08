@@ -6,8 +6,8 @@
  * price on every sales-bot sale and may go negative. Their customers' money
  * sits in the sales-bot JSON wallets
  * (vpnbot/{id_user}{username}/data/{customer_id}/{customer_id}.json). This
- * hourly job moves money from those customer wallets into the rep's main
- * wallet while it is under the configured minimum.
+ * periodic job (every 10 minutes) moves money from those customer wallets into
+ * the rep's main wallet while it is under the configured minimum.
  *
  * Settings (PaySetting):
  *   statuspayg      on/off, default off
@@ -308,7 +308,9 @@ function payg_acquire_rep_lock(string $repId): array
     if (!is_object($pdo) || !method_exists($pdo, 'prepare')) {
         return ['ok' => true, 'held' => false, 'name' => $name];
     }
-    $stmt = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+    // Short wait instead of 0: a rep busy for a moment is settled in this run
+    // rather than being skipped until the next schedule.
+    $stmt = $pdo->prepare('SELECT GET_LOCK(?, 3)');
     $stmt->execute([$name]);
     if ((int) $stmt->fetchColumn() !== 1) {
         return ['ok' => false, 'held' => false, 'name' => $name];
@@ -326,6 +328,10 @@ function payg_release_rep_lock(string $repId): void
     try {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([PAYG_LOCK_PREFIX . $repId]);
+        $released = $stmt->fetchColumn();
+        if ($released === null || (int) $released !== 1) {
+            error_log('payg: lock for rep ' . $repId . ' was not held by this connection');
+        }
     } catch (Throwable $e) {
         error_log('payg: could not release lock for rep ' . $repId . ': ' . $e->getMessage());
     }
@@ -337,6 +343,8 @@ function payg_release_rep_lock(string $repId): void
  */
 function payg_settle_rep(string $repId, int $minBalance, string $vpnbotRoot, string $username, bool $dryRun = false): array
 {
+    global $pdo;
+
     $summary = [
         'rep_id' => $repId,
         'ok' => true,
@@ -402,6 +410,18 @@ function payg_settle_rep(string $repId, int $minBalance, string $vpnbotRoot, str
             return $summary;
         }
 
+        // The row must still exist right before money moves: a rep deleted
+        // between the read above and the wallet writes must never have their
+        // customer wallets drained into nothing.
+        $existsStmt = $pdo->prepare('SELECT 1 FROM user WHERE id = ?');
+        $existsStmt->execute([$repId]);
+        if ($existsStmt->fetchColumn() === false) {
+            $summary['skipped'] = true;
+            $summary['error'] = 'rep user row missing';
+
+            return $summary;
+        }
+
         $remaining = $needed;
         foreach ($wallets as $wallet) {
             if ($remaining <= 0) {
@@ -433,20 +453,40 @@ function payg_settle_rep(string $repId, int $minBalance, string $vpnbotRoot, str
         $summary['remaining'] = $remaining;
 
         if (!$dryRun && $summary['taken'] > 0) {
+            $creditError = null;
+            $creditOk = false;
             try {
-                addBalance($repId, $summary['taken']);
-            } catch (Throwable $creditError) {
+                // Checked UPDATE: the old credit helper ignored rowCount, so a
+                // deleted rep row would silently swallow the customer money.
+                $creditStmt = $pdo->prepare('UPDATE user SET Balance = Balance + ? WHERE id = ?');
+                $creditStmt->execute([$summary['taken'], $repId]);
+                if ($creditStmt->rowCount() === 1) {
+                    $creditOk = true;
+                } else {
+                    $creditError = new RuntimeException('rep credit updated no row');
+                }
+            } catch (Throwable $e) {
+                $creditError = $e;
+            }
+            if (!$creditOk) {
                 // The credit did not commit: put the customer money back so a
                 // database failure cannot silently destroy wallet balances.
                 $restore = payg_restore_wallets($summary['takes']);
                 $summary['ok'] = false;
                 $summary['credit_failed'] = true;
                 $summary['refunded'] = $restore['ok'];
-                $summary['error'] = 'credit failed: ' . $creditError->getMessage()
+                $summary['error'] = 'CRITICAL credit failed: ' . ($creditError ? $creditError->getMessage() : 'unknown')
                     . '; wallet refund ' . ($restore['ok'] ? 'ok' : 'FAILED (' . $restore['failed'] . ')');
                 error_log('payg: rep ' . $repId . ' ' . $summary['error']);
 
                 return $summary;
+            }
+            // The credit is committed from here on: never refund for a
+            // failure in cache invalidation or audit logging.
+            try {
+                clearSelectCache('user');
+            } catch (Throwable $cacheError) {
+                error_log('payg: rep ' . $repId . ' cache clear failed: ' . $cacheError->getMessage());
             }
             try {
                 log_balance_change(

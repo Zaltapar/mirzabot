@@ -74,25 +74,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // bot/mini-app update of another key is never overwritten.
                 $pdo->beginTransaction();
                 try {
-                    $stmt = $pdo->prepare('SELECT setting FROM botsaz WHERE id_user = ? ORDER BY id LIMIT 1 FOR UPDATE');
+                    $stmt = $pdo->prepare('SELECT id, setting FROM botsaz WHERE id_user = ? ORDER BY id LIMIT 1 FOR UPDATE');
                     $stmt->execute([$repId]);
-                    $lockedSetting = agent_setting_decode($stmt->fetchColumn());
+                    $lockedRow = $stmt->fetch(PDO::FETCH_ASSOC);
+                    $lockedSetting = is_array($lockedRow) ? agent_setting_decode($lockedRow['setting'] ?? '') : [];
                     $merged = agent_prices_merge($lockedSetting, $updates);
                     $belowMin = agent_price_below_min($merged);
                     $encoded = $belowMin ? false : json_encode($merged, JSON_UNESCAPED_UNICODE);
 
-                    if ($encoded === false) {
+                    if (!is_array($lockedRow)) {
+                        $pdo->rollBack();
+                        $formError = agent_t('agentSettingsNoBot');
+                    } elseif ($encoded === false) {
                         $pdo->rollBack();
                         $formError = $belowMin
                             ? agent_t('agentSettingsPriceBelowMin')
                             : agent_t('agentSettingsPriceInvalid');
                     } else {
-                        $stmt = $pdo->prepare('UPDATE botsaz SET setting = ? WHERE id_user = ?');
-                        $stmt->execute([$encoded, $repId]);
-                        $pdo->commit();
-                        flash('success', agent_t('agentSettingsPricesSaved'));
-                        header('Location: settings.php');
-                        exit;
+                        // Update only the single locked row of this rep, never
+                        // every botsaz row that shares id_user.
+                        $stmt = $pdo->prepare('UPDATE botsaz SET setting = ? WHERE id = ?');
+                        $stmt->execute([$encoded, $lockedRow['id']]);
+                        if ($stmt->rowCount() < 1) {
+                            $pdo->rollBack();
+                            $formError = agent_t('agentSettingsNothing');
+                        } else {
+                            $pdo->commit();
+                            flash('success', agent_t('agentSettingsPricesSaved'));
+                            header('Location: settings.php');
+                            exit;
+                        }
                     }
                 } catch (Throwable $e) {
                     if ($pdo->inTransaction()) {

@@ -25,6 +25,8 @@ const AGENT_OTP_RATE_WINDOW = 900;
 const AGENT_OTP_RATE_MAX = 3;
 /** Max codes per Telegram id inside the window (IP-rotation guard). */
 const AGENT_OTP_RATE_MAX_ID = 10;
+/** Max codes per IP across all Telegram ids inside the window (id-rotation guard). */
+const AGENT_OTP_RATE_MAX_IP = 10;
 
 /** Escape a value for HTML output with a consistent policy. */
 function agent_h($value): string
@@ -87,6 +89,12 @@ function require_agent(): array
         header('Location: ../agent-login.php');
         exit;
     }
+    // Same policy as the bot: blocked users get no representative console.
+    if (strtolower(trim((string) ($user['User_Status'] ?? ''))) === 'block') {
+        unset($_SESSION['agent_user'], $_SESSION['agent_login_time']);
+        header('Location: ../agent-login.php');
+        exit;
+    }
 
     $bot = db_fetch(
         $pdo,
@@ -123,10 +131,17 @@ function agent_otp_verify_hash(string $code, string $hash): bool
     return $hash !== '' && $code !== '' && password_verify($code, $hash);
 }
 
-/** Rate limit by id+IP and a wider per-id ceiling against IP rotation. */
+/** Rate limit by id+IP, a wider per-id ceiling and a global per-IP ceiling. */
 function agent_otp_rate_limited(PDO $pdo, string $telegramId, string $ip): bool
 {
     $since = time() - AGENT_OTP_RATE_WINDOW;
+
+    // Global per-IP cap: one host cannot rotate Telegram ids to mint codes.
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM agent_login_codes WHERE ip = ? AND created_at >= ?');
+    $stmt->execute([$ip, $since]);
+    if ((int) $stmt->fetchColumn() >= AGENT_OTP_RATE_MAX_IP) {
+        return true;
+    }
 
     $stmt = $pdo->prepare('SELECT COUNT(*) FROM agent_login_codes WHERE user_id = ? AND ip = ? AND created_at >= ?');
     $stmt->execute([$telegramId, $ip, $since]);
@@ -178,7 +193,7 @@ function agent_otp_verify(PDO $pdo, string $telegramId, string $code): array
 {
     $now = time();
     $stmt = $pdo->prepare(
-        'SELECT id, code_hash, attempts FROM agent_login_codes
+        'SELECT id, code_hash FROM agent_login_codes
          WHERE user_id = ? AND used_at IS NULL AND expires_at > ?
          ORDER BY id DESC LIMIT 1'
     );
@@ -189,26 +204,33 @@ function agent_otp_verify(PDO $pdo, string $telegramId, string $code): array
     }
 
     $id = (int) $row['id'];
-    $attempts = (int) $row['attempts'];
-    if ($attempts >= AGENT_OTP_MAX_ATTEMPTS) {
-        $pdo->prepare('UPDATE agent_login_codes SET used_at = ? WHERE id = ?')->execute([$now, $id]);
+
+    // Count the attempt atomically BEFORE the expensive hash compare: the
+    // WHERE clause enforces the cap even when several guesses run in parallel.
+    $stmt = $pdo->prepare(
+        'UPDATE agent_login_codes SET attempts = attempts + 1 WHERE id = ? AND attempts < ? AND used_at IS NULL'
+    );
+    $stmt->execute([$id, AGENT_OTP_MAX_ATTEMPTS]);
+    if ($stmt->rowCount() !== 1) {
+        // No attempt was counted: the cap is already reached (or the row was
+        // consumed). Do NOT mark it used here - a parallel request may be in
+        // the middle of verifying the last allowed attempt.
         return ['ok' => false, 'error' => 'attempts'];
     }
 
-    // Count the attempt before comparing, so parallel guesses cannot exceed the cap.
-    $pdo->prepare('UPDATE agent_login_codes SET attempts = attempts + 1 WHERE id = ?')->execute([$id]);
-
     if (!agent_otp_verify_hash($code, (string) $row['code_hash'])) {
-        if ($attempts + 1 >= AGENT_OTP_MAX_ATTEMPTS) {
-            $pdo->prepare('UPDATE agent_login_codes SET used_at = ? WHERE id = ?')->execute([$now, $id]);
-            return ['ok' => false, 'error' => 'attempts'];
-        }
-        return ['ok' => false, 'error' => 'invalid'];
+        // Retire the code only when this attempt reached the cap.
+        $stmt = $pdo->prepare(
+            'UPDATE agent_login_codes SET used_at = ? WHERE id = ? AND attempts >= ? AND used_at IS NULL AND expires_at > ?'
+        );
+        $stmt->execute([$now, $id, AGENT_OTP_MAX_ATTEMPTS, $now]);
+        return ['ok' => false, 'error' => $stmt->rowCount() === 1 ? 'attempts' : 'invalid'];
     }
 
-    // Single use: only the first successful verification claims the row.
-    $stmt = $pdo->prepare('UPDATE agent_login_codes SET used_at = ? WHERE id = ? AND used_at IS NULL');
-    $stmt->execute([$now, $id]);
+    // Single use: only the first successful verification claims the row, and
+    // an expired code is never redeemed even if the hash check outlived it.
+    $stmt = $pdo->prepare('UPDATE agent_login_codes SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?');
+    $stmt->execute([$now, $id, $now]);
     if ($stmt->rowCount() !== 1) {
         return ['ok' => false, 'error' => 'invalid'];
     }
@@ -389,28 +411,47 @@ function agent_customer_id($value): ?string
  * Read a customer's wallet balance from the representative's data directory.
  *
  * The path is built only from server-side values plus an already validated
- * customer id. Both the data directory and the wallet file are resolved with
- * realpath and must stay under their expected roots, so symlinks or crafted
- * names cannot escape. Read-only: the file is never written and the resolved
- * path never leaves this function.
+ * customer id. The vpnbot root is resolved with realpath; the instance
+ * directory must be its direct child and its basename must be exactly
+ * `{id_user}{botsaz.username}` (the same rule PAYG settlement uses). The data
+ * directory, the customer directory and the wallet file are each resolved and
+ * must remain the direct child of their parent, so symlinks or crafted names
+ * cannot escape. Read-only: the file is never written and the resolved path
+ * never leaves this function.
  */
-function agent_wallet_balance(string $webRoot, string $instanceName, string $customerId): ?int
+function agent_wallet_balance(string $webRoot, string $repId, string $username, string $customerId): ?int
 {
-    if (agent_customer_id($customerId) === null || $instanceName === '') {
+    if (
+        agent_customer_id($customerId) === null
+        || agent_id_valid($repId) === null
+        || preg_match('/^[A-Za-z0-9_]{1,64}$/D', $username) !== 1
+    ) {
         return null;
     }
     $vpnbotRoot = realpath($webRoot . '/vpnbot');
     if ($vpnbotRoot === false || !is_dir($vpnbotRoot)) {
         return null;
     }
-    $vpnbotPrefix = rtrim($vpnbotRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
-    $dataDir = realpath($vpnbotRoot . DIRECTORY_SEPARATOR . $instanceName . DIRECTORY_SEPARATOR . 'data');
-    if ($dataDir === false || !is_dir($dataDir) || strncmp($dataDir, $vpnbotPrefix, strlen($vpnbotPrefix)) !== 0) {
+    $instanceName = $repId . $username;
+    $instance = realpath($vpnbotRoot . DIRECTORY_SEPARATOR . $instanceName);
+    if ($instance === false || !is_dir($instance)) {
         return null;
     }
-    $dataPrefix = rtrim($dataDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
-    $walletPath = realpath($dataDir . DIRECTORY_SEPARATOR . $customerId . DIRECTORY_SEPARATOR . $customerId . '.json');
-    if ($walletPath === false || !is_file($walletPath) || strncmp($walletPath, $dataPrefix, strlen($dataPrefix)) !== 0) {
+    // The instance must be the direct child we asked for, never a symlink
+    // that resolves to another rep's directory or outside the root.
+    if (dirname($instance) !== $vpnbotRoot || basename($instance) !== $instanceName) {
+        return null;
+    }
+    $dataDir = realpath($instance . DIRECTORY_SEPARATOR . 'data');
+    if ($dataDir === false || !is_dir($dataDir) || dirname($dataDir) !== $instance || basename($dataDir) !== 'data') {
+        return null;
+    }
+    $customerDir = realpath($dataDir . DIRECTORY_SEPARATOR . $customerId);
+    if ($customerDir === false || !is_dir($customerDir) || dirname($customerDir) !== $dataDir || basename($customerDir) !== $customerId) {
+        return null;
+    }
+    $walletPath = realpath($customerDir . DIRECTORY_SEPARATOR . $customerId . '.json');
+    if ($walletPath === false || !is_file($walletPath) || dirname($walletPath) !== $customerDir || basename($walletPath) !== $customerId . '.json') {
         return null;
     }
     $raw = @file_get_contents($walletPath);

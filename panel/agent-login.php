@@ -27,7 +27,8 @@ if (isset($_GET['new'])) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!csrf_check_value($_POST['_csrf'] ?? '')) {
+    $csrfToken = $_POST['_csrf'] ?? null;
+    if (!csrf_check_value(is_string($csrfToken) ? $csrfToken : '')) {
         $error = $textbotlang['panel']['configInvalidRequest'];
     } else {
         $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
@@ -43,7 +44,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 // Only representatives get a code; the response text is the
                 // same either way so the form cannot be used to enumerate reps.
-                $stmt = $pdo->prepare("SELECT id FROM user WHERE id = ? AND agent IN ('n', 'n2') LIMIT 1");
+                // Blocked users are refused with the same generic response,
+                // matching the bot's blocked-user policy.
+                $stmt = $pdo->prepare("SELECT id FROM user WHERE id = ? AND agent IN ('n', 'n2') AND (User_Status IS NULL OR User_Status <> 'block') LIMIT 1");
                 $stmt->execute([$telegramId]);
                 $repId = $stmt->fetchColumn();
 
