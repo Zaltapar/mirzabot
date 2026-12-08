@@ -3784,6 +3784,12 @@ f,n.n2',
 {name_card}
 
 📸 支付完成后，请在此聊天中发送<b>付款凭证照片</b>。',
+                'cartReceiptGuideOrder' => '💳 如需支付此订单，请将 <code>{price}</code> 托曼转入以下银行卡：
+
+<code>{card_number}</code>
+{name_card}
+
+📸 支付完成后，请在此聊天中发送<b>付款凭证照片</b>。管理员确认后即可交付您的订单。',
                 'cartToCart' => '💳 卡对卡',
                 'channel' => '   
         ⚠️ 尊敬的用户；您不是我们频道的成员

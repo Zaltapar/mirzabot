@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CreditCard, Wallet } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError } from '../../lib/api'
-import { purchasePlan } from '../../lib/buying'
+import { purchasePlan, type PurchaseInput } from '../../lib/buying'
 import { formatUnixDate } from '../../lib/dates'
 import { apiErrorMessage } from '../../lib/error-message'
 import { useI18n, type TFunction } from '../../lib/i18n'
@@ -23,6 +23,7 @@ import { Button } from '../ui/button'
 import { Input, Label, Textarea } from '../ui/input'
 import { Sheet } from '../ui/sheet'
 import { Skeleton } from '../ui/skeleton'
+import { CardCheckoutSheet } from './card-checkout-sheet'
 import { SummaryRow } from './summary-row'
 import { TopUpSheet } from './top-up-sheet'
 
@@ -108,6 +109,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
   const [customUsername, setCustomUsername] = useState('')
   const [note, setNote] = useState('')
   const [topUpOpen, setTopUpOpen] = useState(false)
+  const [cardOpen, setCardOpen] = useState(false)
   const [outcome, setOutcome] = useState<CheckoutOutcome | null>(null)
 
   const mounted = useRef(true)
@@ -129,6 +131,19 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
   // until user_info resolves (the balance row offers a retry on failure).
   const balanceUnavailable = userInfo.isPending || balance === null
 
+  // One payload for both payment modes: the server validates it identically.
+  const purchaseInput = useMemo<PurchaseInput>(
+    () => ({
+      countryId: item.country.id,
+      serviceId: item.product?.id,
+      customService: item.custom,
+      customUsername:
+        item.country.is_username && trimmedUsername ? trimmedUsername : undefined,
+      customNote: item.country.is_note && note.trim() ? note.trim() : undefined,
+    }),
+    [item, trimmedUsername, note],
+  )
+
   const checkout = useMutation({
     mutationFn: async (): Promise<CheckoutOutcome> => {
       if (isRenew) {
@@ -149,25 +164,8 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
         return { kind: 'renew', result }
       }
 
-      const intent = JSON.stringify({
-        country: item.country.id,
-        product: item.product?.id ?? null,
-        custom: item.custom ?? null,
-        username: item.country.is_username && trimmedUsername ? trimmedUsername : null,
-        note: item.country.is_note && note.trim() ? note.trim() : null,
-      })
-      const key = persistentIdempotencyKey('checkout', intent)
-      const result = await purchasePlan(
-        {
-          countryId: item.country.id,
-          serviceId: item.product?.id,
-          customService: item.custom,
-          customUsername:
-            item.country.is_username && trimmedUsername ? trimmedUsername : undefined,
-          customNote: item.country.is_note && note.trim() ? note.trim() : undefined,
-        },
-        key,
-      )
+      const key = persistentIdempotencyKey('checkout', JSON.stringify(purchaseInput))
+      const result = await purchasePlan(purchaseInput, key)
       return { kind: 'purchase', result }
     },
     onSuccess: (completed) => {
@@ -200,7 +198,15 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
   const primaryAction = () => {
     if (checkout.isPending) return
     if (needsTopUp) {
-      setTopUpOpen(true)
+      if (isRenew) {
+        // Renewals keep their wallet/top-up flow: the card checkout buys a
+        // new service, it cannot renew an existing one.
+        setTopUpOpen(true)
+        return
+      }
+      // Card payment covers the full price without touching the wallet; the
+      // top-up sheet stays available as the secondary choice.
+      setCardOpen(true)
       return
     }
     checkout.mutate()
@@ -209,10 +215,12 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
   const primaryDisabled = checkout.isPending || usernameInvalid || balanceUnavailable
 
   useMainButton(
-    !outcome && !topUpOpen
+    !outcome && !topUpOpen && !cardOpen
       ? {
           text: needsTopUp
-            ? t('checkout.topUp')
+            ? isRenew
+              ? t('checkout.topUp')
+              : t('checkout.cardPay')
             : isRenew
               ? t('checkout.renew')
               : t('checkout.pay'),
@@ -447,26 +455,62 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
             ) : null}
 
             {!inTelegram ? (
-              <Button
-                className="w-full"
-                size="lg"
-                onClick={primaryAction}
-                disabled={primaryDisabled}
-              >
-                {checkout.isPending
-                  ? t('checkout.processing')
-                  : needsTopUp
-                    ? t('checkout.topUp')
-                    : isRenew
-                      ? t('checkout.renew')
-                      : t('checkout.pay')}
-              </Button>
-            ) : needsTopUp ? (
-              <Button variant="secondary" className="w-full" onClick={() => setTopUpOpen(true)}>
-                <Wallet className="size-4" aria-hidden />
-                {t('checkout.topUp')}
-              </Button>
-            ) : null}
+              <div className="space-y-2">
+                <Button
+                  className="w-full"
+                  size="lg"
+                  onClick={primaryAction}
+                  disabled={primaryDisabled}
+                >
+                  {checkout.isPending
+                    ? t('checkout.processing')
+                    : needsTopUp
+                      ? isRenew
+                        ? t('checkout.topUp')
+                        : t('checkout.cardPay')
+                      : isRenew
+                        ? t('checkout.renew')
+                        : t('checkout.pay')}
+                </Button>
+                {!isRenew && !needsTopUp ? (
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => setCardOpen(true)}
+                    disabled={checkout.isPending || usernameInvalid}
+                  >
+                    <CreditCard className="size-4" aria-hidden />
+                    {t('checkout.cardPay')}
+                  </Button>
+                ) : null}
+                {needsTopUp ? (
+                  <Button variant="secondary" className="w-full" onClick={() => setTopUpOpen(true)}>
+                    <Wallet className="size-4" aria-hidden />
+                    {t('checkout.topUp')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {!isRenew && !needsTopUp ? (
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => setCardOpen(true)}
+                    disabled={checkout.isPending || usernameInvalid}
+                  >
+                    <CreditCard className="size-4" aria-hidden />
+                    {t('checkout.cardPay')}
+                  </Button>
+                ) : null}
+                {needsTopUp ? (
+                  <Button variant="secondary" className="w-full" onClick={() => setTopUpOpen(true)}>
+                    <Wallet className="size-4" aria-hidden />
+                    {t('checkout.topUp')}
+                  </Button>
+                ) : null}
+              </div>
+            )}
           </div>
         )}
       </Sheet>
@@ -477,6 +521,18 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
           balance={balance ?? 0}
           onClose={() => setTopUpOpen(false)}
           onCredited={() => void userInfo.refetch()}
+        />
+      ) : null}
+
+      {cardOpen ? (
+        <CardCheckoutSheet
+          input={purchaseInput}
+          price={item.price}
+          onClose={() => setCardOpen(false)}
+          onDone={() => {
+            setCardOpen(false)
+            onClose()
+          }}
         />
       ) : null}
     </>

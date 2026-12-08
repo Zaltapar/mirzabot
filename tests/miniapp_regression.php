@@ -68,7 +68,9 @@ check('idempotency stores responses', strpos($miniapp, 'INSERT INTO idempotency_
 check('idempotency replays stored responses', strpos($miniapp, 'idem_hash') !== false);
 $claimSrc = between($miniapp, 'function mini_idempotency_claim', 'function mini_idempotency_store');
 check('idempotency claim tolerates a missing table', strpos($claimSrc, 'try {') !== false && strpos($claimSrc, 'catch (Throwable') !== false);
-check('only a successful purchase is stored', substr_count($purchaseSrc, 'mini_idempotency_store($pdo,') === 1);
+// Both purchase modes (wallet and card-to-card) store exactly their own
+// successful response; failures return before the store.
+check('only a successful purchase is stored', substr_count($purchaseSrc, 'mini_idempotency_store($pdo,') === 2);
 check('idempotent replay returns HTTP 200 with the stored body', strpos($purchaseSrc, "'state'] === 'replay'") !== false && strpos($purchaseSrc, 'http_response_code(200)') !== false && strpos($purchaseSrc, "\$idem['response']") !== false);
 check('purchase stores the response before echoing it', stores_before_echo($purchaseSrc));
 check('renew claims an idempotency key', strpos($renewSrc, 'mini_idempotency_claim($pdo,') !== false && strpos($renewSrc, "'renew'") !== false);

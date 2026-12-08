@@ -1,5 +1,11 @@
 import { action, type ActionParams } from './api'
-import type { PurchaseResult, TopUpMethod, WalletTopUpResult } from './types'
+import type {
+  CardOrderStatus,
+  CardPurchaseResult,
+  PurchaseResult,
+  TopUpMethod,
+  WalletTopUpResult,
+} from './types'
 
 /**
  * Request helpers for the buying flow. The server is always authoritative
@@ -15,10 +21,8 @@ export interface PurchaseInput {
   customNote?: string
 }
 
-export async function purchasePlan(
-  input: PurchaseInput,
-  idempotencyKey: string,
-): Promise<PurchaseResult> {
+/** Shared purchase payload: wallet and card modes validate the same fields. */
+function purchaseParams(input: PurchaseInput): ActionParams {
   const params: ActionParams = { country_id: input.countryId }
   if (input.serviceId) params.service_id = input.serviceId
   if (input.customService) {
@@ -29,11 +33,40 @@ export async function purchasePlan(
   }
   if (input.customUsername) params.custom_username = input.customUsername
   if (input.customNote) params.custom_note = input.customNote
+  return params
+}
 
-  const response = await action<PurchaseResult>('purchase', params, {
+export async function purchasePlan(
+  input: PurchaseInput,
+  idempotencyKey: string,
+): Promise<PurchaseResult> {
+  const response = await action<PurchaseResult>('purchase', purchaseParams(input), {
     method: 'POST',
     idempotencyKey,
   })
+  return response.obj
+}
+
+/**
+ * Same purchase validation, but the full price is paid card-to-card: the
+ * wallet is untouched and the service is delivered after admin confirmation.
+ */
+export async function purchasePlanByCard(
+  input: PurchaseInput,
+  idempotencyKey: string,
+): Promise<CardPurchaseResult> {
+  const params = purchaseParams(input)
+  params.pay_method = 'card'
+  const response = await action<CardPurchaseResult>('purchase', params, {
+    method: 'POST',
+    idempotencyKey,
+  })
+  return response.obj
+}
+
+/** Polls one card order; only the caller's own payment id resolves. */
+export async function fetchOrderStatus(orderId: string): Promise<CardOrderStatus> {
+  const response = await action<CardOrderStatus>('order_status', { order_id: orderId })
   return response.obj
 }
 

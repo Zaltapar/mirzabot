@@ -3886,6 +3886,12 @@ Connection link:
 {name_card}
 
 📸 After paying, send a <b>photo of the payment receipt</b> in this chat.',
+                'cartReceiptGuideOrder' => '💳 To pay for this order, transfer <code>{price}</code> Toman to the card below:
+
+<code>{card_number}</code>
+{name_card}
+
+📸 After paying, send a <b>photo of the payment receipt</b> in this chat. Your order is delivered after the admin confirms it.',
                 'cartToCart' => '💳 Card to card',
                 'channel' => '   
         ⚠️ Dear user; you are not a member of our channel

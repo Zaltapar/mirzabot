@@ -134,6 +134,31 @@ const fa = {
   'checkout.insufficientBalance': 'موجودی کیف پول کافی نیست.',
   'checkout.openAccount': 'مدیریت در حساب کاربری',
   'checkout.joinChannels': 'عضویت در کانال‌ها',
+  'checkout.cardPay': 'پرداخت کل مبلغ با کارت به کارت',
+  'checkout.cardTitle': 'پرداخت با کارت به کارت',
+  'checkout.cardAmount': 'مبلغ قابل پرداخت',
+  'checkout.cardNumber': 'شماره کارت',
+  'checkout.cardHolder': 'صاحب کارت',
+  'checkout.cardCopyHolder': 'کپی نام صاحب کارت',
+  'checkout.cardBeforeCreate':
+    'با ادامه، سفارش شما ثبت می‌شود و اطلاعات کارت نمایش داده می‌شود. مبلغ از کیف پول شما کسر نمی‌شود.',
+  'checkout.cardContinue': 'ادامه و دریافت اطلاعات کارت',
+  'checkout.cardCreating': 'در حال ثبت سفارش…',
+  'checkout.cardSendReceipt': 'ارسال رسید در ربات',
+  'checkout.cardPendingTitle': 'در انتظار تأیید پرداخت',
+  'checkout.cardPendingDesc':
+    'رسید پرداخت را در ربات ارسال کنید. پس از تأیید ادمین، سرویس شما تحویل داده می‌شود.',
+  'checkout.cardCheckStatus': 'بررسی وضعیت',
+  'checkout.cardChecking': 'در حال بررسی…',
+  'checkout.cardNotConfirmed':
+    'پرداخت هنوز تأیید نشده است. اگر رسید را ارسال کرده‌اید، کمی بعد دوباره بررسی کنید.',
+  'checkout.cardConfirmedTitle': 'پرداخت تأیید شد',
+  'checkout.cardConfirmedDesc':
+    'پرداخت شما تأیید شد و سرویس تحویل داده شد. آن را در بخش سرویس‌های من ببینید.',
+  'checkout.cardRejectedTitle': 'پرداخت رد شد',
+  'checkout.cardRejectedDesc': 'این پرداخت رد یا منقضی شده است. می‌توانید پرداخت جدیدی شروع کنید.',
+  'checkout.cardNewPayment': 'پرداخت جدید',
+  'checkout.cardUnavailable': 'پرداخت کارت به کارت در حال حاضر در دسترس نیست.',
 
   'topup.title': 'شارژ کیف پول',
   'topup.amount': 'مبلغ شارژ (تومان)',
@@ -656,6 +681,31 @@ const en: Record<TranslationKey, string> = {
   'checkout.insufficientBalance': 'Your wallet balance is not enough.',
   'checkout.openAccount': 'Manage in account',
   'checkout.joinChannels': 'Join the channels',
+  'checkout.cardPay': 'Pay the full amount by card-to-card',
+  'checkout.cardTitle': 'Pay by card-to-card',
+  'checkout.cardAmount': 'Amount to pay',
+  'checkout.cardNumber': 'Card number',
+  'checkout.cardHolder': 'Card holder',
+  'checkout.cardCopyHolder': 'Copy holder name',
+  'checkout.cardBeforeCreate':
+    'Continuing creates your order and shows the card details. Nothing is deducted from your wallet.',
+  'checkout.cardContinue': 'Continue and get card details',
+  'checkout.cardCreating': 'Creating the order…',
+  'checkout.cardSendReceipt': 'Send receipt in bot',
+  'checkout.cardPendingTitle': 'Awaiting payment confirmation',
+  'checkout.cardPendingDesc':
+    'Send the payment receipt in the bot. Your service is delivered after an admin confirms it.',
+  'checkout.cardCheckStatus': 'Check status',
+  'checkout.cardChecking': 'Checking…',
+  'checkout.cardNotConfirmed':
+    'The payment is not confirmed yet. If you sent the receipt, check again in a moment.',
+  'checkout.cardConfirmedTitle': 'Payment confirmed',
+  'checkout.cardConfirmedDesc':
+    'Your payment was confirmed and the service delivered. Find it in My services.',
+  'checkout.cardRejectedTitle': 'Payment rejected',
+  'checkout.cardRejectedDesc': 'This payment was rejected or expired. You can start a new payment.',
+  'checkout.cardNewPayment': 'New payment',
+  'checkout.cardUnavailable': 'Card-to-card payment is not available right now.',
 
   'topup.title': 'Top up wallet',
   'topup.amount': 'Top-up amount (Toman)',

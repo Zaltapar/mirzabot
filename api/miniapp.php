@@ -969,7 +969,7 @@ function mini_discount_error_message(array $discount): string
 
 function mini_purchase(array $data, string $method): void
 {
-    global $pdo, $setting, $textbotlang, $ManagePanel, $errorreport, $porsantreport, $buyreport, $usercheck;
+    global $pdo, $setting, $textbotlang, $ManagePanel, $errorreport, $porsantreport, $buyreport, $usercheck, $usernamebot;
 
     if ($method !== "POST") {
         echo json_encode([
@@ -1155,8 +1155,31 @@ function mini_purchase(array $data, string $method): void
     }
     $price_product = $product['price_product'];
 
+    // Optional card-to-card mode: the full order price is paid by card and the
+    // wallet is never touched. Everything above (panel/product checks, gates,
+    // discount, pricing) is the same validation as a wallet purchase.
+    $isCardPay = $price_product > 0 && mini_scalar_str($data, 'pay_method') === 'card';
+    $card = null;
+    if ($isCardPay) {
+        // Payment rows and invoice amounts are integer Toman. The wallet path
+        // keeps its existing values untouched.
+        $price_product = (int) max(0, round((float) $price_product));
+        // A card order the user cannot pay for would only leave a dangling
+        // unpaid invoice and payment row, so refuse before creating anything.
+        $stmt = $pdo->prepare("SELECT cardnumber, namecard FROM card_number ORDER BY RAND() LIMIT 1");
+        $stmt->execute();
+        $card = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($card) || trim((string) ($card['cardnumber'] ?? '')) === '') {
+            echo json_encode(['status' => false, 'msg' => 'Card-to-card payment is not available right now', 'obj' => []]);
+            return;
+        }
+        // Drop abandoned unpaid invoices whose payment is already closed; an
+        // invoice with a pending Unpaid/waiting payment is preserved.
+        cancelPendingGatewayOrders($user_info['id']);
+    }
+
     $charged = false;
-    if ($price_product > 0) {
+    if (!$isCardPay && $price_product > 0) {
         if ($user_info['agent'] == "n2") {
             $min_balance = intval($user_info['maxbuyagent']) != 0 ? -intval($user_info['maxbuyagent']) : PHP_INT_MIN;
             $error_msg = $textbotlang['users']['Balance']['maxpurchasereached'];
@@ -1228,10 +1251,92 @@ function mini_purchase(array $data, string $method): void
             'time' => false,
         ));
         $stmt = $pdo->prepare("INSERT IGNORE INTO invoice (id_user, id_invoice, username,time_sell, Service_location, name_product, price_product, Volume, Service_time,Status,note,refral,notifctions) VALUES (?, ?, ?, ?, ?, ?, ?, ?,?,?,?,?,?)");
-        $Status = "active";
+        // A card order stays unpaid until the admin confirms the receipt;
+        // DirectPayment then claims it (`Status = 'unpaid'` -> active) and
+        // creates the panel user. The wallet purchase keeps its active row.
+        $Status = $isCardPay ? "unpaid" : "active";
         $date = time();
         $custom_note = isset($data['custom_note']) && strlen(strval($data['custom_note'])) > 1 ? $data['custom_note'] : null;
         $stmt->execute([$user_info['id'], $randomString, $username_ac, $date, $panel['name_panel'], $product['name_product'], $price_product, $product['Volume_constraint'], $product['Service_time'], $Status, $custom_note, $user_info['affiliates'], $notifctions]);
+        if ($isCardPay) {
+            if ($stmt->rowCount() !== 1) {
+                // The insert was ignored (id collision): nothing was created,
+                // so never run the delete-based rollback here.
+                echo json_encode(['status' => false, 'msg' => $textbotlang['users']['sell']['subscriptionError'], 'obj' => []]);
+                return;
+            }
+            // Full price, no wallet debit: create_payment_report (purpose
+            // order) links the payment to this invoice and DirectPayment
+            // delivers it after the admin confirms the receipt. One prepared
+            // statement fills both fields so a half-written row is impossible.
+            $stmtCardInvoice = $pdo->prepare("UPDATE invoice SET payable_amount = ?, code_product = ? WHERE id_invoice = ? AND id_user = ?");
+            $stmtCardInvoice->execute([(string) $price_product, (string) $product['code_product'], $randomString, (string) $user_info['id']]);
+            update("user", "Processing_value_one", $randomString, "id", $user_info['id']);
+            $cardUser = $user_info;
+            $cardUser['Processing_value_one'] = $randomString;
+            $payment = create_payment_report((string) $user_info['id'], (int) $price_product, 'cart to cart', 'get_step_payment_buy', 'order', $cardUser);
+            if (!($payment['ok'] ?? false) || empty($payment['id_order'])) {
+                update("user", "Processing_value_one", "0", "id", $user_info['id']);
+                $refundOnFailure();
+                echo json_encode(['status' => false, 'msg' => (string) ($payment['message'] ?? 'Payment failed'), 'obj' => []]);
+                return;
+            }
+            $orderId = (string) $payment['id_order'];
+            $botUsername = ltrim(trim((string) $usernamebot), '@');
+            $obj = [
+                'order_id' => $orderId,
+                'invoice_id' => $randomString,
+                'card_number' => (string) ($card['cardnumber'] ?? ''),
+                'card_name' => (string) ($card['namecard'] ?? ''),
+                'amount' => (int) $price_product,
+                'receipt_url' => $botUsername !== '' ? 'https://t.me/' . $botUsername : '',
+            ];
+            // The receipt handler in index.php binds the photo to this order
+            // via the user's step and Processing_value, exactly like the bot.
+            step('cart_to_cart_user', $user_info['id']);
+            update("user", "Processing_value", $orderId, "id", $user_info['id']);
+            // Always rewrite the pending discount slot: a leftover "dis_..."
+            // from an abandoned flow must not be consumed on this delivery.
+            update(
+                "user",
+                "Processing_value_four",
+                $discount['code'] !== '' ? "dis_" . $discount['code'] : "none",
+                "id",
+                $user_info['id']
+            );
+            $guideTemplate = trim((string) ($textbotlang['textbot']['cartReceiptGuideOrder'] ?? ''));
+            if ($guideTemplate === '') {
+                $guideTemplate = trim((string) ($textbotlang['textbot']['cartReceiptGuide'] ?? ''));
+            }
+            if ($guideTemplate === '') {
+                $guideTemplate = trim((string) ($textbotlang['textbot']['cart'] ?? ''));
+            }
+            if ($guideTemplate !== '') {
+                // Card fields are free text: escape them for HTML so a holder
+                // name with "&" or "<" cannot break the Telegram message.
+                $receiptGuide = strtr($guideTemplate, [
+                    '{price}' => number_format($price_product),
+                    '{card_number}' => htmlspecialchars($obj['card_number'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                    '{name_card}' => htmlspecialchars($obj['card_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                ]);
+                if (($setting['card_protect_content'] ?? '1') == '1') {
+                    telegram('sendmessage', [
+                        'chat_id' => $user_info['id'],
+                        'text' => $receiptGuide,
+                        'parse_mode' => 'HTML',
+                        'protect_content' => true,
+                    ]);
+                } else {
+                    sendmessage($user_info['id'], $receiptGuide, null, 'HTML');
+                }
+            }
+            $responseJson = json_encode(['status' => true, 'msg' => 'Send the receipt in the bot chat', 'obj' => $obj]);
+            if ($responseJson !== false) {
+                mini_idempotency_store($pdo, (string) $data['user_id'], 'purchase', $idemKey, $responseJson);
+            }
+            echo $responseJson;
+            return;
+        }
         $datetimestep = strtotime("+" . $product['Service_time'] . "days");
         if ($product['Service_time'] == 0) {
             $datetimestep = 0;
@@ -2730,6 +2835,52 @@ function mini_wallet_topup(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_order_status(array $data, string $method): void
+{
+    global $pdo, $usercheck;
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $orderId = mini_scalar_str($data, 'order_id');
+    if (!preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $orderId)) {
+        echo json_encode(['status' => false, 'msg' => 'order_id_invalid', 'obj' => []]);
+        return;
+    }
+    // Scoped to the authenticated caller: another user's payment id is a
+    // plain not-found, never a row.
+    $stmt = $pdo->prepare("SELECT p.id_order, p.price, p.payment_Status, p.reconciled, p.refunded_at,
+            i.id_invoice, i.Status AS invoice_status, i.username
+        FROM Payment_report p
+        LEFT JOIN invoice i ON i.id_payment = p.id_order
+        WHERE p.id_order = ? AND p.id_user = ?
+        LIMIT 1");
+    $stmt->execute([$orderId, (string) $usercheck['id']]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        echo json_encode(['status' => false, 'msg' => 'order_not_found', 'obj' => []]);
+        return;
+    }
+    $paymentStatus = strtolower(trim((string) ($row['payment_Status'] ?? '')));
+    $invoiceStatus = strtolower(trim((string) ($row['invoice_status'] ?? '')));
+    $username = (string) ($row['username'] ?? '');
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'order_id' => (string) ($row['id_order'] ?? ''),
+            'invoice_id' => (string) ($row['id_invoice'] ?? ''),
+            'price' => (int) ($row['price'] ?? 0),
+            'payment_status' => (string) ($row['payment_Status'] ?? ''),
+            'invoice_status' => (string) ($row['invoice_status'] ?? ''),
+            'username' => $username,
+            // Only a paid payment whose invoice was delivered has a service.
+            'delivered' => $paymentStatus === 'paid' && $invoiceStatus === 'active' && $username !== '',
+            'refunded' => trim((string) ($row['refunded_at'] ?? '')) !== '',
+        ],
+    ]);
+}
+
 function mini_payment_history(array $data, string $method): void
 {
     global $pdo, $usercheck;
@@ -3565,6 +3716,7 @@ match ($action) {
     'terms_accept' => mini_terms_accept($data, $method),
     'usertest' => mini_usertest($data, $method),
     'wallet_topup' => mini_wallet_topup($data, $method),
+    'order_status' => mini_order_status($data, $method),
     'payment_history' => mini_payment_history($data, $method),
     'agent_overview' => mini_agent_overview($data, $method),
     'agent_stats' => mini_agent_stats($data, $method),

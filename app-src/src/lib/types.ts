@@ -167,6 +167,31 @@ export interface PurchaseResult {
   }
 }
 
+/**
+ * Card-to-card order created from the checkout: the invoice stays unpaid and
+ * the payment is linked to it until an admin confirms the receipt.
+ */
+export interface CardPurchaseResult {
+  order_id: string
+  invoice_id: string
+  card_number: string
+  card_name: string
+  amount: number
+  receipt_url: string
+}
+
+/** Live state of one card order, used by the "check status" button. */
+export interface CardOrderStatus {
+  order_id: string
+  invoice_id: string
+  price: number
+  payment_status: string
+  invoice_status: string
+  username: string
+  delivered: boolean
+  refunded: boolean
+}
+
 export interface RenewResult {
   username: string
   expire: number
