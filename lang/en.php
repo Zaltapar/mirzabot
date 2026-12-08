@@ -640,6 +640,8 @@ Description: %s',
                         'requestRejected' => '❌ Dear user, your agency request was rejected.',
                         'requestApproved' => '✅ Dear user, your agency request was approved and you have become an agent.',
                         'expiredNotice' => '📌 Dear agent, your agency period has ended and your account was removed from agency status. To reactivate your agency, you can contact support.',
+                        'paygSettled' => '💳 %s Toman was moved from your customer wallets to settle your debt in your main wallet.
+Wallets touched: %s',
                 ],
                 'app' => [
                         'appempty' => '❌ There is no app available for download.',
@@ -2953,6 +2955,10 @@ Time : %s',
 
 User numeric ID :  %s
 User username :‌ %s',
+                        'paygPartial' => '⚠️ PAYG settlement for rep %s is incomplete.
+Taken: %s Toman
+Remaining debt: %s Toman
+Wallet write failures: %s',
                         'errorAqayePardakhtLink' => '⭕️ Error creating Aghaye Pardakht link
 ✍️ Error reason : %s
             

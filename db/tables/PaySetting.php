@@ -97,6 +97,9 @@ $values = [
     'dailydepositlimit' => '{"f":"0","n":"0","n2":"0"}',
     'maxwalletbalance' => '{"f":"0","n":"0","n2":"0"}',
     'autoconfirmmax' => '0',
+    'statuspayg' => 'offpayg',
+    'paygminbalance' => '0',
+    'paygnotify' => 'onpayg',
 ];
 
 $seed = [];

@@ -1811,6 +1811,89 @@ function outputlink($text)
     }
 }
 
+/**
+ * Atomically update a JSON wallet file under an exclusive lock.
+ *
+ * The mutate callback receives the decoded wallet array and must return the
+ * new wallet array. Returning it unchanged skips the write entirely. The file
+ * is re-read under the lock, the replacement is fully checked, and on any
+ * failure the previous contents are restored. Callers are responsible for
+ * validating the path before calling this helper.
+ *
+ * @return array{ok: bool, error: string}
+ */
+function wallet_json_update(string $file, callable $mutate): array
+{
+    if (!is_file($file)) {
+        return ['ok' => false, 'error' => 'wallet file missing'];
+    }
+    $handle = @fopen($file, 'r+');
+    if ($handle === false) {
+        return ['ok' => false, 'error' => 'could not open wallet file'];
+    }
+    $lockAcquired = false;
+    $result = ['ok' => false, 'error' => 'unknown error'];
+    try {
+        // Bounded non-blocking retry: a sales-bot write finishes in milliseconds,
+        // but a genuinely stuck lock must fail and skip instead of hanging the cron.
+        for ($attempt = 0; $attempt < 20; $attempt++) {
+            if (flock($handle, LOCK_EX | LOCK_NB)) {
+                $lockAcquired = true;
+                break;
+            }
+            usleep(10000);
+        }
+        if (!$lockAcquired) {
+            $result = ['ok' => false, 'error' => 'flock failed'];
+        } else {
+            $lockAcquired = true;
+            $raw = stream_get_contents($handle);
+            $wallet = ($raw === false || trim($raw) === '') ? null : json_decode($raw, true);
+            if (!is_array($wallet)) {
+                $result = ['ok' => false, 'error' => 'invalid wallet JSON'];
+            } else {
+                $updated = $mutate($wallet);
+                if (!is_array($updated)) {
+                    $result = ['ok' => false, 'error' => 'mutation rejected'];
+                } else {
+                    $encoded = json_encode($updated);
+                    if ($encoded === false) {
+                        $result = ['ok' => false, 'error' => 'encode failed'];
+                    } elseif ($encoded === $raw) {
+                        // Nothing changed: do not rewrite the file.
+                        $result = ['ok' => true, 'error' => ''];
+                    } elseif (!rewind($handle) || !ftruncate($handle, 0)) {
+                        $result = ['ok' => false, 'error' => 'truncate failed'];
+                    } else {
+                        $written = fwrite($handle, $encoded);
+                        if ($written === false || $written !== strlen($encoded) || !fflush($handle)) {
+                            $result = ['ok' => false, 'error' => 'write failed'];
+                        } else {
+                            $result = ['ok' => true, 'error' => ''];
+                        }
+                    }
+                    if (!$result['ok']) {
+                        // Best effort: keep the previous contents on failure.
+                        @rewind($handle);
+                        @ftruncate($handle, 0);
+                        @fwrite($handle, $raw);
+                        @fflush($handle);
+                    }
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        $result = ['ok' => false, 'error' => $e->getMessage()];
+    } finally {
+        if ($lockAcquired) {
+            flock($handle, LOCK_UN);
+        }
+        fclose($handle);
+    }
+
+    return $result;
+}
+
 function deductBalance($user, $amount)
 {
     global $pdo;
