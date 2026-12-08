@@ -39,4 +39,5 @@ return [
     'BalanceLog',
     'rate_limits',
     'idempotency_keys',
+    'agent_login_codes',
 ];

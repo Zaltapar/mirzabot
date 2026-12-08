@@ -110,7 +110,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               style="display:none;width:16px;height:16px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .6s linear infinite"></span>
           </button>
         </form>
-        <div class="auth-bottom"><?= $textbotlang['panel']['loginHidePassword'] ?></div>
+        <div class="auth-bottom"><?= $textbotlang['panel']['loginHidePassword'] ?>
+          · <a href="agent-login.php"><?= $textbotlang['panel']['agentLoginLink'] ?></a>
+        </div>
       </div>
     </main>
   </div>
