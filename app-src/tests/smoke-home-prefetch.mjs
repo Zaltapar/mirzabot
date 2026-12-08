@@ -363,6 +363,41 @@ async function run() {
       )
     })
 
+    await step('home orders service card, then the single buy CTA, then quick actions', async () => {
+      const order = await page.evaluate(() => {
+        const card = document.querySelector('a[aria-label="Open details for service alpha"]')
+        const buy = [...document.querySelectorAll('a')].find((anchor) =>
+          anchor.textContent?.includes('Buy a new plan'),
+        )
+        const copy = [...document.querySelectorAll('button')].find((button) =>
+          button.textContent?.includes('Copy link'),
+        )
+        const services = [...document.querySelectorAll('a')].find((anchor) =>
+          anchor.textContent?.includes('My services'),
+        )
+        const follows = (first, second) =>
+          Boolean(
+            first &&
+              second &&
+              first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+          )
+        return {
+          cardBeforeBuy: follows(card, buy),
+          buyBeforeCopy: follows(buy, copy),
+          buyBeforeServices: follows(buy, services),
+          // The bottom nav also links to /plans; only the content counts.
+          // Match the URL path so a /plans link with query/hash still counts.
+          buyEntries: [...document.querySelectorAll('a')].filter(
+            (anchor) => !anchor.closest('nav') && new URL(anchor.href).pathname === '/plans',
+          ).length,
+        }
+      })
+      assert.equal(order.cardBeforeBuy, true, 'service card must come before the buy CTA')
+      assert.equal(order.buyBeforeCopy, true, 'buy CTA must come before the copy-link action')
+      assert.equal(order.buyBeforeServices, true, 'buy CTA must come before the services action')
+      assert.equal(order.buyEntries, 1, `expected exactly one buy entry, got ${order.buyEntries}`)
+    })
+
     await step('tapping the card opens /services/alpha with a selection haptic', async () => {
       const before = await page.evaluate(() => window.__test.haptics.length)
       await page.getByRole('link', { name: 'Open details for service alpha' }).click()
@@ -418,6 +453,22 @@ async function run() {
       await page.waitForURL('**/services/beta')
       await page.getByRole('heading', { name: 'Service details' }).waitFor()
       assert.equal(serviceRequests('beta').length, 1, 'opening a prefetched service refetched it')
+    })
+
+    await step('empty home keeps one buy entry and no prominent CTA', async () => {
+      INVOICES.length = 0
+      await page.goto(`${BASE_URL}/`)
+      await page.getByText('No active service yet', { exact: true }).waitFor()
+      const entries = await page.evaluate(() => ({
+        buyCta: [...document.querySelectorAll('a')].filter((anchor) =>
+          anchor.textContent?.includes('Buy a new plan'),
+        ).length,
+        plansLinks: [...document.querySelectorAll('a')].filter(
+          (anchor) => !anchor.closest('nav') && new URL(anchor.href).pathname === '/plans',
+        ).length,
+      }))
+      assert.equal(entries.buyCta, 0, 'empty home must not show the prominent buy CTA')
+      assert.equal(entries.plansLinks, 1, 'empty home must keep exactly one plans entry')
     })
 
     await context.close()

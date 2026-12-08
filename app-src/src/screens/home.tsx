@@ -350,7 +350,29 @@ export function HomeScreen() {
             />
           )}
 
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          {/* Second attraction after the current service: the single, prominent
+              entry point to buying a new plan (the quick actions must not
+              repeat it). */}
+          {primary ? (
+            <Link
+              to="/plans"
+              onClick={() => haptic.selection()}
+              className="mt-3 flex items-center gap-3 rounded-2xl bg-primary p-4 text-primary-foreground shadow-sm transition-opacity hover:opacity-95 active:opacity-90"
+            >
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-foreground/15">
+                <Layers className="size-5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">{t('home.buyPlan')}</span>
+                <span className="block truncate text-[11px] opacity-80">
+                  {t('home.buyPlanHint')}
+                </span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 opacity-80 rtl:rotate-180" aria-hidden />
+            </Link>
+          ) : null}
+
+          <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={service.isPending && !subLink}
@@ -367,14 +389,6 @@ export function HomeScreen() {
             >
               <CreditCard className="size-4 text-primary" aria-hidden />
               {t('home.quickServices')}
-            </Link>
-            <Link
-              to="/plans"
-              onClick={() => haptic.selection()}
-              className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card p-3 text-[11px] font-medium shadow-sm transition-colors hover:bg-muted active:opacity-80"
-            >
-              <Layers className="size-4 text-primary" aria-hidden />
-              {t('home.quickPlans')}
             </Link>
           </div>
 
