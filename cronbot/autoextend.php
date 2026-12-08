@@ -132,7 +132,13 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
         autoExtendReport($invoice, 'could not resolve product', $panel['name_panel'], $throttleSeconds);
         return;
     }
+    // Charge the same sale-adjusted price the auto-renew picker showed. The
+    // custom-volume resolver already applied the sale (and marks the result),
+    // so it must not be applied a second time here.
     $price = (float) $product['price_product'];
+    if (empty($product['sale_applied'])) {
+        $price = (float) applyGlobalSale($price);
+    }
     $reservedSpec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
     $renewAtAnyPrice = is_array($reservedSpec) ? (int) ($reservedSpec['price_lock'] ?? 1) === 1 : true;
     $oldPrice = (float) $invoice['price_product'];
@@ -237,6 +243,7 @@ function autoExtendResolveProduct($invoice, $user, $panel)
                     'Volume_constraint' => $reserved['volume'],
                     'Service_time' => $reserved['days'] ?? 0,
                     'price_product' => (string) $price,
+                    'sale_applied' => true,
                 ];
             }
         }
@@ -253,6 +260,7 @@ function autoExtendResolveProduct($invoice, $user, $panel)
             'Volume_constraint' => $invoice['Volume'],
             'Service_time' => $invoice['Service_time'],
             'price_product' => (string) $price,
+            'sale_applied' => true,
         ];
     }
     if ($code !== '') {
@@ -283,7 +291,9 @@ function autoExtendCustomPrice($panel, $agent, int $volumeGb, int $days)
     if (!is_array($priceper) || !isset($priceper[$agent]) || !is_array($timeper) || !isset($timeper[$agent])) {
         return null;
     }
-    return ($volumeGb * (float) $priceper[$agent]) + ($days * (float) $timeper[$agent]);
+    $price = ($volumeGb * (float) $priceper[$agent]) + ($days * (float) $timeper[$agent]);
+
+    return (float) applyGlobalSale($price);
 }
 
 function autoExtendUserTexts($invoice)

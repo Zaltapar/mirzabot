@@ -1472,7 +1472,17 @@ function mini_extra_service_state(string $status): bool
 function mini_extra_price(int $unitPrice, int $amount, int $discountPercent, int $salePercent = 0, int $codePercent = 0): int
 {
     $price = (float) ($unitPrice * $amount);
-    foreach ([$salePercent, $codePercent, $discountPercent] as $percent) {
+    if ($salePercent > 0) {
+        // The sale always goes through the shared helper when function.php is
+        // loaded; the inline fallback keeps this function evaluable alone.
+        if (function_exists('applyGlobalSale')) {
+            $price = (float) applyGlobalSale($price);
+        } else {
+            $salePercent = min($salePercent, 100);
+            $price = max(0, $price - ($price * $salePercent) / 100);
+        }
+    }
+    foreach ([$codePercent, $discountPercent] as $percent) {
         $percent = (float) $percent;
         if ($percent <= 0) {
             continue;

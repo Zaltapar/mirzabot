@@ -28,6 +28,8 @@ $GLOBALS['TEST'] = [
     'pdo_sql' => [],
     'pdo_execs' => [],
     'deduct_ok' => true,
+    'deducts' => [],
+    'global_sale_percent' => 0,
 ];
 
 /* ------------------------------------------------------------------ *
@@ -199,7 +201,19 @@ function languagechange($dir, $lang)
 
 function deductBalance($user, $price)
 {
+    $GLOBALS['TEST']['deducts'][] = $price;
     return $GLOBALS['TEST']['deduct_ok'];
+}
+
+// function.php is not loaded in this harness; mirror the shared global-sale
+// helper with a configurable percentage so the charge path stays testable.
+function applyGlobalSale($price)
+{
+    $percent = max(0, min(100, (int) ($GLOBALS['TEST']['global_sale_percent'] ?? 0)));
+    if ($percent <= 0) {
+        return (int) round((float) $price);
+    }
+    return (int) max(0, round((float) $price - ((float) $price * $percent) / 100));
 }
 
 function addBalance($id, $price)
@@ -246,6 +260,8 @@ function resetTest(): void
     $GLOBALS['TEST']['pdo_sql'] = [];
     $GLOBALS['TEST']['pdo_execs'] = [];
     $GLOBALS['TEST']['deduct_ok'] = true;
+    $GLOBALS['TEST']['deducts'] = [];
+    $GLOBALS['TEST']['global_sale_percent'] = 0;
     PanelRegistry::$driver = new FakePanelDriver();
 }
 
@@ -614,6 +630,38 @@ check('two hours remaining does not renew via time', extendCalls() === 0);
 setupWorking([], ['status' => 'active', 'expire' => time() - 60, 'data_limit' => 10737418240, 'used_traffic' => 1]);
 runProcess(currentInvoice());
 check('an already-expired service is renewed', extendCalls() === 1);
+
+/* ------------------------------------------------------------------ *
+ * (e2) global sale is part of the charge and the price lock
+ * ------------------------------------------------------------------ */
+
+section('(e2) global sale in auto-renew');
+
+setupWorking();
+$GLOBALS['TEST']['global_sale_percent'] = 25;
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['invoice']['INV1']['price_product'] = '75000';
+persistSpec(json_encode(['price_lock' => 1]));
+runProcess(currentInvoice());
+check('auto-renew deducts the sale-adjusted price the picker showed', (float) end($GLOBALS['TEST']['deducts']) === 75000.0);
+
+setupWorking();
+$GLOBALS['TEST']['global_sale_percent'] = 25;
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['invoice']['INV1']['price_product'] = '70000';
+persistSpec(json_encode(['price_lock' => 0]));
+runProcess(currentInvoice());
+check(
+    'price lock compares the sale-adjusted price with the last paid price',
+    extendCalls() === 0 && count($GLOBALS['TEST']['deducts']) === 0
+);
+
+setupWorking(['code_product' => 'customvolume', 'Volume' => '10', 'Service_time' => '30']);
+$GLOBALS['TEST']['global_sale_percent'] = 25;
+runProcess(currentInvoice());
+check('custom-volume auto-renew applies the sale exactly once', (float) end($GLOBALS['TEST']['deducts']) === 120000.0);
 
 /* ------------------------------------------------------------------ *
  * (f) 5-minute schedule and 4-minute selection gate

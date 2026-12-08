@@ -157,6 +157,20 @@ check('mini extra purchase passes the sale into the shared price helper', strpos
 check('mini extra price helper accepts sale/code percentages', strpos($miniapp, 'function mini_extra_price(int $unitPrice, int $amount, int $discountPercent, int $salePercent = 0, int $codePercent = 0): int') !== false);
 
 /* ------------------------------------------------------------------ *
+ * 2b. Auto-renew charges the sale-adjusted price
+ * ------------------------------------------------------------------ */
+
+echo "\n== 2b. Auto-renew charge ==\n";
+$autoextend = src('cronbot/autoextend.php');
+$autoextendCustom = between($autoextend, 'function autoExtendCustomPrice', 'function autoExtendUserTexts');
+check('auto-renew charge applies the global sale', strpos($autoextend, '$price = (float) applyGlobalSale($price);') !== false);
+check('auto-renew custom price applies the global sale', strpos($autoextendCustom, 'applyGlobalSale($price)') !== false);
+check('auto-renew does not double-apply the sale to custom prices', strpos($autoextend, "empty(\$product['sale_applied'])") !== false);
+$autoextendPricePos = strpos($autoextend, '$price = (float) applyGlobalSale($price);');
+$autoextendLockPos = strpos($autoextend, '$oldPrice = (float) $invoice[\'price_product\'];');
+check('the price lock compares the sale-adjusted price', $autoextendPricePos !== false && $autoextendLockPos !== false && $autoextendPricePos < $autoextendLockPos);
+
+/* ------------------------------------------------------------------ *
  * 3. Discount code entry toggle
  * ------------------------------------------------------------------ */
 
