@@ -55,7 +55,7 @@ $version = trim((string) @file_get_contents($appRoot . '/version'));
     <meta name="theme-color" content="#0b1220" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="ZaltiVPN mini app for managing VPN services and purchases in Telegram." />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 6l20 8v16c0 13-8.6 22.8-20 28C20.6 52.8 12 43 12 30V14z' fill='%234f46e5'/%3E%3Cpath d='M24 32a8 8 0 1 1 16 0' stroke='%2334d399' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1220'/%3E%3Cpath d='M16 5.5 24.9 9v6.4c0 5.4-3.6 9-8.9 10.5-5.3-1.5-8.9-5.1-8.9-10.5V9Z' fill='none' stroke='%2360a5fa' stroke-width='1.8' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='19.4' r='1.5' fill='%2360a5fa'/%3E%3Cpath d='M12.7 16.1a4.7 4.7 0 0 1 6.6 0M10.4 13.6a8.1 8.1 0 0 1 11.2 0' fill='none' stroke='%2360a5fa' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
     <title>ZaltiVPN Miniapp</title>
     <script src="<?= $assetUrl('js/telegram-web-app.js') ?>" defer></script>
     <?php if ($entryJs !== ''): ?>

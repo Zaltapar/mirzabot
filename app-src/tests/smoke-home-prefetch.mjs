@@ -420,6 +420,28 @@ async function run() {
       await page.getByRole('button', { name: 'Connect' }).waitFor()
     })
 
+    await step('the progress ring lets taps through to the card link', async () => {
+      const ring = page.locator('div.pointer-events-none:has(svg circle)').first()
+      await ring.waitFor()
+      const box = await ring.boundingBox()
+      assert.ok(box, 'progress ring has no box')
+      const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      const hit = await page.evaluate(({ x, y }) => {
+        const element = document.elementFromPoint(x, y)
+        return {
+          tag: element?.tagName ?? null,
+          href: element?.closest('a')?.getAttribute('href') ?? null,
+        }
+      }, center)
+      assert.equal(hit.href, '/services/alpha', `ring centre hit ${hit.tag} instead of the card link`)
+      await page.mouse.click(center.x, center.y)
+      await page.waitForURL('**/services/alpha')
+      await page.getByRole('heading', { name: 'Service details' }).waitFor()
+      await page.goBack()
+      await page.waitForURL(`${BASE_URL}/`)
+      await page.getByRole('button', { name: 'Connect' }).waitFor()
+    })
+
     await step('the card is keyboard activatable (focus + Enter)', async () => {
       const link = page.getByRole('link', { name: 'Open details for service alpha' })
       await link.focus()

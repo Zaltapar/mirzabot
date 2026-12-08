@@ -47,9 +47,16 @@ async function loadPlaywright() {
 // ---------------------------------------------------------------------------
 const state = {
   balance: 5000,
-  /** 'insufficient' | 'success' | 'failure' */
+  /** Global sale percent, mirrored by the sheet's price preview. */
+  sale: 0,
+  /** Raw role code from user_info; n2 agents have a credit line. */
+  agent: 'f',
+  /** 'insufficient' | 'success' | 'failure' | 'bookkeeping' */
   extraMode: 'insufficient',
   extraDisabled: false,
+  /** Panel-configured volume max; 0 means "no panel limit". */
+  volumeMax: 100,
+  extraOptionsError: false,
   requests: [],
   purchases: [],
 }
@@ -93,7 +100,8 @@ function extraOptionsPayload(username) {
     username,
     balance: state.balance,
     discount: 0,
-    volume: { enabled, unit_price: enabled ? 4000 : 0, min: 1, max: enabled ? 100 : 0 },
+    sale: state.sale,
+    volume: { enabled, unit_price: enabled ? 4000 : 0, min: 1, max: enabled ? state.volumeMax : 0 },
     time: { enabled, unit_price: enabled ? 5000 : 0, min: 1, max: enabled ? 30 : 0 },
   }
 }
@@ -109,6 +117,7 @@ function handleAction(action, params) {
           count_order: 1,
           count_payment: 0,
           group_type: 'normal',
+          agent: state.agent,
           time_join: '1403/01/01',
           affiliatescount: 0,
         }),
@@ -138,12 +147,17 @@ function handleAction(action, params) {
         : { body: { status: false, msg: 'Service Not Found', obj: {} } }
     }
     case 'extra_options':
+      if (state.extraOptionsError) {
+        return { httpStatus: 500, body: { status: false, msg: 'Server error', obj: {} } }
+      }
       return { body: envelope(extraOptionsPayload(String(params.username ?? ''))) }
     case 'extra_purchase': {
       const type = String(params.type ?? 'volume')
       const amount = Math.max(1, Number(params.amount) || 1)
       const unitPrice = type === 'time' ? 5000 : 4000
-      const price = unitPrice * amount
+      // Mirror the server: sale first, then the account discount (0 here).
+      let price = unitPrice * amount
+      if (state.sale > 0) price = Math.round(price - (price * state.sale) / 100)
       if (state.extraMode === 'insufficient') {
         return {
           httpStatus: 402,
@@ -164,6 +178,7 @@ function handleAction(action, params) {
           },
         }
       }
+      const bookkeeping = state.extraMode !== 'bookkeeping'
       state.balance -= price
       state.purchases.push({ type, amount, price })
       const service = servicePayload('alpha')
@@ -184,7 +199,8 @@ function handleAction(action, params) {
             remaining_traffic_gb: service.remaining_traffic_gb,
             expiration_time: service.expiration_time,
           },
-          bookkeeping: true,
+          bookkeeping,
+          ...(bookkeeping ? {} : { warning: 'bookkeeping_failed' }),
         }),
       }
     }
@@ -472,6 +488,147 @@ async function run() {
       await dialog.waitFor({ state: 'detached' })
     })
 
+    await step('sale-aware preview matches the server price order', async () => {
+      state.sale = 10
+      state.balance = 5000
+      await en.reload()
+      await en.getByRole('heading', { name: 'Service details' }).waitFor()
+      await en.getByRole('button', { name: /Buy extra volume/ }).click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      // The per-unit hint is post-sale: 4,000 -> 3,600.
+      await dialog.getByText('3,600').first().waitFor()
+      await en.locator('#extra-amount').fill('2')
+      await dialog.getByText('7,200').first().waitFor()
+      await dialog.getByText('Shortfall').waitFor()
+      await dialog.getByText('2,200').first().waitFor()
+      await dialog.getByRole('button', { name: 'Continue' }).click()
+      await dialog.getByText('10% sale discount applied').first().waitFor()
+      await dialog.getByText('7,200').first().waitFor()
+      await snap(en, 'extra-sheet-sale-en')
+      await en.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+    })
+
+    await step('amount fields reject decimals, separators and signs', async () => {
+      await en.getByRole('button', { name: /Buy extra volume/ }).click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      const input = en.locator('#extra-amount')
+      for (const bad of ['1.5', '1,5', '1٫5', '-2']) {
+        await input.fill(bad)
+        await dialog.getByText('The amount is not valid.').waitFor()
+        assert.equal(
+          await dialog.getByRole('button', { name: 'Continue' }).isDisabled(),
+          true,
+          `${bad} must not be accepted`,
+        )
+      }
+      await input.fill('2')
+      await dialog.getByText('The amount is not valid.').waitFor({ state: 'detached' })
+      assert.equal(await dialog.getByRole('button', { name: 'Continue' }).isEnabled(), true)
+      await en.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      state.sale = 0
+    })
+
+    await step('a short wallet offers the top-up path', async () => {
+      state.balance = 5000
+      await en.reload()
+      await en.getByRole('heading', { name: 'Service details' }).waitFor()
+      await en.getByRole('button', { name: /Buy extra volume/ }).click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      await en.locator('#extra-amount').fill('2')
+      await dialog.getByText('Shortfall').waitFor()
+      await dialog.getByRole('button', { name: 'Top up wallet' }).click()
+      await en.locator('#topup-amount').waitFor()
+      await snap(en, 'extra-sheet-topup-en')
+      // Escape closes only the nested top-up sheet, leaving the extra sheet open.
+      await en.keyboard.press('Escape')
+      await en.locator('#topup-amount').waitFor({ state: 'detached' })
+      await en.locator('#extra-amount').waitFor()
+      await en.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+    })
+
+    await step('bookkeeping failure warns the user to contact support', async () => {
+      state.balance = 50_000
+      state.extraMode = 'bookkeeping'
+      await en.reload()
+      await en.getByRole('heading', { name: 'Service details' }).waitFor()
+      await en.getByRole('button', { name: /Buy extra volume/ }).click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      await en.locator('#extra-amount').fill('1')
+      await dialog.getByRole('button', { name: 'Continue' }).click()
+      await dialog.getByRole('button', { name: 'Pay from wallet' }).click()
+      await en
+        .getByText(
+          'The add-on was applied, but its payment record could not be saved. Please contact support.',
+        )
+        .waitFor()
+      await en.getByText(/Order info: alpha · 1 GB · 4,000 Toman/).waitFor()
+      await snap(en, 'extra-bookkeeping-warning-en')
+      await dialog.waitFor({ state: 'detached' })
+      state.extraMode = 'success'
+    })
+
+    await step('extra options failure shows a retry state and retries once', async () => {
+      state.extraOptionsError = true
+      const before = state.requests.filter((request) => request.action === 'extra_options').length
+      await en.reload()
+      await en.getByRole('heading', { name: 'Service details' }).waitFor()
+      const retry = en.getByRole('button', { name: 'Try again' })
+      await retry.waitFor()
+      const attempts =
+        state.requests.filter((request) => request.action === 'extra_options').length - before
+      assert.ok(attempts >= 2, `expected the query to retry once, saw ${attempts} request(s)`)
+      assert.equal(await en.getByText('Service add-ons', { exact: true }).count(), 0)
+      state.extraOptionsError = false
+      await retry.click()
+      await en.getByText('Service add-ons', { exact: true }).waitFor()
+    })
+
+    await step('n2 credit line suppresses the local shortfall warning', async () => {
+      state.agent = 'n2'
+      state.balance = 5000
+      await en.reload()
+      await en.getByRole('heading', { name: 'Service details' }).waitFor()
+      await en.getByRole('button', { name: /Buy extra volume/ }).click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      await en.locator('#extra-amount').fill('2')
+      await dialog.getByText('8,000').first().waitFor()
+      await delay(200)
+      assert.equal(
+        await dialog.getByText('Shortfall').count(),
+        0,
+        'n2 credit line may cover the price, so the local warning must stay hidden',
+      )
+      await en.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      state.agent = 'f'
+    })
+
+    await step('the 10,000 hard cap applies when the panel has no max', async () => {
+      state.volumeMax = 0
+      await en.reload()
+      await en.getByRole('heading', { name: 'Service details' }).waitFor()
+      await en.getByRole('button', { name: /Buy extra volume/ }).click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      await dialog.getByText('From 1 to 10,000').waitFor()
+      await en.locator('#extra-amount').fill('10001')
+      await dialog.getByText('The amount is not valid.').waitFor()
+      assert.equal(await dialog.getByRole('button', { name: 'Continue' }).isDisabled(), true)
+      await en.locator('#extra-amount').fill('10000')
+      assert.equal(await dialog.getByRole('button', { name: 'Continue' }).isEnabled(), true)
+      await en.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      state.volumeMax = 100
+    })
+
     await step('add-on card is hidden when both offers are disabled', async () => {
       state.extraDisabled = true
       const before = state.requests.filter((request) => request.action === 'extra_options').length
@@ -489,6 +646,11 @@ async function run() {
       assert.equal(await en.getByRole('button', { name: /Buy extra volume/ }).count(), 0)
       state.extraDisabled = false
     })
+    // Leave a clean wallet state for the Persian pass.
+    state.balance = 5000
+    state.sale = 0
+    state.agent = 'f'
+    state.extraMode = 'success'
     await enContext.close()
 
     // ------------------------------------------------------------------

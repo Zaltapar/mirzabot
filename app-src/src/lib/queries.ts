@@ -196,15 +196,16 @@ export function useService(username: string, enabled: boolean) {
 }
 
 /**
- * Add-on offers of the service's panel. Failures (panel off, service gone)
- * simply hide the add-on card, so there is no retry storm.
+ * Add-on offers of the service's panel. One retry rides out a transient
+ * failure; the detail screen then shows an error with a manual retry instead
+ * of silently hiding the add-on card.
  */
 export function useExtraOptions(username: string, enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.extraOptions(username),
     queryFn: async () => (await action<ExtraOptions>('extra_options', { username })).obj,
     enabled: enabled && username.length > 0,
-    retry: false,
+    retry: 1,
     staleTime: 30_000,
   })
 }

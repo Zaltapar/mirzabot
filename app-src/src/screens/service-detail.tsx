@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
+  AlertTriangle,
   ArrowLeft,
   CalendarClock,
   ChevronRight,
@@ -41,6 +42,7 @@ import { apiErrorMessage } from '../lib/error-message'
 import { formatNumber, formatTraffic, localizeDigits } from '../lib/format'
 import { useI18n, type TranslationKey } from '../lib/i18n'
 import { daysLeftFromExpire } from '../lib/jalali'
+import { discountedPrice } from '../lib/pricing'
 import { queryKeys, useExtraOptions, useFeatureStatus, useInvoices, useInvoicesInfinite, useService } from '../lib/queries'
 import { useSession } from '../lib/session'
 import {
@@ -518,7 +520,13 @@ export function ServiceDetailScreen() {
                     <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
                       <span className="hidden sm:inline" dir="auto">
                         {t('service.extraUnitHint', {
-                          price: formatNumber(extraOptions.data.volume.unit_price, lang),
+                          price: formatNumber(
+                            discountedPrice(
+                              extraOptions.data.volume.unit_price,
+                              extraOptions.data.sale,
+                            ),
+                            lang,
+                          ),
                           unit: t('service.extraVolumeUnit'),
                         })}
                       </span>
@@ -542,14 +550,40 @@ export function ServiceDetailScreen() {
                     <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
                       <span className="hidden sm:inline" dir="auto">
                         {t('service.extraUnitHint', {
-                          price: formatNumber(extraOptions.data.time.unit_price, lang),
-                          unit: t('service.extraTimeUnit'),
+                          price: formatNumber(
+                            discountedPrice(
+                              extraOptions.data.time.unit_price,
+                              extraOptions.data.sale,
+                            ),
+                            lang,
+                          ),
+                          unit: t('service.extraTimeUnitOne'),
                         })}
                       </span>
                       <ChevronRight className="size-4 rtl:rotate-180" aria-hidden />
                     </span>
                   </button>
                 ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {extraOptions.isError && !extraOptions.data ? (
+            <Card>
+              <CardContent className="flex items-center justify-between gap-3 pt-4">
+                <span className="flex min-w-0 items-center gap-2 text-[11px] leading-5 text-muted-foreground">
+                  <AlertTriangle className="size-4 shrink-0 text-amber-500" aria-hidden />
+                  <span className="min-w-0">{apiErrorMessage(extraOptions.error, t)}</span>
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => void extraOptions.refetch()}
+                  disabled={extraOptions.isFetching}
+                >
+                  {t('common.retry')}
+                </Button>
               </CardContent>
             </Card>
           ) : null}

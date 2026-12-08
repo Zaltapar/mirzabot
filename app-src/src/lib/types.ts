@@ -190,6 +190,8 @@ export interface ExtraOptions {
   balance: number
   /** Account discount percentage applied at purchase. */
   discount: number
+  /** Global sale percentage applied before the account discount. */
+  sale: number
   volume: ExtraOffer
   time: ExtraOffer
 }

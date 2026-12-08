@@ -18,6 +18,19 @@ export function parseAmount(value: string): number {
   return normalized ? Number(normalized) : 0
 }
 
+/**
+ * Strict integer parser for counts (GB, days) the API only accepts as ints.
+ * Only ASCII or Persian digits are accepted; separators like "." "," "٫",
+ * signs and letters are rejected instead of being stripped, so "1.5" can
+ * never silently become 15. Returns null when invalid.
+ */
+export function parseIntegerInput(value: string): number | null {
+  const trimmed = value.trim()
+  if (!/^[0-9۰-۹]+$/.test(trimmed)) return null
+  const numeric = Number(toLatinDigits(trimmed))
+  return Number.isSafeInteger(numeric) ? numeric : null
+}
+
 export function formatNumber(value: number | string, lang: Lang): string {
   const numeric = typeof value === 'string' ? Number(value) : value
   if (!Number.isFinite(numeric)) return String(value)

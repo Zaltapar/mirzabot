@@ -258,6 +258,7 @@ export function HomeScreen() {
 
                 <div className="mt-3 flex items-center gap-4">
                   <ProgressRing
+                    className="pointer-events-none"
                     percent={unlimitedTraffic ? 100 : percent}
                     label={
                       <span className="text-sm font-bold tabular-nums">
