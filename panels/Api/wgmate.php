@@ -8,7 +8,7 @@ function request_wgmate($location, $method, $path, $body = null)
         $GLOBALS['request_ssl_verify_warned'] = true;
         error_log('WARNING: TLS certificate verification is disabled for panel API calls ($request_ssl_verify = false). Enable it unless the panel uses a self-signed certificate.');
     }
-    curl_setopt_array($ch, array(
+    curl_setopt_array($ch, panel_proxy_options(array(
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT_MS => ($GLOBALS['request_exec_timeout'] ?? null) ?: 30000,
@@ -19,7 +19,7 @@ function request_wgmate($location, $method, $path, $body = null)
             'Content-Type: application/json',
             'X-API-Key: ' . $panel['password_panel']
         ),
-    ));
+    )));
     if ($body !== null) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
     }

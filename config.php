@@ -5,6 +5,10 @@ $request_exec_timeout = null;
 // TLS certificate verification for panel API calls.
 // Keep true. Set false only for self-signed panel certificates.
 $request_ssl_verify = true;
+// Optional SOCKS5 proxy for outbound panel/subscription requests, useful when
+// the panel is only reachable from the other side of a geo block.
+// Format: host:port or user:pass@host:port. Empty = direct connection.
+$panel_socks_proxy = '';
 $dbhost = '{database_url}';
 $dbname = '{database_name}';
 $usernamedb = '{username_db}';

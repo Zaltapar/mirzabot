@@ -1725,22 +1725,83 @@ if (!function_exists('mirzaPanelTlsFailure')) {
         }
     }
 }
+if (!function_exists('panel_proxy_options')) {
+    /**
+     * Curl options for the optional SOCKS5 proxy used for panel and
+     * subscription requests ($panel_socks_proxy in config.php).
+     *
+     * Accepted format: host:port or user:pass@host:port. SOCKS5 hostname
+     * resolution is requested so panel DNS names resolve through the proxy.
+     * An invalid value is logged once and ignored (direct connection).
+     *
+     * @param array $options Curl option map (CURLOPT_* => value).
+     * @return array The same map with the proxy options added when configured.
+     */
+    function panel_proxy_options(array $options): array
+    {
+        $rawProxy = $GLOBALS['panel_socks_proxy'] ?? '';
+        $proxy = is_scalar($rawProxy) ? trim((string) $rawProxy) : '';
+        if ($proxy === '' && is_scalar($rawProxy)) {
+            return $options;
+        }
+
+        $credentials = '';
+        $hostPort = $proxy;
+        $at = strrpos($proxy, '@');
+        if ($at !== false) {
+            $credentials = substr($proxy, 0, $at);
+            $hostPort = substr($proxy, $at + 1);
+        }
+
+        $host = '';
+        $port = 0;
+        $valid = false;
+        if (preg_match('/^([A-Za-z0-9._-]+):(\d{1,5})$/', $hostPort, $match) === 1
+            && preg_match('/[A-Za-z0-9]/', $match[1]) === 1) {
+            $host = $match[1];
+            $port = (int) $match[2];
+            $valid = $port >= 1 && $port <= 65535;
+        }
+        if ($valid && $at !== false) {
+            $valid = preg_match('/^[^:@\r\n]+:[^\r\n]+$/', $credentials) === 1;
+        }
+
+        if (!$valid) {
+            if (empty($GLOBALS['panel_socks_proxy_warned'])) {
+                $GLOBALS['panel_socks_proxy_warned'] = true;
+                error_log('Invalid $panel_socks_proxy value; expected host:port or user:pass@host:port. Continuing without a proxy.');
+            }
+            return $options;
+        }
+
+        $options[CURLOPT_PROXY] = $host . ':' . $port;
+        $options[CURLOPT_PROXYTYPE] = CURLPROXY_SOCKS5_HOSTNAME;
+        if ($credentials !== '') {
+            $options[CURLOPT_PROXYUSERPWD] = $credentials;
+        }
+
+        return $options;
+    }
+}
+
 function outputlink($text)
 {
     $ch = curl_init();
-    curl_setopt($ch, CURLOPT_URL, $text);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT_MS, ($GLOBALS['request_exec_timeout'] ?? null) ?: 10000);
-    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     $sslVerify = $GLOBALS['request_ssl_verify'] ?? true;
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $sslVerify);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, $sslVerify ? 2 : 0);
     if (!$sslVerify && empty($GLOBALS['request_ssl_verify_warned'])) {
         $GLOBALS['request_ssl_verify_warned'] = true;
         error_log('WARNING: TLS certificate verification is disabled for panel API calls ($request_ssl_verify = false). Enable it unless the panel uses a self-signed certificate.');
     }
     $userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36';
-    curl_setopt($ch, CURLOPT_USERAGENT, $userAgent);
+    curl_setopt_array($ch, panel_proxy_options(array(
+        CURLOPT_URL => $text,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT_MS => ($GLOBALS['request_exec_timeout'] ?? null) ?: 10000,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_SSL_VERIFYPEER => $sslVerify,
+        CURLOPT_SSL_VERIFYHOST => $sslVerify ? 2 : 0,
+        CURLOPT_USERAGENT => $userAgent,
+    )));
     $response = curl_exec($ch);
     if ($response === false) {
         mirzaPanelTlsFailure($text, curl_errno($ch), curl_error($ch));

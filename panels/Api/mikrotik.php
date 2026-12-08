@@ -3,7 +3,7 @@
 
 function login_mikrotik($url,$username,$password){
     $curl = curl_init();
-    curl_setopt_array($curl, array(
+    curl_setopt_array($curl, panel_proxy_options(array(
       CURLOPT_URL => $url.'/rest/system/resource',
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_USERPWD => $username . ":" . $password,
@@ -13,7 +13,7 @@ function login_mikrotik($url,$username,$password){
       CURLOPT_FOLLOWLOCATION => true,
       CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
       CURLOPT_CUSTOMREQUEST => 'GET',
-));
+)));
 
 $response = curl_exec($curl);
 if($response === false)return array("error" => 404);
@@ -30,7 +30,7 @@ function addUser_mikrotik($name_panel,$username,$password,$group){
         'name' => $username,
         'password' => $password
     );
-    curl_setopt_array($curl, array(
+    curl_setopt_array($curl, panel_proxy_options(array(
       CURLOPT_URL => $panel['url_panel'].'/rest/user-manager/user/add',
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_USERPWD => $panel['username_panel'] . ":" . $panel['password_panel'],
@@ -45,7 +45,7 @@ function addUser_mikrotik($name_panel,$username,$password,$group){
         'Content-Type: application/json'
     ),
       CURLOPT_POSTFIELDS => json_encode($data,true)
-));
+)));
 
 $response = curl_exec($curl);
 if($response === false)return array("error" => 404);
@@ -61,7 +61,7 @@ function set_profile_mikrotik($name_panel,$username,$prof_name){
         'user' => $username,
         'profile' => $prof_name
     );
-    curl_setopt_array($curl, array(
+    curl_setopt_array($curl, panel_proxy_options(array(
       CURLOPT_URL => $panel['url_panel'].'/rest/user-manager/user-profile/add',
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_USERPWD => $panel['username_panel'] . ":" . $panel['password_panel'],
@@ -76,7 +76,7 @@ function set_profile_mikrotik($name_panel,$username,$prof_name){
         'Content-Type: application/json'
     ),
       CURLOPT_POSTFIELDS => json_encode($data,true)
-));
+)));
 
 $response = curl_exec($curl);
 if($response === false)return array("error" => 404);
@@ -87,7 +87,7 @@ return $response;
 function GetUsermikrotik($name_panel,$username){
     $panel = select("marzban_panel","*","name_panel",$name_panel,"select");
     $curl = curl_init();
-    curl_setopt_array($curl, array(
+    curl_setopt_array($curl, panel_proxy_options(array(
       CURLOPT_URL => $panel['url_panel'].'/rest/user-manager/user?name='.$username,
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_USERPWD => $panel['username_panel'] . ":" . $panel['password_panel'],
@@ -100,7 +100,7 @@ function GetUsermikrotik($name_panel,$username){
       CURLOPT_HTTPHEADER => array(
         'Content-Type: application/json'
     )
-));
+)));
 
 $response = curl_exec($curl);
 if($response === false)return array("error" => 404);
@@ -115,7 +115,7 @@ function GetUsermikrotik_volume($name_panel,$id){
         'once' => true,
         '.id' => $id
         );
-    curl_setopt_array($curl, array(
+    curl_setopt_array($curl, panel_proxy_options(array(
       CURLOPT_URL => $panel['url_panel'].'/rest/user-manager/user/monitor',
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_USERPWD => $panel['username_panel'] . ":" . $panel['password_panel'],
@@ -129,7 +129,7 @@ function GetUsermikrotik_volume($name_panel,$id){
       CURLOPT_HTTPHEADER => array(
         'Content-Type: application/json'
     )
-));
+)));
 
 $response = curl_exec($curl);
 if($response === false)return array("error" => 404);
@@ -143,7 +143,7 @@ function deleteUser_mikrotik($name_panel,$username){
     $data = array(
         '.id' => $username
         );
-    curl_setopt_array($curl, array(
+    curl_setopt_array($curl, panel_proxy_options(array(
       CURLOPT_URL => $panel['url_panel'].'/rest/user-manager/user/remove',
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_USERPWD => $panel['username_panel'] . ":" . $panel['password_panel'],
@@ -157,7 +157,7 @@ function deleteUser_mikrotik($name_panel,$username){
       CURLOPT_HTTPHEADER => array(
         'Content-Type: application/json'
     )
-));
+)));
 
 $response = curl_exec($curl);
 if($response === false)return array("error" => 404);

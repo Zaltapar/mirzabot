@@ -7,7 +7,7 @@ function get_userwg($username, $namepanel)
 {
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $namepanel, "select");
     $curl = curl_init();
-    curl_setopt_array($curl, array(
+    curl_setopt_array($curl, panel_proxy_options(array(
         CURLOPT_URL => $marzban_list_get['url_panel'] . '/api/getWireguardConfigurationInfo?configurationName=' . $marzban_list_get['inboundid'],
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_ENCODING => '',
@@ -20,7 +20,7 @@ function get_userwg($username, $namepanel)
             'Accept: application/json',
             'wg-dashboard-apikey: ' . $marzban_list_get['password_panel']
         ),
-    ));
+    )));
     $response = json_decode(curl_exec($curl), true);
     if (!$response['status'])
         return $response;

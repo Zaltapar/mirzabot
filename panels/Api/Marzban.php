@@ -143,6 +143,7 @@ function getusers($location, $status)
         'Accept: application/json',
         'Authorization: ' . $header_value . $Check_token['access_token']
     ));
+    curl_setopt_array($ch, panel_proxy_options([]));
 
     $output = curl_exec($ch);
     curl_close($ch);
@@ -168,6 +169,7 @@ function getinbounds($location)
         'Accept: application/json',
         'Authorization: ' . $header_value . $Check_token['access_token']
     ));
+    curl_setopt_array($ch, panel_proxy_options([]));
 
     $output = curl_exec($ch);
     curl_close($ch);
@@ -355,6 +357,7 @@ function Get_System_Stats($location)
         'Accept: application/json',
         'Authorization: ' . $header_value . $Check_token['access_token']
     ));
+    curl_setopt_array($ch, panel_proxy_options([]));
 
     $output = curl_exec($ch);
     curl_close($ch);
@@ -438,6 +441,7 @@ function Modifyuser_node($location, $id_node, array $data)
     $headers[] = 'Authorization: Bearer ' . $Check_token['access_token'];
     $headers[] = 'Content-Type: application/json';
     curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+    curl_setopt_array($ch, panel_proxy_options([]));
 
     $result = curl_exec($ch);
     curl_close($ch);

@@ -104,6 +104,12 @@ class CurlRequest {
             error_log('WARNING: TLS certificate verification is disabled for panel API calls ($request_ssl_verify = false). Enable it unless the panel uses a self-signed certificate.');
         }
 
+        // function.php owns the panel proxy helper; isolated includes without
+        // it simply keep a direct connection.
+        if (function_exists('panel_proxy_options')) {
+            curl_setopt_array($ch, panel_proxy_options([]));
+        }
+
         $finalHeaders = $this->prepareHeaders();
         if (!empty($finalHeaders)) {
             curl_setopt($ch, CURLOPT_HTTPHEADER, $finalHeaders);

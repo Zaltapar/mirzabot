@@ -14,6 +14,7 @@ function getdatauser($username, $location)
     curl_setopt($ch, CURLOPT_HTTPHEADER, array(
         'Authorization: Basic ' . base64_encode("{$marzban_list_get['secret_code']}:")
     ));
+    curl_setopt_array($ch, panel_proxy_options([]));
 
     $output = curl_exec($ch);
     $data_useer = json_decode($output, true);

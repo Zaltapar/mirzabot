@@ -2952,6 +2952,9 @@ EOF
 // TLS certificate verification for panel API calls.
 // Keep true. Set false only for self-signed panel certificates.
 \$request_ssl_verify = true;
+// Optional SOCKS5 proxy for outbound panel/subscription requests.
+// Format: host:port or user:pass@host:port. Empty = direct connection.
+\$panel_socks_proxy = '';
 \$dbhost = 'localhost';
 \$dbname = '$dbname';
 \$usernamedb = '$dbuser';
@@ -3571,6 +3574,9 @@ function migrate_to_pro() {
 // TLS certificate verification for panel API calls.
 // Keep true. Set false only for self-signed panel certificates.
 \$request_ssl_verify = true;
+// Optional SOCKS5 proxy for outbound panel/subscription requests.
+// Format: host:port or user:pass@host:port. Empty = direct connection.
+\$panel_socks_proxy = '';
 \$dbhost = 'localhost';
 \$dbname = '$NEW_DB';
 \$usernamedb = '$NEW_DB_USER';

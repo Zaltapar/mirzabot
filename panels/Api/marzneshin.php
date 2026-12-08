@@ -27,7 +27,7 @@ function token_panelm($code_panel){
         )
     );
     $curl_token = curl_init($url_get_token);
-    curl_setopt_array($curl_token, $options);
+    curl_setopt_array($curl_token, panel_proxy_options($options));
     $token = curl_exec($curl_token);
     if (curl_error($curl_token)) {
         $token = [];
