@@ -617,6 +617,45 @@ check('failed service_other rows are terminal', cleanupUnusedOtherStatusIsTermin
 $paymentDeletes = cleanupExecSql('Payment_report');
 check('a deletion run never touches Payment_report', count($paymentDeletes) === 0);
 
+echo "\n== BP-F1 panel_migrate audit rows ==\n";
+
+// The panel_migrate engine writes service_other audit rows (type
+// 'panel_migrate'). They must carry a TERMINAL status: cleanup's
+// pending-count check treats any non-terminal status as pending payment
+// bookkeeping and exempts the invoice from cleanup permanently (F1).
+$bpEngineSrc = src('panels/PanelMigrator.php');
+$bpAuditInsertPos = strpos($bpEngineSrc, 'INSERT INTO service_other (id_user, username, value, type, time, price, status, id_payment)');
+$bpAuditInsert = $bpAuditInsertPos === false ? '' : substr($bpEngineSrc, $bpAuditInsertPos, 220);
+check(
+    'BP-F1 engine audit insert writes the terminal "done" status',
+    $bpAuditInsert !== '' && strpos($bpAuditInsert, "'panel_migrate', ?, '0', 'done', ?") !== false,
+    $bpAuditInsert
+);
+check(
+    'BP-F1 "done" is in the cleanup terminal other-status set',
+    in_array('done', CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES, true) && cleanupUnusedOtherStatusIsTerminal('done')
+);
+check(
+    'BP-F1 an empty status is NOT terminal (the pre-fix bug shape)',
+    !cleanupUnusedOtherStatusIsTerminal('')
+);
+
+// Behavior at the revalidation level: an otherwise-eligible expired service
+// whose only service_other rows are terminal (i.e. only panel_migrate audit
+// rows) still revalidates; a pending row still blocks.
+resetCleanupTest();
+$GLOBALS['TEST']['pending_other'] = 0;
+$bpFresh = cleanupUnusedRevalidate($GLOBALS['pdo'], cleanupInvoice());
+check(
+    'BP-F1 terminal-only service_other rows keep an eligible invoice revalidating',
+    is_array($bpFresh) && ($bpFresh['id_invoice'] ?? '') === 'INV1',
+    json_encode($bpFresh)
+);
+resetCleanupTest();
+$GLOBALS['TEST']['pending_other'] = 1;
+$bpFreshBlocked = cleanupUnusedRevalidate($GLOBALS['pdo'], cleanupInvoice());
+check('BP-F1 a pending service_other row still blocks revalidation', $bpFreshBlocked === null);
+
 echo "\n== result helpers ==\n";
 check('successful removal is recognised', cleanupUnusedRemovalSucceeded(['status' => true]) && cleanupUnusedRemovalSucceeded(['status' => 'success']));
 check('failed removal is rejected', !cleanupUnusedRemovalSucceeded(['status' => 'Unsuccessful']) && !cleanupUnusedRemovalSucceeded(['status' => false]) && !cleanupUnusedRemovalSucceeded(null));

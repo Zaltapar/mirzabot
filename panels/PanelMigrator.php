@@ -422,8 +422,21 @@ class PanelMigrator
     private function auditInsert(array $payload, array $invoice): int
     {
         try {
+            // F1 (backend paranoid review): the audit row carries the terminal
+            // status 'done' — a member of the CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES
+            // set in cronbot/cleanup_unused.php. The revalidation there counts
+            // service_other rows whose status is NOT in that set as pending
+            // payment bookkeeping, and a single such row exempts the invoice
+            // from cleanup permanently. A non-terminal '' (the pre-fix value)
+            // therefore made any service with even one migration attempt
+            // un-cleanable forever; 'done' keeps the row invisible to that
+            // check and purge-safe with the invoice. While an attempt is in
+            // flight the shared claim guard (migrate_state / migrate_claimed_at)
+            // protects the invoice, so the status column only expresses "the
+            // bookkeeping of this row is settled"; the actual phase lives in
+            // the `value` JSON (auditUpdate keeps the status as written here).
             $stmt = $this->pdo->prepare(
-                "INSERT INTO service_other (id_user, username, value, type, time, price, status, id_payment) VALUES (?, ?, ?, 'panel_migrate', ?, '0', '', ?)"
+                "INSERT INTO service_other (id_user, username, value, type, time, price, status, id_payment) VALUES (?, ?, ?, 'panel_migrate', ?, '0', 'done', ?)"
             );
             $stmt->execute([
                 (string) ($invoice['id_user'] ?? ''),
@@ -535,6 +548,17 @@ class PanelMigrator
             // cleaned up by the caller. Pinned by regression R2-* tests.
             $verifyLimitInt = (int) $verifyLimit;
             $band = max((int) round($expectedRemaining * 0.10), 1048576);
+            // F2 (backend paranoid review) — band-floor guard: on every driver
+            // a data_limit of 0 means UNLIMITED. While the expected remaining
+            // is at or below the 1 MiB floor the band reaches down to 0, so a
+            // target that quantized the tiny requested limit to 0 would pass
+            // verification and grant the migrated user free traffic on a
+            // nearly-exhausted plan. In that region a non-positive target
+            // limit is rejected; a POSITIVE quantized limit (e.g. rounded up
+            // to 1 MiB) still passes the band below. Pinned by BP-F2 tests.
+            if ($verifyLimitInt <= 0 && $expectedRemaining <= 1048576) {
+                return false;
+            }
             if ($verifyLimitInt < $expectedRemaining - $band || $verifyLimitInt > $expectedRemaining + $band) {
                 return false;
             }

@@ -1067,6 +1067,87 @@ $pmConfigSrc = src('panel/inc/config.php');
 check('R5 panel IP allow-list enforced at config load (403 + exit, before auth)', strpos($pmConfigSrc, 'panel_ip_allowed(panel_client_ip()') !== false && strpos($pmConfigSrc, 'http_response_code(403)') !== false);
 check('R5 panel_migrate page loads the enforcing config first', strpos(src('panel/panel_migrate.php'), "require_once __DIR__ . '/inc/config.php';") !== false);
 
+/* ================================================================== *
+ * Backend paranoid review fixes (BP-F1 audit status, BP-F2 band floor)
+ * ================================================================== */
+
+echo "== BP-F1 audit status invisible to cleanup_unused ==\n";
+
+if ($pmEngineLoaded) {
+    // Writer side: after a real migration attempt the panel_migrate audit
+    // row must carry a TERMINAL status (a member of the cleanup's
+    // CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES set), never the pre-fix '',
+    // which cleanup's pending-count check reads as a pending payment.
+    $sc = pmScenario();
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-bp-f1');
+    $audit = pmLastAudit($sc['pdo']);
+    check('BP-F1 audit row status is the terminal "done"', ($res['phase'] ?? '') === 'done' && (string) ($audit['status'] ?? '') === 'done', json_encode($audit));
+    check('BP-F1 "done" is a terminal other-status for cleanup_unused', in_array('done', CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES, true) && cleanupUnusedOtherStatusIsTerminal('done'));
+
+    // Both sides, real SQLite: with the new audit row in place, the exact
+    // pending-count predicate of cleanupUnusedRevalidate finds ZERO pending
+    // rows for the migrated service — the audit row never changes cleanup
+    // eligibility for an otherwise-eligible expired service.
+    $bpTerminal = CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES;
+    $bpPlaceholders = implode(',', array_fill(0, count($bpTerminal), '?'));
+    $bpStmt = $sc['pdo']->prepare("SELECT COUNT(*) FROM service_other WHERE username = ? AND LOWER(COALESCE(status, '')) NOT IN ($bpPlaceholders)");
+    $bpStmt->execute(array_merge(['aliceuser'], $bpTerminal));
+    $bpPending = (int) $bpStmt->fetchColumn();
+    check('BP-F1 new audit row leaves the cleanup pending count at 0', $bpPending === 0, 'pending=' . $bpPending);
+
+    // A FAILED attempt must not exempt the service either: the audit row is
+    // terminal regardless of the attempt outcome (the phase is in `value`).
+    $scFail = pmScenario();
+    $scFail['fake']->createShouldFail = true;
+    $resFail = pmMigrator($scFail)->migrate('INV1', 'PB', 'admin1', 'tok-bp-f1-fail');
+    $auditFail = pmLastAudit($scFail['pdo']);
+    check('BP-F1 failed-attempt audit row is terminal too', ($resFail['phase'] ?? '') === 'create_failed' && (string) ($auditFail['status'] ?? '') === 'done', json_encode($auditFail));
+}
+
+echo "== BP-F2 band-floor guard (unlimited target rejected) ==\n";
+
+if ($pmEngineLoaded) {
+    // exhausted-1-byte: source plan clamped to 1 byte remaining; the target
+    // panel quantizes the requested limit down to 0 (=unlimited on every
+    // driver). Pre-fix the 1 MiB band floor accepted the unlimited copy;
+    // now it must be rejected and the target user cleaned up.
+    $sc = pmScenario(['srcUser' => ['status' => 'limited', 'data_limit' => 107374182400, 'used_traffic' => 107374182399]]);
+    $sc['fake']->createLimitOverride = 0; // target quantized to 0 = unlimited
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-bp-f2-exhausted');
+    $bpUser = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('BP-F2 exhausted-1-byte: unlimited (0) target rejected, cleaned once', ($res['phase'] ?? '') === 'verify_failed_cleaned' && $sc['fake']->countCalls('RemoveUser', 'Panel B') === 1 && $bpUser === null && isset($sc['fake']->users['Panel A']['aliceuser']), json_encode($res));
+    $bpInv = pmInvoice($sc['pdo'], 'INV1');
+    check('BP-F2 exhausted-1-byte: invoice unchanged, claim released', ($bpInv['Service_location'] ?? '') === 'Panel A' && ($bpInv['migrate_token'] ?? null) === null, json_encode($bpInv));
+
+    // small-remaining-quantized-up: expected 0.5 MiB (below the floor), the
+    // panel rounds up to its 1 MiB granularity. A POSITIVE quantized limit
+    // within the band must still pass — the guard must not over-reject.
+    $sc = pmScenario(['srcUser' => ['data_limit' => 1048576, 'used_traffic' => 524288]]); // remaining = 524288
+    $sc['fake']->createLimitOverride = 1048576; // 1 MiB
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-bp-f2-quant');
+    $bpUser = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('BP-F2 small-remaining quantized up to 1 MiB passes', ($res['phase'] ?? '') === 'done' && $bpUser !== null && ($bpUser['data_limit'] ?? null) === 1048576, json_encode([$res, $bpUser]));
+
+    // Boundary: expected exactly 1 MiB (band lower edge is exactly 0) with a
+    // target quantized to 0 must still be rejected.
+    $sc = pmScenario(['srcUser' => ['data_limit' => 2097152, 'used_traffic' => 1048576]]); // remaining = 1048576
+    $sc['fake']->createLimitOverride = 0;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-bp-f2-bound');
+    check('BP-F2 exactly-1MiB remaining: 0 target rejected', ($res['phase'] ?? '') === 'verify_failed_cleaned', json_encode($res));
+
+    // Normal band case: with 10 MiB remaining the plain band (±1 MiB,
+    // lower edge 9 MiB) already excludes 0 — the guard does not tighten
+    // or loosen the band away from its floor.
+    $sc = pmScenario(['srcUser' => ['data_limit' => 10485760, 'used_traffic' => 0]]);
+    $sc['fake']->createLimitOverride = 0;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-bp-f2-band-zero');
+    check('BP-F2 normal band: 0 target below the band rejected', ($res['phase'] ?? '') === 'verify_failed_cleaned', json_encode($res));
+    $sc = pmScenario(['srcUser' => ['data_limit' => 10485760, 'used_traffic' => 0]]);
+    $sc['fake']->createLimitOverride = 9437184; // 9 MiB = expected - 1 MiB band
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-bp-f2-band-edge');
+    check('BP-F2 normal band: expected - band edge still accepted', ($res['phase'] ?? '') === 'done', json_encode($res));
+}
+
 echo "\n----------------------------------------\n";
 echo "Passed: {$passed}  Failed: {$failures}\n";
 exit($failures === 0 ? 0 : 1);
