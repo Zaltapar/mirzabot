@@ -965,6 +965,33 @@ check(
     && strpos($autoextendSrc2, 'AUTOEXTEND_ATTEMPT_WINDOW') !== false
 );
 
+// #14: a successful manual renewal clears the auto-renew retry episode.
+$resetHelperAt = strpos($functionSrc, 'function resetAutoExtendRetryBudget');
+$resetHelper = $resetHelperAt === false ? '' : substr($functionSrc, $resetHelperAt, 1400);
+check('function.php defines the retry-budget reset helper', $resetHelper !== '');
+check(
+    'the helper clears attempts and the last-attempt marker',
+    strpos($resetHelper, 'update("invoice", "auto_extend_attempts", "0"') !== false
+    && strpos($resetHelper, 'update("invoice", "auto_extend_last_attempt", "0"') !== false
+);
+check(
+    'the helper is guarded on the columns existing',
+    strpos($resetHelper, "array_key_exists('auto_extend_attempts'") !== false
+    && strpos($resetHelper, "array_key_exists('auto_extend_last_attempt'") !== false
+);
+$manualRenewAt = strpos($indexSrc, 'update("invoice", "Status", "active", "id_invoice", $id_invoice);');
+$manualRenewWindow = $manualRenewAt === false ? '' : substr($indexSrc, $manualRenewAt, 500);
+check(
+    'index.php resets the episode after a successful manual renewal',
+    $manualRenewWindow !== '' && strpos($manualRenewWindow, 'resetAutoExtendRetryBudget($id_invoice, $nameloc)') !== false
+);
+$reconcileAt = strpos($functionSrc, 'update("service_other", "status", "paid", "id", $service_order[\'id\']);');
+$reconcileWindow = $reconcileAt === false ? '' : substr($functionSrc, $reconcileAt, 500);
+check(
+    'function.php resets the episode after a reconciled manual renewal',
+    $reconcileWindow !== '' && strpos($reconcileWindow, 'resetAutoExtendRetryBudget(') !== false
+);
+
 foreach (['fa', 'en', 'ru', 'zh'] as $localeName) {
     $localeSrc = (string) file_get_contents(__DIR__ . '/../lang/' . $localeName . '.php');
     check("$localeName asks how many retries", strpos($localeSrc, 'autoRenewRetriesAsk') !== false);

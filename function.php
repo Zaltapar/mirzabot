@@ -3466,6 +3466,8 @@ function DirectPayment($order_id, $image = 'images.jpg')
 
         update("service_other", "output", json_encode($extend), "id", $service_order['id']);
         update("service_other", "status", "paid", "id", $service_order['id']);
+        // A successful manual renewal starts a fresh auto-renew retry episode.
+        resetAutoExtendRetryBudget($nameloc['id_invoice'] ?? null, $nameloc);
         trackUserAction($nameloc['id_user'] ?? $Balance_id['id'], 'extend', (string) ($prodcut['code_product'] ?? ''), (string) ($prodcut['name_product'] ?? ''));
         trackUserAction($nameloc['id_user'] ?? $Balance_id['id'], 'duration', (string) ($prodcut['Service_time'] ?? ''));
         bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
@@ -4905,6 +4907,27 @@ function finalizeAutoExtendSpec($from_id, $nameloc, $user, array $spec, $specPri
     $message .= ' ' . strtr($textbotlang['users']['extend']['autoRenewRetriesNote'] ?? '', ['{count}' => (string) $retries]);
     sendmessage($from_id, $message, $backToService, 'html');
     step('home', $from_id);
+}
+
+/**
+ * Start a fresh auto-renew retry episode after a successful manual renewal.
+ *
+ * Guarded on the columns being present in the already-selected invoice row:
+ * update() would otherwise lazily create them on old installs (migration 021
+ * owns the schema). auto_extend_last_attempt is INT NOT NULL, so 0 is the
+ * cleared marker - the retry window treats it exactly like NULL.
+ */
+function resetAutoExtendRetryBudget($idInvoice, $invoiceRow): void
+{
+    if (!is_array($invoiceRow) || $idInvoice === null || (string) $idInvoice === '') {
+        return;
+    }
+    if (array_key_exists('auto_extend_attempts', $invoiceRow)) {
+        update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice);
+    }
+    if (array_key_exists('auto_extend_last_attempt', $invoiceRow)) {
+        update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $idInvoice);
+    }
 }
 function sendMessageService($panel_info, $config, $sub_link, $username_service, $reply_markup, $caption, $invoice_id, $user_id = null, $image = 'images.jpg', $wireguard = [])
 {
