@@ -381,6 +381,77 @@ if (!$pmEngineLoaded) {
     check('preview on_hold blocked', ($previewHold['ok'] ?? true) === false && ($previewHold['reason'] ?? '') === 'on_hold_blocked', json_encode($previewHold));
 }
 
+/* ================================================================== *
+ * Task 4: migrate() core sequence (cases 1-4, 8)
+ * ================================================================== */
+
+echo "== migrate core ==\n";
+
+if (!$pmEngineLoaded || !method_exists('PanelMigrator', 'migrate')) {
+    check('migrate() exists', false, 'PanelMigrator::migrate missing');
+} else {
+    // Case 1: happy same-type path.
+    $sc = pmScenario();
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case1');
+    check('case1 ok done', ($res['ok'] ?? false) === true && ($res['phase'] ?? '') === 'done', json_encode($res));
+    $tgtUserRow = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('case1 target user exists with 70GB limit', $tgtUserRow !== null && ($tgtUserRow['data_limit'] ?? null) === 75161927680, json_encode($tgtUserRow));
+    check('case1 target used=0', $tgtUserRow !== null && ($tgtUserRow['used_traffic'] ?? null) === 0);
+    check('case1 target expire identical', $tgtUserRow !== null && ($tgtUserRow['expire'] ?? null) === 1893456000);
+    check('case1 source user removed', !isset($sc['fake']->users['Panel A']['aliceuser']));
+    $invAfter = pmInvoice($sc['pdo'], 'INV1');
+    check('case1 invoice moved to Panel B', ($invAfter['Service_location'] ?? '') === 'Panel B');
+    check('case1 id_payment unchanged', ($invAfter['id_payment'] ?? '') === 'PAY1');
+    check('case1 uuid cleared', ($invAfter['uuid'] ?? null) === null || ($invAfter['uuid'] ?? '') === '');
+    check('case1 claim released', ($invAfter['migrate_state'] ?? null) === null && ($invAfter['migrate_token'] ?? null) === null && ($invAfter['migrate_claimed_at'] ?? null) === null, json_encode($invAfter));
+    $audit = pmLastAudit($sc['pdo']);
+    check('case1 audit done', $audit !== null && ($audit['_json']['phase'] ?? '') === 'done' && ($audit['type'] ?? '') === 'panel_migrate', json_encode($audit));
+    check('case1 audit price 0', ($audit['price'] ?? null) === '0' || ($audit['price'] ?? null) === 0);
+    check('case1 notifier invoked once', count($GLOBALS['pm_notices']) === 1, json_encode($GLOBALS['pm_notices']));
+    $createCalls = array_values(array_filter($sc['fake']->calls, static fn($c) => $c[0] === 'createUser'));
+    check('case1 create note type panel_migrate', isset($createCalls[0][4]['type']) && $createCalls[0][4]['type'] === 'panel_migrate', json_encode($createCalls));
+
+    // Case 2: target create fails -> source untouched.
+    $sc = pmScenario();
+    $sc['fake']->createShouldFail = true;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case2');
+    check('case2 create_failed', ($res['ok'] ?? true) === false && ($res['phase'] ?? '') === 'create_failed', json_encode($res));
+    check('case2 source still present', isset($sc['fake']->users['Panel A']['aliceuser']));
+    $invAfter = pmInvoice($sc['pdo'], 'INV1');
+    check('case2 invoice unchanged + claim released', ($invAfter['Service_location'] ?? '') === 'Panel A' && ($invAfter['migrate_state'] ?? null) === null && ($invAfter['migrate_token'] ?? null) === null);
+    check('case2 audit create_failed', (pmLastAudit($sc['pdo'])['_json']['phase'] ?? '') === 'create_failed');
+    check('case2 no notification', count($GLOBALS['pm_notices']) === 0);
+
+    // Case 3 (Review Focus #1): source unreadable -> zero panel writes.
+    $sc = pmScenario(['noSrcUser' => true]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case3');
+    check('case3 source_unreadable', ($res['phase'] ?? '') === 'source_unreadable', json_encode($res));
+    check('case3 zero create/remove calls', $sc['fake']->countCalls('createUser') === 0 && $sc['fake']->countCalls('RemoveUser') === 0);
+    $invAfter = pmInvoice($sc['pdo'], 'INV1');
+    check('case3 invoice unchanged + claim released', ($invAfter['Service_location'] ?? '') === 'Panel A' && ($invAfter['migrate_token'] ?? null) === null);
+    check('case3 audit source_unreadable', (pmLastAudit($sc['pdo'])['_json']['phase'] ?? '') === 'source_unreadable');
+
+    // Case 4 (Review Focus #2): duplicate unrelated user on target.
+    $sc = pmScenario(['tgtUser' => ['data_limit' => 999, 'expire' => 1234567890]]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case4');
+    check('case4 duplicate_on_target', ($res['phase'] ?? '') === 'duplicate_on_target', json_encode($res));
+    check('case4 no create call', $sc['fake']->countCalls('createUser') === 0);
+    $otherUser = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('case4 other customer target user untouched', $otherUser !== null && ($otherUser['data_limit'] ?? null) === 999 && ($otherUser['expire'] ?? null) === 1234567890, json_encode($otherUser));
+    check('case4 source still present, invoice unchanged', isset($sc['fake']->users['Panel A']['aliceuser']));
+
+    // Case 8: trial/usertest + unlimited migrates like paid; limit 0 stays 0.
+    $sc = pmScenario([
+        'invoice' => ['code_product' => 'usertest', 'name_product' => 'usertest'],
+        'srcUser' => ['data_limit' => 0],
+        'products' => [],
+    ]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case8');
+    check('case8 unlimited trial done', ($res['ok'] ?? false) === true && ($res['phase'] ?? '') === 'done', json_encode($res));
+    $tgtTrial = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('case8 target limit stays 0', $tgtTrial !== null && (int) ($tgtTrial['data_limit'] ?? -1) === 0, json_encode($tgtTrial));
+}
+
 // __APPEND__
 
 echo "\n----------------------------------------\n";

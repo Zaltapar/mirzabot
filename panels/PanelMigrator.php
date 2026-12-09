@@ -324,4 +324,459 @@ class PanelMigrator
         $out['reason'] = '';
         return $out;
     }
+
+    private function buildAuditPayload(string $phase, array $ctx): array
+    {
+        $payload = [
+            'phase' => $phase,
+            'token' => $ctx['token'] ?? null,
+            'actor' => $ctx['actor'] ?? null,
+            'id_invoice' => $ctx['id_invoice'] ?? null,
+            'id_user' => $ctx['id_user'] ?? null,
+            'username' => $ctx['username'] ?? null,
+            'from_panel' => $ctx['from_panel'] ?? null,
+            'to_panel' => $ctx['to_panel'] ?? null,
+            'source_status' => $ctx['source_status'] ?? null,
+            'volume_limit_bytes' => $ctx['volume_limit_bytes'] ?? null,
+            'used_traffic_bytes' => $ctx['used_traffic_bytes'] ?? null,
+            'expire' => $ctx['expire'] ?? null,
+            'target_product_code' => $ctx['target_product_code'] ?? null,
+            'rebuilt_from_invoice' => (bool) ($ctx['rebuilt_from_invoice'] ?? false),
+        ];
+        if (!empty($ctx['batch_id'])) {
+            $payload['batch'] = $ctx['batch_id'];
+            $payload['batch_mode'] = true;
+        }
+        return $payload;
+    }
+
+    private function auditInsert(array $payload, array $invoice): int
+    {
+        try {
+            $stmt = $this->pdo->prepare(
+                "INSERT INTO service_other (id_user, username, value, type, time, price, status, id_payment) VALUES (?, ?, ?, 'panel_migrate', ?, '0', '', ?)"
+            );
+            $stmt->execute([
+                (string) ($invoice['id_user'] ?? ''),
+                (string) ($invoice['username'] ?? ''),
+                json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                date('Y/m/d H:i:s'),
+                (string) ($invoice['id_payment'] ?? ''),
+            ]);
+            return (int) $this->pdo->lastInsertId();
+        } catch (Throwable $e) {
+            $this->log('audit insert failed: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    private function auditUpdate(int $auditId, array $payload): void
+    {
+        if ($auditId <= 0) {
+            return;
+        }
+        try {
+            $stmt = $this->pdo->prepare("UPDATE service_other SET value = ? WHERE id = ?");
+            $stmt->execute([json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $auditId]);
+        } catch (Throwable $e) {
+            $this->log('audit update failed: ' . $e->getMessage());
+        }
+    }
+
+    private function findTokenAuditExists(string $token, string $idInvoice): bool
+    {
+        try {
+            $stmt = $this->pdo->prepare("SELECT value FROM service_other WHERE type = 'panel_migrate' ORDER BY id DESC LIMIT 50");
+            $stmt->execute();
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $data = json_decode((string) ($row['value'] ?? ''), true);
+                if (is_array($data) && (string) ($data['token'] ?? '') === $token && (string) ($data['id_invoice'] ?? '') === $idInvoice) {
+                    return true;
+                }
+            }
+        } catch (Throwable $e) {
+            $this->log('token audit lookup failed: ' . $e->getMessage());
+        }
+        return false;
+    }
+
+    private function createSucceeded($result): bool
+    {
+        if (!is_array($result)) {
+            return false;
+        }
+        $status = $result['status'] ?? null;
+        if ($status === 'Unsuccessful' || $status === false) {
+            return false;
+        }
+        if ($status === 'successful' || $status === true || $status === 'success') {
+            return true;
+        }
+        return !empty($result['username']);
+    }
+
+    private function removeSucceeded($result): bool
+    {
+        if (!is_array($result)) {
+            return false;
+        }
+        $status = $result['status'] ?? false;
+        if (is_bool($status)) {
+            return $status;
+        }
+        $normalized = strtolower(trim((string) $status));
+        return $normalized !== '' && !in_array($normalized, ['unsuccessful', 'false', '0', 'error', 'failed'], true);
+    }
+
+    private function verifyTargetUser($verify, string $username, int $expectedExpire, int $expectedRemaining): bool
+    {
+        if (!is_array($verify) || ($verify['status'] ?? '') === 'Unsuccessful' || ($verify['status'] ?? '') === '') {
+            return false;
+        }
+        if (isset($verify['username']) && (string) $verify['username'] !== '' && (string) $verify['username'] !== $username) {
+            return false;
+        }
+        $verifyExpire = $verify['expire'] ?? null;
+        if ($expectedExpire === 0) {
+            if (!(($verifyExpire === null || $verifyExpire === '' || (is_numeric($verifyExpire) && (int) $verifyExpire === 0)))) {
+                return false;
+            }
+        } elseif (!is_numeric($verifyExpire) || abs((int) $verifyExpire - $expectedExpire) > 2) {
+            return false;
+        }
+        $verifyLimit = $verify['data_limit'] ?? null;
+        if ($expectedRemaining === 0) {
+            if (!(($verifyLimit === null || $verifyLimit === '' || (is_numeric($verifyLimit) && (int) $verifyLimit === 0)))) {
+                return false;
+            }
+        } elseif (!is_numeric($verifyLimit) || (int) $verifyLimit !== $expectedRemaining) {
+            return false;
+        }
+        return true;
+    }
+
+    private function releaseClaim(string $idInvoice, string $token): void
+    {
+        try {
+            $stmt = $this->pdo->prepare(
+                "UPDATE invoice SET migrate_state = NULL, migrate_token = NULL, migrate_claimed_at = NULL WHERE id_invoice = ? AND migrate_token = ?"
+            );
+            $stmt->execute([$idInvoice, $token]);
+        } catch (Throwable $e) {
+            $this->log('claim release failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+        }
+    }
+
+    private function bustCaches(string $srcName, string $tgtName, string $username): void
+    {
+        if (function_exists('clearSelectCache')) {
+            clearSelectCache('invoice');
+        }
+        if (function_exists('bustPanelDataCache')) {
+            bustPanelDataCache($srcName, $username);
+            bustPanelDataCache($tgtName, $username);
+        }
+    }
+
+    private function notify(array $payload): void
+    {
+        if ($this->notifier === null) {
+            return;
+        }
+        try {
+            ($this->notifier)($payload);
+        } catch (Throwable $e) {
+            $this->log('customer notification failed (migration unaffected): ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * @return array{ok:bool,phase:string,reason:string,msg:string,subscription_url:?string,configs:array,remaining_bytes:?int,expire:?int}
+     */
+    public function migrate($id_invoice, $targetCode, $actor, $token, array $options = []): array
+    {
+        $idInvoice = (string) $id_invoice;
+        $token = trim((string) $token);
+        if ($token === '') {
+            $token = bin2hex(random_bytes(16));
+        }
+        $result = [
+            'ok' => false, 'phase' => '', 'reason' => '', 'msg' => '',
+            'subscription_url' => null, 'configs' => [], 'remaining_bytes' => null, 'expire' => null,
+        ];
+
+        $invoice = $this->fetchInvoice($idInvoice);
+        if ($invoice === null) {
+            $result['phase'] = 'blocked_ineligible';
+            $result['reason'] = 'invoice_not_found';
+            return $result;
+        }
+        $username = (string) ($invoice['username'] ?? '');
+
+        [$eligible, $eligibilityReason] = panelMigrateInvoiceEligible($invoice);
+        if (!$eligible) {
+            $result['phase'] = 'blocked_ineligible';
+            $result['reason'] = $eligibilityReason;
+            return $result;
+        }
+        if (strlen($username) < 3) {
+            $result['phase'] = 'blocked_ineligible';
+            $result['reason'] = 'status_blocked';
+            $result['msg'] = 'Username must be at least 3 characters long.';
+            return $result;
+        }
+
+        $srcPanel = $this->fetchPanelByName($invoice['Service_location'] ?? '');
+        $tgtPanel = $this->fetchPanelByCode($targetCode);
+        if ($srcPanel === null || $tgtPanel === null) {
+            $result['phase'] = 'blocked_incompatible';
+            $result['reason'] = 'incompatible_pair';
+            return $result;
+        }
+        if ((string) ($srcPanel['code_panel'] ?? '') === (string) ($tgtPanel['code_panel'] ?? '') && (string) ($srcPanel['name_panel'] ?? '') === (string) ($tgtPanel['name_panel'] ?? '')) {
+            $result['phase'] = 'blocked_incompatible';
+            $result['reason'] = 'incompatible_pair';
+            return $result;
+        }
+
+        $productRow = $this->resolveTargetProductRow($invoice, $tgtPanel);
+        $targetProductCode = $this->resolveTargetProductCode($invoice, $tgtPanel, $productRow);
+        $tgtForPair = $tgtPanel;
+        if ($productRow !== null && panelMigrateInboundsNonEmpty($productRow['inbounds'] ?? null)) {
+            $tgtForPair['inbounds'] = $productRow['inbounds'];
+        }
+        [$pairOk, $pairReason] = panelMigratePairAllowed($srcPanel, $tgtForPair);
+        if (!$pairOk) {
+            $result['phase'] = 'blocked_incompatible';
+            $result['reason'] = $pairReason;
+            return $result;
+        }
+
+        // Step 0: atomic claim (mutex). 0 rows = someone else holds it.
+        $now = time();
+        try {
+            $claimStmt = $this->pdo->prepare(
+                "UPDATE invoice SET migrate_state = 'migrating', migrate_token = ?, migrate_target = ?, migrate_claimed_at = ?, time_cron = ? WHERE id_invoice = ? AND (migrate_state IS NULL OR migrate_claimed_at < ?)"
+            );
+            $claimStmt->execute([$token, (string) ($tgtPanel['name_panel'] ?? ''), $now, $now, $idInvoice, $now - 600]);
+        } catch (Throwable $e) {
+            $this->log('claim failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+            $result['phase'] = 'blocked_ineligible';
+            $result['reason'] = 'store_error';
+            $result['msg'] = $e->getMessage();
+            return $result;
+        }
+        try {
+            $claimedRows = $claimStmt->rowCount();
+        } catch (Throwable $e) {
+            $claimedRows = 0;
+        }
+        if ($claimedRows !== 1) {
+            $result['phase'] = 'blocked_ineligible';
+            $result['reason'] = 'in_progress';
+            $result['msg'] = 'Migration already in progress.';
+            return $result;
+        }
+
+        $auditId = 0;
+        $createdByUs = false;
+        $switched = false;
+        $ctx = [
+            'token' => $token,
+            'actor' => is_scalar($actor) ? (string) $actor : '',
+            'id_invoice' => $idInvoice,
+            'id_user' => $invoice['id_user'] ?? null,
+            'username' => $username,
+            'from_panel' => (string) ($srcPanel['name_panel'] ?? ''),
+            'to_panel' => (string) ($tgtPanel['name_panel'] ?? ''),
+            'source_status' => null,
+            'volume_limit_bytes' => null,
+            'used_traffic_bytes' => null,
+            'expire' => null,
+            'target_product_code' => $targetProductCode,
+            'rebuilt_from_invoice' => !empty($options['rebuild_from_invoice']),
+            'batch_id' => isset($options['batch_id']) && is_string($options['batch_id']) ? $options['batch_id'] : null,
+        ];
+
+        try {
+            try {
+                $freshInvoice = $this->fetchInvoice($idInvoice);
+                if ($freshInvoice !== null) {
+                    $invoice = $freshInvoice;
+                    $ctx['id_user'] = $invoice['id_user'] ?? $ctx['id_user'];
+                }
+
+                // Resume linkage must be captured before our own audit row exists.
+                $resumeAuditExists = $this->findTokenAuditExists($token, $idInvoice);
+
+                // Step 2: audit row first, before any panel write.
+                $auditId = $this->auditInsert($this->buildAuditPayload('started', $ctx), $invoice);
+
+                // Step 3: fresh source read (never the cached variant).
+                $source = $this->panel->DataUser($srcPanel['name_panel'], $username);
+                if (!is_array($source) || ($source['status'] ?? '') === 'Unsuccessful') {
+                    $result['phase'] = 'source_unreadable';
+                    $result['reason'] = 'source_unreadable';
+                    $result['msg'] = is_array($source) ? (string) ($source['msg'] ?? '') : 'source unreadable';
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('source_unreadable', $ctx));
+                    $this->log('invoice ' . $idInvoice . ' aborted: source unreadable');
+                    return $result;
+                }
+
+                $sourceStatus = isset($source['status']) ? (string) $source['status'] : null;
+                $ctx['source_status'] = $sourceStatus;
+                $ctx['volume_limit_bytes'] = is_numeric($source['data_limit'] ?? null) ? (int) $source['data_limit'] : null;
+                $ctx['used_traffic_bytes'] = is_numeric($source['used_traffic'] ?? null) ? (int) $source['used_traffic'] : null;
+                $expire = is_numeric($source['expire'] ?? null) ? (int) $source['expire'] : 0;
+                $ctx['expire'] = $expire;
+                $remaining = $this->remainingBytes($source['data_limit'] ?? null, $source['used_traffic'] ?? null);
+                $result['remaining_bytes'] = $remaining;
+                $result['expire'] = $expire;
+
+                if ($sourceStatus === 'on_hold') {
+                    $result['phase'] = 'blocked_ineligible';
+                    $result['reason'] = 'on_hold_blocked';
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('blocked_ineligible', $ctx));
+                    return $result;
+                }
+
+                // Step 4: duplicate check on target.
+                $existing = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                $existingFound = is_array($existing) && ($existing['status'] ?? '') !== 'Unsuccessful' && ($existing['status'] ?? '') !== '';
+                if ($existingFound) {
+                    $isResume = $resumeAuditExists
+                        && $this->verifyTargetUser($existing, $username, $expire, $remaining);
+                    if (!$isResume) {
+                        $result['phase'] = 'duplicate_on_target';
+                        $result['reason'] = 'duplicate_on_target';
+                        $this->auditUpdate($auditId, $this->buildAuditPayload('duplicate_on_target', $ctx));
+                        return $result;
+                    }
+                    $createdByUs = true;
+                } else {
+                    // Step 5: create on target with the remaining traffic.
+                    $create = $this->panel->createUser($tgtPanel['name_panel'], $targetProductCode, $username, [
+                        'expire' => $expire,
+                        'data_limit' => $remaining,
+                        'from_id' => (string) ($invoice['id_user'] ?? ''),
+                        'username' => $username,
+                        'type' => 'panel_migrate',
+                    ]);
+                    if (!$this->createSucceeded($create)) {
+                        $result['phase'] = 'create_failed';
+                        $result['reason'] = 'create_failed';
+                        $result['msg'] = is_array($create) ? (string) ($create['msg'] ?? 'create failed') : 'create failed';
+                        $this->auditUpdate($auditId, $this->buildAuditPayload('create_failed', $ctx));
+                        return $result;
+                    }
+                    $createdByUs = true;
+                }
+
+                // Step 6: verify the target copy before any DB change.
+                $verify = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                if (!$this->verifyTargetUser($verify, $username, $expire, $remaining)) {
+                    if ($createdByUs) {
+                        try {
+                            $this->panel->RemoveUser($tgtPanel['name_panel'], $username);
+                        } catch (Throwable $e) {
+                            $this->log('target cleanup failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+                        }
+                    }
+                    $result['phase'] = 'verify_failed_cleaned';
+                    $result['reason'] = 'verify_failed';
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('verify_failed_cleaned', $ctx));
+                    return $result;
+                }
+                $subscriptionUrl = (string) ($verify['subscription_url'] ?? '');
+                $configs = is_array($verify['configs'] ?? null) ? $verify['configs'] : [];
+                if ($subscriptionUrl === '' && isset($create) && is_array($create)) {
+                    $subscriptionUrl = (string) ($create['subscription_url'] ?? '');
+                    if (empty($configs) && is_array($create['configs'] ?? null)) {
+                        $configs = $create['configs'];
+                    }
+                }
+                $result['subscription_url'] = $subscriptionUrl !== '' ? $subscriptionUrl : null;
+                $result['configs'] = $configs;
+
+                // Step 8: DB switch by id_invoice + our token only.
+                $switchStmt = $this->pdo->prepare(
+                    "UPDATE invoice SET Service_location = ?, uuid = NULL, user_info = NULL, migrate_state = NULL, migrate_claimed_at = NULL WHERE id_invoice = ? AND migrate_token = ?"
+                );
+                $switchStmt->execute([(string) ($tgtPanel['name_panel'] ?? ''), $idInvoice, $token]);
+                if ((int) $switchStmt->rowCount() !== 1) {
+                    if ($createdByUs) {
+                        try {
+                            $this->panel->RemoveUser($tgtPanel['name_panel'], $username);
+                        } catch (Throwable $e) {
+                            $this->log('target cleanup after switch failure failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+                        }
+                    }
+                    $result['phase'] = 'verify_failed_cleaned';
+                    $result['reason'] = 'switch_failed';
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('verify_failed_cleaned', $ctx));
+                    return $result;
+                }
+                $switched = true;
+                $this->bustCaches((string) ($srcPanel['name_panel'] ?? ''), (string) ($tgtPanel['name_panel'] ?? ''), $username);
+
+                // Step 9: remove the source only after the switch succeeded.
+                $remove = $this->panel->RemoveUser($srcPanel['name_panel'], $username);
+                if ($this->removeSucceeded($remove)) {
+                    $phase = 'done';
+                } else {
+                    // Never roll back a successful switch: target stays live.
+                    $phase = 'done_source_orphan';
+                    $this->log('invoice ' . $idInvoice . ' migrated but source removal failed; no rollback');
+                }
+                $this->auditUpdate($auditId, $this->buildAuditPayload($phase, $ctx));
+                $this->notify([
+                    'id_invoice' => $idInvoice,
+                    'id_user' => $invoice['id_user'] ?? null,
+                    'username' => $username,
+                    'subscription_url' => $result['subscription_url'],
+                    'configs' => $configs,
+                    'remaining_bytes' => $remaining,
+                    'expire' => $expire,
+                    'from_panel' => (string) ($srcPanel['name_panel'] ?? ''),
+                    'to_panel' => (string) ($tgtPanel['name_panel'] ?? ''),
+                    'phase' => $phase,
+                    'source_status' => $sourceStatus,
+                ]);
+                $result['ok'] = true;
+                $result['phase'] = $phase;
+                $result['reason'] = '';
+                if ($phase === 'done_source_orphan') {
+                    $result['msg'] = 'Source user removal failed; invoice stays on target panel.';
+                }
+                return $result;
+            } catch (Throwable $e) {
+                $this->log('invoice ' . $idInvoice . ' migration exception: ' . $e->getMessage());
+                $result['msg'] = $e->getMessage();
+                if ($switched) {
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('done_source_orphan', $ctx));
+                    $result['ok'] = true;
+                    $result['phase'] = 'done_source_orphan';
+                    $result['reason'] = 'exception_after_switch';
+                    return $result;
+                }
+                if ($createdByUs) {
+                    try {
+                        $this->panel->RemoveUser($tgtPanel['name_panel'], $username);
+                    } catch (Throwable $e2) {
+                        $this->log('target cleanup after exception failed for invoice ' . $idInvoice . ': ' . $e2->getMessage());
+                    }
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('verify_failed_cleaned', $ctx));
+                    $result['phase'] = 'verify_failed_cleaned';
+                    $result['reason'] = 'exception';
+                    return $result;
+                }
+                $this->auditUpdate($auditId, $this->buildAuditPayload('create_failed', $ctx));
+                $result['phase'] = 'create_failed';
+                $result['reason'] = 'exception';
+                return $result;
+            }
+        } finally {
+            $this->releaseClaim($idInvoice, $token);
+        }
+    }
 }
