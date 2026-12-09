@@ -89,6 +89,15 @@ function panelMigrateMakeMigrator(PDO $pdo): PanelMigrator
 }
 
 $panelMigrateEnabled = panelMigrateToggleEnabled($pdo);
+$pmMode = (string) ($_GET['mode'] ?? 'single');
+$pmBulkFrom = trim((string) ($_POST['from_code'] ?? $_GET['from_code'] ?? ''));
+$pmBulkTo = trim((string) ($_POST['to_code'] ?? $_GET['to_code'] ?? ''));
+$pmBulkRebuild = isset($_POST['rebuild_from_invoice']) || isset($_GET['rebuild_from_invoice']);
+$pmBulkSameServer = isset($_POST['same_server_confirmed']) || isset($_GET['same_server_confirmed']);
+$pmBulkBatchId = trim((string) ($_POST['batch_id'] ?? $_GET['batch_id'] ?? ''));
+$pmBulkNextCursor = trim((string) ($_POST['next_cursor'] ?? ''));
+$pmBulkDry = null;
+$pmBulkResults = [];
 
 // Single-mode POST: toggle and CSRF are enforced server-side before any
 // engine call; UI hiding is never the gate.
@@ -118,6 +127,116 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         header('Location: panel_migrate.php?id_invoice=' . urlencode($pmInvoiceId) . '&target_code=' . urlencode($pmTargetCode));
         exit;
+    } elseif (in_array($pmAction, ['bulk_dry_run', 'bulk_run', 'bulk_retry'], true)) {
+        $pmMode = 'bulk';
+        if (!$panelMigrateEnabled) {
+            flash('error', $textbotlang['panel']['panelMigrateDisabled']);
+            header('Location: panel_migrate.php?mode=bulk');
+            exit;
+        }
+        $pmBulkMigrator = panelMigrateMakeMigrator($pdo);
+        if ($pmAction === 'bulk_dry_run') {
+            if ($pmBulkFrom !== '' && $pmBulkTo !== '') {
+                $pmBulkDry = $pmBulkMigrator->bulkDryRun($pmBulkFrom, $pmBulkTo, $pmBulkRebuild);
+            }
+        } else {
+            $pmBulkItems = [];
+            if ($pmAction === 'bulk_retry') {
+                try {
+                    $pmAuditRows = db_fetchAll($pdo, "SELECT value FROM service_other WHERE type = 'panel_migrate' ORDER BY id ASC");
+                } catch (Throwable $e) {
+                    $pmAuditRows = [];
+                }
+                $pmFailedByInvoice = [];
+                foreach ($pmAuditRows as $pmAuditRow) {
+                    $pmAuditData = json_decode((string) ($pmAuditRow['value'] ?? ''), true);
+                    if (!is_array($pmAuditData) || (string) ($pmAuditData['batch'] ?? '') !== $pmBulkBatchId || $pmBulkBatchId === '') {
+                        continue;
+                    }
+                    $pmPhase = (string) ($pmAuditData['phase'] ?? '');
+                    if ($pmPhase === 'done' || $pmPhase === 'done_source_orphan' || $pmPhase === 'started') {
+                        continue;
+                    }
+                    $pmFailedByInvoice[(string) ($pmAuditData['id_invoice'] ?? '')] = (string) ($pmAuditData['token'] ?? '');
+                }
+                foreach ($pmFailedByInvoice as $pmFailedId => $pmFailedToken) {
+                    if ($pmFailedId !== '') {
+                        $pmBulkItems[] = [$pmFailedId, $pmFailedToken !== '' ? $pmFailedToken : bin2hex(random_bytes(16))];
+                    }
+                }
+                $pmBulkNextCursor = '';
+            } else {
+                if ($pmBulkBatchId === '') {
+                    $pmBulkBatchId = bin2hex(random_bytes(16));
+                }
+                $pmSrcName = '';
+                try {
+                    $pmSrcRow = db_fetch($pdo, "SELECT name_panel FROM marzban_panel WHERE code_panel = ? LIMIT 1", [$pmBulkFrom]);
+                    $pmSrcName = (string) ($pmSrcRow['name_panel'] ?? '');
+                } catch (Throwable $e) {
+                    $pmSrcName = '';
+                }
+                $pmRows = [];
+                if ($pmSrcName !== '') {
+                    try {
+                        $pmRows = db_fetchAll($pdo, "SELECT * FROM invoice WHERE Service_location = ? ORDER BY time_sell ASC, id_invoice ASC", [$pmSrcName]);
+                    } catch (Throwable $e) {
+                        $pmRows = [];
+                    }
+                }
+                $pmStart = 0;
+                if ($pmBulkNextCursor !== '') {
+                    foreach ($pmRows as $pmIdx => $pmRow) {
+                        if ((string) ($pmRow['id_invoice'] ?? '') === $pmBulkNextCursor) {
+                            $pmStart = $pmIdx + 1;
+                            break;
+                        }
+                    }
+                }
+                $pmRemainingRows = array_slice($pmRows, $pmStart);
+                $pmBatchRows = array_slice($pmRemainingRows, 0, 20);
+                $pmBulkNextCursor = (count($pmRemainingRows) > 20 && $pmBatchRows)
+                    ? (string) ($pmBatchRows[count($pmBatchRows) - 1]['id_invoice'] ?? '')
+                    : '';
+                foreach ($pmBatchRows as $pmBatchRow) {
+                    $pmBulkItems[] = [(string) ($pmBatchRow['id_invoice'] ?? ''), bin2hex(random_bytes(16))];
+                }
+            }
+            foreach ($pmBulkItems as [$pmItemId, $pmItemToken]) {
+                $pmItemResult = $pmBulkMigrator->migrate($pmItemId, $pmBulkTo, (string) ($_SESSION['admin_user'] ?? ''), $pmItemToken, [
+                    'rebuild_from_invoice' => $pmBulkRebuild,
+                    'same_server_confirmed' => $pmBulkSameServer,
+                    'batch_id' => $pmBulkBatchId !== '' ? $pmBulkBatchId : null,
+                ]);
+                $pmBulkResults[] = [
+                    'id_invoice' => $pmItemId,
+                    'phase' => (string) ($pmItemResult['phase'] ?? ''),
+                    'reason' => (string) ($pmItemResult['reason'] ?? ''),
+                    'ok' => !empty($pmItemResult['ok']),
+                ];
+            }
+            if ($pmBulkResults) {
+                try {
+                    $pmSettingRow = select("setting", "*");
+                    $pmReportChannel = is_array($pmSettingRow) ? trim((string) ($pmSettingRow['Channel_Report'] ?? '')) : '';
+                    if ($pmReportChannel !== '') {
+                        $pmDoneCount = 0;
+                        foreach ($pmBulkResults as $pmR) {
+                            if (!empty($pmR['ok'])) {
+                                $pmDoneCount++;
+                            }
+                        }
+                        telegram('sendmessage', [
+                            'chat_id' => $pmReportChannel,
+                            'text' => 'panel_migrate batch ' . $pmBulkBatchId . ': done=' . $pmDoneCount . ' failed=' . (count($pmBulkResults) - $pmDoneCount),
+                            'parse_mode' => 'HTML',
+                        ]);
+                    }
+                } catch (Throwable $e) {
+                    error_log('panel_migrate batch report failed: ' . $e->getMessage());
+                }
+            }
+        }
     }
 }
 
@@ -150,10 +269,25 @@ if ($pmInvoiceId !== '') {
 if ($panelMigrateEnabled && $pmInvoice !== null && $pmTargetCode !== '') {
     $pmPreview = panelMigrateMakeMigrator($pdo)->preview($pmInvoiceId, $pmTargetCode);
 }
+$pmBulkSourcePanel = null;
+if ($pmBulkFrom !== '') {
+    foreach ($pmPanels as $pmPanelRow) {
+        if ((string) ($pmPanelRow['code_panel'] ?? '') === $pmBulkFrom) {
+            $pmBulkSourcePanel = $pmPanelRow;
+            break;
+        }
+    }
+}
 
 include __DIR__ . '/inc/layout_head.php';
 ?>
 
+<div style="display:flex;gap:4px;margin-bottom:18px;background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:5px" class="fade-up">
+    <a href="panel_migrate.php?mode=single" style="display:flex;align-items:center;padding:8px 14px;border-radius:7px;font-size:.82rem;font-weight:600;text-decoration:none;<?= $pmMode !== 'bulk' ? 'background:var(--ac);color:var(--btn-ac-text, #fff)' : 'color:var(--mute)' ?>"><?= htmlspecialchars($textbotlang['panel']['panelMigrateSingle']) ?></a>
+    <a href="panel_migrate.php?mode=bulk" style="display:flex;align-items:center;padding:8px 14px;border-radius:7px;font-size:.82rem;font-weight:600;text-decoration:none;<?= $pmMode === 'bulk' ? 'background:var(--ac);color:var(--btn-ac-text, #fff)' : 'color:var(--mute)' ?>"><?= htmlspecialchars($textbotlang['panel']['panelMigrateBulk']) ?></a>
+</div>
+
+<?php if ($pmMode !== 'bulk'): ?>
 <div class="card fade-up">
     <div class="card-head">
         <div>
@@ -235,5 +369,158 @@ include __DIR__ . '/inc/layout_head.php';
         <?php endif; ?>
     <?php endif; ?>
 </div>
+<?php endif; ?>
+
+<?php if ($pmMode === 'bulk'): ?>
+<div class="card fade-up">
+    <div class="card-head">
+        <div>
+            <div class="card-title"><?= htmlspecialchars($textbotlang['panel']['panelMigrateBulk']) ?></div>
+            <div class="card-subtitle"><?= htmlspecialchars($textbotlang['panel']['panelMigrateSubtitle']) ?></div>
+        </div>
+    </div>
+    <?php if (!$panelMigrateEnabled): ?>
+        <div class="card-body">
+            <div class="notice notice-warn"><?= htmlspecialchars($textbotlang['panel']['panelMigrateDisabled']) ?></div>
+        </div>
+    <?php else: ?>
+        <form method="POST" class="card-body" style="display:flex;flex-direction:column;gap:14px">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <input type="hidden" name="batch_id" value="">
+            <input type="hidden" name="next_cursor" value="">
+            <div class="field">
+                <label><?= htmlspecialchars($textbotlang['panel']['panelMigrateSourcePanel']) ?></label>
+                <select name="from_code" class="select" required>
+                    <option value="">—</option>
+                    <?php foreach ($pmPanels as $pmPanelRow): ?>
+                        <option value="<?= htmlspecialchars((string) ($pmPanelRow['code_panel'] ?? '')) ?>" <?= (string) ($pmPanelRow['code_panel'] ?? '') === $pmBulkFrom ? 'selected' : '' ?>>
+                            <?= htmlspecialchars((string) ($pmPanelRow['name_panel'] ?? '')) ?> (<?= htmlspecialchars((string) ($pmPanelRow['type'] ?? '')) ?>)
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="field">
+                <label><?= htmlspecialchars($textbotlang['panel']['panelMigrateTargetPanel']) ?></label>
+                <select name="to_code" class="select" required>
+                    <option value="">—</option>
+                    <?php foreach ($pmPanels as $pmPanelRow): ?>
+                        <?php
+                        if ($pmBulkSourcePanel !== null) {
+                            if ((string) ($pmPanelRow['name_panel'] ?? '') === (string) ($pmBulkSourcePanel['name_panel'] ?? '')) {
+                                continue;
+                            }
+                            [$pmBulkPairOk] = panelMigratePairAllowed($pmBulkSourcePanel, $pmPanelRow);
+                            if (!$pmBulkPairOk) {
+                                continue;
+                            }
+                        }
+                        ?>
+                        <option value="<?= htmlspecialchars((string) ($pmPanelRow['code_panel'] ?? '')) ?>" <?= (string) ($pmPanelRow['code_panel'] ?? '') === $pmBulkTo ? 'selected' : '' ?>>
+                            <?= htmlspecialchars((string) ($pmPanelRow['name_panel'] ?? '')) ?> (<?= htmlspecialchars((string) ($pmPanelRow['type'] ?? '')) ?>)
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="field">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                    <input type="checkbox" name="rebuild_from_invoice" value="1" <?= $pmBulkRebuild ? 'checked' : '' ?>>
+                    <?= htmlspecialchars($textbotlang['panel']['panelMigrateRebuildFromInvoice']) ?>
+                </label>
+            </div>
+            <div class="field">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                    <input type="checkbox" name="same_server_confirmed" value="1" <?= $pmBulkSameServer ? 'checked' : '' ?>>
+                    <?= htmlspecialchars($textbotlang['panel']['panelMigrateSameServer']) ?>
+                </label>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+                <button type="submit" name="action" value="bulk_dry_run" class="btn btn-ghost"><?= icon('search', 14) ?> <?= htmlspecialchars($textbotlang['panel']['panelMigrateDryRun']) ?></button>
+                <button type="submit" name="action" value="bulk_run" class="btn btn-primary" onclick="return confirm('<?= htmlspecialchars(addslashes($textbotlang['panel']['panelMigrateConfirmText']), ENT_QUOTES, 'UTF-8') ?>')"><?= icon('check', 14) ?> <?= htmlspecialchars($textbotlang['panel']['panelMigrateRun']) ?></button>
+            </div>
+        </form>
+
+        <?php if ($pmBulkDry !== null): ?>
+            <div class="card-body" style="border-top:1px solid var(--bd)">
+                <div class="kv-list">
+                    <div class="kv"><span class="kv-key">eligible</span><span class="kv-val"><?= (int) ($pmBulkDry['eligible'] ?? 0) ?></span></div>
+                    <div class="kv"><span class="kv-key">blocked_incompatible</span><span class="kv-val"><?= (int) ($pmBulkDry['blocked_incompatible'] ?? 0) ?></span></div>
+                    <div class="kv"><span class="kv-key">blocked_status</span><span class="kv-val"><?= (int) ($pmBulkDry['blocked_status'] ?? 0) ?></span></div>
+                    <div class="kv"><span class="kv-key">source_unreachable</span><span class="kv-val"><?= (int) ($pmBulkDry['source_unreachable'] ?? 0) ?></span></div>
+                    <div class="kv"><span class="kv-key">duplicate_on_target</span><span class="kv-val"><?= (int) ($pmBulkDry['duplicate_on_target'] ?? 0) ?></span></div>
+                </div>
+                <?php if (!empty($pmBulkDry['items'])): ?>
+                    <div class="tbl-wrap" style="margin-top:14px">
+                        <table class="tbl-md">
+                            <tbody>
+                            <?php foreach ($pmBulkDry['items'] as $pmDryItem): ?>
+                                <tr>
+                                    <td class="cm"><?= htmlspecialchars((string) ($pmDryItem['id_invoice'] ?? '')) ?></td>
+                                    <td class="cm"><?= htmlspecialchars((string) ($pmDryItem['username'] ?? '')) ?></td>
+                                    <td><?= htmlspecialchars((string) ($pmDryItem['reason'] ?? '') === 'rebuild_from_invoice' ? $textbotlang['panel']['panelMigrateRebuildFromInvoice'] : panelMigrateReasonText((string) ($pmDryItem['reason'] ?? ''))) ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!empty($pmBulkResults)): ?>
+            <?php
+            $pmBulkDone = 0;
+            foreach ($pmBulkResults as $pmBulkR) {
+                if (!empty($pmBulkR['ok'])) {
+                    $pmBulkDone++;
+                }
+            }
+            $pmBulkFailed = count($pmBulkResults) - $pmBulkDone;
+            ?>
+            <div class="card-body" style="border-top:1px solid var(--bd);display:flex;flex-direction:column;gap:14px">
+                <div class="notice notice-ok"><?= htmlspecialchars(sprintf($textbotlang['panel']['panelMigrateBatchProgress'], $pmBulkDone)) ?> — batch <?= htmlspecialchars($pmBulkBatchId) ?></div>
+                <div class="tbl-wrap">
+                    <table class="tbl-md">
+                        <tbody>
+                        <?php foreach ($pmBulkResults as $pmBulkR): ?>
+                            <tr>
+                                <td class="cm"><?= htmlspecialchars((string) ($pmBulkR['id_invoice'] ?? '')) ?></td>
+                                <td><?= htmlspecialchars((string) ($pmBulkR['phase'] ?? '')) ?></td>
+                                <td><?= htmlspecialchars(panelMigrateReasonText((string) ($pmBulkR['reason'] ?? ''))) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php if ($pmBulkNextCursor !== ''): ?>
+                    <form method="POST" id="pmBulkContinue">
+                        <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+                        <input type="hidden" name="action" value="bulk_run">
+                        <input type="hidden" name="from_code" value="<?= htmlspecialchars($pmBulkFrom) ?>">
+                        <input type="hidden" name="to_code" value="<?= htmlspecialchars($pmBulkTo) ?>">
+                        <input type="hidden" name="batch_id" value="<?= htmlspecialchars($pmBulkBatchId) ?>">
+                        <input type="hidden" name="next_cursor" value="<?= htmlspecialchars($pmBulkNextCursor) ?>">
+                        <?php if ($pmBulkRebuild): ?><input type="hidden" name="rebuild_from_invoice" value="1"><?php endif; ?>
+                        <?php if ($pmBulkSameServer): ?><input type="hidden" name="same_server_confirmed" value="1"><?php endif; ?>
+                        <button type="submit" class="btn btn-primary"><?= htmlspecialchars($textbotlang['panel']['panelMigrateRunBatch']) ?></button>
+                    </form>
+                    <script>setTimeout(function(){ var f=document.getElementById('pmBulkContinue'); if(f){ f.submit(); } }, 800);</script>
+                <?php endif; ?>
+                <?php if ($pmBulkFailed > 0 && $pmBulkBatchId !== ''): ?>
+                    <form method="POST">
+                        <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+                        <input type="hidden" name="action" value="bulk_retry">
+                        <input type="hidden" name="from_code" value="<?= htmlspecialchars($pmBulkFrom) ?>">
+                        <input type="hidden" name="to_code" value="<?= htmlspecialchars($pmBulkTo) ?>">
+                        <input type="hidden" name="batch_id" value="<?= htmlspecialchars($pmBulkBatchId) ?>">
+                        <?php if ($pmBulkRebuild): ?><input type="hidden" name="rebuild_from_invoice" value="1"><?php endif; ?>
+                        <?php if ($pmBulkSameServer): ?><input type="hidden" name="same_server_confirmed" value="1"><?php endif; ?>
+                        <button type="submit" class="btn btn-ghost"><?= htmlspecialchars($textbotlang['panel']['panelMigrateRetryFailed']) ?></button>
+                    </form>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
 
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>

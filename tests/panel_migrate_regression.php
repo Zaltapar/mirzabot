@@ -726,6 +726,75 @@ check('settings has save_panel_migrate handler', strpos($settingsSrc7, 'save_pan
 check('settings handler writes panel_migrate_status via UPDATE setting', strpos($settingsSrc7, 'UPDATE setting SET panel_migrate_status = ?') !== false);
 check('settings panel_migrate handler verifies CSRF', strpos(substr($settingsSrc7, (int) strpos($settingsSrc7, 'save_panel_migrate'), 1200), 'csrf_check_post()') !== false);
 
+/* ================================================================== *
+ * Task 8: bulk rescue mode (case 15) + final static layer
+ * ================================================================== */
+
+echo "== bulk dry-run / rebuild / batches ==\n";
+
+if (!$pmEngineLoaded || !method_exists('PanelMigrator', 'bulkDryRun')) {
+    check('bulkDryRun() exists', false, 'PanelMigrator::bulkDryRun missing');
+} else {
+    // Mixed store: eligible, blocked-status, source-unreachable, duplicate.
+    $pdo = pmNewStore();
+    $fake = new FakeMigratePanel();
+    $GLOBALS['pm_notices'] = [];
+    $GLOBALS['pm_logs'] = [];
+    pmInsert($pdo, 'marzban_panel', pmPanelRow());
+    pmInsert($pdo, 'marzban_panel', pmPanelRow(['code_panel' => 'PB', 'name_panel' => 'Panel B', 'url_panel' => 'https://b.example']));
+    pmInsert($pdo, 'product', ['code_product' => 'PROD1', 'name_product' => 'Prod One', 'Location' => '/all', 'agent' => 'f', 'inbounds' => null, 'data_limit_reset' => 'no_reset']);
+    $seedBulkInvoice = static function (string $id, string $username, array $over = []) use ($pdo): void {
+        pmInsert($pdo, 'invoice', pmInvoiceRow(array_merge(['id_invoice' => $id, 'username' => $username], $over)));
+    };
+    $seedBulkInvoice('INV-A', 'useralpha');
+    $seedBulkInvoice('INV-B', 'userbravo', ['Status' => 'removetime']);
+    $seedBulkInvoice('INV-C', 'usercharlie');
+    $seedBulkInvoice('INV-D', 'userdelta');
+    $fake->users['Panel A']['useralpha'] = ['status' => 'active', 'username' => 'useralpha', 'data_limit' => 107374182400, 'expire' => 1893456000, 'used_traffic' => 0];
+    $fake->users['Panel A']['userbravo'] = ['status' => 'active', 'username' => 'userbravo', 'data_limit' => 107374182400, 'expire' => 1893456000, 'used_traffic' => 0];
+    // INV-C deliberately has no source user (dead source for that service).
+    $fake->users['Panel A']['userdelta'] = ['status' => 'active', 'username' => 'userdelta', 'data_limit' => 107374182400, 'expire' => 1893456000, 'used_traffic' => 0];
+    $fake->users['Panel B']['userdelta'] = ['status' => 'active', 'username' => 'userdelta', 'data_limit' => 5, 'expire' => 5, 'used_traffic' => 0];
+    $bulkSc = ['pdo' => $pdo, 'fake' => $fake];
+
+    $fake->resetCalls();
+    $dry = pmMigrator($bulkSc)->bulkDryRun('PA', 'PB', false);
+    check('case15 dry counts exact', ($dry['eligible'] ?? null) === 1 && ($dry['blocked_status'] ?? null) === 1 && ($dry['source_unreachable'] ?? null) === 1 && ($dry['duplicate_on_target'] ?? null) === 1 && ($dry['blocked_incompatible'] ?? null) === 0, json_encode($dry));
+    check('case15 dry-run zero create/remove calls', $fake->countCalls('createUser') === 0 && $fake->countCalls('RemoveUser') === 0);
+    check('case15 dry-run items carry reasons', count($dry['items'] ?? []) === 4);
+
+    $dryRebuild = pmMigrator($bulkSc)->bulkDryRun('PA', 'PB', true);
+    check('case15 rebuild dry-run counts dead source eligible', ($dryRebuild['eligible'] ?? null) === 2 && ($dryRebuild['source_unreachable'] ?? null) === 0, json_encode($dryRebuild));
+    $rebuildItem = null;
+    foreach (($dryRebuild['items'] ?? []) as $item) {
+        if (($item['id_invoice'] ?? '') === 'INV-C') {
+            $rebuildItem = $item;
+        }
+    }
+    check('case15 rebuild item listed eligible-for-rebuild', $rebuildItem !== null && ($rebuildItem['reason'] ?? '') === 'rebuild_from_invoice', json_encode($rebuildItem));
+
+    // Rebuild migrate: audit carries rebuilt_from_invoice + null used + batch.
+    $res = pmMigrator($bulkSc)->migrate('INV-C', 'PB', 'admin1', 'tok-rebuild', ['rebuild_from_invoice' => true, 'batch_id' => 'batch-1']);
+    check('rebuild migrate done', ($res['phase'] ?? '') === 'done', json_encode($res));
+    $rebuiltUser = $fake->users['Panel B']['usercharlie'] ?? null;
+    check('rebuild limit from invoice Volume GB', $rebuiltUser !== null && ($rebuiltUser['data_limit'] ?? null) === 107374182400, json_encode($rebuiltUser));
+    $rebuildAudit = pmLastAudit($pdo);
+    check('rebuild audit flags', ($rebuildAudit['_json']['rebuilt_from_invoice'] ?? null) === true && array_key_exists('used_traffic_bytes', $rebuildAudit['_json'] ?? []) && $rebuildAudit['_json']['used_traffic_bytes'] === null && ($rebuildAudit['_json']['batch'] ?? '') === 'batch-1' && ($rebuildAudit['_json']['batch_mode'] ?? null) === true, json_encode($rebuildAudit));
+
+    // Batch isolation: a failed item never stops the next item.
+    $fake->createShouldFail = true;
+    $resFail = pmMigrator($bulkSc)->migrate('INV-A', 'PB', 'admin1', 'tok-iso1', ['batch_id' => 'batch-1']);
+    $fake->createShouldFail = false;
+    $resOk = pmMigrator($bulkSc)->migrate('INV-A', 'PB', 'admin1', 'tok-iso2', ['batch_id' => 'batch-1']);
+    check('batch isolation: first create_failed, retry done', ($resFail['phase'] ?? '') === 'create_failed' && ($resOk['phase'] ?? '') === 'done', json_encode([$resFail, $resOk]));
+}
+
+$engineSrcFinal = src('panels/PanelMigrator.php');
+check('engine has no direct adduser( calls', strpos($engineSrcFinal, 'adduser(') === false);
+check('engine has no direct addClient( calls', strpos($engineSrcFinal, 'addClient(') === false);
+check('panel page wires bulkDryRun', strpos(src('panel/panel_migrate.php'), 'bulkDryRun') !== false);
+check('panel page has bulk mode', strpos(src('panel/panel_migrate.php'), 'mode=bulk') !== false);
+
 // __APPEND__
 
 echo "\n----------------------------------------\n";

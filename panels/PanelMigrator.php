@@ -513,6 +513,126 @@ class PanelMigrator
         }
     }
 
+    private function rebuiltLimitBytes(array $invoice): int
+    {
+        $volume = trim((string) ($invoice['Volume'] ?? ''));
+        if (!is_numeric($volume) || (float) $volume <= 0) {
+            return 0;
+        }
+        return (int) round((float) $volume * pow(1024, 3));
+    }
+
+    private function rebuiltExpire(array $invoice, int $now): int
+    {
+        $sell = $invoice['time_sell'] ?? null;
+        $days = $invoice['Service_time'] ?? null;
+        if (!is_numeric($sell) || !is_numeric($days)) {
+            return $now;
+        }
+        return max($now, (int) $sell + (int) round((float) $days * 86400));
+    }
+
+    /**
+     * Read-only bulk preview over every service on a source panel. Zero writes:
+     * eligibility, pair compatibility, a fresh source read, and a target
+     * duplicate pre-check (only when the source is readable) per invoice.
+     *
+     * @return array{eligible:int,blocked_incompatible:int,blocked_status:int,source_unreachable:int,duplicate_on_target:int,items:array<int,array{id_invoice:string,username:string,reason:string}>}
+     */
+    public function bulkDryRun(string $fromCodePanel, string $toCodePanel, bool $rebuildFromInvoice = false): array
+    {
+        $out = [
+            'eligible' => 0, 'blocked_incompatible' => 0, 'blocked_status' => 0,
+            'source_unreachable' => 0, 'duplicate_on_target' => 0, 'items' => [],
+        ];
+
+        $srcPanel = $this->fetchPanelByCode($fromCodePanel);
+        $tgtPanel = $this->fetchPanelByCode($toCodePanel);
+        if ($srcPanel === null || $tgtPanel === null) {
+            return $out;
+        }
+
+        try {
+            $stmt = $this->pdo->prepare("SELECT * FROM invoice WHERE Service_location = ? ORDER BY time_sell ASC, id_invoice ASC");
+            $stmt->execute([(string) ($srcPanel['name_panel'] ?? '')]);
+            $invoices = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            $this->log('bulkDryRun invoice load failed: ' . $e->getMessage());
+            return $out;
+        }
+        if (!is_array($invoices)) {
+            return $out;
+        }
+
+        $srcUrl = trim((string) ($srcPanel['url_panel'] ?? ''));
+        $tgtUrl = trim((string) ($tgtPanel['url_panel'] ?? ''));
+        $isRebind = $srcUrl !== '' && $srcUrl === $tgtUrl
+            && (string) ($srcPanel['type'] ?? '') === (string) ($tgtPanel['type'] ?? '');
+
+        foreach ($invoices as $invoice) {
+            $idInvoice = (string) ($invoice['id_invoice'] ?? '');
+            $username = (string) ($invoice['username'] ?? '');
+            $item = ['id_invoice' => $idInvoice, 'username' => $username, 'reason' => ''];
+
+            [$eligible, $eligibilityReason] = panelMigrateInvoiceEligible($invoice);
+            if (!$eligible || strlen($username) < 3) {
+                $out['blocked_status']++;
+                $item['reason'] = $eligibilityReason !== '' ? $eligibilityReason : 'status_blocked';
+                $out['items'][] = $item;
+                continue;
+            }
+
+            $productRow = $this->resolveTargetProductRow($invoice, $tgtPanel);
+            $tgtForPair = $tgtPanel;
+            if ($productRow !== null && panelMigrateInboundsNonEmpty($productRow['inbounds'] ?? null)) {
+                $tgtForPair['inbounds'] = $productRow['inbounds'];
+            }
+            [$pairOk, $pairReason] = panelMigratePairAllowed($srcPanel, $tgtForPair);
+            if (!$pairOk) {
+                $out['blocked_incompatible']++;
+                $item['reason'] = $pairReason;
+                $out['items'][] = $item;
+                continue;
+            }
+
+            $readPanelName = $isRebind ? (string) ($tgtPanel['name_panel'] ?? '') : (string) ($srcPanel['name_panel'] ?? '');
+            $source = $this->panel->DataUser($readPanelName, $username);
+            if (!is_array($source) || ($source['status'] ?? '') === 'Unsuccessful') {
+                if ($rebuildFromInvoice && !$isRebind) {
+                    $out['eligible']++;
+                    $item['reason'] = 'rebuild_from_invoice';
+                } else {
+                    $out['source_unreachable']++;
+                    $item['reason'] = 'source_unreadable';
+                }
+                $out['items'][] = $item;
+                continue;
+            }
+
+            if (($source['status'] ?? '') === 'on_hold') {
+                $out['blocked_status']++;
+                $item['reason'] = 'on_hold_blocked';
+                $out['items'][] = $item;
+                continue;
+            }
+
+            if (!$isRebind) {
+                $existing = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                if (is_array($existing) && ($existing['status'] ?? '') !== 'Unsuccessful' && ($existing['status'] ?? '') !== '') {
+                    $out['duplicate_on_target']++;
+                    $item['reason'] = 'duplicate_on_target';
+                    $out['items'][] = $item;
+                    continue;
+                }
+            }
+
+            $out['eligible']++;
+            $out['items'][] = $item;
+        }
+
+        return $out;
+    }
+
     /**
      * @return array{ok:bool,phase:string,reason:string,msg:string,subscription_url:?string,configs:array,remaining_bytes:?int,expire:?int}
      */
@@ -710,24 +830,38 @@ class PanelMigrator
 
                 // Step 3: fresh source read (never the cached variant).
                 $source = $this->panel->DataUser($srcPanel['name_panel'], $username);
-                if (!is_array($source) || ($source['status'] ?? '') === 'Unsuccessful') {
-                    $result['phase'] = 'source_unreadable';
-                    $result['reason'] = 'source_unreadable';
-                    $result['msg'] = is_array($source) ? (string) ($source['msg'] ?? '') : 'source unreadable';
-                    $this->auditUpdate($auditId, $this->buildAuditPayload('source_unreadable', $ctx));
-                    $this->log('invoice ' . $idInvoice . ' aborted: source unreadable');
-                    return $result;
+                $sourceUnreadable = !is_array($source) || ($source['status'] ?? '') === 'Unsuccessful';
+                if ($sourceUnreadable && !empty($options['rebuild_from_invoice'])) {
+                    // Bulk-only dead-source rebuild (spec §6.6): synthesize the
+                    // target spec from the invoice row; used traffic is unknown.
+                    $sourceStatus = null;
+                    $expire = $this->rebuiltExpire($invoice, $now);
+                    $remaining = $this->rebuiltLimitBytes($invoice);
+                    $ctx['source_status'] = null;
+                    $ctx['volume_limit_bytes'] = $remaining;
+                    $ctx['used_traffic_bytes'] = null;
+                    $ctx['expire'] = $expire;
+                    $result['remaining_bytes'] = $remaining;
+                    $result['expire'] = $expire;
+                } else {
+                    if ($sourceUnreadable) {
+                        $result['phase'] = 'source_unreadable';
+                        $result['reason'] = 'source_unreadable';
+                        $result['msg'] = is_array($source) ? (string) ($source['msg'] ?? '') : 'source unreadable';
+                        $this->auditUpdate($auditId, $this->buildAuditPayload('source_unreadable', $ctx));
+                        $this->log('invoice ' . $idInvoice . ' aborted: source unreadable');
+                        return $result;
+                    }
+                    $sourceStatus = isset($source['status']) ? (string) $source['status'] : null;
+                    $ctx['source_status'] = $sourceStatus;
+                    $ctx['volume_limit_bytes'] = is_numeric($source['data_limit'] ?? null) ? (int) $source['data_limit'] : null;
+                    $ctx['used_traffic_bytes'] = is_numeric($source['used_traffic'] ?? null) ? (int) $source['used_traffic'] : null;
+                    $expire = is_numeric($source['expire'] ?? null) ? (int) $source['expire'] : 0;
+                    $ctx['expire'] = $expire;
+                    $remaining = $this->remainingBytes($source['data_limit'] ?? null, $source['used_traffic'] ?? null);
+                    $result['remaining_bytes'] = $remaining;
+                    $result['expire'] = $expire;
                 }
-
-                $sourceStatus = isset($source['status']) ? (string) $source['status'] : null;
-                $ctx['source_status'] = $sourceStatus;
-                $ctx['volume_limit_bytes'] = is_numeric($source['data_limit'] ?? null) ? (int) $source['data_limit'] : null;
-                $ctx['used_traffic_bytes'] = is_numeric($source['used_traffic'] ?? null) ? (int) $source['used_traffic'] : null;
-                $expire = is_numeric($source['expire'] ?? null) ? (int) $source['expire'] : 0;
-                $ctx['expire'] = $expire;
-                $remaining = $this->remainingBytes($source['data_limit'] ?? null, $source['used_traffic'] ?? null);
-                $result['remaining_bytes'] = $remaining;
-                $result['expire'] = $expire;
 
                 if ($sourceStatus === 'on_hold') {
                     $result['phase'] = 'blocked_ineligible';
