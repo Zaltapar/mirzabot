@@ -1927,9 +1927,12 @@ function admin_order_price(array $owner, array $product): int
 function cancelPendingGatewayOrders($id_user): void
 {
     global $pdo;
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_user = ? AND Status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM Payment_report pr WHERE pr.id_order = invoice.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting'))");
+    // Only invoices with no Payment_report at all are abandoned. A linked
+    // payment in ANY status (including a paid one claimed concurrently) must
+    // keep its invoice, otherwise a paid order could lose its order row.
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_user = ? AND Status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM Payment_report pr WHERE pr.id_order = invoice.id_payment)");
     $stmt->execute([$id_user]);
-    $stmt = $pdo->prepare("DELETE FROM service_other WHERE id_user = ? AND status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM Payment_report pr WHERE pr.id_order = service_other.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting'))");
+    $stmt = $pdo->prepare("DELETE FROM service_other WHERE id_user = ? AND status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM Payment_report pr WHERE pr.id_order = service_other.id_payment)");
     $stmt->execute([$id_user]);
     clearSelectCache('invoice');
     clearSelectCache('service_other');
@@ -3089,6 +3092,46 @@ function DirectPayment($order_id, $image = 'images.jpg')
         }
         throw $e;
     }
+    // The reset above clears the shared receipt slots, which would strand the
+    // receipt of another still-pending card payment of this user. Re-arm the
+    // newest pending one (unpaid payment whose order is still unpaid, never a
+    // paid or settled order) or clear the receipt step when none remains.
+    // Only the receipt/idle steps are touched so an unrelated bot flow is
+    // never hijacked.
+    $receiptStep = (string) ($Balance_id['step'] ?? '');
+    if (in_array($receiptStep, ['', 'home', 'cart_to_cart_user'], true)) {
+        try {
+            $stmtPendingCard = $pdo->prepare("SELECT p.id_order
+                FROM Payment_report p
+                WHERE p.id_user = ?
+                  AND p.id_order <> ?
+                  AND p.Payment_Method IN ('cart to cart', 'arze digital offline')
+                  AND (p.bottype IS NULL OR p.bottype = '')
+                  AND LOWER(COALESCE(p.payment_Status, '')) = 'unpaid'
+                  AND (p.refunded_at IS NULL OR p.refunded_at = '')
+                  AND (
+                      EXISTS (SELECT 1 FROM invoice i WHERE i.id_payment = p.id_order AND LOWER(COALESCE(i.Status, '')) = 'unpaid')
+                      OR EXISTS (SELECT 1 FROM service_other s WHERE s.id_payment = p.id_order AND LOWER(COALESCE(s.status, '')) = 'unpaid')
+                      OR (
+                          LOWER(COALESCE(p.purpose, '')) = 'topup'
+                          AND NOT EXISTS (SELECT 1 FROM invoice i2 WHERE i2.id_payment = p.id_order)
+                          AND NOT EXISTS (SELECT 1 FROM service_other s2 WHERE s2.id_payment = p.id_order)
+                      )
+                  )
+                ORDER BY p.id DESC
+                LIMIT 1");
+            $stmtPendingCard->execute([$Balance_id['id'], (string) $order_id]);
+            $pendingCardOrder = $stmtPendingCard->fetchColumn();
+            if ($pendingCardOrder !== false && (string) $pendingCardOrder !== '') {
+                step('cart_to_cart_user', $Balance_id['id']);
+                update("user", "Processing_value", $pendingCardOrder, "id", $Balance_id['id']);
+            } elseif ($receiptStep === 'cart_to_cart_user') {
+                step('home', $Balance_id['id']);
+            }
+        } catch (Throwable $e) {
+            error_log('pending card receipt re-arm failed for user ' . $Balance_id['id'] . ': ' . $e->getMessage());
+        }
+    }
     if ($orderType == "buy") {
         $code_product_inv = trim((string) ($get_invoice['code_product'] ?? ''));
         $isCustomVolumeInvoice = in_array($code_product_inv, ['customvolume', 'custom_volume'], true) || $get_invoice['name_product'] == $textbotlang['users']['customSellVolume']['btnVolume'] || $get_invoice['name_product'] == $textbotlang['users']['customSellVolume']['btnService'];
@@ -3219,20 +3262,44 @@ function DirectPayment($order_id, $image = 'images.jpg')
         trackUserAction($get_invoice['id_user'] ?? $Balance_id['id'], 'buy', (string) ($info_product['code_product'] ?? $code_product_inv), (string) ($info_product['name_product'] ?? $get_invoice['name_product'] ?? ''));
         trackUserAction($get_invoice['id_user'] ?? $Balance_id['id'], 'buy_duration', (string) ($info_product['Service_time'] ?? $get_invoice['Service_time'] ?? ''));
         sendMessageService($marzban_list_get, $dataoutput['configs'], $output_config_link, $dataoutput['username'], $Shoppinginfo, $textcreatuser, $get_invoice['id_invoice'], $get_invoice['id_user'], $image, wireguard: $dataoutput['wireguard'] ?? []);
-        $partsdic = explode("_", $Balance_id['Processing_value_four']);
-        if ($partsdic[0] == "dis") {
-            $discountConsume = consumeDiscountSellCode($partsdic[1] ?? '', $Balance_id['id']);
-            if ($discountConsume['ok']) {
-                $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsed'], $Balance_id['username'], $Balance_id['id'], $partsdic[1]);
-                if (strlen($setting['Channel_Report']) > 0) {
-                    telegram('sendmessage', [
-                        'chat_id' => $setting['Channel_Report'],
-                        'message_thread_id' => $otherreport,
-                        'text' => $text_report,
-                    ]);
+        // Card orders created by the mini app persist the applied code on the
+        // payment row itself ('' means no code on that order). The user-wide
+        // Processing_value_four slot is only trusted for legacy/wallet rows,
+        // which keep their existing behavior.
+        $paymentDiscountCode = $Payment_report['discount_code'] ?? null;
+        if (is_string($paymentDiscountCode)) {
+            $paymentDiscountCode = trim($paymentDiscountCode);
+            if ($paymentDiscountCode !== '') {
+                $discountConsume = consumeDiscountSellCode($paymentDiscountCode, $Balance_id['id']);
+                if ($discountConsume['ok']) {
+                    $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsed'], $Balance_id['username'], $Balance_id['id'], $paymentDiscountCode);
+                    if (strlen($setting['Channel_Report']) > 0) {
+                        telegram('sendmessage', [
+                            'chat_id' => $setting['Channel_Report'],
+                            'message_thread_id' => $otherreport,
+                            'text' => $text_report,
+                        ]);
+                    }
+                } else {
+                    mirzaReportCriticalError('discount', 'Card payment ' . $order_id . ' was delivered but its discount code was not consumed: ' . (string) ($discountConsume['code'] ?? 'unknown'));
                 }
-            } else {
-                logDiscountConsumeFailure($discountConsume, 'buy payment', $Balance_id['id']);
+            }
+        } else {
+            $partsdic = explode("_", (string) $Balance_id['Processing_value_four']);
+            if ($partsdic[0] == "dis") {
+                $discountConsume = consumeDiscountSellCode($partsdic[1] ?? '', $Balance_id['id']);
+                if ($discountConsume['ok']) {
+                    $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsed'], $Balance_id['username'], $Balance_id['id'], $partsdic[1]);
+                    if (strlen($setting['Channel_Report']) > 0) {
+                        telegram('sendmessage', [
+                            'chat_id' => $setting['Channel_Report'],
+                            'message_thread_id' => $otherreport,
+                            'text' => $text_report,
+                        ]);
+                    }
+                } else {
+                    logDiscountConsumeFailure($discountConsume, 'buy payment', $Balance_id['id']);
+                }
             }
         }
         $affiliatescommission = select("affiliates", "*", null, null, "select");

@@ -29,7 +29,8 @@ if ($method == "GET") {
         'traffic_gb' => isset($_GET['traffic_gb']) && is_string($_GET['traffic_gb']) ? $_GET['traffic_gb'] : 0,
         'time_days' => isset($_GET['time_days']) && is_string($_GET['time_days']) ? $_GET['time_days'] : 0,
         'period' => isset($_GET['period']) && is_string($_GET['period']) ? $_GET['period'] : '',
-        'status' => isset($_GET['status']) && is_string($_GET['status']) ? $_GET['status'] : ''
+        'status' => isset($_GET['status']) && is_string($_GET['status']) ? $_GET['status'] : '',
+        'order_id' => isset($_GET['order_id']) && is_scalar($_GET['order_id']) ? (string) $_GET['order_id'] : ''
     );
 } elseif ($method == "POST") {
     $data = json_decode(file_get_contents("php://input"), true);
@@ -983,6 +984,30 @@ function mini_purchase(array $data, string $method): void
     $idem = mini_idempotency_claim($pdo, (string) $data['user_id'], 'purchase', $idemKey);
     if ($idem['state'] === 'replay') {
         // Only successful purchases are stored, so a replay is always a 200.
+        // A repeated card checkout re-arms the receipt step when the stored
+        // order is still pending and no receipt was submitted yet; a paid or
+        // settled order is never re-armed.
+        $replayed = json_decode((string) $idem['response'], true);
+        $replayedOrderId = is_array($replayed) ? trim((string) ($replayed['obj']['order_id'] ?? '')) : '';
+        if ($replayedOrderId !== '') {
+            try {
+                $stmtReplay = $pdo->prepare("SELECT p.id_order FROM Payment_report p
+                    INNER JOIN invoice i ON i.id_payment = p.id_order
+                    WHERE p.id_order = ? AND p.id_user = ?
+                      AND p.Payment_Method IN ('cart to cart', 'arze digital offline')
+                      AND LOWER(COALESCE(p.payment_Status, '')) = 'unpaid'
+                      AND (p.refunded_at IS NULL OR p.refunded_at = '')
+                      AND LOWER(COALESCE(i.Status, '')) = 'unpaid'
+                    LIMIT 1");
+                $stmtReplay->execute([$replayedOrderId, (string) $usercheck['id']]);
+                if ($stmtReplay->fetchColumn() !== false) {
+                    step('cart_to_cart_user', $usercheck['id']);
+                    update("user", "Processing_value", $replayedOrderId, "id", $usercheck['id']);
+                }
+            } catch (Throwable $e) {
+                error_log('card replay re-arm failed: ' . $e->getMessage());
+            }
+        }
         http_response_code(200);
         echo $idem['response'];
         return;
@@ -1163,8 +1188,10 @@ function mini_purchase(array $data, string $method): void
     $card = null;
     if ($isCardPay) {
         // Payment rows and invoice amounts are integer Toman. The wallet path
-        // keeps its existing values untouched.
-        $price_product = (int) max(0, round((float) $price_product));
+        // keeps its existing values untouched. A positive price that rounds to
+        // zero would create an unpayable 0-Toman order, so it is clamped to 1.
+        $roundedPrice = (int) round((float) $price_product);
+        $price_product = $roundedPrice > 0 ? $roundedPrice : 1;
         // A card order the user cannot pay for would only leave a dangling
         // unpaid invoice and payment row, so refuse before creating anything.
         $stmt = $pdo->prepare("SELECT cardnumber, namecard FROM card_number ORDER BY RAND() LIMIT 1");
@@ -1283,6 +1310,18 @@ function mini_purchase(array $data, string $method): void
                 return;
             }
             $orderId = (string) $payment['id_order'];
+            // Persist the applied code on the payment itself. The user-wide
+            // Processing_value_four slot is overwritten by every checkout, so
+            // it cannot be trusted to consume exactly this order's code later.
+            // An empty string is stored for "no code" (NULL means legacy/wallet).
+            // Codes beyond the column size keep the legacy slot behavior rather
+            // than being truncated into an unconsumable value; MySQL counts
+            // characters, so use mb_strlen when the extension is available.
+            $discountCodeLength = function_exists('mb_strlen') ? mb_strlen($discount['code'], 'UTF-8') : strlen($discount['code']);
+            if ($discount['code'] === '' || $discountCodeLength <= 64) {
+                $stmtCardDiscount = $pdo->prepare("UPDATE Payment_report SET discount_code = ? WHERE id_order = ?");
+                $stmtCardDiscount->execute([$discount['code'], $orderId]);
+            }
             $botUsername = ltrim(trim((string) $usernamebot), '@');
             $obj = [
                 'order_id' => $orderId,
@@ -2837,23 +2876,37 @@ function mini_wallet_topup(array $data, string $method): void
 }
 
 /**
- * Shared page/limit parsing for the history endpoints. limit is capped at 10
- * so a single page can never turn into an unbounded scan.
+ * Shared page/limit parsing for the history endpoints.
+ *
+ * $defaultLimit applies when the request has no usable `limit`; an explicit
+ * limit is always capped at $maxLimit so a single page can never turn into an
+ * unbounded scan. order_history uses the 10/10 defaults; payment_history asks
+ * for 20/20 so the wallet screen keeps its legacy 20-row default and its
+ * paginated meta stays consistent on later pages. page is clamped so the
+ * computed offset can never overflow an integer.
  *
  * @return array{0:int,1:int} [page, limit]
  */
-function mini_history_pagination(array $data): array
+function mini_history_pagination(array $data, int $defaultLimit = 10, int $maxLimit = 10): array
 {
-    $limit = mini_scalar_int($data, 'limit', 10);
-    if ($limit < 1) {
-        $limit = 10;
+    if ($defaultLimit < 1) {
+        $defaultLimit = 10;
     }
-    if ($limit > 10) {
-        $limit = 10;
+    if ($maxLimit < 1) {
+        $maxLimit = $defaultLimit;
+    }
+    $rawLimit = $data['limit'] ?? null;
+    if (is_scalar($rawLimit) && (int) $rawLimit > 0) {
+        $limit = min((int) $rawLimit, $maxLimit);
+    } else {
+        $limit = $defaultLimit;
     }
     $page = mini_scalar_int($data, 'page', 1);
     if ($page < 1) {
         $page = 1;
+    }
+    if ($page > 1000000) {
+        $page = 1000000;
     }
     return [$page, $limit];
 }
@@ -2878,6 +2931,7 @@ function mini_history_status_normalize(string $raw, string $kind): string
         case 'end_of_time':
         case 'end_of_volume':
         case 'expired':
+        case 'expire':
             return 'expired';
         case 'sendedwarn':
         case 'send_on_hold':
@@ -2886,11 +2940,15 @@ function mini_history_status_normalize(string $raw, string $kind): string
         case 'removebyuser':
         case 'disablebyadmin':
         case 'disabled':
+        case 'disabledn':
         case 'removetime':
+        case 'removevolume':
             return 'removed';
         case 'failed':
         case 'unsuccessful':
             return 'failed';
+        case 'paid':
+            return 'active';
         case '':
             return 'unknown';
         default:
@@ -2908,13 +2966,16 @@ function mini_order_filter_normalize(string $raw): string
     $aliases = [
         'end_of_time' => 'expired',
         'end_of_volume' => 'expired',
+        'expire' => 'expired',
         'sendedwarn' => 'on_hold',
         'send_on_hold' => 'on_hold',
         'removebyadmin' => 'removed',
         'removebyuser' => 'removed',
         'disablebyadmin' => 'removed',
         'disabled' => 'removed',
+        'disabledn' => 'removed',
         'removetime' => 'removed',
+        'removevolume' => 'removed',
         'unsuccessful' => 'failed',
         'paid' => 'active',
     ];
@@ -3019,14 +3080,21 @@ function mini_order_history(array $data, string $method): void
     $filter = mini_order_filter_normalize(mini_scalar_str($data, 'status'));
 
     // Both legs are scoped to the authenticated caller; only the columns that
-    // feed the public row leave the database.
+    // feed the public row leave the database. The invoice leg is limited to
+    // main-bot rows like payment_history, and each source is bounded to its
+    // newest 500 rows so the merged, PHP-sorted list stays bounded in memory
+    // (pagination is exact for any user with fewer rows per source).
+    // invoice has no auto-increment id, so its recency proxy is the numeric
+    // time_sell prefix (legacy datetime rows cast to their year and sort last).
     $stmt = $pdo->prepare('SELECT id_invoice, username, name_product, price_product, Status, time_sell
-        FROM invoice WHERE id_user = ?');
+        FROM invoice WHERE id_user = ? AND (bottype IS NULL OR bottype = \'\')
+        ORDER BY CAST(time_sell AS UNSIGNED) DESC LIMIT 500');
     $stmt->execute([(string) $userId]);
     $invoiceRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     $stmt = $pdo->prepare('SELECT id, username, type, price, status, time
-        FROM service_other WHERE id_user = ?');
+        FROM service_other WHERE id_user = ?
+        ORDER BY id DESC LIMIT 500');
     $stmt->execute([(string) $userId]);
     $serviceRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -3109,7 +3177,7 @@ function mini_payment_history(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'User invalid', 'obj' => []]);
         return;
     }
-    [$page, $limit] = mini_history_pagination($data);
+    [$page, $limit] = mini_history_pagination($data, 20, 20);
     $filter = strtolower(trim(mini_scalar_str($data, 'status')));
 
     // Main-bot payments only, exactly like the original wallet history. The

@@ -79,6 +79,7 @@ $paymentsSrc = between($miniapp, 'function mini_payment_history(', 'function min
 $mergeSrc = extractFunction($miniapp, 'mini_order_history_merge');
 $rowSrc = extractFunction($miniapp, 'mini_order_history_row');
 $normalizeSrc = extractFunction($miniapp, 'mini_history_status_normalize');
+$filterNormalizeSrc = extractFunction($miniapp, 'mini_order_filter_normalize');
 $filterSrc = extractFunction($miniapp, 'mini_order_history_filter');
 $paginationSrc = extractFunction($miniapp, 'mini_history_pagination');
 $timeSrc = extractFunction($miniapp, 'mini_invoice_time_ts');
@@ -92,6 +93,17 @@ check(
     'order_history reads invoices and service_other',
     strpos($ordersSrc, 'FROM invoice WHERE id_user = ?') !== false
     && strpos($ordersSrc, 'FROM service_other WHERE id_user = ?') !== false
+);
+check(
+    'order_history filters invoices to main-bot rows like payment_history',
+    ($invoiceSelectPos = strpos($ordersSrc, 'FROM invoice')) !== false
+    && strpos(substr($ordersSrc, $invoiceSelectPos), 'bottype IS NULL OR bottype') !== false
+    && strpos(substr($ordersSrc, 0, $invoiceSelectPos), 'bottype') === false
+);
+check(
+    'order_history bounds each source to its newest rows',
+    strpos($ordersSrc, 'ORDER BY CAST(time_sell AS UNSIGNED) DESC LIMIT 500') !== false
+    && strpos($ordersSrc, 'ORDER BY id DESC LIMIT 500') !== false
 );
 check(
     'order_history is scoped to the authenticated caller',
@@ -119,10 +131,9 @@ check(
     && strpos($mergeSrc, "if (\$a['ts'] === null)") !== false
 );
 check(
-    'order_history caps limit at 10 and clamps page',
-    strpos($paginationSrc, 'if ($limit > 10)') !== false
-    && strpos($paginationSrc, '$limit = 10;') !== false
-    && strpos($paginationSrc, 'if ($page < 1)') !== false
+    'order_history caps limit and clamps page',
+    strpos($paginationSrc, 'min((int) $rawLimit, $maxLimit)') !== false
+    && strpos($paginationSrc, 'if ($page > 1000000)') !== false
 );
 check(
     'order_history returns pagination meta',
@@ -150,7 +161,6 @@ check(
 check(
     'order_history never exposes bot or panel secrets',
     strpos($ordersSrc, 'bot_token') === false
-    && strpos($ordersSrc, 'bottype') === false
     && strpos($ordersSrc, 'Service_location') === false
     && strpos($ordersSrc, 'id_payment') === false
     && strpos($ordersSrc, 'dec_not_confirmed') === false
@@ -170,7 +180,7 @@ check(
 );
 check(
     'payment_history paginates with meta',
-    strpos($paymentsSrc, 'mini_history_pagination(') !== false
+    strpos($paymentsSrc, 'mini_history_pagination($data, 20, 20)') !== false
     && strpos($paymentsSrc, "'currentPage' => \$page") !== false
     && strpos($paymentsSrc, "'totalPages' =>") !== false
     && strpos($paymentsSrc, 'LIMIT :limit OFFSET :offset') !== false
@@ -184,31 +194,41 @@ check(
 );
 
 // --- Behavioral helpers ---
-if ($mergeSrc === '' || $rowSrc === '' || $normalizeSrc === '' || $filterSrc === '' || $paginationSrc === '' || $timeSrc === '' || $scalarIntSrc === '') {
+if ($mergeSrc === '' || $rowSrc === '' || $normalizeSrc === '' || $filterNormalizeSrc === '' || $filterSrc === '' || $paginationSrc === '' || $timeSrc === '' || $scalarIntSrc === '') {
     check('history helpers are extractable', false);
 } else {
     eval($timeSrc);
     eval($scalarIntSrc);
     eval($normalizeSrc);
+    eval($filterNormalizeSrc);
     eval($filterSrc);
     eval($rowSrc);
     eval($mergeSrc);
     eval($paginationSrc);
 
-    check('pagination: defaults', mini_history_pagination([]) === [1, 10]);
-    check('pagination: caps limit at 10', mini_history_pagination(['limit' => 50]) === [1, 10]);
+    check('pagination: order_history defaults', mini_history_pagination([]) === [1, 10]);
+    check('pagination: order_history caps an explicit limit at 10', mini_history_pagination(['limit' => 50]) === [1, 10]);
     check('pagination: clamps page and keeps limit', mini_history_pagination(['page' => 3, 'limit' => 5]) === [3, 5]);
     check('pagination: zero values fall back', mini_history_pagination(['page' => 0, 'limit' => 0]) === [1, 10]);
+    check('pagination: page is clamped before the offset', mini_history_pagination(['page' => 5000000]) === [1000000, 10]);
+    check('pagination: payment_history keeps the 20-row default', mini_history_pagination([], 20, 20) === [1, 20]);
+    check('pagination: payment_history caps an explicit limit at 20', mini_history_pagination(['limit' => 50], 20, 20) === [1, 20]);
+    check('pagination: payment_history honors a small explicit limit', mini_history_pagination(['limit' => 5], 20, 20) === [1, 5]);
 
     $statusCases = [
         ['active', 'invoice', 'active'],
         ['end_of_time', 'invoice', 'expired'],
         ['end_of_volume', 'invoice', 'expired'],
+        ['expire', 'invoice', 'expired'],
         ['sendedwarn', 'invoice', 'on_hold'],
         ['send_on_hold', 'invoice', 'on_hold'],
         ['removebyadmin', 'invoice', 'removed'],
         ['removebyuser', 'invoice', 'removed'],
         ['disablebyadmin', 'invoice', 'removed'],
+        ['disabledn', 'invoice', 'removed'],
+        ['removeTime', 'invoice', 'removed'],
+        ['removevolume', 'invoice', 'removed'],
+        ['paid', 'invoice', 'active'],
         ['Unpaid', 'invoice', 'unpaid'],
         ['failed', 'invoice', 'failed'],
         ['Unsuccessful', 'invoice', 'failed'],
@@ -221,6 +241,19 @@ if ($mergeSrc === '' || $rowSrc === '' || $normalizeSrc === '' || $filterSrc ===
     ];
     foreach ($statusCases as [$raw, $kind, $expected]) {
         check("status: {$kind}/{$raw} -> {$expected}", mini_history_status_normalize($raw, $kind) === $expected);
+    }
+
+    $filterCases = [
+        ['disabledn', 'removed'],
+        ['removevolume', 'removed'],
+        ['removeTime', 'removed'],
+        ['expire', 'expired'],
+        ['paid', 'active'],
+        ['pending', 'pending'],
+        ['', ''],
+    ];
+    foreach ($filterCases as [$raw, $expected]) {
+        check("filter alias: '{$raw}' -> '{$expected}'", mini_order_filter_normalize($raw) === $expected);
     }
 
     $invoiceRows = [

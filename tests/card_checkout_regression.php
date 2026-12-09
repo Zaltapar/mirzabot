@@ -71,10 +71,24 @@ check(
 );
 check('card mode reads the request field through the scalar guard', strpos($purchaseSrc, "mini_scalar_str(\$data, 'pay_method')") !== false);
 
+// --- GET allowlist feeds order_status its order_id ---
+$getSrc = between($miniapp, '$data = array(', '} elseif ($method == "POST")');
+check(
+    'GET requests carry order_id for order_status',
+    $getSrc !== ''
+    && strpos($getSrc, "'order_id' =>") !== false
+    && strpos($getSrc, "is_scalar(\$_GET['order_id'])") !== false
+);
+
 // --- Card availability is checked before anything is created ---
 $cardUnavailablePos = strpos($purchaseSrc, 'Card-to-card payment is not available right now');
 $firstPaymentPos = strpos($purchaseSrc, 'create_payment_report(');
 check('missing card rows return a clear error', $cardUnavailablePos !== false && strpos($cardPrep, 'card_number') !== false);
+check(
+    'a positive price that rounds to zero is clamped to one Toman',
+    strpos($cardPrep, '$roundedPrice = (int) round((float) $price_product);') !== false
+    && strpos($cardPrep, '$price_product = $roundedPrice > 0 ? $roundedPrice : 1;') !== false
+);
 check(
     'card availability is checked before the invoice and payment are created',
     $cardUnavailablePos !== false
@@ -131,9 +145,23 @@ check('card order arms the receipt handler step', $stepPos !== false);
 check('card order stores the payment id in Processing_value', $processingPos !== false);
 check('step is armed after the payment exists', $createPos !== false && $stepPos !== false && $stepPos > $createPos && $processingPos > $stepPos);
 check(
-    'a discount code is consumed after delivery, a stale one is cleared',
+    'the discount slot is still rewritten so a stale code is cleared',
     strpos($cardBranch, '$discount[\'code\'] !== \'\' ? "dis_" . $discount[\'code\'] : "none"') !== false
     && strpos($cardBranch, 'update(') !== false
+);
+check(
+    'the applied discount code is persisted on the created payment',
+    strpos($cardBranch, 'UPDATE Payment_report SET discount_code = ? WHERE id_order = ?') !== false
+    && strpos($cardBranch, "\$stmtCardDiscount->execute([\$discount['code'], \$orderId]);") !== false
+);
+$discountPersistPos = strpos($cardBranch, 'UPDATE Payment_report SET discount_code = ?');
+check(
+    'the code is persisted after the payment exists and before the receipt step is armed',
+    $discountPersistPos !== false
+    && $createPos !== false
+    && $stepPos !== false
+    && $discountPersistPos > $createPos
+    && $discountPersistPos < $stepPos
 );
 
 // --- Guidance message ---
@@ -193,10 +221,93 @@ check(
 );
 check('DirectPayment marks a card invoice active after creation', strpos($functions, 'update("invoice", "Status", "active", "id_invoice", $get_invoice[\'id_invoice\']);') !== false);
 
-// --- Cleanup: pending payment keeps the invoice, closed payment does not ---
+// --- Discount consumption after delivery reads the payment row ---
+$directPaymentSrc = between($functions, 'function DirectPayment(', 'function plisio(');
+check('DirectPayment is extractable', $directPaymentSrc !== '');
 check(
-    'cancelPendingGatewayOrders preserves invoices with a pending payment',
-    strpos($functions, "NOT EXISTS (SELECT 1 FROM Payment_report pr WHERE pr.id_order = invoice.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting'))") !== false
+    'DirectPayment consumes the code persisted on the payment',
+    strpos($directPaymentSrc, "\$paymentDiscountCode = \$Payment_report['discount_code'] ?? null;") !== false
+    && strpos($directPaymentSrc, 'consumeDiscountSellCode($paymentDiscountCode, $Balance_id[\'id\'])') !== false
+);
+$slotPathPos = strpos($directPaymentSrc, '$partsdic = explode("_", (string) $Balance_id[\'Processing_value_four\']);');
+check(
+    'a card payment without a code never consumes the global slot',
+    strpos($directPaymentSrc, 'if (is_string($paymentDiscountCode)) {') !== false
+    && strpos($directPaymentSrc, "if (\$paymentDiscountCode !== '') {") !== false
+    && $slotPathPos !== false
+    && strpos($directPaymentSrc, 'if (is_string($paymentDiscountCode)) {') < $slotPathPos
+);
+check(
+    'the wallet/legacy slot path is kept for rows without a stored code',
+    $slotPathPos !== false
+    && strpos($directPaymentSrc, "logDiscountConsumeFailure(\$discountConsume, 'buy payment', \$Balance_id['id']);") !== false
+);
+check(
+    'a failed consumption of the stored code is logged as CRITICAL',
+    strpos($directPaymentSrc, "mirzaReportCriticalError('discount',") !== false
+    && strpos($directPaymentSrc, 'was delivered but its discount code was not consumed') !== false
+);
+
+// --- The processing-slot reset re-arms another pending card receipt ---
+$pendingCardSrc = between($directPaymentSrc, '$stmtPendingCard = $pdo->prepare(', '$stmtPendingCard->execute(');
+check('DirectPayment re-arms another pending card receipt after the reset', $pendingCardSrc !== '');
+check(
+    'the re-arm only selects an unpaid payment with an unpaid order',
+    strpos($pendingCardSrc, "LOWER(COALESCE(p.payment_Status, '')) = 'unpaid'") !== false
+    && strpos($pendingCardSrc, "LOWER(COALESCE(i.Status, '')) = 'unpaid'") !== false
+    && strpos($pendingCardSrc, 'p.id_order <> ?') !== false
+    && strpos($pendingCardSrc, 'ORDER BY p.id DESC') !== false
+);
+check(
+    'the re-arm also covers service_other and card top-up receipts',
+    strpos($pendingCardSrc, 'FROM service_other s') !== false
+    && strpos($pendingCardSrc, "LOWER(COALESCE(p.purpose, '')) = 'topup'") !== false
+);
+check(
+    'the re-arm never hijacks an unrelated bot flow',
+    strpos($directPaymentSrc, "in_array(\$receiptStep, ['', 'home', 'cart_to_cart_user'], true)") !== false
+);
+check(
+    'the re-arm never selects a paid or settled order',
+    strpos($pendingCardSrc, "'paid'") === false
+    && strpos($pendingCardSrc, 'refunded_at') !== false
+);
+check(
+    'the re-arm restores the receipt step and order id',
+    strpos($directPaymentSrc, "step('cart_to_cart_user', \$Balance_id['id']);") !== false
+    && strpos($directPaymentSrc, 'update("user", "Processing_value", $pendingCardOrder') !== false
+);
+check(
+    'the receipt step is cleared when nothing remains pending',
+    strpos($directPaymentSrc, "step('home', \$Balance_id['id']);") !== false
+);
+
+// --- The idempotent replay re-arms only a still-pending receipt ---
+$replaySrc = between($purchaseSrc, "if (\$idem['state'] === 'replay') {", "if (!empty(\$data['custom_username'])");
+check(
+    'a card checkout replay re-arms a still-pending receipt',
+    $replaySrc !== ''
+    && strpos($replaySrc, "\$replayed['obj']['order_id']") !== false
+    && strpos($replaySrc, "step('cart_to_cart_user'") !== false
+    && strpos($replaySrc, 'update("user", "Processing_value"') !== false
+);
+check(
+    'a replay never re-arms a paid/settled or already-submitted order',
+    strpos($replaySrc, "LOWER(COALESCE(p.payment_Status, '')) = 'unpaid'") !== false
+    && strpos($replaySrc, "LOWER(COALESCE(i.Status, '')) = 'unpaid'") !== false
+    && strpos($replaySrc, 'refunded_at') !== false
+);
+check(
+    'a replay only re-arms a card-to-card payment',
+    strpos($replaySrc, "p.Payment_Method IN ('cart to cart', 'arze digital offline')") !== false
+);
+
+// --- Cleanup: any linked payment keeps the invoice ---
+check(
+    'cancelPendingGatewayOrders only deletes invoices with no linked payment',
+    strpos($functions, "NOT EXISTS (SELECT 1 FROM Payment_report pr WHERE pr.id_order = invoice.id_payment)") !== false
+    && strpos($functions, "NOT EXISTS (SELECT 1 FROM Payment_report pr WHERE pr.id_order = service_other.id_payment)") !== false
+    && strpos($functions, "pr.payment_Status IN ('Unpaid', 'waiting')") === false
 );
 check('card flow runs the pending-order cleanup first', strpos($cardPrep, 'cancelPendingGatewayOrders($user_info[\'id\']);') !== false && $cardPrep !== '');
 

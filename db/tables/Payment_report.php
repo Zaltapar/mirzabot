@@ -26,5 +26,6 @@ return [
         ['refunded_at', null, 'VARCHAR(200)'],
         ['reconciled', null, 'VARCHAR(50)'],
         ['purpose', null, 'VARCHAR(10) NULL'],
+        ['discount_code', null, 'VARCHAR(64) NULL'],
     ],
 ];
