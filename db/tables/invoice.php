@@ -44,5 +44,9 @@ return [
         ['auto_extend_retries', '1', 'INT NOT NULL DEFAULT 1'],
         ['auto_extend_attempts', '0', 'INT NOT NULL DEFAULT 0'],
         ['auto_extend_last_attempt', '0', 'INT NOT NULL DEFAULT 0'],
+        ['migrate_state', null, 'VARCHAR(32) NULL'],
+        ['migrate_token', null, 'VARCHAR(64) NULL'],
+        ['migrate_target', null, 'VARCHAR(300) NULL'],
+        ['migrate_claimed_at', null, 'INT NULL'],
     ],
 ];
