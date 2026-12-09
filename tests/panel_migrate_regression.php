@@ -1148,6 +1148,93 @@ if ($pmEngineLoaded) {
     check('BP-F2 normal band: expected - band edge still accepted', ($res['phase'] ?? '') === 'done', json_encode($res));
 }
 
+/* ================================================================== *
+ * 024 legacy backfill: pre-F1 panel_migrate audit rows (status = '')
+ * ================================================================== */
+
+echo "== 024 legacy audit backfill ==\n";
+
+$migration024 = src('db/migrations/024_service_other_migrate_audit_backfill.php');
+check('migration 024 exists', $migration024 !== '');
+check(
+    'migration 024 is a closure returning void (021/022 style)',
+    strpos($migration024, 'return static function (PDO $pdo, Schema $schema): void') !== false
+);
+check(
+    'migration 024 rewrites exactly the legacy panel_migrate rows to "done"',
+    strpos($migration024, "UPDATE `service_other` SET `status` = 'done' WHERE `type` = 'panel_migrate' AND `status` = ''") !== false
+);
+
+// Registered the same way as 022/023: just a file in db/migrations/ —
+// Schema::runMigrations (wired from db/bootstrap.php) globs the directory
+// and runs every closure in sorted order.
+$migrationFiles024 = glob($repoRoot . '/db/migrations/*.php') ?: [];
+sort($migrationFiles024);
+$lastMigration024 = $migrationFiles024 === [] ? '' : basename(array_pop($migrationFiles024));
+$prevMigration024 = $migrationFiles024 === [] ? '' : basename(array_pop($migrationFiles024));
+check(
+    'migration 024 is registered (last of the sorted db/migrations glob, after 023)',
+    $lastMigration024 === '024_service_other_migrate_audit_backfill.php' && $prevMigration024 === '023_browser_login_widget_replay.php',
+    "last={$lastMigration024} prev={$prevMigration024}"
+);
+check(
+    'db/bootstrap.php wires the migrations directory into bootstrap',
+    strpos(src('db/bootstrap.php'), "runMigrations(__DIR__ . '/migrations')") !== false
+);
+
+// Behavioral layer: run the REAL migration closure against an in-memory
+// SQLite store. The production Schema::loadCatalog() queries
+// information_schema (absent in SQLite), so the closure's `Schema $schema`
+// type hint binds to this test double; db/Schema.php is not required
+// anywhere else in this test process.
+if (!class_exists('Schema')) {
+    class Schema
+    {
+        public function __construct(private PDO $pdo) {}
+
+        public function tableExists(string $table): bool
+        {
+            $stmt = $this->pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+            $stmt->execute([$table]);
+            return (bool) $stmt->fetchColumn();
+        }
+    }
+}
+
+function pmRunMigration024(PDO $pdo): void
+{
+    $migration = require __DIR__ . '/../db/migrations/024_service_other_migrate_audit_backfill.php';
+    $migration($pdo, new Schema($pdo));
+}
+
+// No-op when clean: a row that is already terminal and a row of ANOTHER type
+// with status '' must survive the migration untouched.
+$clean = pmNewStore();
+pmInsert($clean, 'service_other', ['id_user' => 'u1', 'username' => 'aliceuser', 'value' => '{}', 'time' => '2026/12/09 00:00:00', 'price' => '0', 'type' => 'panel_migrate', 'status' => 'done', 'id_payment' => 'p1']);
+pmInsert($clean, 'service_other', ['id_user' => 'u2', 'username' => 'bobuser', 'value' => '{}', 'time' => '2026/12/09 00:00:00', 'price' => '0', 'type' => 'other_type', 'status' => '', 'id_payment' => 'p2']);
+pmRunMigration024($clean);
+$cleanStates = $clean->query("SELECT status FROM service_other WHERE type = 'panel_migrate'")->fetchAll(PDO::FETCH_COLUMN);
+$cleanOther = $clean->query("SELECT status FROM service_other WHERE type = 'other_type'")->fetchColumn();
+check(
+    '024 is a no-op when clean (terminal rows and other types untouched)',
+    $cleanStates === ['done'] && $cleanOther === '',
+    json_encode([$cleanStates, $cleanOther])
+);
+
+// Legacy backfill: a pre-F1 row (type = 'panel_migrate', status = '') is
+// rewritten to the terminal 'done', and a second run changes nothing.
+$legacy = pmNewStore();
+pmInsert($legacy, 'service_other', ['id_user' => 'u1', 'username' => 'aliceuser', 'value' => '{}', 'time' => '2026/12/09 00:00:00', 'price' => '0', 'type' => 'panel_migrate', 'status' => '', 'id_payment' => 'p1']);
+pmRunMigration024($legacy);
+$statusAfter = $legacy->query("SELECT status FROM service_other WHERE type = 'panel_migrate'")->fetchColumn();
+pmRunMigration024($legacy); // idempotency: the second run must be a no-op
+$statusAfter2 = $legacy->query("SELECT status FROM service_other WHERE type = 'panel_migrate'")->fetchColumn();
+check(
+    '024 backfills the legacy row to "done" and is idempotent',
+    $statusAfter === 'done' && $statusAfter2 === 'done',
+    json_encode([$statusAfter, $statusAfter2])
+);
+
 echo "\n----------------------------------------\n";
 echo "Passed: {$passed}  Failed: {$failures}\n";
 exit($failures === 0 ? 0 : 1);
