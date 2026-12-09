@@ -9,7 +9,12 @@ import { SessionNotice } from '../layout/session-notice'
 import { apiErrorMessage } from '../../lib/error-message'
 import { formatHistoryDate } from '../../lib/dates'
 import { formatNumber } from '../../lib/format'
-import { orderStatusKey, orderStatusVariant, serviceTypeKey } from '../../lib/history'
+import {
+  orderDisplayStatus,
+  orderStatusKey,
+  orderStatusVariant,
+  serviceTypeKey,
+} from '../../lib/history'
 import { useI18n } from '../../lib/i18n'
 import { useOrderHistoryInfinite } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
@@ -31,6 +36,7 @@ function OrderCard({ item }: { item: OrderHistoryItem }) {
   const { t, lang } = useI18n()
   const typeKey = item.kind === 'service' ? serviceTypeKey(item.product) : null
   const product = typeKey ? t(typeKey) : item.product || t('common.unknown')
+  const displayStatus = orderDisplayStatus(item)
   const Icon = item.kind === 'service' ? Wrench : ReceiptText
   return (
     <li className="rounded-2xl border border-border bg-card p-3 shadow-sm">
@@ -52,7 +58,7 @@ function OrderCard({ item }: { item: OrderHistoryItem }) {
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <Amount value={item.price} className="text-sm font-semibold" />
-          <Badge variant={orderStatusVariant(item.status)}>{t(orderStatusKey(item.status))}</Badge>
+          <Badge variant={orderStatusVariant(displayStatus)}>{t(orderStatusKey(displayStatus))}</Badge>
         </div>
       </div>
     </li>
@@ -64,10 +70,21 @@ export function OrderHistoryTab({ ready }: { ready: boolean }) {
   const [filter, setFilter] = useState<OrderFilter>('')
   const orders = useOrderHistoryInfinite(ready, filter)
 
-  const rows = useMemo(
-    () => (orders.data?.pages ?? []).flatMap((page) => page.items ?? []),
-    [orders.data],
-  )
+  // Pages are offset slices of a re-sorted server list, so a row can appear
+  // twice (and duplicate React keys) across pages: keep the first occurrence.
+  const rows = useMemo(() => {
+    const seen = new Set<string>()
+    const items: OrderHistoryItem[] = []
+    for (const page of orders.data?.pages ?? []) {
+      for (const item of page.items ?? []) {
+        const key = `${item.kind}-${item.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        items.push(item)
+      }
+    }
+    return items
+  }, [orders.data])
   const total = orders.data?.pages[0]?.meta?.totalItems ?? rows.length
 
   const pull = usePullToRefresh<HTMLDivElement>({

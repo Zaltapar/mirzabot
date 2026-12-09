@@ -1,13 +1,16 @@
-import { CreditCard, Package } from 'lucide-react'
-import { useSearchParams } from 'react-router'
+import { ArrowLeft, CreditCard, Package } from 'lucide-react'
+import { useCallback } from 'react'
+import { useNavigate, useSearchParams } from 'react-router'
 
 import { OrderHistoryTab } from '../components/history/order-history-tab'
 import { PaymentHistoryTab } from '../components/history/payment-history-tab'
 import { Page } from '../components/layout/page'
+import { Button } from '../components/ui/button'
 import { cn } from '../lib/cn'
 import { useI18n, type TranslationKey } from '../lib/i18n'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
+import { useBackButton } from '../lib/use-telegram'
 
 type HistoryTab = 'orders' | 'payments'
 
@@ -24,9 +27,21 @@ const TABS: ReadonlyArray<{ id: HistoryTab; labelKey: TranslationKey; icon: type
 export function HistoryScreen() {
   const { t } = useI18n()
   const session = useSession()
+  const navigate = useNavigate()
   const ready = session.status === 'ready'
   const [params, setParams] = useSearchParams()
   const tab: HistoryTab = params.get('tab') === 'payments' ? 'payments' : 'orders'
+
+  // The screen is reachable from several places (account, wallet, home), so
+  // Back returns to the referring screen and falls back to the account. The
+  // router's own history index is authoritative; length alone can be > 1 on a
+  // cold WebView entry and would navigate out of the mini app.
+  const goBack = useCallback(() => {
+    const index = (window.history.state as { idx?: number } | null)?.idx
+    if (typeof index === 'number' ? index > 0 : window.history.length > 1) navigate(-1)
+    else navigate('/account')
+  }, [navigate])
+  useBackButton(goBack)
 
   const selectTab = (next: HistoryTab) => {
     haptic.selection()
@@ -37,7 +52,15 @@ export function HistoryScreen() {
   }
 
   return (
-    <Page title={t('history.title')} subtitle={t('history.subtitle')}>
+    <Page
+      title={t('history.title')}
+      subtitle={t('history.subtitle')}
+      action={
+        <Button variant="ghost" size="icon" aria-label={t('common.back')} onClick={goBack}>
+          <ArrowLeft className="size-5 rtl:rotate-180" aria-hidden />
+        </Button>
+      }
+    >
       <div
         role="tablist"
         aria-label={t('history.title')}

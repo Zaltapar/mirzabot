@@ -86,12 +86,24 @@ export function formatUnixDate(seconds: number | string | null | undefined, lang
   try {
     // The API works in Tehran wall-clock time; format in the same zone so a
     // late-night order never lands on a different calendar day.
-    return new Intl.DateTimeFormat(lang === 'fa' ? 'fa-IR-u-ca-persian' : 'en-GB', {
+    if (lang === 'fa') {
+      return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        timeZone: 'Asia/Tehran',
+      }).format(date)
+    }
+    // English always uses year/month/day, matching formatGregorianDate, so
+    // numeric and legacy text history dates never mix orders.
+    const parts = new Intl.DateTimeFormat('en-US', {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
       timeZone: 'Asia/Tehran',
-    }).format(date)
+    }).formatToParts(date)
+    const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+    return `${pick('year')}/${pick('month')}/${pick('day')}`
   } catch {
     return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())}`
   }

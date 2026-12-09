@@ -1,18 +1,32 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Clock, Copy, CreditCard, Send, XCircle } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Copy,
+  CreditCard,
+  Send,
+  XCircle,
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError } from '../../lib/api'
 import { fetchOrderStatus, purchasePlanByCard, type PurchaseInput } from '../../lib/buying'
 import { copyText } from '../../lib/clipboard'
-import { apiErrorMessage } from '../../lib/error-message'
-import { formatCardNumber } from '../../lib/format'
+import { cardDigits, formatCardNumber } from '../../lib/format'
 import { useI18n, type TFunction } from '../../lib/i18n'
-import { clearIdempotencyKeys, persistentIdempotencyKey } from '../../lib/idempotency'
+import {
+  clearIdempotencyKey,
+  idempotencyAttempt,
+  nextIdempotencyAttempt,
+  persistentIdempotencyKey,
+} from '../../lib/idempotency'
+import { purchaseErrorMessage, purchaseErrorTarget } from '../../lib/purchase-error'
 import { queryKeys } from '../../lib/queries'
 import { haptic, onResume, openTelegramLink } from '../../lib/telegram'
-import type { CardOrderStatus, CardPurchaseResult } from '../../lib/types'
+import type { CardOrderStatus, CardPurchaseResult, PurchaseResult } from '../../lib/types'
 import { Amount } from '../ui/amount'
 import { Button } from '../ui/button'
 import { Sheet } from '../ui/sheet'
@@ -26,10 +40,51 @@ interface CardCheckoutSheetProps {
   onClose: () => void
   /** Called from the final Done button; defaults to onClose. */
   onDone?: () => void
+  /**
+   * A free order is delivered through the server's wallet path and answers
+   * with the wallet success shape; the parent takes over with its normal
+   * success state.
+   */
+  onPurchased: (result: PurchaseResult) => void
+}
+
+/** A create request that hangs must not trap the sheet forever. */
+const CREATE_TIMEOUT_MS = Number(import.meta.env.VITE_CARD_CREATE_TIMEOUT_MS) || 30_000
+/** Return-from-bot events (activated + visibilitychange + focus) debounce. */
+const RESUME_CHECK_DEBOUNCE_MS = 1500
+const CLOSED_PAYMENT_STATUSES = ['reject', 'rejected', 'expire']
+
+type OrderPhase = 'idle' | 'pending' | 'delivered' | 'rejected' | 'held' | 'closed'
+
+function isAbortError(error: unknown): boolean {
+  return (error as Error | null)?.name === 'AbortError'
+}
+
+/**
+ * One normalized phase for a card order. `held` is a paid payment whose
+ * invoice is still open (admin review / held_limit), `closed` is an invoice
+ * that left its open state without delivering the service.
+ */
+function orderPhase(status: CardOrderStatus | null): OrderPhase {
+  if (!status) return 'idle'
+  const payment = (status.payment_status ?? '').toLowerCase()
+  const invoice = (status.invoice_status ?? '').toLowerCase()
+  if (status.delivered) return 'delivered'
+  if (status.refunded || CLOSED_PAYMENT_STATUSES.includes(payment)) return 'rejected'
+  // Paid but not delivered: the admin has the money and the order is still
+  // open (or the invoice is active without a username yet) -> review.
+  if (payment === 'paid' && (invoice === '' || invoice === 'unpaid' || invoice === 'active')) {
+    return 'held'
+  }
+  if (invoice !== '' && invoice !== 'unpaid' && invoice !== 'active') return 'closed'
+  return 'pending'
 }
 
 /** Business messages of the card order creation get dictionary text. */
 function cardErrorMessage(error: unknown, t: TFunction): string {
+  if (isAbortError(error)) {
+    return t('checkout.cardTimeout')
+  }
   if (error instanceof ApiError) {
     if (error.message === 'Card-to-card payment is not available right now') {
       return t('checkout.cardUnavailable')
@@ -38,10 +93,9 @@ function cardErrorMessage(error: unknown, t: TFunction): string {
       return t('checkout.cardNotConfirmed')
     }
   }
-  return apiErrorMessage(error, t)
+  // Same mapping as the wallet checkout for terms/channel/feature/403/5xx.
+  return purchaseErrorMessage(error, t)
 }
-
-const CLOSED_PAYMENT_STATUSES = ['reject', 'rejected', 'expire']
 
 /**
  * Card-to-card payment for one checkout. The order is created through the
@@ -49,26 +103,64 @@ const CLOSED_PAYMENT_STATUSES = ['reject', 'rejected', 'expire']
  * is untouched, the invoice stays unpaid and the service is delivered only
  * after an admin confirms the receipt in the bot.
  */
-export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckoutSheetProps) {
+export function CardCheckoutSheet({
+  input,
+  price,
+  onClose,
+  onDone,
+  onPurchased,
+}: CardCheckoutSheetProps) {
   const { t } = useI18n()
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [result, setResult] = useState<CardPurchaseResult | null>(null)
   const [status, setStatus] = useState<CardOrderStatus | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
-  // A new attempt is a new payment intent and gets its own idempotency key.
-  const [attempt, setAttempt] = useState(0)
+  // Synchronous in-flight guard: resume events fire together, before a state
+  // update could hide the button, so `checking` alone is a stale closure.
+  const checkingRef = useRef(false)
+  const createAbort = useRef<AbortController | null>(null)
 
+  // The attempt index is persisted per intent: a remount replays the same
+  // idempotency key instead of falling back to the first attempt.
+  const baseIntent = useMemo(() => JSON.stringify(input), [input])
+  const [attempt, setAttempt] = useState(() => idempotencyAttempt('checkout-card', baseIntent))
+  useEffect(() => {
+    setAttempt(idempotencyAttempt('checkout-card', baseIntent))
+  }, [baseIntent])
   const intent = useMemo(() => JSON.stringify({ ...input, attempt }), [input, attempt])
 
   const create = useMutation({
-    mutationFn: () => purchasePlanByCard(input, persistentIdempotencyKey('checkout-card', intent)),
+    mutationFn: async () => {
+      const controller = new AbortController()
+      createAbort.current = controller
+      const timer = setTimeout(() => controller.abort(), CREATE_TIMEOUT_MS)
+      try {
+        return await purchasePlanByCard(
+          input,
+          persistentIdempotencyKey('checkout-card', intent),
+          controller.signal,
+        )
+      } finally {
+        clearTimeout(timer)
+        if (createAbort.current === controller) createAbort.current = null
+      }
+    },
     onSuccess: (data) => {
+      if (data.kind === 'wallet') {
+        // Free order delivered through the wallet path: the parent shows the
+        // normal success state instead of card details that do not exist.
+        clearIdempotencyKey('checkout-card', intent)
+        haptic.notification('success')
+        onPurchased(data.purchase)
+        return
+      }
       // Keep the key while the order is pending: reopening the sheet replays
       // this same order instead of creating a second unpaid invoice. The key
       // is dropped once the payment is confirmed, rejected or replaced.
       haptic.notification('success')
-      setResult(data)
+      setResult(data.card)
       setStatus(null)
       setStatusMessage(null)
     },
@@ -77,46 +169,56 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
     },
   })
 
+  // Navigating away while the request is in flight aborts it.
+  useEffect(() => () => createAbort.current?.abort(), [])
+
   const checkStatus = useCallback(async () => {
-    if (!result || checking) return
+    if (!result || checkingRef.current) return
+    checkingRef.current = true
     setChecking(true)
     setStatusMessage(null)
     try {
       const data = await fetchOrderStatus(result.order_id)
       setStatus(data)
-      const paymentStatus = data.payment_status.toLowerCase()
-      if (data.delivered) {
-        clearIdempotencyKeys('checkout-card')
+      const phase = orderPhase(data)
+      if (phase === 'delivered') {
+        clearIdempotencyKey('checkout-card', intent)
         haptic.notification('success')
         void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
         void queryClient.invalidateQueries({ queryKey: ['invoices'] })
-      } else if (data.refunded || CLOSED_PAYMENT_STATUSES.includes(paymentStatus)) {
-        clearIdempotencyKeys('checkout-card')
+      } else if (phase === 'rejected' || phase === 'closed') {
+        clearIdempotencyKey('checkout-card', intent)
         haptic.notification('error')
-      } else {
+      } else if (phase === 'pending') {
         setStatusMessage(t('checkout.cardNotConfirmed'))
       }
     } catch (error) {
       setStatusMessage(cardErrorMessage(error, t))
     } finally {
+      checkingRef.current = false
       setChecking(false)
     }
-  }, [result, checking, queryClient, t])
+  }, [result, intent, queryClient, t])
+
+  const phase = orderPhase(status)
+  const settled = phase === 'delivered' || phase === 'rejected' || phase === 'closed'
+  const cardActionsDisabled =
+    phase === 'delivered' || phase === 'rejected' || phase === 'closed' || phase === 'held'
 
   // Returning from the bot chat (where the receipt was sent) re-checks, but
-  // never after a terminal state.
+  // never after a settled state. A short debounce absorbs the burst of
+  // activated + visibilitychange + focus events.
   useEffect(() => {
-    if (!result) return
-    const terminal =
-      status &&
-      (status.delivered ||
-        status.refunded ||
-        CLOSED_PAYMENT_STATUSES.includes(status.payment_status.toLowerCase()))
-    if (terminal) return
+    if (!result || settled) return
+    let lastCheck = 0
     return onResume(() => {
-      if (document.visibilityState === 'visible') void checkStatus()
+      if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastCheck < RESUME_CHECK_DEBOUNCE_MS) return
+      lastCheck = now
+      void checkStatus()
     })
-  }, [result, status, checkStatus])
+  }, [result, settled, checkStatus])
 
   const copyValue = useCallback(
     async (value: string) => {
@@ -128,16 +230,21 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
     [t],
   )
 
-  const paymentStatus = (status?.payment_status ?? '').toLowerCase()
-  const rejected = Boolean(
-    status && (status.refunded || CLOSED_PAYMENT_STATUSES.includes(paymentStatus)),
-  )
-  const delivered = Boolean(status?.delivered)
+  const startNewPayment = useCallback(() => {
+    clearIdempotencyKey('checkout-card', intent)
+    setResult(null)
+    setStatus(null)
+    setStatusMessage(null)
+    setAttempt(nextIdempotencyAttempt('checkout-card', baseIntent))
+  }, [intent, baseIntent])
+
+  const finish = onDone ?? onClose
+  const createErrorTarget = create.isError ? purchaseErrorTarget(create.error) : null
 
   return (
     <Sheet
       open
-      onClose={onClose}
+      onClose={phase === 'delivered' ? finish : onClose}
       canClose={!create.isPending}
       title={t('checkout.cardTitle')}
       className="z-[60]"
@@ -156,9 +263,23 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
           {create.isError ? (
             <div
               role="alert"
-              className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs leading-5 text-destructive"
+              className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs leading-5 text-destructive"
             >
-              {cardErrorMessage(create.error, t)}
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <p>{cardErrorMessage(create.error, t)}</p>
+              </div>
+              {createErrorTarget ? (
+                <Link
+                  to="/account"
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-2 py-1 font-medium underline-offset-2 hover:underline"
+                >
+                  {createErrorTarget === 'terms'
+                    ? t('checkout.openAccount')
+                    : t('checkout.joinChannels')}
+                </Link>
+              ) : null}
             </div>
           ) : null}
 
@@ -188,7 +309,8 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
                   variant="ghost"
                   size="icon"
                   aria-label={t('common.copy')}
-                  onClick={() => void copyValue(result.card_number.replace(/\D/g, ''))}
+                  disabled={cardActionsDisabled}
+                  onClick={() => void copyValue(cardDigits(result.card_number))}
                 >
                   <Copy className="size-4" aria-hidden />
                 </Button>
@@ -203,6 +325,7 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
                     variant="ghost"
                     size="icon"
                     aria-label={t('checkout.cardCopyHolder')}
+                    disabled={cardActionsDisabled}
                     onClick={() => void copyValue(result.card_name)}
                   >
                     <Copy className="size-4" aria-hidden />
@@ -214,7 +337,7 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
               <Button
                 className="w-full"
                 onClick={() => openTelegramLink(result.receipt_url)}
-                disabled={delivered}
+                disabled={cardActionsDisabled}
               >
                 <Send className="size-4" aria-hidden />
                 {t('checkout.cardSendReceipt')}
@@ -224,21 +347,25 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
 
           <div className="space-y-2 rounded-2xl border border-border p-3">
             <div className="flex items-center gap-2 text-sm font-medium">
-              {delivered ? (
+              {phase === 'delivered' ? (
                 <CheckCircle2 className="size-4 text-emerald-500" aria-hidden />
-              ) : rejected ? (
+              ) : phase === 'rejected' || phase === 'closed' ? (
                 <XCircle className="size-4 text-destructive" aria-hidden />
+              ) : phase === 'held' ? (
+                <AlertTriangle className="size-4 text-amber-500" aria-hidden />
               ) : (
                 <Clock className="size-4 text-primary" aria-hidden />
               )}
-              {delivered
+              {phase === 'delivered'
                 ? t('checkout.cardConfirmedTitle')
-                : rejected
+                : phase === 'rejected' || phase === 'closed'
                   ? t('checkout.cardRejectedTitle')
-                  : t('checkout.cardPendingTitle')}
+                  : phase === 'held'
+                    ? t('checkout.cardHeldTitle')
+                    : t('checkout.cardPendingTitle')}
             </div>
 
-            {delivered ? (
+            {phase === 'delivered' ? (
               <>
                 <p className="text-xs leading-5 text-muted-foreground">
                   {t('checkout.cardConfirmedDesc')}
@@ -251,25 +378,49 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
                   </SummaryRow>
                 ) : null}
               </>
-            ) : rejected ? (
+            ) : phase === 'rejected' || phase === 'closed' ? (
               <>
                 <p className="text-xs leading-5 text-muted-foreground">
-                  {t('checkout.cardRejectedDesc')}
+                  {phase === 'closed'
+                    ? t('checkout.cardClosedDesc')
+                    : t('checkout.cardRejectedDesc')}
                 </p>
                 <Button
                   variant="outline"
                   size="sm"
                   className="w-full"
-                  onClick={() => {
-                    clearIdempotencyKeys('checkout-card')
-                    setResult(null)
-                    setStatus(null)
-                    setStatusMessage(null)
-                    setAttempt((value) => value + 1)
-                  }}
+                  onClick={startNewPayment}
                 >
                   {t('checkout.cardNewPayment')}
                 </Button>
+              </>
+            ) : phase === 'held' ? (
+              <>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {t('checkout.cardHeldDesc')}
+                </p>
+                <div className="grid gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => void checkStatus()}
+                    disabled={checking}
+                  >
+                    {checking ? t('checkout.cardChecking') : t('checkout.cardCheckStatus')}
+                  </Button>
+                  <Button variant="outline" size="sm" className="w-full" onClick={startNewPayment}>
+                    {t('checkout.cardNewPayment')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => navigate('/support')}
+                  >
+                    {t('checkout.contactSupport')}
+                  </Button>
+                </div>
               </>
             ) : (
               <>
@@ -289,8 +440,8 @@ export function CardCheckoutSheet({ input, price, onClose, onDone }: CardCheckou
             )}
           </div>
 
-          {delivered ? (
-            <Button className="w-full" onClick={onDone ?? onClose}>
+          {phase === 'delivered' ? (
+            <Button className="w-full" onClick={finish}>
               {t('common.done')}
             </Button>
           ) : null}

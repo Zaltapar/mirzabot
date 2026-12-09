@@ -18,6 +18,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -25,6 +26,12 @@ import path from 'node:path'
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = 5199
 const BASE_URL = `http://127.0.0.1:${PORT}`
+const screenshotDir = process.env.SMOKE_SCREENSHOTS
+if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true })
+const snap = async (page, name) => {
+  if (!screenshotDir) return
+  await page.screenshot({ path: path.join(screenshotDir, `${name}.png`), fullPage: true })
+}
 
 async function loadPlaywright() {
   const candidates = [
@@ -52,6 +59,13 @@ const state = {
   balance: 10_000,
   cardStatus: 'pending',
   cardUnavailable: false,
+  cardPaymentStatus: null,
+  cardInvoiceStatus: null,
+  cardNumber: '6037991234567890',
+  cardError: '',
+  cardHang: false,
+  walletStyleCard: false,
+  freePlan: false,
   requests: [],
 }
 
@@ -65,6 +79,15 @@ const PLAN = {
   category_id: null,
   country_id: 'panel1',
   time_range_id: 30,
+}
+
+const FREE_PLAN = {
+  ...PLAN,
+  id: 'plan-free',
+  name: 'Free Plan',
+  price: 0,
+  traffic_gb: 1,
+  time_days: 1,
 }
 
 const envelope = (obj, msg = 'Successful') => ({ status: true, msg, obj })
@@ -106,7 +129,7 @@ function handleAction(action, params) {
     case 'time_ranges':
       return envelope([])
     case 'services':
-      return envelope([PLAN])
+      return envelope(state.freePlan ? [PLAN, FREE_PLAN] : [PLAN])
     case 'purchase': {
       if (params.pay_method === 'card') {
         if (state.cardUnavailable) {
@@ -116,10 +139,23 @@ function handleAction(action, params) {
             obj: {},
           }
         }
+        if (state.cardError) {
+          return { status: false, msg: state.cardError, obj: {} }
+        }
+        // A zero-price order keeps the wallet path server-side and answers
+        // with the wallet success shape: no card fields.
+        if (state.walletStyleCard) {
+          return {
+            success: true,
+            message: 'ok',
+            order_id: 'wallet-order-2',
+            service: { id: 'wallet-order-2', username: 'beta', status: 'active', expire: 1893456000 },
+          }
+        }
         return envelope({
           order_id: 'card-order-1',
           invoice_id: 'inv-1',
-          card_number: '6037991234567890',
+          card_number: state.cardNumber,
           card_name: 'Mirza Support',
           amount: PLAN.price,
           receipt_url: 'https://t.me/mirzabot_test',
@@ -134,14 +170,17 @@ function handleAction(action, params) {
     }
     case 'order_status': {
       const paymentStatus =
-        state.cardStatus === 'paid' ? 'paid' : state.cardStatus === 'reject' ? 'reject' : 'Unpaid'
+        state.cardPaymentStatus ??
+        (state.cardStatus === 'paid' ? 'paid' : state.cardStatus === 'reject' ? 'reject' : 'Unpaid')
+      const invoiceStatus =
+        state.cardInvoiceStatus ?? (state.cardStatus === 'paid' ? 'active' : 'unpaid')
       const delivered = state.cardStatus === 'paid'
       return envelope({
         order_id: 'card-order-1',
         invoice_id: 'inv-1',
         price: PLAN.price,
         payment_status: paymentStatus,
-        invoice_status: delivered ? 'active' : 'unpaid',
+        invoice_status: invoiceStatus,
         username: delivered ? 'alpha' : '',
         delivered,
         refunded: false,
@@ -312,7 +351,19 @@ async function openContext(browser, lang) {
       params,
       idempotencyKey: request.headers()['idempotency-key'] ?? null,
     })
-    return route.fulfill({ json: handleAction(action, params) })
+    const responseBody = handleAction(action, params)
+    // A hung create request: the app must abort it by timeout and become
+    // closable again instead of trapping the user.
+    if (state.cardHang && action === 'purchase' && params.pay_method === 'card') {
+      await delay(5000)
+      try {
+        await route.fulfill({ json: responseBody })
+      } catch {
+        // The page aborted the request; nothing left to answer.
+      }
+      return
+    }
+    return route.fulfill({ json: responseBody })
   })
   const page = await context.newPage()
   return { context, page }
@@ -335,7 +386,13 @@ async function run() {
   const vite = spawn(
     path.join(appRoot, 'node_modules', '.bin', 'vite'),
     ['--host', '127.0.0.1', '--port', String(PORT), '--strictPort'],
-    { cwd: appRoot, stdio: 'ignore' },
+    {
+      cwd: appRoot,
+      stdio: 'ignore',
+      // Short create timeout so the hung-request step stays fast; production
+      // keeps the 30 s default.
+      env: { ...process.env, VITE_CARD_CREATE_TIMEOUT_MS: '1500' },
+    },
   )
 
   let browser
@@ -391,6 +448,23 @@ async function run() {
         0,
         'the wallet was topped up in the card path',
       )
+      await snap(en, 'card-sheet-en')
+    })
+
+    await step('reopening the sheet replays the same idempotency key', async () => {
+      await en.keyboard.press('Escape')
+      await en.getByRole('button', { name: 'Continue and get card details' }).waitFor({ state: 'detached' })
+      await pressMainButton(en)
+      const cardDialog = en.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
+      await cardDialog.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
+      const purchases = state.requests.filter((entry) => entry.action === 'purchase')
+      assert.equal(purchases.length, 2, 'expected the reopened sheet to retry once')
+      assert.equal(
+        purchases[0].idempotencyKey,
+        purchases[1].idempotencyKey,
+        'a remount must replay the same idempotency key',
+      )
     })
 
     await step('card number and holder copy', async () => {
@@ -420,23 +494,77 @@ async function run() {
       assert.ok(state.requests.some((entry) => entry.action === 'order_status'))
     })
 
-    await step('rejected payment offers a new payment', async () => {
-      state.cardStatus = 'reject'
+    await step('resume events do not fan out concurrent status checks', async () => {
+      const before = state.requests.filter((entry) => entry.action === 'order_status').length
+      await en.evaluate(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        window.dispatchEvent(new Event('focus'))
+        window.dispatchEvent(new Event('focus'))
+      })
+      await delay(300)
+      const after = state.requests.filter((entry) => entry.action === 'order_status').length
+      assert.equal(after - before, 1, 'resume events must collapse into one status check')
+    })
+
+    await step('paid but undelivered order shows the held-for-review state', async () => {
+      state.cardPaymentStatus = 'paid'
+      state.cardInvoiceStatus = 'unpaid'
+      const cardDialog = en.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Check status' }).click()
+      await cardDialog.getByText('Payment under review', { exact: true }).waitFor()
+      await cardDialog.getByRole('button', { name: 'New payment' }).waitFor()
+      await cardDialog.getByRole('button', { name: 'Contact support' }).waitFor()
+      await snap(en, 'card-held-en')
+    })
+
+    await step('a later non-unpaid invoice is treated as closed', async () => {
+      state.cardPaymentStatus = 'unpaid'
+      state.cardInvoiceStatus = 'expired'
       const cardDialog = en.getByRole('dialog').last()
       await cardDialog.getByRole('button', { name: 'Check status' }).click()
       await cardDialog.getByText('Payment rejected', { exact: true }).waitFor()
+      await cardDialog
+        .getByText('This order is no longer open (expired or closed). You can start a new payment.', {
+          exact: true,
+        })
+        .waitFor()
+      assert.equal(
+        await cardDialog.getByRole('button', { name: 'Send receipt in bot' }).isDisabled(),
+        true,
+        'a closed order must disable the card actions',
+      )
+      await cardDialog.getByRole('button', { name: 'New payment' }).click()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).waitFor()
+      state.cardPaymentStatus = null
+      state.cardInvoiceStatus = null
+    })
+
+    await step('rejected payment offers a new payment', async () => {
+      const cardDialog = en.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
+      await cardDialog.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
+      state.cardStatus = 'reject'
+      await cardDialog.getByRole('button', { name: 'Check status' }).click()
+      await cardDialog.getByText('Payment rejected', { exact: true }).waitFor()
+      assert.equal(
+        await cardDialog.getByRole('button', { name: 'Send receipt in bot' }).isDisabled(),
+        true,
+        'a rejected order must disable the receipt action',
+      )
       await cardDialog.getByRole('button', { name: 'New payment' }).click()
       await cardDialog.getByRole('button', { name: 'Continue and get card details' }).waitFor()
     })
 
     await step('a new attempt uses a new idempotency key', async () => {
+      const before = state.requests.filter((entry) => entry.action === 'purchase')
+      const previousKey = before[before.length - 1].idempotencyKey
       const cardDialog = en.getByRole('dialog').last()
       await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
       await cardDialog.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
-      const purchases = state.requests.filter((entry) => entry.action === 'purchase')
-      assert.equal(purchases.length, 2, 'expected two card order attempts')
-      assert.ok(purchases.every((entry) => entry.idempotencyKey))
-      assert.notEqual(purchases[0].idempotencyKey, purchases[1].idempotencyKey)
+      const after = state.requests.filter((entry) => entry.action === 'purchase')
+      assert.equal(after.length, before.length + 1, 'expected one new card order attempt')
+      assert.ok(after[after.length - 1].idempotencyKey)
+      assert.notEqual(after[after.length - 1].idempotencyKey, previousKey)
     })
 
     await step('confirmed payment shows the delivered service', async () => {
@@ -472,6 +600,93 @@ async function run() {
     await enContext.close()
 
     // ------------------------------------------------------------------
+    // Edge cases: free orders, wallet-style card answers, shared error
+    // mapping and the create timeout.
+    // ------------------------------------------------------------------
+    const { context: edgeContext, page: edge } = await openContext(browser, 'en')
+    state.balance = 500_000
+    state.freePlan = true
+    await edge.goto(`${BASE_URL}/plans`)
+    await edge.getByText('Panel One', { exact: true }).click()
+    await edge.getByText('Free Plan', { exact: true }).click()
+    await edge.getByRole('dialog').waitFor()
+
+    await step('a zero-price plan hides the card option', async () => {
+      const mainText = await edge.evaluate(() => window.Telegram?.WebApp?.MainButton?.text)
+      assert.equal(mainText, 'Pay from wallet')
+      assert.equal(
+        await edge
+          .getByRole('dialog')
+          .getByRole('button', { name: 'Pay the full amount by card-to-card' })
+          .count(),
+        0,
+      )
+      await pressMainButton(edge)
+      await edge.getByText('Purchase complete', { exact: true }).first().waitFor()
+      await edge.getByRole('button', { name: 'Done' }).click()
+    })
+
+    await step('a wallet-style card answer routes to the normal success state', async () => {
+      state.walletStyleCard = true
+      await edge.getByText('Plan 30GB', { exact: true }).click()
+      await edge.getByRole('dialog').waitFor()
+      await edge
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Pay the full amount by card-to-card' })
+        .click()
+      const cardDialog = edge.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
+      await edge.getByText('Purchase complete', { exact: true }).first().waitFor()
+      await edge.getByText('beta', { exact: true }).waitFor()
+      await edge.getByRole('button', { name: 'Done' }).click()
+      state.walletStyleCard = false
+    })
+
+    await step('terms_required uses the shared mapping and the account link', async () => {
+      state.cardError = 'terms_required'
+      await edge.getByText('Plan 30GB', { exact: true }).click()
+      await edge.getByRole('dialog').waitFor()
+      await edge
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Pay the full amount by card-to-card' })
+        .click()
+      const cardDialog = edge.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
+      await cardDialog
+        .getByText('Please accept the terms in the bot before buying.', { exact: true })
+        .waitFor()
+      await cardDialog.getByRole('link', { name: 'Manage in account' }).waitFor()
+      state.cardError = ''
+      await edge.keyboard.press('Escape')
+      await edge.getByRole('button', { name: 'Continue and get card details' }).waitFor({ state: 'detached' })
+      await edge.keyboard.press('Escape')
+    })
+
+    await step('a hung create request times out and the sheet can be closed', async () => {
+      state.cardHang = true
+      await edge.getByText('Plan 30GB', { exact: true }).click()
+      await edge.getByRole('dialog').waitFor()
+      await edge
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Pay the full amount by card-to-card' })
+        .click()
+      const cardDialog = edge.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
+      await cardDialog
+        .getByText(
+          'Creating the order took too long and was cancelled. Check your connection and try again.',
+          { exact: true },
+        )
+        .waitFor({ timeout: 10_000 })
+      const close = cardDialog.getByRole('button', { name: 'Close' }).last()
+      assert.equal(await close.isEnabled(), true, 'the sheet must be closable after the abort')
+      await edge.keyboard.press('Escape')
+      await edge.getByRole('button', { name: 'Continue and get card details' }).waitFor({ state: 'detached' })
+      state.cardHang = false
+    })
+    await edgeContext.close()
+
+    // ------------------------------------------------------------------
     // Persian / RTL
     // ------------------------------------------------------------------
     const { context: faContext, page: fa } = await openContext(browser, 'fa')
@@ -482,7 +697,7 @@ async function run() {
     await fa.getByText('Plan 30GB', { exact: true }).click()
     await fa.getByRole('dialog').waitFor()
 
-    await step('card checkout renders RTL in Persian', async () => {
+    await step('card checkout renders RTL in Persian and copies normalized digits', async () => {
       assert.equal(await fa.evaluate(() => document.documentElement.dir), 'rtl')
       const mainText = await fa.evaluate(() => window.Telegram?.WebApp?.MainButton?.text)
       assert.equal(mainText, 'پرداخت کل مبلغ با کارت به کارت')
@@ -490,10 +705,16 @@ async function run() {
       await pressMainButton(fa)
       const cardDialog = fa.getByRole('dialog').last()
       await cardDialog.getByText('پرداخت با کارت به کارت', { exact: true }).waitFor()
+      // Persian/Arabic-Indic digits in the API value must not be stripped.
+      state.cardNumber = '۶۰۳۷۹۹۱۲۳۴۵۶۷۸۹۰'
       await cardDialog.getByRole('button', { name: 'ادامه و دریافت اطلاعات کارت' }).click()
       await cardDialog.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
       await cardDialog.getByText('در انتظار تأیید پرداخت', { exact: true }).waitFor()
       await cardDialog.getByRole('button', { name: 'بررسی وضعیت' }).waitFor()
+      await cardDialog.getByRole('button', { name: 'کپی', exact: true }).click()
+      const copied = await fa.evaluate(() => window.__test.copied)
+      assert.ok(copied.includes('6037991234567890'), `expected normalized copy, got ${copied}`)
+      await snap(fa, 'card-sheet-fa')
     })
     await faContext.close()
   } finally {

@@ -17,7 +17,7 @@ import { copyText } from '../../lib/clipboard'
 import { apiErrorMessage } from '../../lib/error-message'
 import { clearIdempotencyKeys, persistentIdempotencyKey } from '../../lib/idempotency'
 import { rememberBotLink } from '../../lib/bot-link'
-import { formatCardNumber, formatToman, parseAmount } from '../../lib/format'
+import { cardDigits, formatCardNumber, formatToman, parseAmount } from '../../lib/format'
 import { useI18n, type TFunction, type TranslationKey } from '../../lib/i18n'
 import { queryKeys } from '../../lib/queries'
 import { haptic, onResume, openLink, openTelegramLink } from '../../lib/telegram'
@@ -191,7 +191,7 @@ export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
   }, [needed])
 
   const copyCard = useCallback(async () => {
-    const digits = (result?.card_number ?? '').replace(/\D/g, '')
+    const digits = cardDigits(result?.card_number)
     if (!digits) return
     const ok = await copyText(digits)
     if (ok) toast.success(t('common.copied'))

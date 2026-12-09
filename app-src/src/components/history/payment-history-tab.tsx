@@ -68,10 +68,19 @@ export function PaymentHistoryTab({ ready }: { ready: boolean }) {
   const [filter, setFilter] = useState<PaymentFilter>('')
   const payments = usePaymentHistoryInfinite(ready, filter)
 
-  const rows = useMemo(
-    () => (payments.data?.pages ?? []).flatMap((page) => page.items ?? []),
-    [payments.data],
-  )
+  // Offset pages over a re-sorted list can repeat a row; keep the first one.
+  const rows = useMemo(() => {
+    const seen = new Set<string>()
+    const items: PaymentHistoryItem[] = []
+    for (const page of payments.data?.pages ?? []) {
+      for (const item of page.items ?? []) {
+        if (seen.has(item.id_order)) continue
+        seen.add(item.id_order)
+        items.push(item)
+      }
+    }
+    return items
+  }, [payments.data])
   const total = payments.data?.pages[0]?.meta?.totalItems ?? rows.length
 
   const pull = usePullToRefresh<HTMLDivElement>({

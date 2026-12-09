@@ -4,13 +4,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
-import { ApiError } from '../../lib/api'
 import { purchasePlan, type PurchaseInput } from '../../lib/buying'
 import { formatUnixDate } from '../../lib/dates'
 import { apiErrorMessage } from '../../lib/error-message'
-import { useI18n, type TFunction } from '../../lib/i18n'
+import { useI18n } from '../../lib/i18n'
 import { clearIdempotencyKeys, persistentIdempotencyKey } from '../../lib/idempotency'
 import { durationLabel, trafficLabel } from '../../lib/plan-text'
+import { purchaseErrorMessage, purchaseErrorTarget } from '../../lib/purchase-error'
 import { queryKeys, useUserInfo } from '../../lib/queries'
 import { renewService } from '../../lib/service-actions'
 import { useSession } from '../../lib/session'
@@ -44,46 +44,6 @@ const USERNAME_PATTERN = /^[a-z][a-z0-9_]{2,32}$/i
 
 function isValidUsername(value: string): boolean {
   return USERNAME_PATTERN.test(value) && !value.endsWith('_')
-}
-
-/** Business failure messages from the purchase handler get dictionary text. */
-function purchaseErrorMessage(error: unknown, t: TFunction): string {
-  if (error instanceof ApiError) {
-    switch (error.message) {
-      case 'terms_required':
-        return t('checkout.termsRequired')
-      case 'channel_required':
-        return t('checkout.channelRequired')
-      case 'feature_disabled':
-        return t('checkout.featureDisabled')
-    }
-    // The renew handler reports a short wallet balance as HTTP 402.
-    if (error.status === 402 || error.message === 'insufficient_balance') {
-      return t('checkout.insufficientBalance')
-    }
-    // Business 403s (product unavailable, invalid volume) are not session
-    // expiry; surface the server's localized message instead.
-    if (
-      error.code === 'unauthorized' &&
-      error.message !== 'Token invalid' &&
-      error.message !== 'Token expired'
-    ) {
-      return error.message
-    }
-    // Localized business errors (e.g. insufficient balance) arrive as 5xx.
-    if (error.code === 'server' && error.message && !/^Request failed/.test(error.message)) {
-      return error.message
-    }
-  }
-  return apiErrorMessage(error, t)
-}
-
-/** Business errors that the account screen can resolve (terms / channel). */
-function purchaseErrorTarget(error: unknown): 'terms' | 'channel' | null {
-  if (!(error instanceof ApiError)) return null
-  if (error.message === 'terms_required') return 'terms'
-  if (error.message === 'channel_required') return 'channel'
-  return null
 }
 
 type CheckoutOutcome =
@@ -198,7 +158,9 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
   const primaryAction = () => {
     if (checkout.isPending) return
     if (needsTopUp) {
-      if (isRenew) {
+      // A free order cannot be paid by card (the server keeps its wallet path),
+      // so the top-up sheet stays the only fallback there.
+      if (isRenew || item.price <= 0) {
         // Renewals keep their wallet/top-up flow: the card checkout buys a
         // new service, it cannot renew an existing one.
         setTopUpOpen(true)
@@ -218,7 +180,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
     !outcome && !topUpOpen && !cardOpen
       ? {
           text: needsTopUp
-            ? isRenew
+            ? isRenew || item.price <= 0
               ? t('checkout.topUp')
               : t('checkout.cardPay')
             : isRenew
@@ -234,6 +196,10 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
   const errorTarget = checkout.isError ? purchaseErrorTarget(checkout.error) : null
   const renewExpiry =
     outcome?.kind === 'renew' ? formatUnixDate(outcome.result.expire, lang) : ''
+  // A wallet-style answer can arrive without the service object (deferred
+  // provisioning): never dereference it unguarded.
+  const purchasedUsername =
+    outcome?.kind === 'purchase' ? outcome.result.service?.username ?? '' : ''
 
   return (
     <>
@@ -314,7 +280,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               <div className="rounded-2xl border border-border bg-background/60 p-3 text-start">
                 <SummaryRow label={t('checkout.username')}>
                   <bdi dir="ltr" className="font-mono">
-                    {outcome.result.service.username}
+                    {purchasedUsername || t('common.unknown')}
                   </bdi>
                 </SummaryRow>
                 <SummaryRow label={t('checkout.orderId')}>
@@ -324,16 +290,18 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
                 </SummaryRow>
               </div>
               <div className="grid gap-2">
-                <Button
-                  onClick={() => {
-                    const target = `/services/${encodeURIComponent(outcome.result.service.username)}`
-                    onClose()
-                    navigate(target)
-                  }}
-                >
-                  <CreditCard className="size-4" aria-hidden />
-                  {t('checkout.viewService')}
-                </Button>
+                {purchasedUsername ? (
+                  <Button
+                    onClick={() => {
+                      const target = `/services/${encodeURIComponent(purchasedUsername)}`
+                      onClose()
+                      navigate(target)
+                    }}
+                  >
+                    <CreditCard className="size-4" aria-hidden />
+                    {t('checkout.viewService')}
+                  </Button>
+                ) : null}
                 <Button variant="outline" onClick={onClose}>
                   {t('common.done')}
                 </Button>
@@ -472,7 +440,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
                         ? t('checkout.renew')
                         : t('checkout.pay')}
                 </Button>
-                {!isRenew && !needsTopUp ? (
+                {!isRenew && !needsTopUp && item.price > 0 ? (
                   <Button
                     variant="outline"
                     className="w-full"
@@ -492,7 +460,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               </div>
             ) : (
               <div className="space-y-2">
-                {!isRenew && !needsTopUp ? (
+                {!isRenew && !needsTopUp && item.price > 0 ? (
                   <Button
                     variant="outline"
                     className="w-full"
@@ -532,6 +500,15 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
           onDone={() => {
             setCardOpen(false)
             onClose()
+          }}
+          onPurchased={(purchase) => {
+            // A free order answered through the wallet path: reuse the normal
+            // success state instead of the card-details screen.
+            setCardOpen(false)
+            setOutcome({ kind: 'purchase', result: purchase })
+            haptic.notification('success')
+            void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
+            void queryClient.invalidateQueries({ queryKey: ['invoices'] })
           }}
         />
       ) : null}

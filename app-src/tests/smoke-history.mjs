@@ -48,6 +48,7 @@ async function loadPlaywright() {
 const state = {
   requests: [],
   orderFail: false,
+  duplicateOrders: false,
   orders: Array.from({ length: 12 }, (_, index) => {
     const i = index + 1
     const status = i === 1 ? 'unpaid' : i === 2 ? 'expired' : i === 3 ? 'removed' : i === 4 ? 'on_hold' : 'active'
@@ -58,7 +59,9 @@ const state = {
       product: i % 3 === 0 ? 'extend_user' : `Plan ${i}`,
       price: i * 10000,
       status,
-      time: '2024/06/01 12:00:00',
+      // A numeric Unix timestamp and legacy text dates must render in the
+      // same English order (year/month/day).
+      time: i === 7 ? '1717230600' : '2024/06/01 12:00:00',
       pending: status === 'unpaid',
     }
   }),
@@ -77,11 +80,18 @@ const state = {
   }),
 }
 
-function paginate(rows, params) {
+function paginate(rows, params, duplicateFirstRow = false) {
   const page = Math.max(1, Number(params.page) || 1)
   const limit = Math.min(10, Math.max(1, Number(params.limit) || 10))
+  const slice = rows.slice((page - 1) * limit, page * limit)
+  // Simulates an offset page over a list that re-sorted: the last row of the
+  // previous page appears again at the top of this one.
+  if (duplicateFirstRow && page > 1 && slice.length > 0) {
+    const previous = rows[(page - 1) * limit - 1]
+    if (previous) slice.unshift(previous)
+  }
   return {
-    slice: rows.slice((page - 1) * limit, page * limit),
+    slice,
     meta: {
       currentPage: page,
       totalPages: rows.length > 0 ? Math.ceil(rows.length / limit) : 0,
@@ -104,7 +114,7 @@ function handleAction(action, params) {
           : status === 'pending'
             ? state.orders.filter((row) => row.pending)
             : state.orders.filter((row) => row.status === status)
-      const { slice, meta } = paginate(rows, params)
+      const { slice, meta } = paginate(rows, params, state.duplicateOrders)
       return { body: { status: true, msg: 'Successful', obj: slice, meta } }
     }
     case 'payment_history': {
@@ -318,6 +328,13 @@ async function run() {
       await en.getByText('Plan 1', { exact: true }).waitFor()
       await en.getByText('Service renewal', { exact: true }).first().waitFor()
       await en.getByText('2024/06/01', { exact: false }).first().waitFor()
+      // M5: the numeric timestamp and the legacy text date both render as
+      // year/month/day in English, never a mixed day/month/year.
+      await en.getByText('2024/06/01', { exact: true }).waitFor()
+      assert.equal(await en.getByText(/01\/06\/2024/).count(), 0)
+      // M10: the screen registers an in-page back affordance (and the native
+      // Telegram BackButton through the same handler).
+      await en.getByRole('button', { name: 'Back' }).waitFor()
       const list = en.locator('main ul')
       await list.getByText('Unpaid', { exact: true }).waitFor()
       await list.getByText('Expired', { exact: true }).waitFor()
@@ -357,8 +374,12 @@ async function run() {
       await en.getByRole('button', { name: 'Load more' }).waitFor()
       const before = await en.locator('main ul li').count()
       assert.equal(before, 10)
+      // Page 2 repeats page 1's last row: the list must dedupe it instead of
+      // rendering a duplicate key.
+      state.duplicateOrders = true
       await en.getByRole('button', { name: 'Load more' }).click()
       await en.getByText('Everything is loaded', { exact: true }).waitFor()
+      state.duplicateOrders = false
       assert.equal(await en.locator('main ul li').count(), 11)
       assert.ok(
         state.requests.some(
@@ -441,6 +462,30 @@ async function run() {
     // Persian / RTL
     // ------------------------------------------------------------------
     const { context: faContext, page: fa } = await openContext('fa')
+    // M11: add-on rows whose types need localized labels; custom_service is a
+    // free subscription-link attachment, not an active paid order.
+    state.orders.unshift(
+      {
+        kind: 'service',
+        id: '200',
+        username: 'link_attach_user',
+        product: 'custom_service',
+        price: 0,
+        status: 'active',
+        time: '2024/06/01 12:00:00',
+        pending: false,
+      },
+      {
+        kind: 'service',
+        id: '201',
+        username: 'extra_user',
+        product: 'extra_not_user',
+        price: 5000,
+        status: 'active',
+        time: '2024/06/01 12:00:00',
+        pending: false,
+      },
+    )
     await fa.goto(`${BASE_URL}/history`)
 
     await step('orders render RTL in Persian with Persian digits', async () => {
@@ -451,6 +496,11 @@ async function run() {
       await fa.getByRole('tab', { name: 'پرداخت‌ها' }).waitFor()
       await fa.getByRole('button', { name: 'همه', exact: true }).first().waitFor()
       await fa.getByText('order_user_1', { exact: true }).waitFor()
+      // M11: add-on types are translated and the free sublink attachment is a
+      // muted attachment instead of an active order.
+      await fa.getByText('پیوست لینک اشتراک', { exact: true }).waitFor()
+      await fa.getByText('حجم اضافه سرویس', { exact: true }).waitFor()
+      await fa.getByText('پیوست', { exact: true }).waitFor()
       assert.match(await fa.locator('body').innerText(), /[۰-۹]/, 'expected Persian digits')
       assert.match(
         await fa.locator('body').innerText(),

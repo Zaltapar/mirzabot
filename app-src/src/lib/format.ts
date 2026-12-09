@@ -51,10 +51,17 @@ export function formatToman(value: number | string, lang: Lang): string {
   }).format(Math.round(numeric))
 }
 
+/**
+ * Plain card digits, always Latin: Persian/Arabic-Indic digits are normalized
+ * before everything non-numeric is dropped (`\D` alone would keep them).
+ */
+export function cardDigits(value: string | null | undefined): string {
+  return toLatinDigits(value ?? '').replace(/\D/g, '')
+}
+
 /** Groups a card number in blocks of four, always with Latin digits (LTR). */
-export function formatCardNumber(value: string): string {
-  const digits = toLatinDigits(value).replace(/\D/g, '')
-  return digits.replace(/(.{4})/g, '$1 ').trim()
+export function formatCardNumber(value: string | null | undefined): string {
+  return cardDigits(value).replace(/(.{4})/g, '$1 ').trim()
 }
 
 export function formatTraffic(gb: number, lang: Lang): string {

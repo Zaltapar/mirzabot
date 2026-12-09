@@ -48,20 +48,38 @@ export async function purchasePlan(
 }
 
 /**
+ * Card checkout answer. A positive price returns the card details to pay; a
+ * zero-price order keeps the server's wallet path and answers with the normal
+ * wallet success (service delivered, no card), so callers must handle both.
+ */
+export type CardPurchaseOutcome =
+  | { kind: 'card'; card: CardPurchaseResult }
+  | { kind: 'wallet'; purchase: PurchaseResult }
+
+/**
  * Same purchase validation, but the full price is paid card-to-card: the
  * wallet is untouched and the service is delivered after admin confirmation.
  */
 export async function purchasePlanByCard(
   input: PurchaseInput,
   idempotencyKey: string,
-): Promise<CardPurchaseResult> {
+  signal?: AbortSignal,
+): Promise<CardPurchaseOutcome> {
   const params = purchaseParams(input)
   params.pay_method = 'card'
-  const response = await action<CardPurchaseResult>('purchase', params, {
+  const response = await action<CardPurchaseResult & Partial<PurchaseResult>>('purchase', params, {
     method: 'POST',
     idempotencyKey,
+    signal,
   })
-  return response.obj
+  const obj = response.obj
+  // The server never creates a card invoice for a free order: it delivers it
+  // through the wallet path and omits the card fields. `success` covers a
+  // deferred provisioning answer that has no service object yet.
+  if (obj && typeof obj === 'object' && !obj.card_number && (obj.service || obj.success === true)) {
+    return { kind: 'wallet', purchase: obj as PurchaseResult }
+  }
+  return { kind: 'card', card: obj as CardPurchaseResult }
 }
 
 /** Polls one card order; only the caller's own payment id resolves. */
