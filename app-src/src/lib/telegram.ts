@@ -462,9 +462,41 @@ export function openLink(url: string): void {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-/** Opens a t.me link, preferring Telegram's own deep-link handling. */
+/**
+ * Opens a payment-gateway URL. Inside Telegram the gateway opens in the
+ * in-app browser (`openLink`); in a normal browser it navigates the current
+ * tab so the payer simply returns to the app afterward (the balance is
+ * credited server-side and the stored token survives the round trip).
+ */
+export function openPaymentUrl(url: string): void {
+  if (!url) return
+  if (isTelegram()) {
+    openLink(url)
+    return
+  }
+  // Browser arm: only an absolute https: gateway URL may navigate the current
+  // tab. A malformed or hostile value (javascript:, data:, relative, or a
+  // plain http: URL) must never execute in-page or navigate the app.
+  if (!/^https:\/\//.test(url)) return
+  window.location.href = url
+}
+
+/**
+ * Opens a t.me link, preferring Telegram's own deep-link handling. In a
+ * normal browser the shim cannot reach Telegram, so open the link directly
+ * in a new tab instead of relying on the WebApp fallback.
+ */
 export function openTelegramLink(url: string): void {
   if (!url) return
+  if (!isTelegram()) {
+    // Browser arm: only an absolute https: t.me/telegram.me deep link may open.
+    // A malformed or corrupted value (javascript:, a relative URL, or a
+    // cached localStorage bot link that no longer points at Telegram) must
+    // never open an attacker-controlled origin in a new tab.
+    if (!/^https:\/\/(t\.me|telegram\.me)\/\S*$/i.test(url)) return
+    window.open(url, '_blank', 'noopener,noreferrer')
+    return
+  }
   if (sdkActive) {
     try {
       sdkOpenTelegramLink(url)

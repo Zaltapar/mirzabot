@@ -2,9 +2,15 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../function.php';
 require_once __DIR__ . '/utils.php';
+require_once __DIR__ . '/../lib/rate_limit.php';
 require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../panels.php';
 require_once __DIR__ . '/../jdf.php';
+
+// Standalone website (browser mode): the server-enforced read-only public
+// catalog allow-list. Every other action keeps requiring a valid bearer
+// token. Behind the default-off setting.browser_login_enabled.
+const MINIAPP_PUBLIC_ACTIONS = ['countries','categories','time_ranges','services','custom_price','feature_status','terms'];
 
 header('Content-Type: application/json; charset=utf-8');
 date_default_timezone_set('Asia/Tehran');
@@ -48,6 +54,15 @@ $data = sanitize_recursive($data);
 
 $authorization = (string) (headerValue($headers, 'Authorization') ?? '');
 $tokencheck = preg_match('/^\s*Bearer\s+(\S+)\s*$/i', $authorization, $bearerMatch) ? $bearerMatch[1] : '';
+// Pre-auth read of the action (no behavior change: pure read). The public
+// browser-guest path only engages when the feature is on, the method is GET,
+// NO bearer token is presented, and the action is allow-listed.
+$preAction = is_scalar($data['actions'] ?? null) ? (string) $data['actions'] : '';
+$browserLoginEnabled = ((string) ($setting['browser_login_enabled'] ?? '0')) === '1';
+$guestUser = ['id' => '0', 'agent' => 'f', 'pricediscount' => '0', 'terms_accepted' => '0', 'limit_usertest' => '0'];
+$isPublicRequest = $browserLoginEnabled && $method === 'GET' && $tokencheck === '' && in_array($preAction, MINIAPP_PUBLIC_ACTIONS, true);
+
+if (!$isPublicRequest) {
 if ($tokencheck === '') {
     http_response_code(403);
     echo json_encode([
@@ -125,6 +140,26 @@ try {
 } catch (Throwable $e) {
     error_log('miniapp audit log: ' . $e->getMessage());
 }
+} else {
+// Browser-guest public catalog path: synthetic actor, pre-auth default
+// language, no user lock, no blocked check, no audit row. Abuse controls are
+// the per-IP guest rate limit and a short public cache TTL.
+$usercheck = $guestUser;
+$data['user_id'] = '0';
+$action = $preAction;
+$textbotlang = languagechange(null, 'fa');
+$publicLimit = rate_limit_check($pdo, 'miniapp_public_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 120, 60);
+if (!$publicLimit['allowed']) {
+    http_response_code(429);
+    echo json_encode([
+        'status' => false,
+        'msg' => "Too many requests",
+        'retry_after' => $publicLimit['retry_after'],
+    ]);
+    return;
+}
+header('Cache-Control: public, max-age=30');
+}
 
 /**
  * A panel is usable by a user only when the main bot would show it: active,
@@ -152,6 +187,11 @@ function mini_panel_visible(array $panel, array $user): bool
         $hiddenUsers = is_array($hidden) ? $hidden : json_decode((string) $hidden, true);
         if (is_array($hiddenUsers)) {
             $userId = (string) ($user['id'] ?? '');
+            // Guest catalog (synthetic actor id 0): any panel that is hidden
+            // per-user must never leak into the public catalog.
+            if ($userId === '0' && $hiddenUsers !== []) {
+                return false;
+            }
             foreach ($hiddenUsers as $hiddenUser) {
                 if (is_scalar($hiddenUser) && (string) $hiddenUser === $userId) {
                     return false;
@@ -462,7 +502,7 @@ function mini_user_info(array $data, string $method): void
 
 function mini_countries(array $data, string $method): void
 {
-    global $pdo, $setting, $textbotlang, $tokencheck;
+    global $pdo, $setting, $textbotlang, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -471,7 +511,7 @@ function mini_countries(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $stmt = $pdo->prepare("SELECT * FROM marzban_panel WHERE status = 'active' AND (agent = :agent OR agent = 'all') AND type != 'Manualsale' ORDER BY display_order, id");
         $stmt->bindParam(':agent', $user_info['agent']);
@@ -522,7 +562,7 @@ function mini_countries(array $data, string $method): void
 
 function mini_categories(array $data, string $method): void
 {
-    global $pdo, $setting, $tokencheck;
+    global $pdo, $setting, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -531,7 +571,7 @@ function mini_categories(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $setting = select("setting", "*", null, null, "select");
         if ($setting['statuscategorygenral'] == "offcategorys") {
@@ -586,7 +626,7 @@ function mini_categories(array $data, string $method): void
 
 function mini_time_ranges(array $data, string $method): void
 {
-    global $pdo, $setting, $textbotlang, $tokencheck;
+    global $pdo, $setting, $textbotlang, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -595,7 +635,7 @@ function mini_time_ranges(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $setting = select("setting", "*", null, null, "select");
         if ($setting['statuscategory'] == "offcategory") {
@@ -734,7 +774,7 @@ function mini_time_ranges(array $data, string $method): void
 
 function mini_services(array $data, string $method): void
 {
-    global $pdo, $tokencheck;
+    global $pdo, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -744,7 +784,7 @@ function mini_services(array $data, string $method): void
         return;
     }
     $product_list = [];
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $panel = select("marzban_panel", "*", "code_panel", mini_scalar_str($data, 'id_panel'), "select");
         if (empty($panel) || !mini_panel_visible($panel, $user_info)) {
@@ -833,7 +873,7 @@ function mini_services(array $data, string $method): void
 
 function mini_custom_price(array $data, string $method): void
 {
-    global $tokencheck;
+    global $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -842,7 +882,7 @@ function mini_custom_price(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $panel = select("marzban_panel", "*", "code_panel", mini_scalar_str($data, 'id_panel'), "select");
         if (empty($panel) || !mini_panel_visible($panel, $user_info)) {
@@ -2414,7 +2454,7 @@ function mini_change_link(array $data, string $method): void
 
 function mini_feature_status(array $data, string $method): void
 {
-    global $setting, $usercheck;
+    global $setting, $usercheck, $usernamebot;
     if ($method !== "GET") {
         echo json_encode(['status' => false, 'msg' => "Method invalid; must be GET", 'obj' => []]);
         return;
@@ -2438,6 +2478,15 @@ function mini_feature_status(array $data, string $method): void
     $features['terms_required'] = strlen((string) ($setting['terms_text'] ?? '')) > 0;
     $features['terms_accepted'] = ((string) ($usercheck['terms_accepted'] ?? '0')) === '1';
     $features['test_account_available'] = ((int) ($usercheck['limit_usertest'] ?? 0)) > 0;
+    // Standalone website (browser mode): additive fields, both modes. The
+    // widget username is public information (the SPA uses it for the Login
+    // Widget script and the t.me fallback link).
+    $browserLoginOn = ((string) ($setting['browser_login_enabled'] ?? '0')) === '1';
+    $features['browser_login_enabled'] = $browserLoginOn;
+    if ($browserLoginOn) {
+        $botOverride = ltrim(trim((string) ($setting['browser_login_bot_username'] ?? '')), '@');
+        $features['bot_username'] = $botOverride !== '' ? $botOverride : ltrim((string) $usernamebot, '@');
+    }
     echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => $features]);
 }
 

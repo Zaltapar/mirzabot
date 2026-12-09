@@ -20,7 +20,7 @@ import { rememberBotLink } from '../../lib/bot-link'
 import { cardDigits, formatCardNumber, formatToman, parseAmount } from '../../lib/format'
 import { useI18n, type TFunction, type TranslationKey } from '../../lib/i18n'
 import { queryKeys } from '../../lib/queries'
-import { haptic, onResume, openLink, openTelegramLink } from '../../lib/telegram'
+import { haptic, onResume, openPaymentUrl, openTelegramLink } from '../../lib/telegram'
 import type {
   PaymentHistoryItem,
   TopUpMethod,
@@ -122,7 +122,7 @@ export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
       // The receipt deep link reveals the bot handle; cache it for support
       // and referral sharing (the API exposes it nowhere else).
       rememberBotLink(data.receipt_url)
-      if (data.payment_url) openLink(data.payment_url)
+      if (data.payment_url) openPaymentUrl(data.payment_url)
     },
     onError: (error) => {
       haptic.notification('error')
@@ -339,7 +339,7 @@ export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
                 <p className="text-xs leading-6 text-muted-foreground">
                   {t('topup.gatewayInstructions')}
                 </p>
-                <Button className="w-full" onClick={() => openLink(result.payment_url!)}>
+                <Button className="w-full" onClick={() => openPaymentUrl(result.payment_url!)}>
                   <Globe2 className="size-4" aria-hidden />
                   {t('topup.openGateway')}
                 </Button>

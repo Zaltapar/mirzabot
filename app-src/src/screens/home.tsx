@@ -18,6 +18,7 @@ import { toast } from 'sonner'
 import { AgentEntry } from '../components/agent/agent-entry'
 import { BrandMark } from '../components/brand/BrandMark'
 import { EmptyServiceArt } from '../components/brand/EmptyServiceArt'
+import { BrowserLogin } from '../components/layout/browser-login'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { ConnectSheet } from '../components/service/connect-sheet'
@@ -59,9 +60,12 @@ export function HomeScreen() {
   const queryClient = useQueryClient()
   const session = useSession()
   const ready = session.status === 'ready'
+  // Browser guests may read the public catalog; the account blocks (wallet
+  // chip, service card, trial) still require a session.
+  const guest = session.mode === 'browser' && session.status === 'guest'
 
   const userInfo = useUserInfo(ready)
-  const featureStatus = useFeatureStatus(ready)
+  const featureStatus = useFeatureStatus(ready || guest)
   const invoices = useInvoicesInfinite(ready, '')
   const rows = useMemo(
     () => (invoices.data?.pages ?? []).flatMap((page) => page.invoices ?? []),
@@ -186,7 +190,9 @@ export function HomeScreen() {
       subtitle={t('home.subtitle')}
       action={<BrandMark size={40} />}
     >
-      {!ready ? (
+      {guest ? (
+        <BrowserLogin variant="cta" />
+      ) : !ready ? (
         <SessionNotice rows={1} icon={CreditCard} />
       ) : (
         <>

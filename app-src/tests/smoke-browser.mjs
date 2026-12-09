@@ -48,6 +48,10 @@ const state = {
   widgetCalls: [],
   /** When set, miniapp answers requests carrying this bearer with 403. */
   expiredToken: null,
+  /** When true, feature_status reports browser_login_enabled: false. */
+  featureDisabled: false,
+  /** Gateway payment_url for the wallet_topup mock. */
+  gatewayUrl: null,
 }
 
 function handleMiniapp(action, params, authorization) {
@@ -125,7 +129,7 @@ function handleMiniapp(action, params, authorization) {
             terms_required: false,
             terms_accepted: false,
             test_account_available: false,
-            browser_login_enabled: true,
+            browser_login_enabled: !state.featureDisabled,
             bot_username: 'ZaltiVPNbot',
           },
         },
@@ -155,6 +159,55 @@ function handleMiniapp(action, params, authorization) {
       }
     case 'logout':
       return { status: 200, json: { status: true, msg: 'Successful', obj: {} } }
+    case 'wallet_topup':
+      return {
+        status: 200,
+        json: {
+          status: true,
+          msg: 'Successful',
+          obj: {
+            order_id: 'topup-order-1',
+            method: 'zarinpal',
+            payment_url: String(state.gatewayUrl ?? 'https://zarinpal.example/pay/123'),
+            receipt_url: 'https://t.me/ZaltiVPNbot',
+          },
+        },
+      }
+    case 'purchase': {
+      if (params.pay_method === 'card') {
+        return {
+          status: 200,
+          json: {
+            status: true,
+            msg: 'Successful',
+            obj: {
+              order_id: 'card-order-1',
+              invoice_id: 'inv-card-1',
+              card_number: '6037991234567890',
+              card_name: 'Mirza Support',
+              amount: Number(params.price) || 50000,
+              receipt_url: 'https://t.me/ZaltiVPNbot',
+            },
+          },
+        }
+      }
+      return { status: 200, json: { status: true, msg: 'Successful', obj: { service: {} } } }
+    }
+    case 'order_status':
+      return {
+        status: 200,
+        json: {
+          status: true,
+          msg: 'Successful',
+          obj: {
+            order_id: String(params.order_id ?? 'card-order-1'),
+            invoice_id: 'inv-card-1',
+            price: 50000,
+            payment_status: 'pending',
+            invoice_status: 'unpaid',
+          },
+        },
+      }
     default:
       return { status: 200, json: { status: true, msg: 'Successful', obj: [] } }
   }
@@ -214,6 +267,18 @@ async function run() {
         } catch {
           // Opaque origins have no localStorage.
         }
+        // Record window.open calls (the browser arms of openPaymentUrl /
+        // openTelegramLink use it for t.me links). Override BEFORE any app
+        // code runs so we capture the target without actually opening a tab.
+        window.__opened = []
+        const realOpen = window.open.bind(window)
+        window.open = (url, target, features) => {
+          window.__opened.push({ url: String(url ?? ''), target: String(target ?? ''), features: String(features ?? '') })
+          // Do not actually open a real tab in the headless run.
+          return null
+        }
+        // Keep the reference reachable for teardown if needed.
+        window.__realOpen = realOpen
       }, seed)
       await context.route('**/api/**', async (route) => {
         const request = route.request()
@@ -374,6 +439,219 @@ async function run() {
       assert.equal(second, first, 'countries requests kept growing (request loop)')
     })
     await expiredContext.close()
+
+    // ------------------------------------------------------------------
+    // Task 7: guest catalog, login wall, widget script, purchase gating.
+    // ------------------------------------------------------------------
+    const { context: catalogContext, page: catalog } = await openContext()
+    await catalog.goto(`${BASE_URL}/plans`)
+
+    await step('guest /plans renders prices header-less, no required login wall', async () => {
+      await catalog.getByText('Iran').first().click()
+      await catalog.getByText('Plan 30GB').waitFor()
+      assert.ok(
+        state.requests.some((request) => request.action === 'countries' && request.authorization === null),
+        'guest countries request was not sent header-less',
+      )
+      assert.ok(
+        state.requests.every((request) => request.authorization === null),
+        'a guest request carried an Authorization header',
+      )
+      const text = await catalog.locator('body').innerText()
+      assert.ok(!/Login required/i.test(text), 'login wall copy leaked on the guest catalog')
+    })
+
+    await step('guest purchase CTA surfaces the login wall and sends no purchase', async () => {
+      await catalog.getByText('Plan 30GB').click()
+      await catalog.getByText('Login required', { exact: true }).waitFor()
+      assert.equal(
+        state.requests.filter((request) => request.action === 'purchase').length,
+        0,
+        'guest purchase request was sent',
+      )
+    })
+
+    await step('wallet shows the login wall, not the open-in-Telegram copy', async () => {
+      await catalog.goto(`${BASE_URL}/wallet`)
+      await catalog.getByText('Login required', { exact: true }).waitFor()
+      const text = await catalog.locator('body').innerText()
+      assert.ok(
+        !/Open this app inside Telegram/i.test(text),
+        'open-in-Telegram copy leaked in browser guest mode',
+      )
+    })
+
+    await step('widget script is injected once and re-injected after remount', async () => {
+      const widgetTag = 'script[data-telegram-login="ZaltiVPNbot"][data-request-access="write"][src="https://telegram.org/js/telegram-login.js"]'
+      // A <script> tag never has a layout box: wait for attachment, not visibility.
+      await catalog.locator(widgetTag).waitFor({ state: 'attached' })
+      assert.equal(await catalog.locator(widgetTag).count(), 1)
+      // The global the widget emits must be the one the app registered, and
+      // the legacy misspelled spelling must not exist at all.
+      const onauth = await catalog.locator(widgetTag).getAttribute('data-onauth')
+      assert.equal(onauth, 'window.__zaltiOnTelegramAuth')
+      const registered = await catalog.evaluate(() => ({
+        emitsGlobal: typeof window.__zaltiOnTelegramAuth === 'function',
+        legacyGlobal: typeof window.__zalliOnTelegramAuth === 'undefined',
+      }))
+      assert.ok(registered.emitsGlobal, 'registered global is not the one the widget emits')
+      assert.ok(registered.legacyGlobal, 'legacy misspelled global is still registered')
+      // Unmount (plans CTA) -> another mount (wallet wall) -> re-injected.
+      await catalog.goto(`${BASE_URL}/plans`)
+      await catalog.getByText('Iran').first().waitFor()
+      await catalog.goto(`${BASE_URL}/wallet`)
+      await catalog.getByText('Login required', { exact: true }).waitFor()
+      await catalog.locator(widgetTag).waitFor({ state: 'attached' })
+      assert.equal(await catalog.locator(widgetTag).count(), 1, 'stale widget flag blocked re-injection')
+    })
+
+    await step('after the widget callback the catalog refetches personalized, route kept', async () => {
+      // The catalog must be observed when the callback fires: run it on /plans.
+      await catalog.goto(`${BASE_URL}/plans`)
+      await catalog.getByText('Iran').first().waitFor()
+      await catalog.evaluate(() => {
+        window.__zaltiOnTelegramAuth({
+          id: 4242,
+          first_name: 'Test',
+          username: 'tester',
+          auth_date: Math.floor(Date.now() / 1000),
+          hash: 'deadbeefcafe',
+        })
+      })
+      await catalog.waitForFunction(() => window.__zaltiSession?.status === 'ready', null, {
+        timeout: 15_000,
+      })
+      assert.equal(catalog.url(), `${BASE_URL}/plans`, 'login navigated away from the current route')
+      // The invalidated catalog refetch must now carry the bearer token.
+      const start = Date.now()
+      let personalized = false
+      while (Date.now() - start < 15_000) {
+        const countriesCalls = state.requests.filter((request) => request.action === 'countries')
+        personalized = countriesCalls.some((request) => request.authorization === 'Bearer browser-token')
+        if (personalized) break
+        await delay(200)
+      }
+      assert.ok(personalized, 'catalog did not refetch with the widget token')
+    })
+    await catalogContext.close()
+
+    await step('disabled feature_status renders the t.me fallback instead of the widget', async () => {
+      state.featureDisabled = true
+      const { context: disabledContext, page: disabled } = await openContext()
+      await disabled.goto(`${BASE_URL}/wallet`)
+      await disabled.getByTestId('browser-bot-fallback').waitFor()
+      assert.equal(
+        await disabled.getByTestId('browser-bot-fallback').getAttribute('href'),
+        'https://t.me/ZaltiVPNbot',
+      )
+      assert.equal(
+        await disabled.locator('script[data-telegram-login]').count(),
+        0,
+        'widget script injected while the feature is disabled',
+      )
+      await disabledContext.close()
+      state.featureDisabled = false
+    })
+
+    // ------------------------------------------------------------------
+    // Task 8: browser checkout — same-tab gateway, direct t.me, DOM button.
+    // ------------------------------------------------------------------
+    // openPaymentUrl (browser arm) accepts only absolute https: URLs, so the
+    // stub gateway must be https and is served by a route (no real network).
+    state.gatewayUrl = 'https://gateway-stub.example/pay/123'
+    const { context: checkoutContext, page: checkout } = await openContext({
+      token: 'browser-token',
+      tokenOwner: '4242',
+    })
+    await checkoutContext.route('https://gateway-stub.example/**', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><html><head><title>gateway stub</title></head><body>gateway-stub</body></html>',
+      }),
+    )
+
+    await step('wallet top-up navigates the gateway same-tab (no _blank)', async () => {
+      await checkout.goto(`${BASE_URL}/wallet`)
+      await checkout.getByRole('button', { name: 'Top up', exact: true }).click()
+      await checkout.locator('#topup-amount').fill('50000')
+      await checkout.getByRole('button', { name: 'Continue to payment' }).click()
+      // openPaymentUrl (browser arm) sets location.href -> same-tab navigation.
+      await checkout.waitForURL(/gateway-stub\.example/, { timeout: 15_000 })
+      assert.equal(checkoutContext.pages().length, 1, 'a popup opened instead of same-tab navigation')
+    })
+    await checkoutContext.close()
+
+    const { context: cardContext, page: card } = await openContext({
+      token: 'browser-token',
+      tokenOwner: '4242',
+    })
+    // Spy on WebApp MainButton methods (no-op while no shim is present, but
+    // pins "MainButton is never touched" if a host ever loads the shim).
+    await cardContext.addInitScript(() => {
+      window.__mainButtonCalls = 0
+      const webApp = window.Telegram?.WebApp
+      if (webApp?.MainButton) {
+        for (const method of ['show', 'hide', 'setText', 'enable', 'disable', 'showProgress', 'hideProgress', 'onClick']) {
+          const original = webApp.MainButton[method]
+          webApp.MainButton[method] = (...args) => {
+            window.__mainButtonCalls += 1
+            return original?.apply(webApp.MainButton, args)
+          }
+        }
+      }
+    })
+
+    await step('card receipt button opens t.me via window.open; order_status polls in-page', async () => {
+      await card.goto(`${BASE_URL}/plans`)
+      await card.getByText('Iran').first().click()
+      await card.getByText('Plan 30GB').click()
+      // The browser renders the in-page DOM primary button (not a MainButton).
+      await card.getByRole('dialog').waitFor()
+      await card.getByRole('button', { name: /Pay .*card-to-card/ }).click()
+      const cardDialog = card.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
+      await cardDialog.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
+      await cardDialog.getByRole('button', { name: 'Send receipt in bot' }).click()
+      const opened = await card.evaluate(() => window.__opened)
+      const featureList = (entry) => String(entry.features ?? '').split(',').map((part) => part.trim())
+      assert.ok(
+        opened.some(
+          (entry) =>
+            entry.url === 'https://t.me/ZaltiVPNbot' &&
+            entry.target === '_blank' &&
+            featureList(entry).includes('noopener') &&
+            featureList(entry).includes('noreferrer'),
+        ),
+        't.me receipt link was not opened via window.open(_blank, noopener+noreferrer)',
+      )
+      // "Check status" drives the in-page order_status poll.
+      await cardDialog.getByRole('button', { name: 'Check status' }).click()
+      const sawStatus = Date.now()
+      while (
+        !state.requests.some((request) => request.action === 'order_status') &&
+        Date.now() - sawStatus < 10_000
+      ) {
+        await delay(100)
+      }
+      assert.ok(
+        state.requests.some((request) => request.action === 'order_status'),
+        'order_status poll was not observed in-page',
+      )
+    })
+
+    await step('browser checkout DOM button is wired and MainButton is never touched', async () => {
+      // The card flow above drove the in-page DOM buttons. The WebApp MainButton
+      // (used in Telegram mode) must never have been touched in browser mode.
+      const mainButtonCalls = await card.evaluate(() => window.__mainButtonCalls ?? 0)
+      assert.equal(mainButtonCalls, 0, 'WebApp MainButton was touched in browser mode')
+      // The in-page DOM primary/secondary buttons rendered (correction 2):
+      // no production change to checkout-sheet.tsx was needed.
+      assert.ok(
+        state.requests.some((request) => request.action === 'purchase' && request.params?.pay_method === 'card'),
+        'card purchase was not driven through the DOM checkout',
+      )
+    })
+    await cardContext.close()
   } finally {
     if (browser) await browser.close()
     vite.kill('SIGTERM')

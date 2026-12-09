@@ -122,9 +122,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('zalti:session-expired', onSessionExpired)
   }, [mode, check, queryClient])
 
-  // Browser-mode bridges: the Login Widget script is injected with
-  // data-onauth="window.__zaltiOnTelegramAuth" (Task 7 component), and the
-  // smoke tests read window.__zaltiSession.
+  // Browser-mode bridge: the smoke tests read window.__zaltiSession. The
+  // widget callback global (window.__zaltiOnTelegramAuth, same unified
+  // `__zalti*` prefix) is registered by the BrowserLogin component, because
+  // its lifetime must track the injected widget script (register on inject,
+  // delete on unmount) — a session-level copy would outlive the widget.
   useEffect(() => {
     if (mode !== 'browser') return
     const w = window as unknown as {
@@ -135,7 +137,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         login: (user: WidgetAuthUser) => Promise<void>
         logout: () => Promise<void>
       }
-      __zaltiOnTelegramAuth?: (user: WidgetAuthUser) => void
     }
     w.__zaltiSession = {
       mode,
@@ -143,12 +144,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sessionExpired,
       login: loginWithTelegram,
       logout,
-    }
-    w.__zaltiOnTelegramAuth = (user) => {
-      void loginWithTelegram(user)
-    }
-    return () => {
-      delete w.__zaltiOnTelegramAuth
     }
   }, [mode, status, sessionExpired, loginWithTelegram, logout])
 

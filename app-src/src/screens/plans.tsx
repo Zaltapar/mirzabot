@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { CheckoutSheet, type CheckoutItem } from '../components/buy/checkout-sheet'
+import { BrowserLogin } from '../components/layout/browser-login'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { Amount } from '../components/ui/amount'
@@ -287,19 +288,23 @@ export function PlansScreen() {
   const { t } = useI18n()
   const session = useSession()
   const ready = session.status === 'ready'
+  // Browser guests browse the public catalog; purchasing still needs a login.
+  const guest = session.mode === 'browser' && session.status === 'guest'
+  const catalogReady = ready || guest
   const [searchParams, setSearchParams] = useSearchParams()
   const renewUsername = (searchParams.get('renew') ?? '').trim()
 
-  const countries = useCountries(ready)
+  const countries = useCountries(catalogReady)
   const [country, setCountry] = useState<Country | null>(null)
   const [categoryId, setCategoryId] = useState<string | number | null>(null)
   const [duration, setDuration] = useState<TimeRange | null>(null)
   const [customOpen, setCustomOpen] = useState(false)
   const [checkout, setCheckout] = useState<CheckoutItem | null>(null)
+  const [loginOpen, setLoginOpen] = useState(false)
 
-  const categories = useCategories(ready && country ? country.id : null)
-  const timeRanges = useTimeRanges(ready && country ? country.id : null)
-  const plans = usePlans(ready && country ? country.id : null, categoryId, duration?.day ?? null)
+  const categories = useCategories(catalogReady && country ? country.id : null)
+  const timeRanges = useTimeRanges(catalogReady && country ? country.id : null)
+  const plans = usePlans(catalogReady && country ? country.id : null, categoryId, duration?.day ?? null)
 
   const products = useMemo(() => {
     const list = plans.data ?? []
@@ -319,6 +324,12 @@ export function PlansScreen() {
   const openProduct = (plan: Plan) => {
     if (!country) return
     haptic.selection()
+    // Guest purchase surfaces the login wall instead of opening the sheet —
+    // no purchase request is ever sent without a session.
+    if (guest) {
+      setLoginOpen(true)
+      return
+    }
     setCheckout({
       country,
       product: plan,
@@ -333,6 +344,10 @@ export function PlansScreen() {
   const openCustom = (selection: CustomSelection) => {
     if (!country) return
     haptic.selection()
+    if (guest) {
+      setLoginOpen(true)
+      return
+    }
     setCheckout({
       country,
       custom: { trafficGb: selection.trafficGb, timeDays: selection.timeDays },
@@ -368,7 +383,13 @@ export function PlansScreen() {
         </div>
       ) : null}
 
-      {!ready ? (
+      {guest && !loginOpen ? (
+        <div className="mb-3">
+          <BrowserLogin variant="cta" />
+        </div>
+      ) : null}
+
+      {!catalogReady ? (
         <SessionNotice rows={3} icon={Globe2} />
       ) : !country ? (
         countries.isPending ? (
@@ -580,11 +601,20 @@ export function PlansScreen() {
         </div>
       )}
 
-      {checkout ? (
+      {checkout && ready ? (
         <CheckoutSheet
           item={checkout}
           onClose={() => {
             setCheckout(null)
+          }}
+        />
+      ) : null}
+
+      {loginOpen && guest ? (
+        <BrowserLogin
+          variant="wall"
+          onClose={() => {
+            setLoginOpen(false)
           }}
         />
       ) : null}
