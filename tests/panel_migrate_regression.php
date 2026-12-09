@@ -71,6 +71,45 @@ foreach ($migrationFiles as $f) {
 }
 check('no 023_* migration yet (022 is next after 021)', !$has023);
 
+/* ================================================================== *
+ * Task 2: i18n keys in all four languages
+ * ================================================================== */
+
+echo "== i18n ==\n";
+
+$panelMigrateKeys = [
+    'panelMigrateTitle', 'panelMigrateSubtitle', 'panelMigrateSingle', 'panelMigrateBulk',
+    'panelMigrateTargetPanel', 'panelMigrateSourcePanel', 'panelMigrateInvoiceLabel',
+    'panelMigratePreviewUsername', 'panelMigratePreviewRemainingVolume', 'panelMigratePreviewExpiry',
+    'panelMigratePreviewSourceStatus', 'panelMigratePreviewTargetProduct',
+    'panelMigrateConfirm', 'panelMigrateConfirmText', 'panelMigrateSameServer',
+    'panelMigrateRebuildFromInvoice', 'panelMigrateDryRun', 'panelMigrateRun',
+    'panelMigrateRetryFailed', 'panelMigrateDone', 'panelMigrateDoneSourceOrphan',
+    'panelMigrateFailed', 'panelMigrateInProgress', 'panelMigrateDisabled',
+    'panelMigrateReasonIncompatiblePair', 'panelMigrateReasonManualsaleBlocked',
+    'panelMigrateReasonUnsupportedType', 'panelMigrateReasonTargetNoInbounds',
+    'panelMigrateReasonSourceUnreadable', 'panelMigrateReasonDuplicateOnTarget',
+    'panelMigrateReasonOnHoldBlocked', 'panelMigrateReasonStatusBlocked',
+    'panelMigrateReasonTargetDisabled', 'panelMigrateReasonSameServerRequiresConfirm',
+    'panelMigrateReportLine', 'panelMigrateCustomerNotice', 'panelServiceMigrateLabel',
+    'panelMigrateSettingTitle', 'panelMigrateSettingSaved', 'panelMigrateSettingLabel',
+    'panelMigrateBatchProgress', 'panelMigrateRunBatch',
+];
+foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
+    $langSrc = src("lang/{$langCode}.php");
+    $missing = [];
+    foreach ($panelMigrateKeys as $k) {
+        if (strpos($langSrc, "'{$k}' =>") === false) {
+            $missing[] = $k;
+        }
+    }
+    check("{$langCode} has every panelMigrate panel key", $missing === [], 'missing: ' . implode(',', $missing));
+    check("{$langCode} has users panelMigrated notice", strpos($langSrc, "'panelMigrated' =>") !== false);
+    $noticePos = strpos($langSrc, "'panelMigrated' =>");
+    $noticeBlock = $noticePos === false ? '' : substr($langSrc, $noticePos, 800);
+    check("{$langCode} panelMigrated notice has %s placeholders", substr_count($noticeBlock, '%s') >= 4, 'block: ' . substr($noticeBlock, 0, 120));
+}
+
 // __APPEND__
 
 echo "\n----------------------------------------\n";
