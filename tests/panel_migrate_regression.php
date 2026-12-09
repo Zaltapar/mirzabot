@@ -452,6 +452,124 @@ if (!$pmEngineLoaded || !method_exists('PanelMigrator', 'migrate')) {
     check('case8 target limit stays 0', $tgtTrial !== null && (int) ($tgtTrial['data_limit'] ?? -1) === 0, json_encode($tgtTrial));
 }
 
+/* ================================================================== *
+ * Task 5: migrate() hardening (cases 5, 6, 7, 10, 11, 12, 13)
+ * ================================================================== */
+
+echo "== migrate hardening ==\n";
+
+if (!$pmEngineLoaded || !method_exists('PanelMigrator', 'migrate')) {
+    check('migrate() hardening present', false, 'PanelMigrator::migrate missing');
+} else {
+    // Case 5: resume — target pre-created by same token, no second create.
+    $sc = pmScenario(['tgtUser' => ['data_limit' => 75161927680, 'expire' => 1893456000, 'used_traffic' => 0]]);
+    pmInsert($sc['pdo'], 'service_other', [
+        'id_user' => '42', 'username' => 'aliceuser', 'type' => 'panel_migrate', 'time' => date('Y/m/d H:i:s'),
+        'price' => '0', 'status' => '',
+        'value' => json_encode(['phase' => 'started', 'token' => 'tok-case5', 'id_invoice' => 'INV1']),
+        'id_payment' => 'PAY1',
+    ]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case5');
+    check('case5 resume done with zero creates', ($res['phase'] ?? '') === 'done' && $sc['fake']->countCalls('createUser') === 0, json_encode($res) . ' creates=' . $sc['fake']->countCalls('createUser'));
+    check('case5 invoice moved, source removed', (pmInvoice($sc['pdo'], 'INV1')['Service_location'] ?? '') === 'Panel B' && !isset($sc['fake']->users['Panel A']['aliceuser']));
+
+    // Case 6 (Review Focus #3a): verify mismatch -> target cleanup once.
+    $sc = pmScenario();
+    $sc['fake']->createLimitOverride = 999;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case6');
+    check('case6 verify_failed_cleaned', ($res['phase'] ?? '') === 'verify_failed_cleaned', json_encode($res));
+    check('case6 target cleanup RemoveUser exactly once', $sc['fake']->countCalls('RemoveUser', 'Panel B') === 1);
+    check('case6 target user gone, source intact', !isset($sc['fake']->users['Panel B']['aliceuser']) && isset($sc['fake']->users['Panel A']['aliceuser']));
+    check('case6 invoice unchanged + claim released', (pmInvoice($sc['pdo'], 'INV1')['Service_location'] ?? '') === 'Panel A' && (pmInvoice($sc['pdo'], 'INV1')['migrate_token'] ?? null) === null);
+
+    // Case 11 (Review Focus #3b): token stolen between verify and switch.
+    $sc = pmScenario();
+    $sc['fake']->onCreate = static function ($fake, $panelName, $username) use ($sc): void {
+        $sc['pdo']->prepare("UPDATE invoice SET migrate_token = 'tok-thief' WHERE id_invoice = 'INV1'")->execute();
+    };
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case11');
+    check('case11 verify_failed_cleaned on switch token loss', ($res['phase'] ?? '') === 'verify_failed_cleaned', json_encode($res));
+    check('case11 our target copy cleaned exactly once', $sc['fake']->countCalls('RemoveUser', 'Panel B') === 1 && !isset($sc['fake']->users['Panel B']['aliceuser']));
+    $inv11 = pmInvoice($sc['pdo'], 'INV1');
+    check('case11 source still authoritative', ($inv11['Service_location'] ?? '') === 'Panel A' && isset($sc['fake']->users['Panel A']['aliceuser']));
+    check('case11 thief token not cleared by our finally', ($inv11['migrate_token'] ?? '') === 'tok-thief');
+
+    // Case 7: disabled source -> target disabled with exactly one toggle.
+    $sc = pmScenario(['srcUser' => ['status' => 'disabled']]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case7');
+    check('case7 disabled source done', ($res['phase'] ?? '') === 'done', json_encode($res));
+    check('case7 exactly one Change_status call', $sc['fake']->countCalls('Change_status') === 1);
+    check('case7 target ends disabled', (($sc['fake']->users['Panel B']['aliceuser']['status'] ?? '') === 'disabled'));
+
+    // Case 7b: toggle failure -> cleanup like verify failure.
+    $sc = pmScenario(['srcUser' => ['status' => 'disabled']]);
+    $sc['fake']->changeStatusShouldFail = true;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case7b');
+    check('case7b toggle failure cleaned', ($res['phase'] ?? '') === 'verify_failed_cleaned', json_encode($res));
+    check('case7b target removed once, source intact', $sc['fake']->countCalls('RemoveUser', 'Panel B') === 1 && isset($sc['fake']->users['Panel A']['aliceuser']) && !isset($sc['fake']->users['Panel B']['aliceuser']));
+
+    // Case 7c: limited source is not force-toggled.
+    $sc = pmScenario(['srcUser' => ['status' => 'limited', 'data_limit' => 107374182400, 'used_traffic' => 107374182400]]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case7c');
+    check('case7c limited source done without toggle', ($res['phase'] ?? '') === 'done' && $sc['fake']->countCalls('Change_status') === 0, json_encode($res) . ' toggles=' . $sc['fake']->countCalls('Change_status'));
+
+    // Case 10 (Review Focus #5): contention + expired claim reclaim.
+    $sc = pmScenario();
+    $sc['pdo']->prepare("UPDATE invoice SET migrate_state = 'migrating', migrate_token = 'tok-other', migrate_claimed_at = ? WHERE id_invoice = 'INV1'")->execute([time()]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case10');
+    check('case10 second actor in_progress', ($res['ok'] ?? true) === false && ($res['reason'] ?? '') === 'in_progress', json_encode($res));
+    check('case10 zero panel writes while claimed', $sc['fake']->countCalls('createUser') === 0 && $sc['fake']->countCalls('RemoveUser') === 0);
+    check('case10 other claim untouched', (pmInvoice($sc['pdo'], 'INV1')['migrate_token'] ?? '') === 'tok-other');
+    $sc['pdo']->prepare("UPDATE invoice SET migrate_claimed_at = ? WHERE id_invoice = 'INV1'")->execute([time() - 601]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case10b');
+    check('case10 expired claim reclaimable', ($res['phase'] ?? '') === 'done', json_encode($res));
+
+    // Case 12 (Review Focus #4): source-remove fails after switch -> no rollback.
+    $sc = pmScenario();
+    $sc['fake']->removeFailPanels = ['Panel A'];
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case12');
+    check('case12 done_source_orphan ok', ($res['ok'] ?? false) === true && ($res['phase'] ?? '') === 'done_source_orphan', json_encode($res));
+    check('case12 invoice stays on target', (pmInvoice($sc['pdo'], 'INV1')['Service_location'] ?? '') === 'Panel B');
+    check('case12 target live, source orphan remains only on old panel', isset($sc['fake']->users['Panel B']['aliceuser']));
+    check('case12 audit done_source_orphan', (pmLastAudit($sc['pdo'])['_json']['phase'] ?? '') === 'done_source_orphan');
+
+    // Case 13: same URL + same type -> rebind only.
+    $sc = pmScenario([
+        'tgtPanel' => ['url_panel' => 'https://a.example'],
+        'tgtUser' => ['data_limit' => 107374182400, 'expire' => 1893456000, 'used_traffic' => 32212254720],
+    ]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case13');
+    check('case13 rebind done', ($res['phase'] ?? '') === 'done', json_encode($res));
+    check('case13 zero create/remove calls', $sc['fake']->countCalls('createUser') === 0 && $sc['fake']->countCalls('RemoveUser') === 0, json_encode($sc['fake']->calls));
+    check('case13 invoice switched to target row', (pmInvoice($sc['pdo'], 'INV1')['Service_location'] ?? '') === 'Panel B');
+
+    // Same URL, different type: blocked without explicit confirmation.
+    $sc = pmScenario([
+        'tgtPanel' => ['url_panel' => 'https://a.example', 'type' => 'x-ui_single', 'inbounds' => '{"1":"inbound-a"}'],
+    ]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case13b');
+    check('same-url diff-type blocked without confirm', ($res['ok'] ?? true) === false && ($res['reason'] ?? '') === 'same_server_requires_confirm', json_encode($res));
+    check('same-url diff-type blocked with zero writes', $sc['fake']->countCalls('createUser') === 0 && $sc['fake']->countCalls('RemoveUser') === 0);
+
+    // Same URL, different type, confirmed: remove-first order.
+    $sc = pmScenario([
+        'tgtPanel' => ['url_panel' => 'https://a.example', 'type' => 'x-ui_single', 'inbounds' => '{"1":"inbound-a"}'],
+    ]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case13c', ['same_server_confirmed' => true]);
+    check('same-url diff-type confirmed done', ($res['phase'] ?? '') === 'done', json_encode($res));
+    $removeIdx = null;
+    $createIdx = null;
+    foreach ($sc['fake']->calls as $i => $c) {
+        if ($c[0] === 'RemoveUser' && ($c[1] ?? '') === 'Panel A' && $removeIdx === null) {
+            $removeIdx = $i;
+        }
+        if ($c[0] === 'createUser' && $createIdx === null) {
+            $createIdx = $i;
+        }
+    }
+    check('same-url diff-type removes source before create', $removeIdx !== null && $createIdx !== null && $removeIdx < $createIdx, json_encode($sc['fake']->calls));
+}
+
 // __APPEND__
 
 echo "\n----------------------------------------\n";

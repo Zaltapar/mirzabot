@@ -478,6 +478,29 @@ class PanelMigrator
         }
     }
 
+    private function switchInvoiceToPanel(string $targetName, string $idInvoice, string $token): int
+    {
+        try {
+            $stmt = $this->pdo->prepare(
+                "UPDATE invoice SET Service_location = ?, uuid = NULL, user_info = NULL, migrate_state = NULL, migrate_claimed_at = NULL WHERE id_invoice = ? AND migrate_token = ?"
+            );
+            $stmt->execute([$targetName, $idInvoice, $token]);
+            return (int) $stmt->rowCount();
+        } catch (Throwable $e) {
+            $this->log('invoice switch failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    private function cleanupTargetUser(string $targetName, string $username, string $idInvoice): void
+    {
+        try {
+            $this->panel->RemoveUser($targetName, $username);
+        } catch (Throwable $e) {
+            $this->log('target cleanup failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+        }
+    }
+
     private function notify(array $payload): void
     {
         if ($this->notifier === null) {
@@ -612,6 +635,79 @@ class PanelMigrator
                 // Step 2: audit row first, before any panel write.
                 $auditId = $this->auditInsert($this->buildAuditPayload('started', $ctx), $invoice);
 
+                // Same-URL special cases (spec §6.3): identical URL+type shares
+                // one username namespace, so it is rebind-only; same URL with a
+                // different type needs the explicit same-server confirmation.
+                $srcUrl = trim((string) ($srcPanel['url_panel'] ?? ''));
+                $tgtUrl = trim((string) ($tgtPanel['url_panel'] ?? ''));
+                $sameUrlRebind = $srcUrl !== '' && $srcUrl === $tgtUrl
+                    && (string) ($srcPanel['type'] ?? '') === (string) ($tgtPanel['type'] ?? '');
+                $sameUrlDiffType = $srcUrl !== '' && $srcUrl === $tgtUrl && !$sameUrlRebind;
+                $sameServerConfirmed = !empty($options['same_server_confirmed']);
+
+                if ($sameUrlDiffType && !$sameServerConfirmed) {
+                    $result['phase'] = 'blocked_incompatible';
+                    $result['reason'] = 'same_server_requires_confirm';
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('blocked_incompatible', $ctx));
+                    return $result;
+                }
+
+                if ($sameUrlRebind) {
+                    $rebindUser = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                    if (!is_array($rebindUser) || ($rebindUser['status'] ?? '') === 'Unsuccessful') {
+                        $result['phase'] = 'source_unreadable';
+                        $result['reason'] = 'source_unreadable';
+                        $this->auditUpdate($auditId, $this->buildAuditPayload('source_unreadable', $ctx));
+                        $this->log('invoice ' . $idInvoice . ' rebind aborted: user unreadable on target');
+                        return $result;
+                    }
+                    $rebindStatus = isset($rebindUser['status']) ? (string) $rebindUser['status'] : null;
+                    $ctx['source_status'] = $rebindStatus;
+                    $ctx['volume_limit_bytes'] = is_numeric($rebindUser['data_limit'] ?? null) ? (int) $rebindUser['data_limit'] : null;
+                    $ctx['used_traffic_bytes'] = is_numeric($rebindUser['used_traffic'] ?? null) ? (int) $rebindUser['used_traffic'] : null;
+                    $rebindExpire = is_numeric($rebindUser['expire'] ?? null) ? (int) $rebindUser['expire'] : 0;
+                    $ctx['expire'] = $rebindExpire;
+                    $rebindRemaining = $this->remainingBytes($rebindUser['data_limit'] ?? null, $rebindUser['used_traffic'] ?? null);
+                    $result['remaining_bytes'] = $rebindRemaining;
+                    $result['expire'] = $rebindExpire;
+                    if ($rebindStatus === 'on_hold') {
+                        $result['phase'] = 'blocked_ineligible';
+                        $result['reason'] = 'on_hold_blocked';
+                        $this->auditUpdate($auditId, $this->buildAuditPayload('blocked_ineligible', $ctx));
+                        return $result;
+                    }
+                    if ($this->switchInvoiceToPanel((string) ($tgtPanel['name_panel'] ?? ''), $idInvoice, $token) !== 1) {
+                        $result['phase'] = 'verify_failed_cleaned';
+                        $result['reason'] = 'switch_failed';
+                        $this->auditUpdate($auditId, $this->buildAuditPayload('verify_failed_cleaned', $ctx));
+                        return $result;
+                    }
+                    $switched = true;
+                    $this->bustCaches((string) ($srcPanel['name_panel'] ?? ''), (string) ($tgtPanel['name_panel'] ?? ''), $username);
+                    $rebindSub = (string) ($rebindUser['subscription_url'] ?? '');
+                    $rebindConfigs = is_array($rebindUser['configs'] ?? null) ? $rebindUser['configs'] : [];
+                    $result['subscription_url'] = $rebindSub !== '' ? $rebindSub : null;
+                    $result['configs'] = $rebindConfigs;
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('done', $ctx));
+                    $this->notify([
+                        'id_invoice' => $idInvoice,
+                        'id_user' => $invoice['id_user'] ?? null,
+                        'username' => $username,
+                        'subscription_url' => $result['subscription_url'],
+                        'configs' => $rebindConfigs,
+                        'remaining_bytes' => $rebindRemaining,
+                        'expire' => $rebindExpire,
+                        'from_panel' => (string) ($srcPanel['name_panel'] ?? ''),
+                        'to_panel' => (string) ($tgtPanel['name_panel'] ?? ''),
+                        'phase' => 'done',
+                        'source_status' => $rebindStatus,
+                    ]);
+                    $result['ok'] = true;
+                    $result['phase'] = 'done';
+                    $result['reason'] = '';
+                    return $result;
+                }
+
                 // Step 3: fresh source read (never the cached variant).
                 $source = $this->panel->DataUser($srcPanel['name_panel'], $username);
                 if (!is_array($source) || ($source['status'] ?? '') === 'Unsuccessful') {
@@ -640,20 +736,40 @@ class PanelMigrator
                     return $result;
                 }
 
-                // Step 4: duplicate check on target.
-                $existing = $this->panel->DataUser($tgtPanel['name_panel'], $username);
-                $existingFound = is_array($existing) && ($existing['status'] ?? '') !== 'Unsuccessful' && ($existing['status'] ?? '') !== '';
-                if ($existingFound) {
-                    $isResume = $resumeAuditExists
-                        && $this->verifyTargetUser($existing, $username, $expire, $remaining);
-                    if (!$isResume) {
-                        $result['phase'] = 'duplicate_on_target';
-                        $result['reason'] = 'duplicate_on_target';
-                        $this->auditUpdate($auditId, $this->buildAuditPayload('duplicate_on_target', $ctx));
+                // Same-URL different-type (confirmed): the username namespace is
+                // shared, so the source must be removed before creating on the
+                // target. The audit snapshot above is the rebuild recipe.
+                $sourceAlreadyRemoved = false;
+                if ($sameUrlDiffType && $sameServerConfirmed) {
+                    $removeFirst = $this->panel->RemoveUser($srcPanel['name_panel'], $username);
+                    if (!$this->removeSucceeded($removeFirst)) {
+                        $result['phase'] = 'create_failed';
+                        $result['reason'] = 'source_remove_failed';
+                        $result['msg'] = is_array($removeFirst) ? (string) ($removeFirst['msg'] ?? 'source removal failed') : 'source removal failed';
+                        $this->auditUpdate($auditId, $this->buildAuditPayload('create_failed', $ctx));
                         return $result;
                     }
-                    $createdByUs = true;
-                } else {
+                    $sourceAlreadyRemoved = true;
+                }
+
+                // Step 4: duplicate check on target (skipped after remove-first).
+                $existingFound = false;
+                if (!$sourceAlreadyRemoved) {
+                    $existing = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                    $existingFound = is_array($existing) && ($existing['status'] ?? '') !== 'Unsuccessful' && ($existing['status'] ?? '') !== '';
+                    if ($existingFound) {
+                        $isResume = $resumeAuditExists
+                            && $this->verifyTargetUser($existing, $username, $expire, $remaining);
+                        if (!$isResume) {
+                            $result['phase'] = 'duplicate_on_target';
+                            $result['reason'] = 'duplicate_on_target';
+                            $this->auditUpdate($auditId, $this->buildAuditPayload('duplicate_on_target', $ctx));
+                            return $result;
+                        }
+                        $createdByUs = true;
+                    }
+                }
+                if (!$existingFound) {
                     // Step 5: create on target with the remaining traffic.
                     $create = $this->panel->createUser($tgtPanel['name_panel'], $targetProductCode, $username, [
                         'expire' => $expire,
@@ -698,12 +814,29 @@ class PanelMigrator
                 $result['subscription_url'] = $subscriptionUrl !== '' ? $subscriptionUrl : null;
                 $result['configs'] = $configs;
 
+                // Step 7: a disabled source must land disabled. Change_status
+                // toggles, so read first, flip at most once, and re-read verify.
+                // limited/expired sources are never force-enabled.
+                if ($sourceStatus === 'disabled') {
+                    $targetStatusNow = (string) ($verify['status'] ?? '');
+                    if ($targetStatusNow === 'active') {
+                        $this->panel->Change_status($username, $tgtPanel['name_panel']);
+                        $afterToggle = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                        $targetStatusNow = is_array($afterToggle) ? (string) ($afterToggle['status'] ?? '') : '';
+                    }
+                    if ($targetStatusNow !== 'disabled') {
+                        if ($createdByUs) {
+                            $this->cleanupTargetUser((string) ($tgtPanel['name_panel'] ?? ''), $username, $idInvoice);
+                        }
+                        $result['phase'] = 'verify_failed_cleaned';
+                        $result['reason'] = 'status_failed';
+                        $this->auditUpdate($auditId, $this->buildAuditPayload('verify_failed_cleaned', $ctx));
+                        return $result;
+                    }
+                }
+
                 // Step 8: DB switch by id_invoice + our token only.
-                $switchStmt = $this->pdo->prepare(
-                    "UPDATE invoice SET Service_location = ?, uuid = NULL, user_info = NULL, migrate_state = NULL, migrate_claimed_at = NULL WHERE id_invoice = ? AND migrate_token = ?"
-                );
-                $switchStmt->execute([(string) ($tgtPanel['name_panel'] ?? ''), $idInvoice, $token]);
-                if ((int) $switchStmt->rowCount() !== 1) {
+                if ($this->switchInvoiceToPanel((string) ($tgtPanel['name_panel'] ?? ''), $idInvoice, $token) !== 1) {
                     if ($createdByUs) {
                         try {
                             $this->panel->RemoveUser($tgtPanel['name_panel'], $username);
@@ -719,9 +852,11 @@ class PanelMigrator
                 $switched = true;
                 $this->bustCaches((string) ($srcPanel['name_panel'] ?? ''), (string) ($tgtPanel['name_panel'] ?? ''), $username);
 
-                // Step 9: remove the source only after the switch succeeded.
-                $remove = $this->panel->RemoveUser($srcPanel['name_panel'], $username);
-                if ($this->removeSucceeded($remove)) {
+                // Step 9: remove the source only after the switch succeeded
+                // (the confirmed same-server path already removed it first).
+                if ($sourceAlreadyRemoved) {
+                    $phase = 'done';
+                } elseif ($this->removeSucceeded($this->panel->RemoveUser($srcPanel['name_panel'], $username))) {
                     $phase = 'done';
                 } else {
                     // Never roll back a successful switch: target stays live.
