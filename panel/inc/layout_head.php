@@ -109,6 +109,11 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
             <span class="nav-icon"><?= icon('invoice') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionManagement'] ?></span>
           </a>
+          <a href="panel_migrate.php" class="nav-item <?= $activeNav === 'panel_migrate' ? 'active' : '' ?>"
+            title="<?= $textbotlang['panel']['panelMigrateTitle'] ?>">
+            <span class="nav-icon"><?= icon('server') ?></span><span
+              class="nav-label"><?= $textbotlang['panel']['panelMigrateTitle'] ?></span>
+          </a>
           <a href="service.php" class="nav-item <?= $activeNav === 'service' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleService'] ?>">
             <span class="nav-icon"><?= icon('server') ?></span><span

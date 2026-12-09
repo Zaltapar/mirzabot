@@ -129,6 +129,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_panel_migrate') {
+    csrf_check_post();
+    try {
+        db_query($pdo, "UPDATE setting SET panel_migrate_status = ?", [isset($_POST['panel_migrate_enabled']) ? '1' : '0']);
+        flash('success', $textbotlang['panel']['panelMigrateSettingSaved']);
+    } catch (Throwable $e) {
+        error_log('settings panel_migrate save: ' . $e->getMessage());
+        flash('error', 'Could not save panel migration setting.');
+    }
+    header('Location: settings.php?tab=automation');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_discount') {
     csrf_check_post();
     $code = trim((string) ($_POST['discount_code'] ?? ''));
@@ -235,6 +248,13 @@ try {
 if ($cleanupDaysValue < 1 || $cleanupDaysValue > 3650) {
     $cleanupDaysValue = 30;
 }
+$panelMigrateStatusValue = '0';
+try {
+    $panelMigrateStatusValue = (string) (db_fetch($pdo, "SELECT panel_migrate_status FROM setting LIMIT 1")['panel_migrate_status'] ?? '0');
+} catch (Throwable $e) {
+    // Fall back to the safe default (migration off) when not migrated yet.
+}
+$panelMigrateEnabledSetting = $panelMigrateStatusValue === '1';
 $cleanupEnabled = in_array(strtolower(trim($cleanupStatusValue)), ['on', 'oncleanup', '1', 'true', 'yes', 'enabled', 'active'], true);
 $cleanupNotifyEnabled = !in_array(strtolower(trim($cleanupNotifyValue)), ['off', 'offcleanupnotify', '0', 'false', 'no', 'disabled'], true);
 
@@ -611,6 +631,27 @@ include __DIR__ . '/inc/layout_head.php';
                 </label>
             </div>
             <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save cleanup</button>
+        </form>
+    </div>
+
+    <div class="card fade-up d2" style="margin-top:14px">
+        <div class="card-head">
+            <div>
+                <div class="card-title"><?= htmlspecialchars($textbotlang['panel']['panelMigrateSettingTitle']) ?></div>
+                <div class="card-subtitle"><?= htmlspecialchars($textbotlang['panel']['panelMigrateSubtitle']) ?></div>
+            </div>
+        </div>
+        <form method="POST" class="card-body">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <input type="hidden" name="action" value="save_panel_migrate">
+            <div class="field" style="margin-bottom:14px">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                    <input type="checkbox" name="panel_migrate_enabled" value="1" <?= $panelMigrateEnabledSetting ? 'checked' : '' ?>>
+                    <?= htmlspecialchars($textbotlang['panel']['panelMigrateSettingLabel']) ?>
+                </label>
+                <span class="field-hint">Off by default. Administrators only; every migration POST is rejected while off.</span>
+            </div>
+            <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save</button>
         </form>
     </div>
 

@@ -122,7 +122,9 @@ include __DIR__ . '/inc/layout_head.php';
               <td class="cs"><?= htmlspecialchars(trunc($inv['name_product'] ?? '—', 28)) ?></td>
               <td class="cn cs"><?= number_format((int) ($inv['price_product'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['invoiceColTrackingCode'] ?></span></td>
               <td class="cf"><?= safe_date($inv['time_sell'] ?? null, 'Y/m/d') ?></td>
-              <td><span class="tag <?= $cls ?>"><?= htmlspecialchars((string) $lbl) ?></span></td>
+              <td><span class="tag <?= $cls ?>"><?= htmlspecialchars((string) $lbl) ?></span>
+                <br><a href="panel_migrate.php?id_invoice=<?= urlencode((string) ($inv['id_invoice'] ?? '')) ?>" class="btn-link" style="font-size:.78rem"><?= htmlspecialchars($textbotlang['panel']['panelServiceMigrateLabel']) ?></a>
+              </td>
             </tr>
           <?php endforeach; endif; ?>
       </tbody>

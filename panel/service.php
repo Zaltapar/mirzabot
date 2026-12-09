@@ -65,7 +65,8 @@ $typeMap = [
   'extend_user' => $textbotlang['panel']['serviceRenewLabel2'],
   'extend_user_by_admin' => $textbotlang['Admin']['order']['typeAdminRenew'],
   'import_sub' => $textbotlang['users']['importSub']['importedName'],
-  'transfertouser' => $textbotlang['panel']['serviceTransferOrderLabel']
+  'transfertouser' => $textbotlang['panel']['serviceTransferOrderLabel'],
+  'panel_migrate' => $textbotlang['panel']['panelServiceMigrateLabel']
 ];
 
 $pageTitle = $textbotlang['panel']['servicesHeading'];

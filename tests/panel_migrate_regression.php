@@ -700,6 +700,32 @@ if (function_exists('cleanupUnusedLiveSiblingCount')) {
     check('case14 cleanupUnusedLiveSiblingCount available', false);
 }
 
+/* ================================================================== *
+ * Task 7: web UI single mode + settings toggle + nav/links/labels
+ * ================================================================== */
+
+echo "== web UI wiring ==\n";
+
+$panelMigratePage = src('panel/panel_migrate.php');
+check('panel_migrate.php page exists', $panelMigratePage !== '');
+check('panel_migrate.php includes panel config', strpos($panelMigratePage, "inc/config.php") !== false);
+check('panel_migrate.php requires administrator auth', strpos($panelMigratePage, 'require_auth()') !== false);
+check('panel_migrate.php checks CSRF on POST', strpos($panelMigratePage, 'csrf_check_post()') !== false);
+check('panel_migrate.php reads panel_migrate_status server-side', strpos($panelMigratePage, 'panel_migrate_status') !== false);
+check('panel_migrate.php shows disabled notice when toggle off', strpos($panelMigratePage, 'panelMigrateDisabled') !== false);
+$togglePos = strpos($panelMigratePage, 'panel_migrate_status');
+$migrateCallPos = strpos($panelMigratePage, '->migrate(');
+$previewCallPos = strpos($panelMigratePage, '->preview(');
+check('toggle check precedes engine calls in page', $togglePos !== false && $migrateCallPos !== false && $togglePos < $migrateCallPos && $previewCallPos !== false && $togglePos < $previewCallPos);
+check('panel_migrate.php goes through PanelMigrator', strpos($panelMigratePage, 'PanelMigrator') !== false && strpos($panelMigratePage, 'new ManagePanel') !== false);
+check('nav links panel_migrate.php', strpos(src('panel/inc/layout_head.php'), 'panel_migrate.php') !== false);
+check('invoice list links to panel_migrate.php?id_invoice=', strpos(src('panel/invoice.php'), 'panel_migrate.php?id_invoice=') !== false);
+check('service.php typeMap has panel_migrate label', strpos(src('panel/service.php'), "'panel_migrate'") !== false);
+$settingsSrc7 = src('panel/settings.php');
+check('settings has save_panel_migrate handler', strpos($settingsSrc7, 'save_panel_migrate') !== false);
+check('settings handler writes panel_migrate_status via UPDATE setting', strpos($settingsSrc7, 'UPDATE setting SET panel_migrate_status = ?') !== false);
+check('settings panel_migrate handler verifies CSRF', strpos(substr($settingsSrc7, (int) strpos($settingsSrc7, 'save_panel_migrate'), 1200), 'csrf_check_post()') !== false);
+
 // __APPEND__
 
 echo "\n----------------------------------------\n";
