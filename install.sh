@@ -1373,7 +1373,13 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.9.1
+- Mini app checkout: pay the whole order price by card-to-card (no wallet
+  deduction) or top up the wallet, with order status tracking.
+- Mini app history: full order and payment history with filters and paging.
+- Fixed card-order discount consumption, order-status parameters and
+  pending-order handling found by an adversarial review.
 v1.9.0
 - Representative web panel (one-time-code login, self-scoped dashboard,
   customers, deposits, settings).
