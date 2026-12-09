@@ -58,6 +58,32 @@ check('token is re-read after rotation', $verifyReRead);
 check('rate limiter hashes identifiers', strpos($rate, 'hash(') !== false);
 check('rate limiter cleans old windows', strpos($rate, 'DELETE FROM rate_limits') !== false);
 check('rate limiter fails open on database errors', strpos($rate, 'try {') !== false && strpos($rate, 'catch (Throwable') !== false && strpos($rate, "'allowed' => true") !== false && strpos($rate, 'error_log(') !== false);
+
+// --- Referral start payloads ---
+// Invite links may carry the inviter's codeInvitation (the bot's own account
+// page shares it), so index.php must resolve that code to the owning user id
+// before the numeric referral guard runs.
+$index = src($root . '/index.php');
+$startAffiliateSrc = between($index, 'if (strpos($text, "/start ")', "if (intval(\$user['verify']) == 0");
+check(
+    'start resolves a non-numeric invite payload from codeInvitation',
+    strpos($startAffiliateSrc, 'select("user", "id", "codeInvitation", $affiliatesid') !== false
+);
+check(
+    'start only resolves non-empty non-numeric payloads as invite codes',
+    strpos($startAffiliateSrc, "if (\$affiliatesid !== '' && !ctype_digit(\$affiliatesid))") !== false
+);
+$codeResolvePos = strpos($startAffiliateSrc, 'select("user", "id", "codeInvitation"');
+$numericGuardPos = strpos($startAffiliateSrc, 'is_numeric($affiliatesid) && rowExists("user", "id", $affiliatesid)');
+check(
+    'start resolves invite codes before the numeric referral guard',
+    $codeResolvePos !== false && $numericGuardPos !== false && $codeResolvePos < $numericGuardPos
+);
+check(
+    'start keeps the numeric referral path and self-referral guard',
+    strpos($startAffiliateSrc, 'if ($affiliatesid == $from_id)') !== false
+    && strpos($startAffiliateSrc, 'maybeRewardReferrer($affiliatesid, $addcountaffiliates)') !== false
+);
 check('miniapp enforces token expiry', strpos($miniapp, 'token_expires_at') !== false);
 check('miniapp has a logout action', strpos($miniapp, "'logout'") !== false && strpos($miniapp, 'mini_logout(') !== false);
 check('miniapp writes an audit log entry', strpos($miniapp, 'logApiRequest(') !== false);

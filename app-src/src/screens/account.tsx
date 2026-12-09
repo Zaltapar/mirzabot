@@ -108,7 +108,7 @@ function StatTile({
   return (
     <div className="flex min-h-16 flex-col justify-center rounded-xl bg-muted/60 px-2 py-2 text-center">
       <dt className="flex items-center justify-center gap-1 text-[10px] text-muted-foreground">
-        <span className="truncate">{label}</span>
+        <span className="min-w-0 break-words leading-tight">{label}</span>
         {help}
       </dt>
       <dd className="mt-1 truncate text-sm font-bold tabular-nums">
@@ -254,7 +254,11 @@ export function AccountScreen() {
   const shareInvite = (code: string) => {
     haptic.selection()
     const botLink = getBotLink()
-    const inviteUrl = botLink ? `${botLink}?start=${encodeURIComponent(code)}` : ''
+    // /start only attributes referrals by the numeric Telegram id, so the
+    // shared link must carry the user id (the invite code stays in the text).
+    const referralId = telegramUser?.id
+    const inviteUrl =
+      botLink && referralId ? `${botLink}?start=${encodeURIComponent(String(referralId))}` : ''
     const shareText = t('account.shareText', { code })
     openTelegramLink(
       `https://t.me/share/url?url=${encodeURIComponent(inviteUrl || shareText)}&text=${encodeURIComponent(shareText)}`,
@@ -584,7 +588,9 @@ export function AccountScreen() {
                           label={helpLabel(t('account.channel'))}
                           title={t('account.channel')}
                         >
-                          {t('account.channelHelp')}
+                          {channelCheck.data && !channelCheck.data.required
+                            ? t('account.channelHelpNone')
+                            : t('account.channelHelp')}
                         </HelpMark>
                       }
                       trailing={

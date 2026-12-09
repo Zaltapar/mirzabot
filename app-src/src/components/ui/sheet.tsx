@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../lib/i18n'
@@ -20,6 +21,17 @@ interface SheetProps {
   className?: string
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** Focusable descendants of `root` in DOM order, skipping hidden ones. */
+function focusableWithin(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) =>
+      element.getAttribute('aria-hidden') !== 'true' && element.getClientRects().length > 0,
+  )
+}
+
 /**
  * Every open sheet, in mount order. Only the last one handles Escape and the
  * page scroll lock is released when the last one closes, so nested sheets
@@ -29,9 +41,12 @@ const openSheets: symbol[] = []
 let savedBodyOverflow: string | null = null
 
 /**
- * Bottom sheet used for the checkout and top-up flows. RTL-safe (no physical
- * left/right utilities), scroll-locked while open and closable by backdrop,
- * close button or Escape.
+ * Bottom sheet used for the checkout, top-up and help flows. RTL-safe (no
+ * physical left/right utilities), scroll-locked while open, closable by
+ * backdrop, close button or Escape, and rendered into document.body so it
+ * never inherits layout or text styles from the control that opened it.
+ * Focus moves into the sheet on open, is trapped inside it, and returns to
+ * the trigger on close.
  */
 export function Sheet({
   open,
@@ -44,6 +59,8 @@ export function Sheet({
   className,
 }: SheetProps) {
   const { t } = useI18n()
+  const titleId = useId()
+  const panelRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   const canCloseRef = useRef(canClose)
@@ -57,7 +74,7 @@ export function Sheet({
       savedBodyOverflow = document.body.style.overflow
       document.body.style.overflow = 'hidden'
     }
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
       if (openSheets[openSheets.length - 1] !== id) return
       if (!canCloseRef.current) return
@@ -76,6 +93,47 @@ export function Sheet({
     }
   }, [open])
 
+  // Move focus into the sheet on open and give it back to the trigger on close.
+  useEffect(() => {
+    if (!open) return
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const panel = panelRef.current
+    if (panel) {
+      const first = focusableWithin(panel)[0]
+      ;(first ?? panel).focus()
+    }
+    return () => {
+      if (trigger && trigger.isConnected) trigger.focus()
+    }
+  }, [open])
+
+  // Keep Tab and Shift+Tab cycling inside the sheet. Events bubbling from a
+  // nested (portaled) sheet are ignored because they are not inside this panel.
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return
+    const panel = panelRef.current
+    if (!panel) return
+    if (!(event.target instanceof Node) || !panel.contains(event.target)) return
+    const items = focusableWithin(panel)
+    if (items.length === 0) {
+      event.preventDefault()
+      panel.focus()
+      return
+    }
+    const first = items[0]
+    const last = items[items.length - 1]
+    const active = document.activeElement
+    if (event.shiftKey) {
+      if (active === first || !panel.contains(active)) {
+        event.preventDefault()
+        last.focus()
+      }
+    } else if (active === last || !panel.contains(active)) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
+
   // The Telegram back button closes the topmost sheet before the page handler.
   useBackHandler(
     () => {
@@ -86,12 +144,20 @@ export function Sheet({
 
   if (!open) return null
 
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end" role="dialog" aria-modal="true">
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex flex-col justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={title != null ? titleId : undefined}
+    >
       <button
         type="button"
+        tabIndex={-1}
+        aria-hidden="true"
         aria-label={t('common.close')}
         aria-disabled={!canClose || undefined}
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
           if (canClose) onClose()
         }}
@@ -101,14 +167,21 @@ export function Sheet({
         )}
       />
       <div
+        ref={panelRef}
+        tabIndex={-1}
+        onKeyDown={onPanelKeyDown}
         className={cn(
-          'animate-sheet-in relative max-h-[88dvh] w-full overflow-y-auto rounded-t-3xl border-t border-border bg-card pb-safe text-card-foreground shadow-2xl',
+          'animate-sheet-in relative max-h-[88dvh] w-full overflow-y-auto rounded-t-3xl border-t border-border bg-card pb-safe text-card-foreground shadow-2xl focus:outline-none',
           className,
         )}
       >
         <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-border bg-card/95 px-4 py-3 backdrop-blur">
           <div className="min-w-0">
-            {title ? <p className="truncate text-base font-semibold">{title}</p> : null}
+            {title != null ? (
+              <p id={titleId} className="truncate text-base font-semibold">
+                {title}
+              </p>
+            ) : null}
             {description ? (
               <p className="mt-0.5 truncate text-xs text-muted-foreground">{description}</p>
             ) : null}
@@ -130,6 +203,7 @@ export function Sheet({
           </div>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

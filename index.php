@@ -227,6 +227,15 @@ if (strpos($text, "/start ") !== false && $user['step'] != "gettextSystemMessage
             sendmessage($from_id, $textbotlang['users']['affiliates']['offaffiliates'], $keyboard, 'HTML');
             return;
         }
+        // Invite links can carry the inviter's codeInvitation instead of the
+        // numeric Telegram id; resolve it to the owning user id first. Only
+        // non-empty, non-numeric payloads are codes: is_numeric() would treat
+        // hex strings like "0e1234" as numbers and an empty code could match a
+        // user whose codeInvitation is empty.
+        if ($affiliatesid !== '' && !ctype_digit($affiliatesid)) {
+            $inviter = select("user", "id", "codeInvitation", $affiliatesid, "select");
+            $affiliatesid = is_array($inviter) && isset($inviter['id']) ? (string) $inviter['id'] : '';
+        }
         if (is_numeric($affiliatesid) && rowExists("user", "id", $affiliatesid)) {
             if ($affiliatesid == $from_id) {
                 sendmessage($from_id, $textbotlang['users']['affiliates']['invalidaffiliates'], null, 'html');

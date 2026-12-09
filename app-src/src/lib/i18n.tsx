@@ -336,7 +336,7 @@ const fa = {
   'account.preferences': 'ترجیحات',
   'account.statusTitle': 'وضعیت',
   'account.balanceHelp':
-    'موجودی کیف پول شماست و خرید و تمدید سرویس در مینی‌اپ از آن پرداخت می‌شود. برای شارژ، از صفحه کیف پول مبلغ را واریز کنید؛ کارت‌به‌کارت یا درگاه آنلاین بسته به روش‌های فعال نمایش داده می‌شود.',
+    'موجودی کیف پول شماست. خرید و تمدید سرویس در مینی‌اپ را می‌توانید از همین موجودی یا مستقیم با کارت‌به‌کارت یا درگاه آنلاین (بسته به روش‌های فعال) پرداخت کنید. برای شارژ، از صفحه کیف پول مبلغ را واریز کنید.',
   'account.servicesHelp':
     'تعداد سرویس‌هایی که خریده‌اید (سرویس آزمایشی شمرده نمی‌شود)؛ سرویس‌های منقضی و متوقف‌شده هم در این عدد هستند.',
   'account.invoicesHelp':
@@ -344,9 +344,11 @@ const fa = {
   'account.groupHelp':
     'نوع حساب شما: کاربر عادی، نماینده فروش یا نماینده ویژه. نمایندگان از همین صفحه به پنل نمایندگی دسترسی دارند.',
   'account.referralHelp':
-    'با کد دعوت، دوستانتان از لینک شما وارد ربات می‌شوند. اگر کمیسیون معرفی فعال باشد، در ازای خرید کاربران معرفی‌شده درصدی از مبلغ خرید به کیف پول شما اضافه می‌شود؛ درصد و این‌که فقط اولین خرید یا همه خریدها پاداش داشته باشند از تنظیمات برنامه پیروی می‌کند. اگر برنامه هدیه ورود داشته باشد، کاربر جدید هم می‌تواند تخفیف شروع را از ربات بگیرد، و پس از رسیدن تعداد زیرمجموعه‌ها به آستانه تعیین‌شده ممکن است حجم یا زمان هدیه بگیرید.',
+    'با کد دعوت یا لینک شما، دوستانتان وارد ربات می‌شوند. اگر کمیسیون معرفی فعال باشد، در ازای خرید کاربران معرفی‌شده درصدی از مبلغ خرید به کیف پول شما اضافه می‌شود؛ درصد و این‌که فقط اولین خرید یا همه خریدها پاداش داشته باشند از تنظیمات برنامه پیروی می‌کند. هدیه عضویت (اگر فعال باشد) به موجودی کیف پول واریز می‌شود و بین کاربر جدید و معرف نیمی‌نیم تقسیم می‌شود. پس از رسیدن تعداد زیرمجموعه‌ها به آستانه تعیین‌شده هم ممکن است حجم یا زمان هدیه بگیرید.',
   'account.channelHelp':
-    'خرید در مینی‌اپ فقط وقتی ممکن است که عضو کانال‌های اعلام‌شده باشید. پس از عضویت، «بررسی عضویت» را بزنید تا وضعیت از تلگرام دوباره خوانده شود و خرید باز شود.',
+    'اگر ربات کانال‌های عضویت اعلام کرده باشد، خرید در مینی‌اپ فقط پس از عضویت در آن‌ها ممکن است. بعد از عضویت، «بررسی عضویت» را بزنید تا وضعیت از تلگرام دوباره خوانده شود و خرید باز شود.',
+  'account.channelHelpNone':
+    'همین حالا کانالی برای عضویت تعریف نشده است؛ کاری برای انجام دادن نیست و خرید به عضویت در کانال مشروط نیست.',
   'account.languageHelp':
     'زبان متن‌های مینی‌اپ و شکل نمایش اعداد (فارسی یا لاتین) را تغییر می‌دهد. این انتخاب فقط روی همین دستگاه ذخیره می‌شود و روی حساب شما در ربات اثری ندارد.',
   'account.themeHelp':
@@ -952,7 +954,7 @@ const en: Record<TranslationKey, string> = {
   'account.preferences': 'Preferences',
   'account.statusTitle': 'Status',
   'account.balanceHelp':
-    'This is your wallet credit; purchases and renewals in the mini app are paid from it. To top it up, open the Wallet screen and pay by card-to-card or an online gateway, depending on the methods the bot has enabled.',
+    'This is your wallet credit. Purchases and renewals in the mini app can be paid from it or directly by card-to-card or an online gateway, depending on the methods the bot has enabled. To top it up, open the Wallet screen and pay there.',
   'account.servicesHelp':
     'How many services you have bought (the trial service is not counted); expired and on-hold services are included too.',
   'account.invoicesHelp':
@@ -960,9 +962,11 @@ const en: Record<TranslationKey, string> = {
   'account.groupHelp':
     'Your account type: regular user, sales representative or advanced representative. Representatives can open the agency console from this screen.',
   'account.referralHelp':
-    'Friends who use your invite code join the bot through your link. When referral commission is enabled, a share of the purchases made by users you invited is added to your wallet; the percentage, and whether only the first purchase or every purchase earns a reward, follow the program settings. If the program offers a start gift, the new user can claim a starting discount from the bot too, and after enough referrals you may receive bonus volume or time.',
+    'Friends who use your invite code or link join the bot through it. When referral commission is enabled, a share of the purchases made by users you invited is added to your wallet; the percentage, and whether only the first purchase or every purchase earns a reward, follow the program settings. The membership gift, when enabled, is credited to wallet balance and split evenly between the new user and the referrer. After enough referrals you may also receive bonus volume or time.',
   'account.channelHelp':
-    'Purchases in the mini app require membership in the announced channels. After joining, tap “Check membership” so the status is verified with Telegram again and purchases unlock.',
+    'When the bot has announced membership channels, purchases in the mini app require joining them. After joining, tap “Check membership” so the status is verified with Telegram again and purchases unlock.',
+  'account.channelHelpNone':
+    'No channel is configured for membership right now, so there is nothing to join and purchases are not blocked by channel membership.',
   'account.languageHelp':
     'Changes the mini app language and how numbers are shown (Persian or Latin digits). The choice is saved on this device only and does not affect your account in the bot.',
   'account.themeHelp':

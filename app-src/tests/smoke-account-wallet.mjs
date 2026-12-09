@@ -480,6 +480,33 @@ async function run() {
       assert.deepEqual(await accountSections(en), expectedAccountSections)
     })
 
+    await step('help marks keep a 44px hit area without squeezing 320px stat labels', async () => {
+      await en.setViewportSize({ width: 320, height: 700 })
+      const stats = en.getByTestId('account-section-stats')
+      const marks = stats.getByRole('button', { name: /^Help: / })
+      await marks.first().waitFor()
+      assert.equal(await marks.count(), 3)
+      const boxes = await marks.evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const rect = node.getBoundingClientRect()
+          return { width: rect.width, height: rect.height }
+        }),
+      )
+      for (const box of boxes) {
+        assert.ok(
+          box.width >= 44 && box.height >= 44,
+          `help hit area is ${box.width}x${box.height}px, expected at least 44x44px`,
+        )
+      }
+      const truncated = await stats.locator('dt > span').evaluateAll((nodes) =>
+        nodes
+          .filter((node) => node.scrollWidth > node.clientWidth)
+          .map((node) => node.textContent),
+      )
+      assert.deepEqual(truncated, [], `stat labels truncated at 320px: ${truncated.join(', ')}`)
+      await en.setViewportSize({ width: 390, height: 844 })
+    })
+
     await step(
       'help marks open for group, balance and referral and close via Escape, backdrop and BackButton',
       async () => {
@@ -533,11 +560,76 @@ async function run() {
       await en.getByRole('button', { name: 'Copy' }).click()
       await en.getByText('Invite code copied', { exact: true }).waitFor()
       assert.ok((await en.evaluate(() => window.__test.copied)).includes('invite123'))
+      // Seed the cached bot link so the share URL is deterministic.
+      await en.evaluate(() =>
+        localStorage.setItem('mirza.miniapp.botlink', 'https://t.me/mirzabot_test'),
+      )
       await en.getByRole('button', { name: 'Share invite code' }).click()
       const opened = await en.evaluate(() => window.__test.openedLinks)
+      const shareUrl = opened.find((url) => String(url).startsWith('https://t.me/share/url'))
+      assert.ok(shareUrl, 'share URL not opened')
+      const shared = new URL(shareUrl)
+      const inviteUrl = shared.searchParams.get('url') ?? ''
       assert.ok(
-        opened.some((url) => String(url).startsWith('https://t.me/share/url')),
-        'share URL not opened',
+        inviteUrl.includes('start=12345'),
+        `referral link must carry the numeric Telegram user id, got ${inviteUrl}`,
+      )
+      assert.ok(
+        !inviteUrl.includes('invite123'),
+        'referral link must not carry the hex invite code',
+      )
+      assert.ok(
+        (shared.searchParams.get('text') ?? '').includes('invite123'),
+        'share text keeps the invite code',
+      )
+    })
+
+    await step('help dialog is labelled, portaled, traps focus and restores it', async () => {
+      const trigger = en.getByRole('button', { name: 'Help: Balance' })
+      await trigger.click()
+      const dialog = en.getByRole('dialog')
+      await dialog.waitFor()
+      const labelledBy = await dialog.getAttribute('aria-labelledby')
+      assert.ok(labelledBy, 'help dialog must be named via aria-labelledby')
+      assert.equal(await en.locator(`[id="${labelledBy}"]`).innerText(), 'Balance')
+      assert.equal(
+        await en.evaluate(() => document.querySelector('[role="dialog"]')?.parentElement === document.body),
+        true,
+        'sheet must be portaled to document.body',
+      )
+      assert.equal(
+        await en.evaluate(() =>
+          document.querySelector('[role="dialog"]')?.contains(document.activeElement),
+        ),
+        true,
+        'initial focus must move into the sheet',
+      )
+      for (let index = 0; index < 12; index++) {
+        await en.keyboard.press('Tab')
+        assert.equal(
+          await en.evaluate(() =>
+            document.querySelector('[role="dialog"]')?.contains(document.activeElement),
+          ),
+          true,
+          `focus escaped the sheet after Tab #${index + 1}`,
+        )
+      }
+      for (let index = 0; index < 12; index++) {
+        await en.keyboard.press('Shift+Tab')
+        assert.equal(
+          await en.evaluate(() =>
+            document.querySelector('[role="dialog"]')?.contains(document.activeElement),
+          ),
+          true,
+          `focus escaped the sheet after Shift+Tab #${index + 1}`,
+        )
+      }
+      await en.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      assert.equal(
+        await en.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+        'Help: Balance',
+        'focus must return to the trigger after close',
       )
     })
 
