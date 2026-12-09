@@ -1373,7 +1373,15 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.9.2
+- Unused-subscription cleanup (off by default): removes only expired services
+  with no activity for N days (default 30), after notifying the customer.
+- Account screen reorganized with contextual "?" help and clearer groups.
+- Auto-renew retries are capped (0-2, chosen by the user) and retry after a
+  wallet recharge; auto-renew stops with a notice when the budget is used.
+- Referral share links now actually attribute referrals; help dialogs are
+  accessible.
 v1.9.1
 - Mini app checkout: pay the whole order price by card-to-card (no wallet
   deduction) or top up the wallet, with order status tracking.
