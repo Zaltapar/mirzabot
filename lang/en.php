@@ -4878,6 +4878,7 @@ We hope you had a good experience with the ease and speed of your service. If yo
                 'panelMigrateConfirm' => 'Confirm migration',
                 'panelMigrateConfirmText' => '⚠️ Protocols and inbounds come from the target panel; source proxy settings are not carried over. Your subscription link will change unless the target uses SubVIP. If both panels share one server, there may be brief downtime.',
                 'panelMigrateSameServer' => 'Same-server move (brief downtime; source is removed first)',
+                'panelMigrateSourceRemovedWarning' => 'The source user was already removed (same-server move); recreate the service from the audit snapshot or via bulk rebuild from invoice data.',
                 'panelMigrateRebuildFromInvoice' => 'Rebuild from invoice data (used traffic unknown) — bulk mode only',
                 'panelMigrateDryRun' => 'Dry run (no changes)',
                 'panelMigrateRun' => 'Run',

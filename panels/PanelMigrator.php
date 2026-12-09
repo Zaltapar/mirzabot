@@ -221,7 +221,19 @@ class PanelMigrator
             return 0;
         }
         $used = is_numeric($usedTraffic) ? (int) $usedTraffic : 0;
-        return max(0, (int) $dataLimit - $used);
+        // A finite exhausted plan clamps to 1 byte, never 0: on every driver
+        // data_limit 0 means unlimited, which would grant free traffic.
+        return max(1, (int) $dataLimit - $used);
+    }
+
+    private function panelUrlKey($url): string
+    {
+        return rtrim(strtolower(trim((string) $url)), '/');
+    }
+
+    private function panelTypeKey($type): string
+    {
+        return strtolower(trim((string) $type));
     }
 
     /**
@@ -255,10 +267,10 @@ class PanelMigrator
         $tgtPanel = $this->fetchPanelByCode($targetCode);
 
         if ($srcPanel !== null && $tgtPanel !== null) {
-            $srcUrl = trim((string) ($srcPanel['url_panel'] ?? ''));
-            $tgtUrl = trim((string) ($tgtPanel['url_panel'] ?? ''));
+            $srcUrl = $this->panelUrlKey($srcPanel['url_panel'] ?? '');
+            $tgtUrl = $this->panelUrlKey($tgtPanel['url_panel'] ?? '');
             if ($srcUrl !== '' && $srcUrl === $tgtUrl) {
-                if ((string) ($srcPanel['type'] ?? '') === (string) ($tgtPanel['type'] ?? '')) {
+                if ($this->panelTypeKey($srcPanel['type'] ?? '') === $this->panelTypeKey($tgtPanel['type'] ?? '')) {
                     $out['same_url_rebind'] = true;
                 } else {
                     $out['same_url_diff_type'] = true;
@@ -383,11 +395,16 @@ class PanelMigrator
         }
     }
 
-    private function findTokenAuditExists(string $token, string $idInvoice): bool
+    private function findTokenAuditExists(string $token, string $idInvoice, string $username = ''): bool
     {
         try {
-            $stmt = $this->pdo->prepare("SELECT value FROM service_other WHERE type = 'panel_migrate' ORDER BY id DESC LIMIT 50");
-            $stmt->execute();
+            if ($username !== '') {
+                $stmt = $this->pdo->prepare("SELECT value FROM service_other WHERE type = 'panel_migrate' AND username = ? ORDER BY id DESC LIMIT 50");
+                $stmt->execute([$username]);
+            } else {
+                $stmt = $this->pdo->prepare("SELECT value FROM service_other WHERE type = 'panel_migrate' ORDER BY id DESC LIMIT 50");
+                $stmt->execute();
+            }
             foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
                 $data = json_decode((string) ($row['value'] ?? ''), true);
                 if (is_array($data) && (string) ($data['token'] ?? '') === $token && (string) ($data['id_invoice'] ?? '') === $idInvoice) {
@@ -526,6 +543,9 @@ class PanelMigrator
     {
         $sell = $invoice['time_sell'] ?? null;
         $days = $invoice['Service_time'] ?? null;
+        if (is_numeric($days) && (float) $days <= 0) {
+            return 0;
+        }
         if (!is_numeric($sell) || !is_numeric($days)) {
             return $now;
         }
@@ -564,10 +584,10 @@ class PanelMigrator
             return $out;
         }
 
-        $srcUrl = trim((string) ($srcPanel['url_panel'] ?? ''));
-        $tgtUrl = trim((string) ($tgtPanel['url_panel'] ?? ''));
+        $srcUrl = $this->panelUrlKey($srcPanel['url_panel'] ?? '');
+        $tgtUrl = $this->panelUrlKey($tgtPanel['url_panel'] ?? '');
         $isRebind = $srcUrl !== '' && $srcUrl === $tgtUrl
-            && (string) ($srcPanel['type'] ?? '') === (string) ($tgtPanel['type'] ?? '');
+            && $this->panelTypeKey($srcPanel['type'] ?? '') === $this->panelTypeKey($tgtPanel['type'] ?? '');
 
         foreach ($invoices as $invoice) {
             $idInvoice = (string) ($invoice['id_invoice'] ?? '');
@@ -646,6 +666,7 @@ class PanelMigrator
         $result = [
             'ok' => false, 'phase' => '', 'reason' => '', 'msg' => '',
             'subscription_url' => null, 'configs' => [], 'remaining_bytes' => null, 'expire' => null,
+            'source_removed' => false,
         ];
 
         $invoice = $this->fetchInvoice($idInvoice);
@@ -747,10 +768,25 @@ class PanelMigrator
                 if ($freshInvoice !== null) {
                     $invoice = $freshInvoice;
                     $ctx['id_user'] = $invoice['id_user'] ?? $ctx['id_user'];
+                    // Post-claim re-validation: the row, panel pointer, and
+                    // username must still match what was checked pre-claim.
+                    [$reEligible, $reReason] = panelMigrateInvoiceEligible($invoice);
+                    if (!$reEligible || (string) ($invoice['username'] ?? '') !== $username) {
+                        $result['phase'] = 'blocked_ineligible';
+                        $result['reason'] = $reEligible ? 'status_blocked' : $reReason;
+                        return $result;
+                    }
+                    $freshSrcPanel = $this->fetchPanelByName($invoice['Service_location'] ?? '');
+                    if ($freshSrcPanel === null || (string) ($freshSrcPanel['name_panel'] ?? '') !== (string) ($srcPanel['name_panel'] ?? '')) {
+                        $result['phase'] = 'blocked_incompatible';
+                        $result['reason'] = 'incompatible_pair';
+                        return $result;
+                    }
+                    $srcPanel = $freshSrcPanel;
                 }
 
                 // Resume linkage must be captured before our own audit row exists.
-                $resumeAuditExists = $this->findTokenAuditExists($token, $idInvoice);
+                $resumeAuditExists = $this->findTokenAuditExists($token, $idInvoice, $username);
 
                 // Step 2: audit row first, before any panel write.
                 $auditId = $this->auditInsert($this->buildAuditPayload('started', $ctx), $invoice);
@@ -758,10 +794,10 @@ class PanelMigrator
                 // Same-URL special cases (spec §6.3): identical URL+type shares
                 // one username namespace, so it is rebind-only; same URL with a
                 // different type needs the explicit same-server confirmation.
-                $srcUrl = trim((string) ($srcPanel['url_panel'] ?? ''));
-                $tgtUrl = trim((string) ($tgtPanel['url_panel'] ?? ''));
+                $srcUrl = $this->panelUrlKey($srcPanel['url_panel'] ?? '');
+                $tgtUrl = $this->panelUrlKey($tgtPanel['url_panel'] ?? '');
                 $sameUrlRebind = $srcUrl !== '' && $srcUrl === $tgtUrl
-                    && (string) ($srcPanel['type'] ?? '') === (string) ($tgtPanel['type'] ?? '');
+                    && $this->panelTypeKey($srcPanel['type'] ?? '') === $this->panelTypeKey($tgtPanel['type'] ?? '');
                 $sameUrlDiffType = $srcUrl !== '' && $srcUrl === $tgtUrl && !$sameUrlRebind;
                 $sameServerConfirmed = !empty($options['same_server_confirmed']);
 
@@ -884,6 +920,7 @@ class PanelMigrator
                         return $result;
                     }
                     $sourceAlreadyRemoved = true;
+                    $result['source_removed'] = true;
                 }
 
                 // Step 4: duplicate check on target (skipped after remove-first).

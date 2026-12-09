@@ -795,6 +795,58 @@ check('engine has no direct addClient( calls', strpos($engineSrcFinal, 'addClien
 check('panel page wires bulkDryRun', strpos(src('panel/panel_migrate.php'), 'bulkDryRun') !== false);
 check('panel page has bulk mode', strpos(src('panel/panel_migrate.php'), 'mode=bulk') !== false);
 
+/* ================================================================== *
+ * Post-review fixes (Gemini findings 1-4)
+ * ================================================================== */
+
+echo "== post-review fixes ==\n";
+
+if (!$pmEngineLoaded || !method_exists('PanelMigrator', 'migrate')) {
+    check('post-review fixes present', false, 'migrate missing');
+} else {
+    // F1: unlimited-time rebuild (Service_time 0) must stay expire=0, not now.
+    $sc = pmScenario([
+        'noSrcUser' => true,
+        'invoice' => ['Service_time' => '0', 'Volume' => '10'],
+    ]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-f1', ['rebuild_from_invoice' => true]);
+    $f1User = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('F1 unlimited-time rebuild keeps expire 0', ($res['phase'] ?? '') === 'done' && $f1User !== null && (int) ($f1User['expire'] ?? -1) === 0, json_encode([$res, $f1User]));
+
+    // F2: exhausted finite plan must stay finite (1 byte), never unlimited 0.
+    $sc = pmScenario(['srcUser' => ['status' => 'limited', 'data_limit' => 107374182400, 'used_traffic' => 107374182400]]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-f2');
+    $f2User = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('F2 exhausted finite plan stays finite', ($res['phase'] ?? '') === 'done' && $f2User !== null && (int) ($f2User['data_limit'] ?? -1) === 1, json_encode([$res, $f2User]));
+
+    // F3: trailing slash difference still counts as same URL (rebind-only).
+    $sc = pmScenario([
+        'tgtPanel' => ['url_panel' => 'https://a.example/'],
+        'tgtUser' => ['data_limit' => 107374182400, 'expire' => 1893456000, 'used_traffic' => 32212254720],
+    ]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-f3');
+    check('F3 trailing-slash same URL rebinds', ($res['phase'] ?? '') === 'done' && $sc['fake']->countCalls('createUser') === 0 && $sc['fake']->countCalls('RemoveUser') === 0, json_encode($res));
+
+    // F4: confirmed same-server failure after source removal flags recovery.
+    $sc = pmScenario([
+        'tgtPanel' => ['url_panel' => 'https://a.example', 'type' => 'x-ui_single', 'inbounds' => '{"1":"inbound-a"}'],
+    ]);
+    $sc['fake']->createShouldFail = true;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-f4', ['same_server_confirmed' => true]);
+    check('F4 failure after source removal is flagged', ($res['phase'] ?? '') === 'create_failed' && ($res['source_removed'] ?? null) === true, json_encode($res));
+
+    // F2b: unlimited (limit 0) still stays 0 (no clamp regression).
+    $sc = pmScenario(['srcUser' => ['data_limit' => 0, 'used_traffic' => 12345]]);
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-f2b');
+    $f2bUser = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('F2b unlimited stays 0', ($res['phase'] ?? '') === 'done' && $f2bUser !== null && (int) ($f2bUser['data_limit'] ?? -1) === 0, json_encode([$res, $f2bUser]));
+}
+
+foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
+    check("{$langCode} has panelMigrateSourceRemovedWarning key", strpos(src("lang/{$langCode}.php"), "'panelMigrateSourceRemovedWarning' =>") !== false);
+}
+check('page surfaces source-removed recovery warning', strpos(src('panel/panel_migrate.php'), 'panelMigrateSourceRemovedWarning') !== false);
+
 // __APPEND__
 
 echo "\n----------------------------------------\n";

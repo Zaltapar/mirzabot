@@ -122,7 +122,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif (!empty($pmResult['ok'])) {
                 flash('warning', $textbotlang['panel']['panelMigrateDoneSourceOrphan']);
             } else {
-                flash('error', $textbotlang['panel']['panelMigrateFailed'] . ' ' . panelMigrateReasonText((string) ($pmResult['reason'] ?? '')));
+                $pmErrorText = $textbotlang['panel']['panelMigrateFailed'] . ' ' . panelMigrateReasonText((string) ($pmResult['reason'] ?? ''));
+                if (!empty($pmResult['source_removed'])) {
+                    $pmErrorText .= ' ' . $textbotlang['panel']['panelMigrateSourceRemovedWarning'];
+                }
+                flash('error', $pmErrorText);
             }
         }
         header('Location: panel_migrate.php?id_invoice=' . urlencode($pmInvoiceId) . '&target_code=' . urlencode($pmTargetCode));
@@ -147,17 +151,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } catch (Throwable $e) {
                     $pmAuditRows = [];
                 }
-                $pmFailedByInvoice = [];
+                $pmLastByInvoice = [];
                 foreach ($pmAuditRows as $pmAuditRow) {
                     $pmAuditData = json_decode((string) ($pmAuditRow['value'] ?? ''), true);
                     if (!is_array($pmAuditData) || (string) ($pmAuditData['batch'] ?? '') !== $pmBulkBatchId || $pmBulkBatchId === '') {
                         continue;
                     }
-                    $pmPhase = (string) ($pmAuditData['phase'] ?? '');
-                    if ($pmPhase === 'done' || $pmPhase === 'done_source_orphan' || $pmPhase === 'started') {
+                    // Latest attempt per invoice wins, so a crashed 'started' row
+                    // is retried just like a terminal failure.
+                    $pmLastByInvoice[(string) ($pmAuditData['id_invoice'] ?? '')] = $pmAuditData;
+                }
+                $pmFailedByInvoice = [];
+                foreach ($pmLastByInvoice as $pmLastId => $pmLastData) {
+                    $pmLastPhase = (string) ($pmLastData['phase'] ?? '');
+                    if ($pmLastPhase === 'done' || $pmLastPhase === 'done_source_orphan') {
                         continue;
                     }
-                    $pmFailedByInvoice[(string) ($pmAuditData['id_invoice'] ?? '')] = (string) ($pmAuditData['token'] ?? '');
+                    $pmFailedByInvoice[$pmLastId] = (string) ($pmLastData['token'] ?? '');
                 }
                 foreach ($pmFailedByInvoice as $pmFailedId => $pmFailedToken) {
                     if ($pmFailedId !== '') {
