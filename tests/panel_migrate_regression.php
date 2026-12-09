@@ -1165,17 +1165,23 @@ check(
     strpos($migration024, "UPDATE `service_other` SET `status` = 'done' WHERE `type` = 'panel_migrate' AND `status` = ''") !== false
 );
 
+$migrationFiles024 = glob($repoRoot . '/db/migrations/*.php') ?: [];
+sort($migrationFiles024);
 // Registered the same way as 022/023: just a file in db/migrations/ —
 // Schema::runMigrations (wired from db/bootstrap.php) globs the directory
 // and runs every closure in sorted order.
-$migrationFiles024 = glob($repoRoot . '/db/migrations/*.php') ?: [];
-sort($migrationFiles024);
-$lastMigration024 = $migrationFiles024 === [] ? '' : basename(array_pop($migrationFiles024));
-$prevMigration024 = $migrationFiles024 === [] ? '' : basename(array_pop($migrationFiles024));
+//
+// This used to pin "024 is the LAST migration" — that pin went stale when
+// later browser-mode migrations (025) landed. The registration guarantee
+// that matters is "024 is present and sorts right after 023"; it must not
+// break every time a new migration is added.
+$migrationBases024 = array_map('basename', $migrationFiles024);
+$pos024 = array_search('024_service_other_migrate_audit_backfill.php', $migrationBases024);
+$prevMigration024 = ($pos024 !== false && $pos024 > 0) ? $migrationBases024[$pos024 - 1] : '';
 check(
-    'migration 024 is registered (last of the sorted db/migrations glob, after 023)',
-    $lastMigration024 === '024_service_other_migrate_audit_backfill.php' && $prevMigration024 === '023_browser_login_widget_replay.php',
-    "last={$lastMigration024} prev={$prevMigration024}"
+    'migration 024 is registered (in the sorted db/migrations glob, right after 023)',
+    $pos024 !== false && $prevMigration024 === '023_browser_login_widget_replay.php',
+    "pos=" . var_export($pos024, true) . " prev={$prevMigration024}"
 );
 check(
     'db/bootstrap.php wires the migrations directory into bootstrap',
