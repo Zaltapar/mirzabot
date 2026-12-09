@@ -74,7 +74,9 @@ return [
         cron_status TEXT NOT NULL,
         text_edit JSON NULL,
         limitnumber varchar(200) NULL,
-        webhook_secret varchar(200) NOT NULL DEFAULT ''
+        webhook_secret varchar(200) NOT NULL DEFAULT '',
+        browser_login_enabled varchar(10) NULL,
+        browser_login_bot_username varchar(100) NULL
         SQL,
     'seedOnCreate' => [
         [
@@ -196,5 +198,11 @@ return [
         // Protect card-number messages from forwarding/saving (Telegram
         // protect_content). Default on: it does not change what users can read.
         ['card_protect_content', '1', 'VARCHAR(10)'],
+        // Standalone website (browser mode). Default off: with '0' the server
+        // behaves exactly as before (widget_verify rejects, no public catalog).
+        ['browser_login_enabled', '0', 'VARCHAR(10)'],
+        // Optional Login Widget username override; '' falls back to
+        // $usernamebot from config.php (trimmed of '@').
+        ['browser_login_bot_username', '', 'VARCHAR(100)'],
     ],
 ];
