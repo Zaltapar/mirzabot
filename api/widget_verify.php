@@ -1,11 +1,16 @@
 <?php
 
-// POST /api/widget_verify — Telegram Login Widget (browser mode) verification.
-// The only server-side trust root for browser logins: a payload is
-// authenticated exclusively by its HMAC signature over the widget fields
-// (api/login_widget.php::validate_telegram_login_widget). Everything here is
-// behind the default-off browser_login_enabled setting; with it off the
-// response shape and behavior are indistinguishable from pre-feature.
+// POST /api/widget_verify — Telegram OIDC Login Widget (browser mode)
+// verification. The only server-side trust root for browser logins: an
+// id_token is authenticated exclusively by its RS256 signature against the
+// Telegram JWKS public keys (api/login_widget.php::
+// verify_telegram_oidc_id_token / load_telegram_oidc_jwks). Everything
+// here is behind the default-off browser_login_enabled setting AND a
+// non-empty oidc_client_id; with either unset the response shape and
+// behavior are indistinguishable from pre-feature.
+//
+// The legacy HMAC widget (data-telegram-login iframe) is retired: payloads
+// carrying auth_date/hash are answered 400 'legacy widget retired'.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../function.php';
@@ -33,11 +38,16 @@ if ((($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST')) {
     respond_json(405, ['status' => false, 'msg' => 'Method invalid; must be POST', 'token' => null]);
 }
 
-// 1. Kill switch: browser login is default-off. With it off the public
-// catalog is closed and this endpoint rejects everything (rollback story).
+// 1. Kill switch: browser login is default-off, and it needs an OIDC client
+// id to verify anything. Either missing => the public catalog is closed and
+// this endpoint rejects everything (rollback story).
 $setting = select("setting", "*");
 if ((string) ($setting['browser_login_enabled'] ?? '0') !== '1') {
-    respond_json(403, ['status' => false, 'msg' => 'Browser login disabled', 'token' => null]);
+    respond_json(403, ['status' => false, 'msg' => 'feature off', 'token' => null]);
+}
+$oidcClientId = preg_replace('/\D+/', '', (string) ($setting['oidc_client_id'] ?? ''));
+if ($oidcClientId === '') {
+    respond_json(403, ['status' => false, 'msg' => 'feature off', 'token' => null]);
 }
 
 // 2. Origin/Referer host must match the install domain (same-origin only;
@@ -53,64 +63,69 @@ if ($originHost === '' || strcasecmp($originHost, $expectedHost) !== 0) {
     respond_json(403, ['status' => false, 'msg' => 'Origin invalid', 'token' => null]);
 }
 
-// 3. Widget callback body: the JSON object the widget's data-onauth
-// callback receives (id, first_name?, last_name?, username?, photo_url?,
-// auth_date, hash).
+// 3. Callback body: the JSON object the widget's data-onauth handler
+// forwards ({id_token}). The legacy HMAC shape ({auth_date, hash, ...})
+// is retired on purpose.
 $rawBody = file_get_contents('php://input');
 $payload = $rawBody === false ? null : json_decode($rawBody, true);
 if (!is_array($payload)) {
     respond_json(400, ['status' => false, 'msg' => 'Payload invalid', 'token' => null]);
 }
+if (array_key_exists('auth_date', $payload) || array_key_exists('hash', $payload)) {
+    respond_json(400, ['status' => false, 'msg' => 'legacy widget retired', 'token' => null]);
+}
+$idToken = isset($payload['id_token']) && is_string($payload['id_token']) ? trim($payload['id_token']) : '';
+if ($idToken === '') {
+    respond_json(400, ['status' => false, 'msg' => 'Payload invalid', 'token' => null]);
+}
 
-// 4. Per-IP rate limit before the hash check (brute-force bound).
+// 4. Per-IP rate limit before the token check (brute-force bound).
 $ipLimit = rate_limit_check($pdo, 'widget_verify_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 30, 300);
 if (!$ipLimit['allowed']) {
     respond_json(429, ['status' => false, 'msg' => 'Too many requests', 'retry_after' => $ipLimit['retry_after'], 'token' => null]);
 }
 
-// 5. Signature + freshness via the shared validator (strict field
-// allow-list; only verified fields may escape this point).
+// 5. JWKS (1h file cache; fail closed to 503 without a token) + RS256
+// signature/claim verification. Any claim failure is a 400: a signed
+// token that does not match this install's client id is simply unusable.
+$jwksKeys = load_telegram_oidc_jwks(__DIR__ . '/../storage/cache');
+if ($jwksKeys === null) {
+    respond_json(503, ['status' => false, 'msg' => 'jwks_unavailable', 'token' => null]);
+}
 try {
-    $verified = validate_telegram_login_widget($payload, $APIKEY);
+    $claims = verify_telegram_oidc_id_token($idToken, $oidcClientId, $jwksKeys);
 } catch (InvalidArgumentException $e) {
-    $statusCode = strpos($e->getMessage(), 'missing: ') === 0 ? 400 : 403;
-    respond_json($statusCode, ['status' => false, 'msg' => $e->getMessage(), 'token' => null]);
+    respond_json(400, ['status' => false, 'msg' => $e->getMessage(), 'token' => null]);
 }
 
-// 6. Single-use replay store: a captured payload cannot mint repeated
-// tokens. A network retry with the same payload fails closed — the user
-// clicks the widget again for a fresh payload.
-if (!claim_widget_replay_once($pdo, (string) $verified['hash'], time())) {
-    respond_json(403, ['status' => false, 'msg' => 'Payload already used', 'token' => null]);
-}
-
-// 7. Per-Telegram-id rate limit (mirrors verify.php).
-$idLimit = rate_limit_check($pdo, 'widget_verify_id', 'id:' . $verified['id'], 10, 300);
+// 6. Per-Telegram-id rate limit (mirrors verify.php). An id_token is a
+// long-lived signed claim (no single-use store): the 12h bearer rotation
+// plus this per-id bound limits abuse of a captured token.
+$userId = $claims['id'];
+$idLimit = rate_limit_check($pdo, 'widget_verify_id', 'id:' . $userId, 10, 300);
 if (!$idLimit['allowed']) {
     respond_json(429, ['status' => false, 'msg' => 'Too many requests', 'retry_after' => $idLimit['retry_after'], 'token' => null]);
 }
 rate_limit_cleanup($pdo);
 
-// 8. User resolution. Create-on-first-login copies the bot's first-contact
+// 7. User resolution. Create-on-first-login copies the bot's first-contact
 // defaults (index.php insert) so a widget-created user is indistinguishable
 // from a bot-created one. No block check and no channel check at issuance
 // (parity with verify.php: block is enforced per-request in miniapp, the
 // channel gate is a purchase gate).
-$userId = (string) $verified['id'];
 $userRecord = select("user", "*", "id", $userId, "select");
 if (!$userRecord) {
     $date = time();
     $valueverify = $setting['verifystart'] != "onverify" ? 1 : 0;
     $codeInvitation = bin2hex(random_bytes(6));
-    $widgetUsername = isset($verified['username']) && is_scalar($verified['username']) ? (string) $verified['username'] : '';
     $stmt = $pdo->prepare("INSERT IGNORE INTO user (id, step, limit_usertest, User_Status, number, Balance, pagenumber, username, agent, message_count, last_message_time, affiliates, affiliatescount, cardpayment, number_username, namecustom, register, verify, codeInvitation, pricediscount, maxbuyagent, joinchannel, score, status_cron) VALUES (?, 'none', ?, 'Active', 'none', '0', '1', ?, 'f', '0', '0', '0', '0', ?, '100', 'none', ?, ?, ?, '0', '0', '0', '0', '1')");
-    $stmt->execute([$userId, $setting['limit_usertest_all'], $widgetUsername, $setting['showcard'], $date, $valueverify, $codeInvitation]);
+    $stmt->execute([$userId, $setting['limit_usertest_all'], $claims['username'], $setting['showcard'], $date, $valueverify, $codeInvitation]);
     if ($stmt->rowCount() > 0) {
         clearSelectCache('user');
     }
 }
 
-// 9. The identical 12h bearer token as the Telegram flow (reuse-if-valid;
+// 8. The identical 12h bearer token as the Telegram flow (reuse-if-valid;
 // conditional rotation).
 try {
     $token = issue_miniapp_token($pdo, $userId);
@@ -118,7 +133,7 @@ try {
     respond_json(500, ['status' => false, 'msg' => $e->getMessage(), 'token' => null]);
 }
 
-// 10. Respond (user_id is additive to this endpoint only; verify.php's
+// 9. Respond (user_id is additive to this endpoint only; verify.php's
 // shape is untouched).
 respond_json(200, [
     'status' => true,

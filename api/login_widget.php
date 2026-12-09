@@ -151,3 +151,247 @@ function claim_widget_replay_once(PDO $pdo, string $receivedHash, int $now): boo
 
     return $claim->rowCount() === 1;
 }
+
+// ---------------------------------------------------------------------------
+// OIDC Login Widget (core.telegram.org/widgets/login): id_token verification.
+//
+// The new widget hands back a JWT id_token signed with an RSA key published
+// at https://oauth.telegram.org/.well-known/jwks.json. Verification is
+// pure public-key: no composer dependency, no secret needed.
+// ---------------------------------------------------------------------------
+
+/** Base64url-decode (JWT segments are unpadded); null when malformed. */
+function oidc_b64url_decode(string $value): ?string
+{
+    $padded = strtr($value, '-_', '+/');
+    $padded .= str_repeat('=', (4 - strlen($padded) % 4) % 4);
+    $bin = base64_decode($padded, true);
+
+    return $bin === false ? null : $bin;
+}
+
+/** Base64url-encode without padding. */
+function oidc_b64url_encode(string $binary): string
+{
+    return rtrim(strtr(base64_encode($binary), '+/', '-_'), '=');
+}
+
+/** DER length octets (up to 16-bit lengths, enough for 8192-bit RSA). */
+function oidc_der_len(int $length): string
+{
+    if ($length < 0x80) {
+        return chr($length);
+    }
+    if ($length < 0x100) {
+        return chr(0x81) . chr($length);
+    }
+
+    return chr(0x82) . chr($length >> 8) . chr($length & 0xFF);
+}
+
+/**
+ * Build a SubjectPublicKeyInfo PEM from JWKS RSA components (n, e are
+ * base64url). OpenSSL public keys are SPKI (rsaEncryption OID + a BIT
+ * STRING wrapping the RSAPublicKey), not the bare RSAPublicKey sequence.
+ * Returns null when the components are not decodable.
+ */
+function oidc_rsa_public_pem(string $nB64, string $eB64): ?string
+{
+    $n = oidc_b64url_decode($nB64);
+    $e = oidc_b64url_decode($eB64);
+    if ($n === null || $n === '' || $e === null || $e === '') {
+        return null;
+    }
+    // DER integers are signed two's-complement: pad when a component
+    // carries the high bit (always possible for n, unusual for e).
+    if (ord($n[0]) >= 0x80) {
+        $n = "\x00" . $n;
+    }
+    if (ord($e[0]) >= 0x80) {
+        $e = "\x00" . $e;
+    }
+    $intN = chr(0x02) . oidc_der_len(strlen($n)) . $n;
+    $intE = chr(0x02) . oidc_der_len(strlen($e)) . $e;
+    $rsaPub = chr(0x30) . oidc_der_len(strlen($intN . $intE)) . $intN . $intE;
+    // SubjectPublicKeyInfo = SEQUENCE( AlgorithmIdentifier, BIT STRING )
+    // where AlgorithmIdentifier = SEQUENCE( OID rsaEncryption, NULL ).
+    $algId = chr(0x30) . chr(13)
+        . chr(0x06) . chr(9) . "\x2A\x86\x48\x86\xF7\x0D\x01\x01\x01" // 1.2.840.113549.1.1.1
+        . chr(0x05) . chr(0);
+    $bitString = chr(0x03) . oidc_der_len(strlen($rsaPub) + 1) . chr(0) . $rsaPub;
+    $spki = chr(0x30) . oidc_der_len(strlen($algId . $bitString)) . $algId . $bitString;
+    $pem = '-----BEGIN PUBLIC KEY-----' . "\n"
+        . chunk_split(base64_encode($spki), 64, "\n")
+        . '-----END PUBLIC KEY-----' . "\n";
+    $key = @openssl_pkey_get_public($pem);
+
+    return $key === false ? null : $pem;
+}
+
+/**
+ * Fetch the Telegram OIDC JWKS into a 1h file cache and return its `keys`
+ * array; null when the fetch failed and no usable cache exists.
+ *
+ * $url and $now are injected only by the test harness (the portable seam);
+ * production calls pass nothing and use the canonical URL. The cache file
+ * is `<cacheDir>/telegram_oidc_jwks.json` as {"fetched_at": int, "keys": []}.
+ */
+function load_telegram_oidc_jwks(string $cacheDir, ?string $url = null, ?int $now = null): ?array
+{
+    $url = $url ?? 'https://oauth.telegram.org/.well-known/jwks.json';
+    $now = $now === null ? time() : $now;
+    $cachePath = rtrim($cacheDir, '/') . '/telegram_oidc_jwks.json';
+    $cacheTtl = 3600;
+
+    $cached = @file_get_contents($cachePath);
+    if ($cached !== false && $cached !== '') {
+        $parsed = json_decode($cached, true);
+        if (is_array($parsed) && isset($parsed['fetched_at'], $parsed['keys']) && is_array($parsed['keys'])
+            && ($now - (int) $parsed['fetched_at']) < $cacheTtl
+        ) {
+            return $parsed['keys'];
+        }
+    }
+
+    $context = stream_context_create([
+        'http' => [
+            'timeout' => 10,
+            'ignore_errors' => true,
+            'header' => "User-Agent: mirza-bot-widget/1.0\r\n",
+        ],
+    ]);
+    $body = @file_get_contents($url, false, $context);
+    if ($body === false || $body === '') {
+        return null;
+    }
+    $jwks = json_decode($body, true);
+    if (!is_array($jwks) || !isset($jwks['keys']) || !is_array($jwks['keys']) || $jwks['keys'] === []) {
+        return null;
+    }
+    if (!is_dir($cacheDir) && @mkdir($cacheDir, 0775, true)) {
+        // best effort: an unwritable cache dir is not fatal
+    }
+    if (is_dir($cacheDir)) {
+        @file_put_contents($cachePath, json_encode(['fetched_at' => $now, 'keys' => $jwks['keys']]));
+    }
+
+    return $jwks['keys'];
+}
+
+/**
+ * Verify a Telegram OIDC id_token (RS256 only) against a JWKS `keys` array.
+ *
+ * Checks, in order: well-formed JWT; alg pinned to RS256 (any ES256/Ed25519
+ * variant or "none" is rejected before signature work); a JWKS key with
+ * matching kid (first key when the header has no kid); RSA signature via
+ * openssl_verify(SHA256) over a public key rebuilt from the JWKS n/e;
+ * iss === https://oauth.telegram.org; aud matching $expectedAud (string OR
+ * int-cast compare; aud may be a string or an array); exp > now - 60;
+ * iat present and <= now + 60; a numeric user id (`user.id` claim with a
+ * top-level `id` fallback — real tokens carry the claims flat) and a
+ * username (`user.username`, else the flat `preferred_username`).
+ *
+ * @return array{id: string, username: string, first_name: string, last_name: string}
+ * @throws InvalidArgumentException on any failure
+ */
+function verify_telegram_oidc_id_token(string $jwt, string $expectedAud, array $jwks, ?int $now = null): array
+{
+    $now = $now === null ? time() : $now;
+
+    $segments = explode('.', $jwt);
+    if (count($segments) !== 3 || $segments[0] === '' || $segments[1] === '' || $segments[2] === '') {
+        throw new InvalidArgumentException('JWT malformed');
+    }
+    [$headerB64, $payloadB64, $signatureB64] = $segments;
+    $header = json_decode(oidc_b64url_decode($headerB64) ?? '', true);
+    $payload = json_decode(oidc_b64url_decode($payloadB64) ?? '', true);
+    if (!is_array($header) || !is_array($payload)) {
+        throw new InvalidArgumentException('JWT malformed');
+    }
+
+    // Pin the algorithm: RS256 or nothing (ES*/Ed*/none would be forgery
+    // vectors or unsupported key types).
+    if ((string) ($header['alg'] ?? '') !== 'RS256') {
+        throw new InvalidArgumentException('set RS256');
+    }
+
+    // Key selection: kid when present, otherwise the single key.
+    $kid = isset($header['kid']) ? (string) $header['kid'] : '';
+    $keys = is_array($jwks['keys'] ?? null) ? $jwks['keys'] : $jwks;
+    $rsaKey = null;
+    foreach ($keys as $candidate) {
+        if (!is_array($candidate) || (string) ($candidate['kty'] ?? '') !== 'RSA') {
+            continue;
+        }
+        if ($kid !== '' && (string) ($candidate['kid'] ?? '') !== $kid) {
+            continue;
+        }
+        $rsaKey = $candidate;
+        break;
+    }
+    if ($rsaKey === null) {
+        throw new InvalidArgumentException('jwks key missing');
+    }
+
+    $signature = oidc_b64url_decode($signatureB64);
+    if ($signature === null || $signature === '') {
+        throw new InvalidArgumentException('JWT signature malformed');
+    }
+    $publicPem = oidc_rsa_public_pem((string) ($rsaKey['n'] ?? ''), (string) ($rsaKey['e'] ?? ''));
+    $publicKey = $publicPem === null ? null : openssl_pkey_get_public($publicPem);
+    if ($publicKey === null) {
+        throw new InvalidArgumentException('jwks key invalid');
+    }
+    if (openssl_verify($headerB64 . '.' . $payloadB64, $signature, $publicKey, OPENSSL_ALGO_SHA256) !== 1) {
+        throw new InvalidArgumentException('JWT signature invalid');
+    }
+
+    if ((string) ($payload['iss'] ?? '') !== 'https://oauth.telegram.org') {
+        throw new InvalidArgumentException('issuer invalid');
+    }
+
+    // aud may be a string or an array; accept a string match or an
+    // int-cast match (the client id is numeric).
+    $audiences = (array) ($payload['aud'] ?? []);
+    $audienceOk = false;
+    foreach ($audiences as $audience) {
+        $audience = (string) $audience;
+        if ($audience === $expectedAud || (is_numeric($audience) && is_numeric($expectedAud) && (int) $audience === (int) $expectedAud)) {
+            $audienceOk = true;
+            break;
+        }
+    }
+    if (!$audienceOk) {
+        throw new InvalidArgumentException('audience invalid');
+    }
+
+    if (!is_numeric($payload['exp'] ?? null)) {
+        throw new InvalidArgumentException('JWT exp missing');
+    }
+    if ((int) $payload['exp'] <= $now - 60) {
+        throw new InvalidArgumentException('token expired');
+    }
+    if (!array_key_exists('iat', $payload) || !is_numeric($payload['iat'])) {
+        throw new InvalidArgumentException('JWT iat missing');
+    }
+    if ((int) $payload['iat'] > $now + 60) {
+        throw new InvalidArgumentException('token from the future');
+    }
+
+    // Real Telegram id_tokens carry the user claims flat (`id`,
+    // `preferred_username`); the legacy widget shape nested them under
+    // `user`. Both must resolve the same upsert values.
+    $user = is_array($payload['user'] ?? null) ? $payload['user'] : [];
+    $userId = $user['id'] ?? $payload['id'] ?? null;
+    if (!is_numeric($userId) || (int) $userId <= 0) {
+        throw new InvalidArgumentException('user id missing');
+    }
+    $username = $user['username'] ?? $payload['preferred_username'] ?? null;
+
+    return [
+        'id' => (string) $userId,
+        'username' => is_scalar($username) ? (string) $username : '',
+        'first_name' => is_scalar($user['first_name'] ?? null) ? (string) $user['first_name'] : '',
+        'last_name' => is_scalar($user['last_name'] ?? null) ? (string) $user['last_name'] : '',
+    ];
+}
