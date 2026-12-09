@@ -29,6 +29,9 @@ const WalletScreen = lazy(() =>
 const AgentScreen = lazy(() =>
   import('./screens/agent').then((module) => ({ default: module.AgentScreen })),
 )
+const HistoryScreen = lazy(() =>
+  import('./screens/history').then((module) => ({ default: module.HistoryScreen })),
+)
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -89,6 +92,14 @@ export function App() {
                     }
                   />
                   <Route path="account" element={<AccountScreen />} />
+                  <Route
+                    path="history"
+                    element={
+                      <Suspense fallback={<RouteFallback />}>
+                        <HistoryScreen />
+                      </Suspense>
+                    }
+                  />
                   <Route
                     path="agent"
                     element={

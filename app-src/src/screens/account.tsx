@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Copy,
   Globe2,
+  History,
   Languages,
   LifeBuoy,
   LogOut,
@@ -533,6 +534,26 @@ export function AccountScreen() {
           ) : null}
 
           {userInfo.data?.is_agent === true ? <AgentEntry className="mt-3" /> : null}
+
+          <Link
+            to="/history"
+            onClick={() => haptic.selection()}
+            className="mt-3 flex items-center gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted"
+          >
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <History className="size-4" aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">{t('history.entry')}</span>
+              <span className="block truncate text-[11px] text-muted-foreground">
+                {t('history.entryHint')}
+              </span>
+            </span>
+            <ChevronRight
+              className="size-4 shrink-0 text-muted-foreground rtl:rotate-180"
+              aria-hidden
+            />
+          </Link>
 
           <Link
             to="/support"

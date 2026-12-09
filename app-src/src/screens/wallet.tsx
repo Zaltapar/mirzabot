@@ -8,6 +8,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { TopUpSheet } from '../components/buy/top-up-sheet'
@@ -79,6 +80,10 @@ export function WalletScreen() {
         const next = list.obj ?? []
         queryClient.setQueryData(queryKeys.userInfo, info.obj)
         queryClient.setQueryData(queryKeys.paymentHistory, next)
+        // The History screen caches the same payments under a paged key.
+        void queryClient.invalidateQueries({
+          queryKey: [...queryKeys.paymentHistory, 'infinite'],
+        })
         const resolved = next.filter(
           (row) => previousPending.has(row.id_order) && isPaymentPaid(row),
         )
@@ -162,20 +167,30 @@ export function WalletScreen() {
       </Card>
 
       <div className="mt-4">
-        <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
             <History className="size-4 shrink-0 text-primary" aria-hidden />
             {t('wallet.history')}
           </h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!ready || checking}
-            onClick={() => void reconcile(true)}
-          >
-            <RefreshCw className={cn('size-3.5', checking && 'animate-spin')} aria-hidden />
-            {checking ? t('wallet.checking') : t('wallet.checkStatus')}
-          </Button>
+          <div className="flex items-center gap-1">
+            <Link
+              to="/history?tab=payments"
+              onClick={() => haptic.selection()}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-muted"
+            >
+              <History className="size-3.5" aria-hidden />
+              {t('history.entry')}
+            </Link>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!ready || checking}
+              onClick={() => void reconcile(true)}
+            >
+              <RefreshCw className={cn('size-3.5', checking && 'animate-spin')} aria-hidden />
+              {checking ? t('wallet.checking') : t('wallet.checkStatus')}
+            </Button>
+          </div>
         </div>
 
         {pendingRows.length > 0 ? (
@@ -274,6 +289,9 @@ export function WalletScreen() {
           onCredited={() => {
             void refetchInfo()
             void refetchHistory()
+            void queryClient.invalidateQueries({
+              queryKey: [...queryKeys.paymentHistory, 'infinite'],
+            })
           }}
         />
       ) : null}

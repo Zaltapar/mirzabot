@@ -15,7 +15,9 @@ import type {
   CustomPrice,
   ExtraOptions,
   FeatureStatus,
+  HistoryPage,
   InvoiceSummary,
+  OrderHistoryItem,
   PaginationMeta,
   PaymentHistoryItem,
   Plan,
@@ -41,6 +43,8 @@ export const queryKeys = {
   customPrice: (countryId: string, trafficGb: number, timeDays: number) =>
     ['custom_price', countryId, trafficGb, timeDays] as const,
   paymentHistory: ['payment_history'] as const,
+  paymentHistoryInfinite: (status: string) => ['payment_history', 'infinite', status] as const,
+  orderHistoryInfinite: (status: string) => ['order_history', 'infinite', status] as const,
   terms: ['terms'] as const,
   channelCheck: ['channel_check'] as const,
   tickets: ['tickets'] as const,
@@ -125,6 +129,51 @@ export function usePaymentHistory(enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.paymentHistory,
     queryFn: async () => (await action<PaymentHistoryItem[]>('payment_history')).obj ?? [],
+    enabled,
+    staleTime: 15_000,
+  })
+}
+
+/** Shared "Load more" pagination for the two history endpoints. */
+function historyNextPage(lastPage: HistoryPage<unknown> | undefined): number | undefined {
+  const meta = lastPage?.meta
+  if (!meta) return undefined
+  return meta.currentPage < meta.totalPages ? meta.currentPage + 1 : undefined
+}
+
+/** Full order history (invoices + add-ons) filtered by a status group. */
+export function useOrderHistoryInfinite(enabled: boolean, status: string) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.orderHistoryInfinite(status),
+    queryFn: async ({ pageParam }): Promise<HistoryPage<OrderHistoryItem>> => {
+      const response = await action<OrderHistoryItem[]>('order_history', {
+        page: pageParam,
+        limit: 10,
+        status: status || undefined,
+      })
+      return { items: response.obj ?? [], meta: response.meta }
+    },
+    initialPageParam: 1,
+    getNextPageParam: historyNextPage,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** Wallet payments filtered by a status group, with Load more pagination. */
+export function usePaymentHistoryInfinite(enabled: boolean, status: string) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.paymentHistoryInfinite(status),
+    queryFn: async ({ pageParam }): Promise<HistoryPage<PaymentHistoryItem>> => {
+      const response = await action<PaymentHistoryItem[]>('payment_history', {
+        page: pageParam,
+        limit: 10,
+        status: status || undefined,
+      })
+      return { items: response.obj ?? [], meta: response.meta }
+    },
+    initialPageParam: 1,
+    getNextPageParam: historyNextPage,
     enabled,
     staleTime: 15_000,
   })

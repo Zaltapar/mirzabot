@@ -11,7 +11,7 @@ import { jalaliToGregorian } from './jalali'
  * shows Gregorian with Latin digits.
  */
 
-const DATE_TIME = /^(\d{4})\/(\d{1,2})\/(\d{1,2})(?:[ T](\d{1,2}:\d{2}(?::\d{2})?))?/
+const DATE_TIME = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[ T](\d{1,2}:\d{2}(?::\d{2})?))?/
 
 function pad(value: number): string {
   return String(value).padStart(2, '0')
@@ -61,6 +61,21 @@ export function formatGregorianDate(value: string | null | undefined, lang: Lang
 }
 
 /**
+ * Formats a history row time. invoice.time_sell and service_other.time are
+ * VARCHAR: newer rows hold a Unix timestamp, legacy rows "Y/m/d H:i:s" text
+ * (Gregorian, Tehran). Payment_report.time is always the text form.
+ */
+export function formatHistoryDate(value: string | null | undefined, lang: Lang): string {
+  const text = (value ?? '').trim()
+  if (!text) return ''
+  if (/^\d+$/.test(text)) {
+    const formatted = formatUnixDate(Number(text), lang)
+    return formatted || localizeDigits(text, lang)
+  }
+  return formatGregorianDate(text, lang)
+}
+
+/**
  * Formats a Unix timestamp (seconds) such as the renewal expiry. 0 means the
  * service is unlimited, so the caller decides what to show for it.
  */
@@ -69,10 +84,13 @@ export function formatUnixDate(seconds: number | string | null | undefined, lang
   if (!Number.isFinite(value) || value <= 0) return ''
   const date = new Date(value * 1000)
   try {
+    // The API works in Tehran wall-clock time; format in the same zone so a
+    // late-night order never lands on a different calendar day.
     return new Intl.DateTimeFormat(lang === 'fa' ? 'fa-IR-u-ca-persian' : 'en-GB', {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
+      timeZone: 'Asia/Tehran',
     }).format(date)
   } catch {
     return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())}`

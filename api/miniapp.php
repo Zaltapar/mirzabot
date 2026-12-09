@@ -28,7 +28,8 @@ if ($method == "GET") {
         'time_range_day' => isset($_GET['time_range_day']) && is_string($_GET['time_range_day']) ? $_GET['time_range_day'] : 0,
         'traffic_gb' => isset($_GET['traffic_gb']) && is_string($_GET['traffic_gb']) ? $_GET['traffic_gb'] : 0,
         'time_days' => isset($_GET['time_days']) && is_string($_GET['time_days']) ? $_GET['time_days'] : 0,
-        'period' => isset($_GET['period']) && is_string($_GET['period']) ? $_GET['period'] : ''
+        'period' => isset($_GET['period']) && is_string($_GET['period']) ? $_GET['period'] : '',
+        'status' => isset($_GET['status']) && is_string($_GET['status']) ? $_GET['status'] : ''
     );
 } elseif ($method == "POST") {
     $data = json_decode(file_get_contents("php://input"), true);
@@ -2835,6 +2836,221 @@ function mini_wallet_topup(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * Shared page/limit parsing for the history endpoints. limit is capped at 10
+ * so a single page can never turn into an unbounded scan.
+ *
+ * @return array{0:int,1:int} [page, limit]
+ */
+function mini_history_pagination(array $data): array
+{
+    $limit = mini_scalar_int($data, 'limit', 10);
+    if ($limit < 1) {
+        $limit = 10;
+    }
+    if ($limit > 10) {
+        $limit = 10;
+    }
+    $page = mini_scalar_int($data, 'page', 1);
+    if ($page < 1) {
+        $page = 1;
+    }
+    return [$page, $limit];
+}
+
+/**
+ * Canonical status of one history row.
+ *
+ * Invoices keep the bot's lifecycle values grouped into the states the app
+ * offers as filters. service_other rows are add-on purchases: '' is the
+ * legacy default of a completed insert and 'paid' the explicit one.
+ */
+function mini_history_status_normalize(string $raw, string $kind): string
+{
+    $status = strtolower(trim($raw));
+    if ($kind === 'service') {
+        if ($status === '' || $status === 'paid') {
+            return 'active';
+        }
+        return $status;
+    }
+    switch ($status) {
+        case 'end_of_time':
+        case 'end_of_volume':
+        case 'expired':
+            return 'expired';
+        case 'sendedwarn':
+        case 'send_on_hold':
+            return 'on_hold';
+        case 'removebyadmin':
+        case 'removebyuser':
+        case 'disablebyadmin':
+        case 'disabled':
+        case 'removetime':
+            return 'removed';
+        case 'failed':
+        case 'unsuccessful':
+            return 'failed';
+        case '':
+            return 'unknown';
+        default:
+            return $status;
+    }
+}
+
+/** Normalize an order_history status filter; raw legacy values map to groups. */
+function mini_order_filter_normalize(string $raw): string
+{
+    $status = strtolower(trim($raw));
+    if ($status === '') {
+        return '';
+    }
+    $aliases = [
+        'end_of_time' => 'expired',
+        'end_of_volume' => 'expired',
+        'sendedwarn' => 'on_hold',
+        'send_on_hold' => 'on_hold',
+        'removebyadmin' => 'removed',
+        'removebyuser' => 'removed',
+        'disablebyadmin' => 'removed',
+        'disabled' => 'removed',
+        'removetime' => 'removed',
+        'unsuccessful' => 'failed',
+        'paid' => 'active',
+    ];
+    return $aliases[$status] ?? $status;
+}
+
+/** One public order_history row; only whitelisted fields leave the API. */
+function mini_order_history_row(array $row, string $kind): array
+{
+    $status = mini_history_status_normalize((string) ($row['status_raw'] ?? ''), $kind);
+    return [
+        'kind' => $kind,
+        'id' => (string) ($row['id'] ?? ''),
+        'username' => (string) ($row['username'] ?? ''),
+        'product' => (string) ($row['product'] ?? ''),
+        'price' => (int) ($row['price'] ?? 0),
+        'status' => $status,
+        'time' => (string) ($row['time'] ?? ''),
+        'pending' => $status === 'unpaid',
+    ];
+}
+
+/**
+ * Merge invoice and service_other rows into one normalized list, newest first.
+ * time_sell/time are VARCHAR: numeric timestamps and legacy datetime text are
+ * both accepted; unparseable times sort last.
+ */
+function mini_order_history_merge(array $invoiceRows, array $serviceRows): array
+{
+    $items = [];
+    foreach ($invoiceRows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $row['status_raw'] = $row['Status'] ?? '';
+        $row['id'] = $row['id_invoice'] ?? '';
+        $row['product'] = $row['name_product'] ?? '';
+        $row['price'] = $row['price_product'] ?? 0;
+        $row['time'] = $row['time_sell'] ?? '';
+        $items[] = mini_order_history_row($row, 'invoice');
+    }
+    foreach ($serviceRows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $row['status_raw'] = $row['status'] ?? '';
+        $row['product'] = $row['type'] ?? '';
+        $items[] = mini_order_history_row($row, 'service');
+    }
+    $decorated = [];
+    foreach ($items as $item) {
+        $decorated[] = ['item' => $item, 'ts' => mini_invoice_time_ts($item['time'])];
+    }
+    usort($decorated, static function (array $a, array $b): int {
+        if ($a['ts'] === null && $b['ts'] === null) {
+            return 0;
+        }
+        if ($a['ts'] === null) {
+            return 1;
+        }
+        if ($b['ts'] === null) {
+            return -1;
+        }
+        return $b['ts'] <=> $a['ts'];
+    });
+    return array_values(array_map(static function (array $entry): array {
+        return $entry['item'];
+    }, $decorated));
+}
+
+/** Applies the optional order_history status filter to normalized items. */
+function mini_order_history_filter(array $items, string $filter): array
+{
+    if ($filter === '') {
+        return $items;
+    }
+    return array_values(array_filter($items, static function (array $item) use ($filter): bool {
+        if ($filter === 'pending') {
+            return $item['pending'] === true;
+        }
+        return $item['status'] === $filter;
+    }));
+}
+
+/**
+ * The caller's complete order history: every invoice status plus the
+ * service_other add-on purchases, merged, filtered and paginated.
+ */
+function mini_order_history(array $data, string $method): void
+{
+    global $pdo, $usercheck;
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $userId = $usercheck['id'] ?? null;
+    if (!is_scalar($userId) || (string) $userId === '') {
+        echo json_encode(['status' => false, 'msg' => 'User invalid', 'obj' => []]);
+        return;
+    }
+    [$page, $limit] = mini_history_pagination($data);
+    $filter = mini_order_filter_normalize(mini_scalar_str($data, 'status'));
+
+    // Both legs are scoped to the authenticated caller; only the columns that
+    // feed the public row leave the database.
+    $stmt = $pdo->prepare('SELECT id_invoice, username, name_product, price_product, Status, time_sell
+        FROM invoice WHERE id_user = ?');
+    $stmt->execute([(string) $userId]);
+    $invoiceRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $stmt = $pdo->prepare('SELECT id, username, type, price, status, time
+        FROM service_other WHERE id_user = ?');
+    $stmt->execute([(string) $userId]);
+    $serviceRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $items = mini_order_history_filter(
+        mini_order_history_merge(
+            is_array($invoiceRows) ? $invoiceRows : [],
+            is_array($serviceRows) ? $serviceRows : []
+        ),
+        $filter
+    );
+    $totalItems = count($items);
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => array_values(array_slice($items, ($page - 1) * $limit, $limit)),
+        'meta' => [
+            'currentPage' => $page,
+            'totalPages' => $totalItems > 0 ? (int) ceil($totalItems / $limit) : 0,
+            'totalItems' => $totalItems,
+            'limit' => $limit,
+        ],
+    ]);
+}
+
 function mini_order_status(array $data, string $method): void
 {
     global $pdo, $usercheck;
@@ -2893,11 +3109,54 @@ function mini_payment_history(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'User invalid', 'obj' => []]);
         return;
     }
+    [$page, $limit] = mini_history_pagination($data);
+    $filter = strtolower(trim(mini_scalar_str($data, 'status')));
+
+    // Main-bot payments only, exactly like the original wallet history. The
+    // status filter is either one of the app's groups or a raw payment status.
+    $where = "id_user = :user_id AND (bottype IS NULL OR bottype = '')";
+    $params = [':user_id' => (string) $userId];
+    $groups = [
+        'pending' => "LOWER(COALESCE(payment_Status, '')) IN ('unpaid', 'waiting') AND (refunded_at IS NULL OR refunded_at = '')",
+        'paid' => "LOWER(COALESCE(payment_Status, '')) = 'paid' AND (refunded_at IS NULL OR refunded_at = '')",
+        'failed' => "LOWER(COALESCE(payment_Status, '')) IN ('reject', 'rejected', 'expire')",
+        'refunded' => "refunded_at IS NOT NULL AND refunded_at <> ''",
+    ];
+    if ($filter !== '') {
+        if (isset($groups[$filter])) {
+            $where .= ' AND ' . $groups[$filter];
+        } else {
+            $where .= " AND LOWER(COALESCE(payment_Status, '')) = :status";
+            $params[':status'] = $filter;
+        }
+    }
+
+    $countStmt = $pdo->prepare("SELECT COUNT(*) FROM Payment_report WHERE $where");
+    $countStmt->execute($params);
+    $totalItems = (int) $countStmt->fetchColumn();
+
     $stmt = $pdo->prepare("SELECT id_order, price, Payment_Method, payment_Status, time, reconciled, refunded_at
-        FROM Payment_report WHERE id_user = ? AND (bottype IS NULL OR bottype = '') ORDER BY id DESC LIMIT 20");
-    $stmt->execute([(string) $userId]);
+        FROM Payment_report WHERE $where ORDER BY id DESC LIMIT :limit OFFSET :offset");
+    foreach ($params as $key => $value) {
+        $stmt->bindValue($key, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', ($page - 1) * $limit, PDO::PARAM_INT);
+    $stmt->execute();
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => is_array($rows) ? $rows : []]);
+
+    // obj keeps the original row shape; meta is additive for the paged list.
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => is_array($rows) ? $rows : [],
+        'meta' => [
+            'currentPage' => $page,
+            'totalPages' => $totalItems > 0 ? (int) ceil($totalItems / $limit) : 0,
+            'totalItems' => $totalItems,
+            'limit' => $limit,
+        ],
+    ]);
 }
 
 /**
@@ -3717,6 +3976,7 @@ match ($action) {
     'usertest' => mini_usertest($data, $method),
     'wallet_topup' => mini_wallet_topup($data, $method),
     'order_status' => mini_order_status($data, $method),
+    'order_history' => mini_order_history($data, $method),
     'payment_history' => mini_payment_history($data, $method),
     'agent_overview' => mini_agent_overview($data, $method),
     'agent_stats' => mini_agent_stats($data, $method),

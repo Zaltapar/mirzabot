@@ -129,6 +129,28 @@ export interface PaymentHistoryItem {
   refunded_at: string | null
 }
 
+/**
+ * One row of the merged order history: an invoice or a service_other add-on.
+ * `status` is normalized server-side (active, unpaid, expired, on_hold,
+ * removed, failed, unknown) and `pending` marks an unpaid row.
+ */
+export interface OrderHistoryItem {
+  kind: 'invoice' | 'service'
+  id: string
+  username: string
+  product: string
+  price: string | number
+  status: string
+  time: string
+  pending: boolean
+}
+
+/** One accumulated page of a history list. */
+export interface HistoryPage<T> {
+  items: T[]
+  meta?: PaginationMeta
+}
+
 export interface SupportTicket {
   Tracking: string
   name_departman: string
