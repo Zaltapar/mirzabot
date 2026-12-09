@@ -98,4 +98,204 @@ try {
 }
 check('verify.php issues tokens via shared helper', strpos(src($root . '/api/verify.php'), 'issue_miniapp_token(') !== false);
 
+// --- Task 4: POST /api/widget_verify endpoint ---
+$endpoint = src($root . '/api/widget_verify.php');
+check('widget endpoint gates on browser_login_enabled before anything', strpos($endpoint, 'browser_login_enabled') !== false);
+check('widget endpoint enforces Origin/Referer host', strpos($endpoint, '$domainhosts') !== false);
+check('widget endpoint verifies the signature via the shared validator', strpos($endpoint, 'validate_telegram_login_widget(') !== false);
+check('widget endpoint is POST-only', strpos($endpoint, 'REQUEST_METHOD') !== false);
+check('widget endpoint rate-limits by ip before hash check', strpos($endpoint, "'widget_verify_ip'") !== false);
+check('widget endpoint rate-limits by telegram id', strpos($endpoint, "'widget_verify_id'") !== false);
+check('widget endpoint claims single-use replay', strpos($endpoint, 'claim_widget_replay_once(') !== false);
+check('widget endpoint creates first-login user with bot defaults', strpos($endpoint, 'INSERT IGNORE INTO user') !== false);
+check('widget endpoint order: feature gate before origin check',
+    strpos($endpoint, 'browser_login_enabled') !== false && strpos($endpoint, 'HTTP_ORIGIN') !== false
+    && strpos($endpoint, 'browser_login_enabled') < strpos($endpoint, 'HTTP_ORIGIN'));
+check('widget endpoint order: ip rate limit before signature check',
+    strpos($endpoint, "'widget_verify_ip'") < strpos($endpoint, 'validate_telegram_login_widget('));
+check('widget endpoint order: replay claim before token issuance',
+    strpos($endpoint, 'claim_widget_replay_once(') < strpos($endpoint, 'issue_miniapp_token('));
+
+$widgetMatrixPdo = null;
+$widgetDsn = getenv('MIRZA_TEST_PDO_DSN');
+if ($widgetDsn === false || $widgetDsn === '') {
+    echo "[SKIP] widget endpoint functional matrix (set MIRZA_TEST_PDO_DSN to run against a live MySQL)\n";
+} else {
+    try {
+        $widgetMatrixPdo = new PDO($widgetDsn, getenv('MIRZA_TEST_DB_USER') ?: null, getenv('MIRZA_TEST_DB_PASS') ?: null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    } catch (Throwable $e) {
+        echo "[SKIP] widget endpoint functional matrix (could not connect: " . $e->getMessage() . ")\n";
+        $widgetMatrixPdo = null;
+    }
+}
+
+if ($widgetMatrixPdo) {
+    // Build signed payloads against the install's real bot token and serve the
+    // endpoint through php -S (the tester host's config.php must be installed;
+    // a broken install skips the matrix instead of failing it).
+    $cfgSrc = src($root . '/config.php');
+    $botTokenTest = (string) (preg_match("/\\\$APIKEY\s*=\s*'([^']*)'/", $cfgSrc, $m) ? $m[1] : '');
+    $testDomainHost = (string) (preg_match("/\\\$domainhosts\s*=\s*'([^']*)'/", $cfgSrc, $m) ? $m[1] : '');
+    $expectedHost = parse_url('//' . $testDomainHost, PHP_URL_HOST) ?: $testDomainHost;
+    if ($botTokenTest === '' || $testDomainHost === '') {
+        echo "[SKIP] widget endpoint functional matrix (config.php is not installed)\n";
+    } else {
+        $widgetSign = static function (array $fields, string $secret): string {
+            $lines = [];
+            foreach ($fields as $key => $value) {
+                if ($key === 'hash' || !is_scalar($value) || $value === '' || $value === null) {
+                    continue;
+                }
+                $lines[] = $key . '=' . $value;
+            }
+            sort($lines, SORT_STRING);
+            return hash_hmac('sha256', implode("\n", $lines), hash('sha256', $secret, true));
+        };
+        $widgetUser = [
+            'id' => '990000001',
+            'username' => 'widget_smoke',
+            'first_name' => 'Widget',
+            'auth_date' => time(),
+        ];
+        $widgetUser['hash'] = $widgetSign($widgetUser, $botTokenTest);
+
+        $routerDir = sys_get_temp_dir() . '/mirza_widget_router_' . getmypid();
+        @mkdir($routerDir);
+        $routerFile = $routerDir . '/router.php';
+        file_put_contents($routerFile, '<?php' . "\n" . '$uri = parse_url($_SERVER[\'REQUEST_URI\'], PHP_URL_PATH);' . "\n" . 'if ($uri === \'/api/widget_verify\') { require ' . var_export($root . '/api/widget_verify.php', true) . '; return true; }' . "\n" . 'http_response_code(404);' . "\n");
+        $port = 18000 + random_int(0, 999);
+        $server = proc_open(['php', '-S', '127.0.0.1:' . $port, '-t', $routerDir, $routerFile], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $routerDir);
+        if ($server === false) {
+            echo "[SKIP] widget endpoint functional matrix (could not start php -S)\n";
+            $widgetMatrixPdo = null;
+        } else {
+            $widgetHttp = static function (string $method, string $url, array $headers, string $body) use ($port) {
+                $headerLines = [];
+                foreach ($headers as $pair) {
+                    $headerLines[] = $pair[0] . ': ' . $pair[1];
+                }
+                $context = stream_context_create(['http' => [
+                    'method' => $method,
+                    'header' => implode("\r\n", $headerLines),
+                    'content' => $body,
+                    'ignore_errors' => true,
+                    'timeout' => 10,
+                ]]);
+                $response = @file_get_contents($url, false, $context);
+                $status = 0;
+                foreach ($http_response_header ?? [] as $h) {
+                    if (preg_match('#^HTTP/\S+\s+(\d+)#', $h, $hm)) {
+                        $status = (int) $hm[1];
+                    }
+                }
+                return ['status' => $status, 'body' => $response === false ? '' : $response, 'json' => json_decode($response === false ? '' : $response, true)];
+            };
+            $postWidget = static function (array $payload, string $origin) use ($widgetHttp, $port, $root, $expectedHost) {
+                $headers = [['Content-Type', 'application/json']];
+                if ($origin !== '') {
+                    $headers[] = ['Origin', $origin];
+                }
+                return $widgetHttp('POST', 'http://127.0.0.1:' . $port . '/api/widget_verify', $headers, json_encode($payload));
+            };
+
+            // Sanity: the server must actually boot against a live DB.
+            $warmup = ['status' => 0, 'body' => ''];
+            for ($attempt = 0; $attempt < 25; $attempt++) {
+                $warmup = $postWidget(['id' => '1', 'auth_date' => time(), 'hash' => str_repeat('0', 64)], 'https://' . $expectedHost);
+                if ($warmup['status'] !== 0) {
+                    break;
+                }
+                usleep(200000);
+            }
+            if (strpos($warmup['body'], 'database connection failed') !== false || $warmup['status'] === 0) {
+                echo "[SKIP] widget endpoint functional matrix (server could not reach the database)\n";
+            } else {
+                $savedToggle = (string) ($widgetMatrixPdo->query("SELECT browser_login_enabled FROM setting LIMIT 1")->fetchColumn() ?: '0');
+                $widgetMatrixPdo->exec("DELETE FROM user WHERE id = '990000001'");
+                $widgetMatrixPdo->exec("DELETE FROM rate_limits WHERE (bucket = 'widget_verify_id' AND identifier LIKE 'id:990000001%') OR (bucket = 'widget_verify_ip' AND identifier LIKE 'ip:127.0.0.1%')");
+
+                $setToggle = static function (string $on) use ($widgetMatrixPdo) {
+                    $widgetMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '" . ($on === '1' ? '1' : '0') . "'");
+                };
+                $freshPayload = static function (int $authDate) use ($widgetUser, $botTokenTest, $widgetSign): array {
+                    $p = $widgetUser;
+                    $p['auth_date'] = $authDate;
+                    $p['hash'] = $widgetSign($p, $botTokenTest);
+                    return $p;
+                };
+
+                // A: kill-switch off -> 403 Browser login disabled
+                $setToggle('0');
+                $r = $postWidget($freshPayload(time()), 'https://' . $expectedHost);
+                check('widget matrix: toggle off -> 403 Browser login disabled',
+                    $r['status'] === 403 && ($r['json']['msg'] ?? '') === 'Browser login disabled' && ($r['json']['token'] ?? 'x') === null);
+
+                // B: wrong Origin host -> 403
+                $setToggle('1');
+                $r = $postWidget($freshPayload(time()), 'https://evil.example');
+                check('widget matrix: wrong Origin host -> 403', $r['status'] === 403 && ($r['json']['token'] ?? 'x') === null);
+
+                // H: no Origin and no Referer -> 403
+                $r = $postWidget($freshPayload(time()), '');
+                check('widget matrix: absent Origin/Referer -> 403', $r['status'] === 403);
+
+                // G: GET -> 405
+                $r = $widgetHttp('GET', 'http://127.0.0.1:' . $port . '/api/widget_verify', [['Origin', 'https://' . $expectedHost]], '');
+                check('widget matrix: GET -> 405', $r['status'] === 405);
+
+                // C: valid payload + same origin -> 200 + token + user_id + row defaults
+                $payloadC = $freshPayload(time());
+                $r = $postWidget($payloadC, 'https://' . $expectedHost);
+                $tokenC = $r['json']['token'] ?? '';
+                $claimedHashes = [hash('sha256', $payloadC['hash'])];
+                check('widget matrix: valid payload -> 200 with token and user_id',
+                    $r['status'] === 200 && ($r['json']['status'] ?? false) === true
+                    && is_string($tokenC) && strlen($tokenC) === 40 && ($r['json']['user_id'] ?? '') === '990000001');
+                $row = $widgetMatrixPdo->query("SELECT agent, Balance, User_Status, step, number, register FROM user WHERE id = '990000001'")->fetch(PDO::FETCH_ASSOC);
+                check('widget matrix: first-login row carries bot defaults',
+                    is_array($row) && $row['agent'] === 'f' && $row['Balance'] === '0' && $row['User_Status'] === 'Active'
+                    && $row['step'] === 'none' && $row['number'] === 'none' && (int) $row['register'] > 0);
+                $replayRow = $widgetMatrixPdo->query("SELECT COUNT(*) FROM widget_replay WHERE hash = '" . hash('sha256', $payloadC['hash']) . "'")->fetchColumn();
+                check('widget matrix: payload hash claimed in widget_replay', (int) $replayRow === 1);
+
+                // D: identical payload replayed -> 403
+                $r = $postWidget($payloadC, 'https://' . $expectedHost);
+                check('widget matrix: identical payload replay -> 403', $r['status'] === 403 && ($r['json']['msg'] ?? '') === 'Payload already used');
+
+                // E: second fresh payload -> 200 with the SAME unexpired token.
+                // Distinct auth_date offsets so the payloads (and their
+                // single-use claims) never collide with C within the same second.
+                $payloadE = $freshPayload(time() + 5);
+                $r = $postWidget($payloadE, 'https://' . $expectedHost);
+                if ($r['status'] === 200) {
+                    $claimedHashes[] = hash('sha256', $payloadE['hash']);
+                }
+                check('widget matrix: fresh payload reuses the unexpired token',
+                    $r['status'] === 200 && ($r['json']['token'] ?? '') === $tokenC);
+
+                // F: blocked user still gets a token here (402 comes from miniapp per-request)
+                $widgetMatrixPdo->exec("UPDATE user SET User_Status = 'block' WHERE id = '990000001'");
+                $payloadF = $freshPayload(time() + 10);
+                $r = $postWidget($payloadF, 'https://' . $expectedHost);
+                if ($r['status'] === 200) {
+                    $claimedHashes[] = hash('sha256', $payloadF['hash']);
+                }
+                check('widget matrix: blocked user -> 200 token issued (parity: block check is per-request in miniapp)',
+                    $r['status'] === 200 && ($r['json']['token'] ?? '') === $tokenC);
+
+                // Cleanup
+                $widgetMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '" . $savedToggle . "'");
+                $widgetMatrixPdo->exec("DELETE FROM user WHERE id = '990000001'");
+                foreach ($claimedHashes as $claimedHash) {
+                    $widgetMatrixPdo->exec("DELETE FROM widget_replay WHERE hash = '" . $claimedHash . "'");
+                }
+            }
+            proc_terminate($server);
+            proc_close($server);
+            @unlink($routerFile);
+            @rmdir($routerDir);
+        }
+    }
+}
+
 exit($fail === 0 ? 0 : 1);
