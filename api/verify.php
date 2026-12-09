@@ -269,29 +269,10 @@ if (!$idLimit['allowed'] || !$ipLimit['allowed']) {
 }
 rate_limit_cleanup($pdo);
 
-$tokenTtl = 43200; // 12 hours
-$existing = select('user', 'token, token_expires_at', 'id', $userId, 'select');
-$currentToken = is_array($existing) ? (string) ($existing['token'] ?? '') : '';
-$currentExpiry = is_array($existing) ? (int) ($existing['token_expires_at'] ?? 0) : 0;
-if ($currentToken === '' || $currentExpiry <= time()) {
-    try {
-        $randomString = bin2hex(random_bytes(20));
-    } catch (Exception $exception) {
-        error_log('Failed to generate random token: ' . $exception->getMessage());
-        respond_json(500, [
-            'status' => false,
-            'msg' => 'Failed to generate session token',
-            'token' => null,
-        ]);
-    }
-    $expiresAt = time() + $tokenTtl;
-    $rotate = $pdo->prepare("UPDATE user SET token = ?, token_expires_at = ? WHERE id = ? AND (token IS NULL OR token = '' OR token_expires_at IS NULL OR token_expires_at <= ?)");
-    $rotate->execute([$randomString, $expiresAt, $userId, time()]);
-}
-$fresh = select('user', 'token', 'id', $userId, 'select', ['cache' => false]);
-$randomString = (string) (is_array($fresh) ? ($fresh['token'] ?? '') : '');
-if ($randomString === '') {
-    respond_json(500, ['status' => false, 'msg' => 'Could not issue a token']);
+try {
+    $randomString = issue_miniapp_token($pdo, $userId);
+} catch (RuntimeException $e) {
+    respond_json(500, ['status' => false, 'msg' => $e->getMessage(), 'token' => null]);
 }
 
 respond_json(200, [

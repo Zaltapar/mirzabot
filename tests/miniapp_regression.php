@@ -46,15 +46,19 @@ $topupSrc = between($miniapp, 'function mini_wallet_topup', 'function mini_payme
 check('verify uses the shared rate limiter', strpos($verify, 'rate_limit_check(') !== false);
 check('verify rate-limits by telegram id and ip', strpos($verify, "'verify'") !== false && strpos($verify, "'verify_ip'") !== false);
 check('verify rejects future auth_date with skew', strpos($verify, 'auth_date') !== false && strpos($verify, 'time() + 300') !== false);
-check('token rotation is conditional', strpos($verify, 'token_expires_at') !== false && strpos($verify, "IS NULL OR") !== false);
-$verifyReRead = false;
-foreach (explode("\n", $verify) as $verifyLine) {
+// Token issuance was extracted into the shared helper (browser-mode Task 3);
+// the conditional rotation and the uncached re-read now live in api/login_widget.php.
+$tokenHelper = src($root . '/api/login_widget.php');
+check('token rotation is conditional', strpos($tokenHelper, 'token_expires_at') !== false && strpos($tokenHelper, "IS NULL OR") !== false);
+$tokenHelperReRead = false;
+foreach (explode("\n", $tokenHelper) as $verifyLine) {
     if (strpos($verifyLine, "select('user'") !== false && strpos($verifyLine, "'cache' => false") !== false) {
-        $verifyReRead = true;
+        $tokenHelperReRead = true;
         break;
     }
 }
-check('token is re-read after rotation', $verifyReRead);
+check('token is re-read after rotation', $tokenHelperReRead);
+check('verify issues tokens through the shared helper', strpos($verify, 'issue_miniapp_token(') !== false);
 check('rate limiter hashes identifiers', strpos($rate, 'hash(') !== false);
 check('rate limiter cleans old windows', strpos($rate, 'DELETE FROM rate_limits') !== false);
 check('rate limiter fails open on database errors', strpos($rate, 'try {') !== false && strpos($rate, 'catch (Throwable') !== false && strpos($rate, "'allowed' => true") !== false && strpos($rate, 'error_log(') !== false);
