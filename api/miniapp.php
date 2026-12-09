@@ -2479,13 +2479,17 @@ function mini_feature_status(array $data, string $method): void
     $features['terms_accepted'] = ((string) ($usercheck['terms_accepted'] ?? '0')) === '1';
     $features['test_account_available'] = ((int) ($usercheck['limit_usertest'] ?? 0)) > 0;
     // Standalone website (browser mode): additive fields, both modes. The
-    // widget username is public information (the SPA uses it for the Login
-    // Widget script and the t.me fallback link).
+    // widget username is public information (the SPA uses it for the t.me
+    // fallback link), and so is the OIDC client id — the Login Widget script
+    // tag needs it in data-client-id (core.telegram.org/widgets/login).
     $browserLoginOn = ((string) ($setting['browser_login_enabled'] ?? '0')) === '1';
     $features['browser_login_enabled'] = $browserLoginOn;
     if ($browserLoginOn) {
         $botOverride = ltrim(trim((string) ($setting['browser_login_bot_username'] ?? '')), '@');
         $features['bot_username'] = $botOverride !== '' ? $botOverride : ltrim((string) $usernamebot, '@');
+        // Digits-only, always a string ('' when the setting is unset): the
+        // frontend gate is `browser_oidc_client_id !== ''`.
+        $features['browser_oidc_client_id'] = preg_replace('/\D+/', '', (string) ($setting['oidc_client_id'] ?? ''));
     }
     echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => $features]);
 }

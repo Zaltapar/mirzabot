@@ -69,6 +69,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
             update("setting", "card_protect_content", isset($_POST['card_protect_content']) ? '1' : '0');
             update("setting", "browser_login_enabled", isset($_POST['browser_login_enabled']) ? '1' : '0');
             update("setting", "browser_login_bot_username", trim((string) ($_POST['browser_login_bot_username'] ?? '')));
+            // OIDC Login Widget credentials. The client id is digits-only;
+            // the secret is stored verbatim, EXCEPT the re-display mask
+            // ('••••••') which means "keep the current secret".
+            $oidcClientId = preg_replace('/\D+/', '', (string) ($_POST['oidc_client_id'] ?? ''));
+            update("setting", "oidc_client_id", $oidcClientId);
+            $oidcClientSecret = trim((string) ($_POST['oidc_client_secret'] ?? ''));
+            if ($oidcClientSecret !== '' && $oidcClientSecret !== '••••••') {
+                update("setting", "oidc_client_secret", $oidcClientSecret);
+            }
             flash('success', 'Automation settings saved.');
         } catch (Throwable $e) {
             error_log('settings automation save: ' . $e->getMessage());
@@ -221,6 +230,17 @@ try {
     $browserLoginBotUsername = (string) ($browserSettings['browser_login_bot_username'] ?? '');
 } catch (Throwable $e) {
     // Keep the safe defaults when the columns are not migrated yet.
+}
+// OIDC columns live in a later migration; select them separately so an
+// install that has not run it still renders the legacy fields above.
+$oidcClientId = '';
+$oidcClientSecretSet = false;
+try {
+    $oidcSettings = db_fetch($pdo, "SELECT oidc_client_id, oidc_client_secret FROM setting LIMIT 1");
+    $oidcClientId = trim((string) ($oidcSettings['oidc_client_id'] ?? ''));
+    $oidcClientSecretSet = (string) ($oidcSettings['oidc_client_secret'] ?? '') !== '';
+} catch (Throwable $e) {
+    // Unmigrated: both stay at the empty defaults.
 }
 
 $botStatus = 'botstatuson';
@@ -593,6 +613,19 @@ include __DIR__ . '/inc/layout_head.php';
                     <input type="text" name="browser_login_bot_username" class="input" dir="ltr"
                         maxlength="100" value="<?= htmlspecialchars($browserLoginBotUsername) ?>">
                     <span class="field-hint">Empty means "use the bot username from config".</span>
+                </div>
+                <div class="field" style="margin-bottom:14px">
+                    <label><?= htmlspecialchars($textbotlang['panel']['settingsOidcClientIdLabel'] ?? 'Telegram OIDC Client ID') ?></label>
+                    <input type="number" name="oidc_client_id" class="input" dir="ltr" min="0"
+                        value="<?= htmlspecialchars($oidcClientId) ?>">
+                    <span class="field-hint"><?= htmlspecialchars($textbotlang['panel']['settingsOidcHint'] ?? 'Register your Allowed URLs / Redirect URI https://bot.zalli.ir/app/ and Trusted Origin in BotFather → Login Widget. Signing: RS256.') ?></span>
+                </div>
+                <div class="field" style="margin-bottom:14px">
+                    <label><?= htmlspecialchars($textbotlang['panel']['settingsOidcClientSecretLabel'] ?? 'Telegram OIDC Client Secret') ?></label>
+                    <input type="password" name="oidc_client_secret" class="input" dir="ltr"
+                        maxlength="200" value="<?= $oidcClientSecretSet ? '••••••' : '' ?>"
+                        autocomplete="new-password">
+                    <span class="field-hint"><?= htmlspecialchars($textbotlang['panel']['settingsOidcClientSecretHint'] ?? 'Stored server-side only; leaving the mask unchanged keeps the current secret.') ?></span>
                 </div>
                 <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save</button>
             </form>

@@ -204,5 +204,11 @@ return [
         // Optional Login Widget username override; '' falls back to
         // $usernamebot from config.php (trimmed of '@').
         ['browser_login_bot_username', '', 'VARCHAR(100)'],
+        // OIDC Login Widget client credentials (core.telegram.org/widgets/
+        // login). The client id is public (feature_status exposes it to the
+        // widget script tag); the client secret is server-side only and is
+        // never sent to the browser.
+        ['oidc_client_id', '', 'VARCHAR(20) NULL'],
+        ['oidc_client_secret', '', 'VARCHAR(200) NULL'],
     ],
 ];
