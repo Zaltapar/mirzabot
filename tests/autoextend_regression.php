@@ -184,7 +184,8 @@ function languagechange($dir, $lang)
         'autoRenewPanelGone', 'autoRenewPanelDown', 'autoRenewProductGone',
         'autoRenewNotFound', 'autoRenewPriceHold', 'autoRenewBalanceLow',
         'autoRenewExtendFailed', 'autoRenewDisabled', 'autoRenewSuccess',
-        'autoRenewPriceNote',
+        'autoRenewPriceNote', 'autoRenewRecharged', 'autoRenewReasonBalance',
+        'autoRenewReasonPanel', 'autoRenewReasonConfig',
     ];
     $extend = [];
     foreach ($keys as $key) {
@@ -319,6 +320,8 @@ function mkInvoice(array $overrides = []): array
         'auto_extend' => '1',
         'auto_extend_msg_at' => 0,
         'auto_extend_spec' => null,
+        'auto_extend_retries' => 1,
+        'auto_extend_attempts' => 0,
         'time_cron' => 0,
         'Status' => 'active',
         'bottype' => null,
@@ -753,6 +756,152 @@ autoExtendReport(currentInvoice(), 'price rose 1000 -> 2000 Toman; held by price
 $reportText = (string) ($GLOBALS['TEST']['reports'][0]['text'] ?? '');
 check('report keeps both dynamic prices', strpos($reportText, '1000') !== false && strpos($reportText, '2000') !== false);
 check('report translates the price-rise label', strpos($reportText, 'قیمت از') !== false);
+
+/* ------------------------------------------------------------------ *
+ * (h) Retry budget: clamp, attempts, stop at cap, reset on success
+ * ------------------------------------------------------------------ */
+
+section('(h) retry budget');
+
+check('a stored retry count is clamped to the hard cap of 2', autoExtendRetryLimit(['auto_extend_retries' => 9]) === 2);
+check('a negative stored retry count clamps to 0', autoExtendRetryLimit(['auto_extend_retries' => -3]) === 0);
+check('a missing retry count defaults to 1', autoExtendRetryLimit(['id_invoice' => 'X']) === 1);
+check(
+    'stored retry counts 0/1/2 are kept as-is',
+    autoExtendRetryLimit(['auto_extend_retries' => '0']) === 0
+    && autoExtendRetryLimit(['auto_extend_retries' => '1']) === 1
+    && autoExtendRetryLimit(['auto_extend_retries' => '2']) === 2
+);
+
+// One retry: the second failure exhausts the budget.
+setupWorking(['auto_extend_retries' => 1]);
+PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'temporary panel error'];
+runProcess(currentInvoice());
+check('a failed renewal increments auto_extend_attempts', (int) currentInvoice()['auto_extend_attempts'] === 1);
+check('auto-renew stays on while a retry remains', currentInvoice()['auto_extend'] === '1');
+runProcess(currentInvoice());
+check('the retry budget stops at retries + 1 attempts', (int) currentInvoice()['auto_extend_attempts'] === 2);
+check('auto-renew is disabled once the retry budget is exhausted', currentInvoice()['auto_extend'] === '0');
+check('the exhaustion notice is sent exactly once', messagesContaining('autoRenewDisabled') === 1);
+runProcess(currentInvoice());
+check(
+    'a disabled invoice is not processed again',
+    (int) currentInvoice()['auto_extend_attempts'] === 2 && messagesContaining('autoRenewDisabled') === 1
+);
+
+// Zero retries: the first failure disables.
+setupWorking(['auto_extend_retries' => 0]);
+PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'timeout'];
+runProcess(currentInvoice());
+check(
+    'zero retries disables auto-renew after the first failure',
+    currentInvoice()['auto_extend'] === '0' && (int) currentInvoice()['auto_extend_attempts'] === 1
+);
+
+// A stored value above the hard cap must still behave like 2.
+setupWorking(['auto_extend_retries' => 5]);
+PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'timeout'];
+runProcess(currentInvoice());
+runProcess(currentInvoice());
+check(
+    'a stored value above the cap still allows only the capped retries',
+    currentInvoice()['auto_extend'] === '1' && (int) currentInvoice()['auto_extend_attempts'] === 2
+);
+runProcess(currentInvoice());
+check(
+    'the hard cap disables after 2 retries (3 attempts)',
+    currentInvoice()['auto_extend'] === '0' && (int) currentInvoice()['auto_extend_attempts'] === 3
+);
+
+// A success resets the counter.
+setupWorking(['auto_extend_retries' => 2, 'auto_extend_attempts' => 2]);
+PanelRegistry::$driver->extendResult = ['status' => true, 'msg' => 'ok'];
+runProcess(currentInvoice());
+check('a successful renewal resets attempts to 0', (int) currentInvoice()['auto_extend_attempts'] === 0);
+
+// A balance failure stores its reason so a later recharge can be detected.
+setupWorking(['auto_extend_retries' => 2]);
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['user'][7]['Balance'] = 10;
+$GLOBALS['TEST']['deduct_ok'] = false;
+runProcess(currentInvoice());
+$metaAfterBalance = json_decode((string) currentInvoice()['auto_extend_spec'], true);
+check('a balance failure increments attempts', (int) currentInvoice()['auto_extend_attempts'] === 1);
+check('a balance failure records its reason category', ($metaAfterBalance['renew_fail_reason'] ?? '') === 'balance');
+check('no recharge hint is sent while the wallet is still short', messagesContaining('autoRenewRecharged') === 0);
+
+// Recharge before the next attempt: hint once, then the retry succeeds.
+$GLOBALS['TEST']['rows']['user'][7]['Balance'] = 1000000;
+$GLOBALS['TEST']['deduct_ok'] = true;
+PanelRegistry::$driver->extendResult = ['status' => true, 'msg' => 'ok'];
+runProcess(currentInvoice());
+check('a recharge before the next attempt sends the retry hint', messagesContaining('autoRenewRecharged') === 1);
+check('the successful retry resets attempts', (int) currentInvoice()['auto_extend_attempts'] === 0);
+
+// The hint is deduped per retry episode.
+setupWorking(['auto_extend_attempts' => 1]);
+persistSpec(json_encode(['price_lock' => 1, 'renew_fail_reason' => 'balance']));
+$hintInvoice = currentInvoice();
+$hintUser = mkUser();
+autoExtendMaybeRechargeHint($hintInvoice, $hintUser, 100000.0);
+autoExtendMaybeRechargeHint($hintInvoice, $hintUser, 100000.0);
+check('the recharge hint is not repeated for the same retry episode', messagesContaining('autoRenewRecharged') === 1);
+
+/* ------------------------------------------------------------------ *
+ * (i) Setup asks for the retry budget (static checks)
+ * ------------------------------------------------------------------ */
+
+section('(i) setup asks for the retry budget');
+
+$indexSrc = (string) file_get_contents(__DIR__ . '/../index.php');
+$functionSrc = (string) file_get_contents(__DIR__ . '/../function.php');
+$invoiceSchemaSrc = (string) file_get_contents(__DIR__ . '/../db/tables/invoice.php');
+
+check('index.php handles the autoextretry callback', strpos($indexSrc, "preg_match('/^autoextretry_([0-2])_(\\w+)/'") !== false);
+check(
+    'the retry question is asked after the price policy',
+    strpos($indexSrc, 'promptAutoExtendRetries') !== false
+    && strpos($indexSrc, 'autoextprice_') < strpos($indexSrc, 'autoextretry_')
+);
+check('function.php defines the retry prompt', strpos($functionSrc, 'function promptAutoExtendRetries') !== false);
+check(
+    'function.php offers 0, 1 and 2 retries',
+    strpos($functionSrc, 'autoextretry_0_') !== false
+    && strpos($functionSrc, 'autoextretry_1_') !== false
+    && strpos($functionSrc, 'autoextretry_2_') !== false
+);
+check('function.php persists the retry budget', strpos($functionSrc, 'auto_extend_retries') !== false);
+check('function.php resets attempts when auto-renew is enabled', strpos($functionSrc, 'auto_extend_attempts') !== false);
+check(
+    'invoice schema declares the retry column with default 1',
+    strpos($invoiceSchemaSrc, "['auto_extend_retries', '1', 'INT NOT NULL DEFAULT 1']") !== false
+);
+check(
+    'invoice schema declares the attempts column with default 0',
+    strpos($invoiceSchemaSrc, "['auto_extend_attempts', '0', 'INT NOT NULL DEFAULT 0']") !== false
+);
+
+foreach (['fa', 'en'] as $localeName) {
+    $localeSrc = (string) file_get_contents(__DIR__ . '/../lang/' . $localeName . '.php');
+    check("$localeName asks how many retries", strpos($localeSrc, 'autoRenewRetriesAsk') !== false);
+    check("$localeName explains the retry after the first recharge", strpos($localeSrc, 'autoRenewRetriesNote') !== false);
+}
+foreach (['fa', 'en', 'ru', 'zh'] as $localeName) {
+    $localeSrc = (string) file_get_contents(__DIR__ . '/../lang/' . $localeName . '.php');
+    $disabledAt = strpos($localeSrc, "'autoRenewDisabled'");
+    $disabledBlock = $disabledAt === false ? '' : substr($localeSrc, $disabledAt, 600);
+    check(
+        "$localeName exhaustion notice includes {attempts} and {reason}",
+        strpos($disabledBlock, '{attempts}') !== false && strpos($disabledBlock, '{reason}') !== false
+    );
+    check("$localeName defines the recharge hint", strpos($localeSrc, 'autoRenewRecharged') !== false);
+    check("$localeName defines the balance reason", strpos($localeSrc, 'autoRenewReasonBalance') !== false);
+    check("$localeName defines the panel reason", strpos($localeSrc, 'autoRenewReasonPanel') !== false);
+    check("$localeName defines the config reason", strpos($localeSrc, 'autoRenewReasonConfig') !== false);
+}
+$faSrc = (string) file_get_contents(__DIR__ . '/../lang/fa.php');
+check('fa explains that renewal retries after the first wallet recharge', strpos($faSrc, 'پس از اولین شارژ کیف پول') !== false);
 
 /* ------------------------------------------------------------------ *
  * Result

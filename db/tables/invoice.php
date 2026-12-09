@@ -41,5 +41,7 @@ return [
         ['auto_extend', '0', 'VARCHAR(10)'],
         ['auto_extend_msg_at', null, 'INT(11) NULL'],
         ['auto_extend_spec', null, 'VARCHAR(500) NULL'],
+        ['auto_extend_retries', '1', 'INT NOT NULL DEFAULT 1'],
+        ['auto_extend_attempts', '0', 'INT NOT NULL DEFAULT 0'],
     ],
 ];

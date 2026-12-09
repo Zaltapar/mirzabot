@@ -1,5 +1,8 @@
 <?php
-const AUTOEXTEND_MAX_FAILS = 3;
+// Retry policy: a failed renewal is retried at most this many times, no matter
+// what the per-invoice setting says (AUTOEXTEND_MAX_RETRIES is a hard cap).
+const AUTOEXTEND_MAX_RETRIES = 2;
+const AUTOEXTEND_DEFAULT_RETRIES = 1;
 const AUTOEXTEND_VOLUME_THRESHOLD_BYTES = 104857600; // 100MB of traffic left
 const AUTOEXTEND_TIME_THRESHOLD_SECONDS = 3600; // 1 hour to expiry
 const AUTOEXTEND_REPORT_THROTTLE = 259200; // 3 days
@@ -57,6 +60,17 @@ foreach ($invoices as $invoice) {
         autoExtendProcess($invoice, $ManagePanel, 0, $now, $throttleSeconds);
     } catch (Throwable $e) {
         error_log('mirza autoextend: invoice ' . $invoice['id_invoice'] . ': ' . $e->getMessage());
+        try {
+            // Re-read the row: the snapshot may be stale if the exception was
+            // thrown after a successful renewal/reset. An unexpected exception
+            // counts as a failed attempt too, so it can never retry forever.
+            $current = select("invoice", "*", "id_invoice", $invoice['id_invoice'], "select");
+            if ($current && (string) ($current['auto_extend'] ?? '1') === '1') {
+                autoExtendHandleFailure($current, 'exception: ' . $e->getMessage(), false, $throttleSeconds, (string) ($current['Service_location'] ?? ''), 'panel', 'panelDown');
+            }
+        } catch (Throwable $e2) {
+            error_log('mirza autoextend: failure bookkeeping failed: ' . $e2->getMessage());
+        }
     }
 }
 
@@ -66,6 +80,11 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
     // $windowSeconds is retained only for signature compatibility with the
     // regression harness. The old daywarn window clamp is gone; eligibility is
     // decided by the fixed thresholds below.
+    // A copy of a row that was already disabled (e.g. exhausted retries in a
+    // previous run) must not renew or notify again.
+    if ((string) ($invoice['auto_extend'] ?? '1') !== '1') {
+        return;
+    }
 
     $panel = select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
     if (!$panel) {
@@ -75,7 +94,7 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
         return;
     }
     if ($panel['status'] == "disabled") {
-        autoExtendNotify($invoice, 'autoRenewPanelDown', ['{username}' => $invoice['username']], $throttleSeconds);
+        autoExtendHandleFailure($invoice, 'panel disabled', false, $throttleSeconds, $panel['name_panel'], 'panel', 'panelDown');
         return;
     }
     $user = select("user", "*", "id", $invoice['id_user'], "select");
@@ -97,9 +116,9 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             autoExtendReport($invoice, 'config error: service missing on panel', $panel['name_panel'], $throttleSeconds);
             update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
         } else {
-            // Transient panel/network failure: notify (throttled) but keep
-            // auto-renew enabled so a temporary outage is not fatal.
-            autoExtendNotify($invoice, 'autoRenewPanelDown', ['{username}' => $invoice['username']], $throttleSeconds);
+            // Transient panel/network failure: counted like any other failed
+            // attempt, so it is retried only up to the invoice's retry budget.
+            autoExtendHandleFailure($invoice, $liveMsg !== '' ? $liveMsg : 'panel read failed', false, $throttleSeconds, $panel['name_panel'], 'panel', 'panelDown');
         }
         return;
     }
@@ -128,8 +147,7 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
         return;
     }
     if ($product === null) {
-        autoExtendNotify($invoice, 'autoRenewNotFound', ['{username}' => $invoice['username']], $throttleSeconds);
-        autoExtendReport($invoice, 'could not resolve product', $panel['name_panel'], $throttleSeconds);
+        autoExtendHandleFailure($invoice, 'could not resolve product', true, $throttleSeconds, $panel['name_panel'], 'config');
         return;
     }
     // Charge the same sale-adjusted price the auto-renew picker showed. The
@@ -155,30 +173,39 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
         }
         return;
     }
+    autoExtendMaybeRechargeHint($invoice, $user, $price);
     if ($price > 0 && !deductBalance($user, $price)) {
-        autoExtendNotify($invoice, 'autoRenewBalanceLow', [
-            '{username}' => $invoice['username'],
+        autoExtendHandleFailure($invoice, 'insufficient wallet balance', false, $throttleSeconds, $panel['name_panel'], 'balance', 'balanceLow', [
             '{need}' => number_format($price, 0),
             '{have}' => number_format((float) $user['Balance'], 0),
-        ], $throttleSeconds);
+        ]);
         return;
     }
     // Pass the already-resolved rows so ManagePanel::extend() does not repeat
     // the panel/product lookups with potentially stale codes.
-    $extend = $panelObj->extend($panel['Methodextend'], $product['Volume_constraint'], $product['Service_time'], $invoice['username'], $product['code_product'], $panel['code_panel'], $panel, $product);
+    try {
+        $extend = $panelObj->extend($panel['Methodextend'], $product['Volume_constraint'], $product['Service_time'], $invoice['username'], $product['code_product'], $panel['code_panel'], $panel, $product);
+    } catch (Throwable $e) {
+        // A panel driver exception is a failed attempt, not an uncaught crash:
+        // refund below and route it through the retry budget.
+        $extend = ['status' => false, 'msg' => 'exception: ' . $e->getMessage()];
+    }
     if (!is_array($extend) || empty($extend['status'])) {
         if ($price > 0) {
             addBalance($user['id'], $price);
         }
         $rawMsg = is_array($extend) ? ($extend['msg'] ?? 'unknown') : 'unknown';
         $errMsg = is_scalar($rawMsg) ? (string) $rawMsg : json_encode($rawMsg, JSON_UNESCAPED_UNICODE);
-        autoExtendHandleFailure($invoice, $errMsg, autoExtendIsConfigError($errMsg), $throttleSeconds, $panel['name_panel']);
+        $configError = autoExtendIsConfigError($errMsg);
+        autoExtendHandleFailure($invoice, $errMsg, $configError, $throttleSeconds, $panel['name_panel'], $configError ? 'config' : 'panel');
         return;
     }
     // A successful renewal resets the consecutive-failure bookkeeping.
+    update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
     $meta = autoExtendMeta($invoice);
-    unset($meta['renew_fail_count'], $meta['renew_fail_at']);
+    unset($meta['renew_fail_count'], $meta['renew_fail_at'], $meta['renew_fail_reason'], $meta['recharge_hint_attempts']);
     autoExtendSaveMeta($invoice, $meta);
+    $invoice['auto_extend_spec'] = json_encode($meta, JSON_UNESCAPED_UNICODE);
     $priceChangedLine = '';
     if (abs((float) $invoice['price_product'] - $price) > 0.009) {
         $texts = autoExtendUserTexts($invoice);
@@ -307,9 +334,10 @@ function autoExtendUserTexts($invoice)
 }
 
 /**
- * Bookkeeping lives inside the existing auto_extend_spec JSON column, so no new
- * DB column or migration is needed at cron runtime. Existing spec consumers
- * only read their own keys and ignore these extra ones.
+ * Retry/report bookkeeping lives inside the auto_extend_spec JSON column.
+ * Attempt counters and the retry setting live in their own invoice columns
+ * (auto_extend_attempts / auto_extend_retries); existing spec consumers only
+ * read their own keys and ignore the extra ones stored here.
  */
 function autoExtendMeta($invoice): array
 {
@@ -320,6 +348,67 @@ function autoExtendMeta($invoice): array
 function autoExtendSaveMeta($invoice, array $meta): void
 {
     update("invoice", "auto_extend_spec", json_encode($meta, JSON_UNESCAPED_UNICODE), "id_invoice", $invoice['id_invoice']);
+}
+
+/**
+ * Effective retry budget for an invoice. Missing/legacy values fall back to the
+ * default (1) and the stored value is always clamped to the hard cap (2), so a
+ * manually edited or corrupted row can never retry indefinitely.
+ */
+function autoExtendRetryLimit($invoice): int
+{
+    $stored = $invoice['auto_extend_retries'] ?? null;
+    if ($stored === null || $stored === '') {
+        return AUTOEXTEND_DEFAULT_RETRIES;
+    }
+    return max(0, min(AUTOEXTEND_MAX_RETRIES, (int) $stored));
+}
+
+/**
+ * Localized reason category shown in the final "auto-renew disabled" notice.
+ */
+function autoExtendReasonLabel($invoice, string $reason): string
+{
+    $keys = [
+        'balance' => 'autoRenewReasonBalance',
+        'panel' => 'autoRenewReasonPanel',
+        'config' => 'autoRenewReasonConfig',
+    ];
+    $texts = autoExtendUserTexts($invoice);
+    $key = $keys[$reason] ?? $keys['panel'];
+    return (string) ($texts['users']['extend'][$key] ?? $reason);
+}
+
+/**
+ * After a wallet top-up the next cron run may be able to retry a renewal that
+ * failed for lack of balance. Tell the user once per retry episode (deduped via
+ * the spec JSON) instead of spamming on every run.
+ */
+function autoExtendMaybeRechargeHint(array &$invoice, $user, float $price): void
+{
+    $attempts = (int) ($invoice['auto_extend_attempts'] ?? 0);
+    if ($attempts < 1 || $price <= 0) {
+        return;
+    }
+    $meta = autoExtendMeta($invoice);
+    if ((string) ($meta['renew_fail_reason'] ?? '') !== 'balance') {
+        return;
+    }
+    if ((float) ($user['Balance'] ?? 0) < $price) {
+        return;
+    }
+    if ((int) ($meta['recharge_hint_attempts'] ?? -1) === $attempts) {
+        return;
+    }
+    autoExtendNotify($invoice, 'autoRenewRecharged', [
+        '{username}' => $invoice['username'],
+        '{price}' => number_format($price, 0),
+    ], 0);
+    $meta['recharge_hint_attempts'] = $attempts;
+    autoExtendSaveMeta($invoice, $meta);
+    // Keep the local copy in sync so the failure handling that may follow does
+    // not overwrite the dedupe flag with its stale snapshot.
+    $invoice['auto_extend_spec'] = json_encode($meta, JSON_UNESCAPED_UNICODE);
 }
 
 /**
@@ -337,50 +426,63 @@ function autoExtendIsConfigError($msg): bool
     return false;
 }
 
-function autoExtendHandleFailure($invoice, string $errMsg, bool $configError, int $throttleSeconds, string $panelName): void
+/**
+ * Record one failed renewal attempt and decide whether auto-renew may retry.
+ *
+ * $reason is one of balance|panel|config (used for the final reason category),
+ * $retryNotice picks which retry-in-progress message is sent while attempts
+ * remain (balanceLow|panelDown|extend).
+ */
+function autoExtendHandleFailure($invoice, string $errMsg, bool $configError, int $throttleSeconds, string $panelName, string $reason = 'panel', string $retryNotice = 'extend', array $extraParams = []): void
 {
-    $params = ['{username}' => $invoice['username']];
     $meta = autoExtendMeta($invoice);
-    // Only count failures that are genuinely consecutive. A lone failure from
-    // days ago must not combine with a new one to disable auto-renew.
-    $lastFailAt = (int) ($meta['renew_fail_at'] ?? 0);
-    if ($lastFailAt > 0 && (time() - $lastFailAt) > 86400) {
-        $meta['renew_fail_count'] = 0;
-    }
+    // The counter only resets on success or when the user re-enables
+    // auto-renew - never because time passed, otherwise a stalled cron would
+    // silently grant extra retries beyond the configured budget.
+    $attempts = (int) ($invoice['auto_extend_attempts'] ?? 0) + 1;
+    update("invoice", "auto_extend_attempts", (string) $attempts, "id_invoice", $invoice['id_invoice']);
+    $invoice['auto_extend_attempts'] = $attempts;
 
-    if ($configError) {
-        // Deterministic: stop now, retrying a broken mapping is pointless.
-        $meta['renew_fail_count'] = AUTOEXTEND_MAX_FAILS;
-    } else {
-        $meta['renew_fail_count'] = (int) ($meta['renew_fail_count'] ?? 0) + 1;
-    }
-    $meta['renew_fail_at'] = time();
+    $meta['renew_fail_reason'] = $reason;
 
-    $exhausted = $configError || $meta['renew_fail_count'] >= AUTOEXTEND_MAX_FAILS;
-    if ($exhausted) {
-        $meta['renew_fail_count'] = 0;
-    }
+    $retries = autoExtendRetryLimit($invoice);
+    // Deterministic config errors are never retried; otherwise a retry is
+    // allowed while the attempt count is still within the retry budget.
+    $exhausted = $configError || $attempts > $retries;
     autoExtendSaveMeta($invoice, $meta);
     // Keep the local copy in sync so the throttled report does not overwrite
-    // the failure counter we just persisted.
+    // the failure bookkeeping we just persisted.
     $invoice['auto_extend_spec'] = json_encode($meta, JSON_UNESCAPED_UNICODE);
 
+    $params = array_merge([
+        '{username}' => $invoice['username'],
+        '{attempts}' => (string) $attempts,
+        '{reason}' => autoExtendReasonLabel($invoice, $reason),
+    ], $extraParams);
+
     if ($exhausted) {
+        // Stop the loop: no more cron retries for this invoice.
         update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
         // Force exactly one final notice even if an earlier failure was just
         // notified within the DM throttle window.
         autoExtendNotify($invoice, 'autoRenewDisabled', $params, $throttleSeconds, true);
         $label = $configError
             ? 'config error: '
-            : 'renew failed after ' . AUTOEXTEND_MAX_FAILS . ' attempts: ';
+            : 'renew failed after ' . $attempts . ' attempts: ';
         autoExtendReport($invoice, $label . $errMsg, $panelName, $throttleSeconds);
         return;
     }
 
-    autoExtendNotify($invoice, 'autoRenewExtendFailed', $params, $throttleSeconds);
+    if ($retryNotice === 'balanceLow') {
+        autoExtendNotify($invoice, 'autoRenewBalanceLow', $params, $throttleSeconds);
+    } elseif ($retryNotice === 'panelDown') {
+        autoExtendNotify($invoice, 'autoRenewPanelDown', $params, $throttleSeconds);
+    } else {
+        autoExtendNotify($invoice, 'autoRenewExtendFailed', $params, $throttleSeconds);
+    }
     autoExtendReport(
         $invoice,
-        'renew failed (' . (int) $meta['renew_fail_count'] . '/' . AUTOEXTEND_MAX_FAILS . '): ' . $errMsg,
+        'renew failed (' . $attempts . '/' . ($retries + 1) . '): ' . $errMsg,
         $panelName,
         $throttleSeconds
     );

@@ -1595,6 +1595,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     update("invoice", "auto_extend", "0", "id_invoice", $id_invoice);
     update("invoice", "auto_extend_spec", null, "id_invoice", $id_invoice);
+    update("invoice", "auto_extend_attempts", "0", "id_invoice", $id_invoice);
     clearSelectCache('invoice');
     $backToService = json_encode([
         'inline_keyboard' => [
@@ -1739,8 +1740,28 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         step('home', $from_id);
         return;
     }
+    // Keep the plan + price policy in the pending state and ask for the retry
+    // budget; finalizeAutoExtendSpec() runs from the autoextretry_ callback.
+    savedata("save", "autoext_price_lock", $renewAtAnyPrice ? 1 : 0);
+    promptAutoExtendRetries($from_id, $nameloc, $textbotlang);
+    return;
+} elseif (preg_match('/^autoextretry_([0-2])_(\w+)/', $datain, $dataget)) {
+    $retries = (int) $dataget[1];
+    $id_invoice = $dataget[2];
+    $nameloc = select("invoice", "*", "id_invoice", $id_invoice, "select");
+    if ($nameloc == false || !invoiceBelongsToUser($nameloc, $from_id)) {
+        sendmessage($from_id, $textbotlang['users']['extend']['error'], null, 'HTML');
+        return;
+    }
+    $userdate = json_decode((string) ($user['Processing_value'] ?? ''), true);
+    $spec = json_decode((string) ($userdate['autoext_spec'] ?? ''), true);
+    if (!is_array($spec) || ($userdate['id_invoice'] ?? '') != $id_invoice) {
+        step('home', $from_id);
+        return;
+    }
     $specPrice = (int) ($userdate['autoext_price'] ?? 0);
-    finalizeAutoExtendSpec($from_id, $nameloc, $user, $spec, $specPrice, $renewAtAnyPrice, $textbotlang);
+    $renewAtAnyPrice = (int) ($userdate['autoext_price_lock'] ?? 1) === 1;
+    finalizeAutoExtendSpec($from_id, $nameloc, $user, $spec, $specPrice, $renewAtAnyPrice, $textbotlang, $retries);
     return;
 } elseif ($user['step'] == "gettimecustomvolomforextend") {
     $userdate = json_decode($user['Processing_value'], true);

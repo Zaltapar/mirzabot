@@ -4858,11 +4858,34 @@ function promptAutoExtendPricePolicy($from_id, $nameloc, $user, array $spec, $sp
     sendmessage($from_id, $textbotlang['users']['extend']['autoRenewPriceAsk'] ?? 'If the price of this service goes up later, should auto-renewal still run?', $keyboard, 'html');
 }
 
-function finalizeAutoExtendSpec($from_id, $nameloc, $user, array $spec, $specPrice, bool $renewAtAnyPrice, $textbotlang): void
+function promptAutoExtendRetries($from_id, $nameloc, $textbotlang): void
 {
+    $id_invoice = $nameloc['id_invoice'];
+    $extend = $textbotlang['users']['extend'];
+    $optionLabel = static function (int $count) use ($extend): string {
+        $label = strtr($extend['autoRenewRetriesOption'] ?? '{count}', ['{count}' => (string) $count]);
+        if ($count === 1) {
+            $label .= $extend['autoRenewRetriesDefault'] ?? '';
+        }
+        return $label;
+    };
+    $keyboard = json_encode(['inline_keyboard' => [
+        [['text' => $optionLabel(0), 'callback_data' => 'autoextretry_0_' . $id_invoice]],
+        [['text' => $optionLabel(1), 'callback_data' => 'autoextretry_1_' . $id_invoice]],
+        [['text' => $optionLabel(2), 'callback_data' => 'autoextretry_2_' . $id_invoice]],
+        [['text' => $textbotlang['users']['status']['backservice'] ?? 'back', 'callback_data' => 'product_' . $id_invoice]],
+    ]]);
+    sendmessage($from_id, $extend['autoRenewRetriesAsk'] ?? 'How many retries on error?', $keyboard, 'html');
+}
+
+function finalizeAutoExtendSpec($from_id, $nameloc, $user, array $spec, $specPrice, bool $renewAtAnyPrice, $textbotlang, int $retries = 1): void
+{
+    $retries = in_array($retries, [0, 1, 2], true) ? $retries : 1;
     $spec['price_lock'] = $renewAtAnyPrice ? 1 : 0;
     $spec['price'] = (int) round((float) $specPrice);
     update("invoice", "auto_extend_spec", json_encode($spec, JSON_UNESCAPED_UNICODE), "id_invoice", $nameloc['id_invoice']);
+    update("invoice", "auto_extend_retries", (string) $retries, "id_invoice", $nameloc['id_invoice']);
+    update("invoice", "auto_extend_attempts", "0", "id_invoice", $nameloc['id_invoice']);
     update("invoice", "auto_extend", "1", "id_invoice", $nameloc['id_invoice']);
     clearSelectCache('invoice');
     $label = autoExtendSpecLabel($spec, $nameloc, $textbotlang);
@@ -4879,6 +4902,7 @@ function finalizeAutoExtendSpec($from_id, $nameloc, $user, array $spec, $specPri
     if (!$renewAtAnyPrice) {
         $message .= ' ' . strtr($textbotlang['users']['extend']['autoRenewPriceLockNote'] ?? '', ['{price}' => number_format((float) $specPrice, 0)]);
     }
+    $message .= ' ' . strtr($textbotlang['users']['extend']['autoRenewRetriesNote'] ?? '', ['{count}' => (string) $retries]);
     sendmessage($from_id, $message, $backToService, 'html');
     step('home', $from_id);
 }
