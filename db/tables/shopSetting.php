@@ -20,6 +20,9 @@ $values = [
     'backserviecstatus' => 'on',
     'chashbackextend' => '0',
     'chashbackextend_agent' => $agentCashback,
+    'statuscleanup' => 'offcleanup',
+    'cleanupdays' => '30',
+    'cleanupnotify' => 'oncleanupnotify',
 ];
 
 $seed = [];

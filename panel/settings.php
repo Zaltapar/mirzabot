@@ -109,6 +109,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_cleanup') {
+    csrf_check_post();
+    $days = filter_var($_POST['cleanup_days'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 3650]]);
+    if ($days === false) {
+        flash('error', 'Cleanup days must be a whole number between 1 and 3650.');
+    } else {
+        try {
+            setShopSettingValue('statuscleanup', isset($_POST['status_cleanup']) ? 'oncleanup' : 'offcleanup');
+            setShopSettingValue('cleanupdays', (string) $days);
+            setShopSettingValue('cleanupnotify', isset($_POST['cleanup_notify']) ? 'oncleanupnotify' : 'offcleanupnotify');
+            flash('success', 'Unused subscription cleanup settings saved.');
+        } catch (Throwable $e) {
+            error_log('settings cleanup save: ' . $e->getMessage());
+            flash('error', 'Could not save cleanup settings.');
+        }
+    }
+    header('Location: settings.php?tab=automation');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_discount') {
     csrf_check_post();
     $code = trim((string) ($_POST['discount_code'] ?? ''));
@@ -201,6 +221,22 @@ try {
 } catch (Throwable $e) {
     error_log('settings discount list: ' . $e->getMessage());
 }
+
+$cleanupStatusValue = 'offcleanup';
+$cleanupDaysValue = 30;
+$cleanupNotifyValue = 'oncleanupnotify';
+try {
+    $cleanupStatusValue = (string) getShopSettingValue('statuscleanup', 'offcleanup');
+    $cleanupDaysValue = (int) getShopSettingValue('cleanupdays', '30');
+    $cleanupNotifyValue = (string) getShopSettingValue('cleanupnotify', 'oncleanupnotify');
+} catch (Throwable $e) {
+    // Fall back to the safe defaults (cleanup off, 30 days, notify on).
+}
+if ($cleanupDaysValue < 1 || $cleanupDaysValue > 3650) {
+    $cleanupDaysValue = 30;
+}
+$cleanupEnabled = in_array(strtolower(trim($cleanupStatusValue)), ['on', 'oncleanup', '1', 'true', 'yes', 'enabled', 'active'], true);
+$cleanupNotifyEnabled = !in_array(strtolower(trim($cleanupNotifyValue)), ['off', 'offcleanupnotify', '0', 'false', 'no', 'disabled'], true);
 
 $tab = $_GET['tab'] ?? 'appearance';
 
@@ -542,6 +578,39 @@ include __DIR__ . '/inc/layout_head.php';
                 <span class="field-hint">Settles a representative's debt from their sales-bot customer wallets every 10 minutes.</span>
             </div>
             <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save switches</button>
+        </form>
+    </div>
+
+    <div class="card fade-up d2" style="margin-top:14px">
+        <div class="card-head">
+            <div>
+                <div class="card-title">Unused subscription cleanup</div>
+                <div class="card-subtitle">Daily cron removes terminal subscriptions with no activity for the configured days. Administrators only.</div>
+            </div>
+        </div>
+        <form method="POST" class="card-body">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <input type="hidden" name="action" value="save_cleanup">
+            <div class="field" style="margin-bottom:14px">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                    <input type="checkbox" name="status_cleanup" value="1" <?= $cleanupEnabled ? 'checked' : '' ?>>
+                    Enable cleanup (statuscleanup = oncleanup)
+                </label>
+                <span class="field-hint">Off by default. Active, on-hold and warned services are never touched.</span>
+            </div>
+            <div class="field" style="margin-bottom:14px">
+                <label>Inactivity days before removal</label>
+                <input type="number" name="cleanup_days" class="input" min="1" max="3650"
+                    value="<?= (int) $cleanupDaysValue ?>">
+                <span class="field-hint">Default 30. A subscription is only removed when its last activity is at least this old.</span>
+            </div>
+            <div class="field" style="margin-bottom:14px">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                    <input type="checkbox" name="cleanup_notify" value="1" <?= $cleanupNotifyEnabled ? 'checked' : '' ?>>
+                    Notify the customer once before removal
+                </label>
+            </div>
+            <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save cleanup</button>
         </form>
     </div>
 

@@ -951,6 +951,8 @@ We noticed that you have not yet connected to your config with username %s, and 
 We are ready to resolve any question or problem! 📞
 
 Support account : @%s',
+                        'cleanupUnusedRemoved' => '🧹 Dear user, your service <code>%s</code> has been unused for %s consecutive days and will be removed.
+You can get a new service from the Buy service section if needed.',
                 ],
                 'number' => [
                         'active' => '✅ Your mobile number has been successfully verified',
@@ -2685,6 +2687,11 @@ Current amount: %s',
 
 🗑 Unpaid invoices removed: %s
 🗑 API logs removed: %s',
+                        'cleanupUnused' => '🧹 Unused subscription cleanup
+
+🗑 Deleted: %s
+📨 Notified: %s
+⏭ Skipped: %s%s',
                         'backupCaption' => '📌 Main bot database export ',
                         'dailyBot' => '📌 Daily bot performance report :
 

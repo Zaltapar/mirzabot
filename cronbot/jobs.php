@@ -28,6 +28,7 @@ function mirza_cron_jobs(): array
         ['job' => 'backupbot', 'schedule' => '0 */5 * * *', 'title' => 'پشتیبان‌گیری ربات‌ساز'],
         ['job' => 'lottery', 'schedule' => '*/1 * * * *', 'title' => 'قرعه‌کشی و امتیازات'],
         ['job' => 'owner_inactive', 'schedule' => '0 4 * * *', 'title' => 'غیرفعال‌سازی ربات در صورت عدم فعالیت مدیر'],
+        ['job' => 'cleanup_unused', 'schedule' => '30 4 * * *', 'title' => 'پاک‌سازی اشتراک‌های بلااستفاده'],
     ];
 }
 
