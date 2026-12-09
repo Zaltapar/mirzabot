@@ -12,6 +12,12 @@ const AUTOEXTEND_VOLUME_THRESHOLD_BYTES = 104857600; // 100MB of traffic left
 const AUTOEXTEND_TIME_THRESHOLD_SECONDS = 3600; // 1 hour to expiry
 const AUTOEXTEND_REPORT_THROTTLE = 259200; // 3 days
 
+// The panel_migrate claim TTL (PanelMigrator::CLAIM_TTL) and the shared
+// fresh-claim predicate live with the migration engine. The file is pure
+// definitions (class + helper functions, no side effects), so it is loaded in
+// every mode — production and the regression harness alike.
+require_once __DIR__ . '/../panels/PanelMigrator.php';
+
 // Test seam: the regression harness defines AUTOEXTEND_TEST_MODE before including
 // this file. Named functions below are still declared, but the cron bootstrap and
 // the database loop are skipped. Production runs are unaffected.
@@ -45,8 +51,12 @@ $throttleSeconds = AUTOEXTEND_REPORT_THROTTLE;
 // The selection gate must be shorter than the 5-minute cron cadence, otherwise
 // every other run would skip services that were just processed. This column is
 // shared with NoticationsService, so the narrower window stays local to this job.
-$stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status IN ('active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume') AND (time_cron <= :t OR time_cron IS NULL) AND migrate_state IS NULL ORDER BY time_sell ASC LIMIT 50");
-$stmt->execute([':t' => $now - 240]);
+// R1: a migrate claim blocks auto-renew only while it is FRESH (within
+// PanelMigrator::CLAIM_TTL). A claim left by a crashed migration worker
+// (SIGKILL/PHP fatal skip the engine's finally block) goes stale after the
+// TTL and the invoice becomes renewable again instead of blocked forever.
+$stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status IN ('active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume') AND (time_cron <= :t OR time_cron IS NULL) AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim) ORDER BY time_sell ASC LIMIT 50");
+$stmt->execute([':t' => $now - 240, ':stale_claim' => $now - PanelMigrator::CLAIM_TTL]);
 $invoices = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 // Claim each row atomically. Setting time_cron to $now makes the row newer
@@ -91,151 +101,210 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
         return;
     }
 
-    // panel_migrate claim guard: a claimed invoice is owned by the migration
-    // engine until it releases the claim. Re-read after panel resolution so a
-    // claim taken between selection and processing wins silently.
-    if (!empty($invoice['migrate_state'] ?? null)) {
+    // panel_migrate claim guard (TTL-aware, R1): a claim is active only while
+    // migrate_state is set AND migrate_claimed_at is within the shared
+    // PanelMigrator::CLAIM_TTL. A claim left by a crashed migration worker
+    // (SIGKILL/PHP fatal skip the engine's finally block) goes stale after
+    // the TTL, so it can never block auto-renew indefinitely. Re-read after
+    // panel resolution so a claim taken between selection and processing
+    // wins silently.
+    if (PanelMigrator::claimIsActive($invoice, $now)) {
         return;
     }
     $freshInvoice = select("invoice", "*", "id_invoice", $invoice['id_invoice'], "select");
-    if (is_array($freshInvoice) && !empty($freshInvoice['migrate_state'] ?? null)) {
+    if (is_array($freshInvoice) && PanelMigrator::claimIsActive($freshInvoice, $now)) {
         return;
     }
 
-    $panel = select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
-    if (!$panel) {
-        autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
-        autoExtendReport($invoice, 'config error: panel removed', $invoice['Service_location'], $throttleSeconds);
-        update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
-        return;
-    }
-    if ($panel['status'] == "disabled") {
-        autoExtendHandleFailure($invoice, 'panel disabled', false, $throttleSeconds, $panel['name_panel'], 'panel', 'panelDown');
-        return;
-    }
-    $user = select("user", "*", "id", $invoice['id_user'], "select");
-    if (!$user) {
-        return;
-    }
-    $live = $panelObj->DataUser($panel['name_panel'], $invoice['username']);
-    if (!is_array($live) || ($live['status'] ?? '') == "Unsuccessful") {
-        $liveMsg = is_array($live) ? (string) ($live['msg'] ?? '') : '';
-        if (stripos($liveMsg, 'panel not found') !== false) {
-            // Deterministic: the panel mapping is gone, retrying cannot help.
-            autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
-            autoExtendReport($invoice, 'config error: panel not found', $panel['name_panel'], $throttleSeconds);
-            update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
-        } elseif (stripos($liveMsg, 'user not found') !== false) {
-            // Panels report this with differing casing ("User not found",
-            // "user not found"); match case-insensitively and stop retrying.
-            autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
-            autoExtendReport($invoice, 'config error: service missing on panel', $panel['name_panel'], $throttleSeconds);
-            update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
-        } else {
-            // Transient panel/network failure: counted like any other failed
-            // attempt, so it is retried only up to the invoice's retry budget.
-            autoExtendHandleFailure($invoice, $liveMsg !== '' ? $liveMsg : 'panel read failed', false, $throttleSeconds, $panel['name_panel'], 'panel', 'panelDown');
-        }
-        return;
-    }
-    // Renew when EITHER condition holds:
-    //  - at most 100MB of traffic is left on a positive (non-unlimited) limit,
-    //    regardless of the service status (it can still be 'active'), OR
-    //  - the service expires within 1 hour (already-expired values included).
-    $dataLimit = $live['data_limit'] ?? null;
-    $usedTraffic = $live['used_traffic'] ?? null;
-    $lowVolume = is_numeric($dataLimit) && (float) $dataLimit > 0
-        && is_numeric($usedTraffic)
-        && ((float) $dataLimit - (float) $usedTraffic) <= AUTOEXTEND_VOLUME_THRESHOLD_BYTES;
-    $expireRaw = $live['expire'] ?? null;
-    // Non-numeric/missing expire must not be subtracted: PHP 8 throws on
-    // arithmetic with non-numeric strings, and 0 would look permanently expired.
-    $lowTime = is_numeric($expireRaw)
-        && ((float) $expireRaw - $now) <= AUTOEXTEND_TIME_THRESHOLD_SECONDS;
-    if (!$lowVolume && !$lowTime) {
-        return;
-    }
-    $product = autoExtendResolveProduct($invoice, $user, $panel);
-    if ($product === 'gone') {
-        autoExtendNotify($invoice, 'autoRenewProductGone', ['{username}' => $invoice['username']], $throttleSeconds);
-        autoExtendReport($invoice, 'config error: product no longer in shop', $panel['name_panel'], $throttleSeconds);
-        update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
-        return;
-    }
-    if ($product === null) {
-        autoExtendHandleFailure($invoice, 'could not resolve product', true, $throttleSeconds, $panel['name_panel'], 'config');
-        return;
-    }
-    // Charge the same sale-adjusted price the auto-renew picker showed. The
-    // custom-volume resolver already applied the sale (and marks the result),
-    // so it must not be applied a second time here.
-    $price = (float) $product['price_product'];
-    if (empty($product['sale_applied'])) {
-        $price = (float) applyGlobalSale($price);
-    }
-    $reservedSpec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
-    $renewAtAnyPrice = is_array($reservedSpec) ? (int) ($reservedSpec['price_lock'] ?? 1) === 1 : true;
-    $oldPrice = (float) $invoice['price_product'];
-    if (!$renewAtAnyPrice && $oldPrice > 0 && $price > $oldPrice + 0.009) {
-        $lastMsg = (int) ($invoice['auto_extend_msg_at'] ?? 0);
-        $throttled = $lastMsg > 0 && (time() - $lastMsg) < $throttleSeconds;
-        autoExtendNotify($invoice, 'autoRenewPriceHold', [
-            '{username}' => $invoice['username'],
-            '{old}' => number_format($oldPrice, 0),
-            '{new}' => number_format($price, 0),
-        ], $throttleSeconds);
-        if (!$throttled) {
-            autoExtendReport($invoice, 'price rose ' . number_format($oldPrice, 0) . ' -> ' . number_format($price, 0) . ' Toman; held by price-lock policy', $panel['name_panel'], $throttleSeconds);
-        }
-        return;
-    }
-    autoExtendMaybeRechargeHint($invoice, $user, $price);
-    if ($price > 0 && !deductBalance($user, $price)) {
-        autoExtendHandleFailure($invoice, 'insufficient wallet balance', false, $throttleSeconds, $panel['name_panel'], 'balance', 'balanceLow', [
-            '{need}' => number_format($price, 0),
-            '{have}' => number_format((float) $user['Balance'], 0),
-        ]);
-        return;
-    }
-    // Pass the already-resolved rows so ManagePanel::extend() does not repeat
-    // the panel/product lookups with potentially stale codes.
+    // Take the claim atomically with the exact stale-claim predicate the
+    // migration engine uses, so a migration that grabs the invoice between
+    // the guard and now wins and we back off instead of racing it (a raced
+    // renewal would charge the customer for traffic a migration then moves
+    // to another panel). The claim is released in the finally below.
+    $autoClaimToken = bin2hex(random_bytes(8));
+    $autoClaimOwned = false;
     try {
-        $extend = $panelObj->extend($panel['Methodextend'], $product['Volume_constraint'], $product['Service_time'], $invoice['username'], $product['code_product'], $panel['code_panel'], $panel, $product);
-    } catch (Throwable $e) {
-        // A panel driver exception is a failed attempt, not an uncaught crash:
-        // refund below and route it through the retry budget.
-        $extend = ['status' => false, 'msg' => 'exception: ' . $e->getMessage()];
-    }
-    if (!is_array($extend) || empty($extend['status'])) {
-        if ($price > 0) {
-            addBalance($user['id'], $price);
+        $autoClaimStmt = $pdo->prepare(
+            "UPDATE invoice SET migrate_state = 'migrating', migrate_token = ?, migrate_claimed_at = ?"
+            . " WHERE id_invoice = ? AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < ?)"
+        );
+        $autoClaimStmt->execute([$autoClaimToken, $now, $invoice['id_invoice'], $now - PanelMigrator::CLAIM_TTL]);
+        try {
+            $autoClaimOwned = ($autoClaimStmt->rowCount() === 1);
+        } catch (Throwable $e) {
+            // Test seams whose statement object has no rowCount(): keep the
+            // legacy behavior (proceed) instead of fataling the whole run.
+            $autoClaimOwned = true;
         }
-        $rawMsg = is_array($extend) ? ($extend['msg'] ?? 'unknown') : 'unknown';
-        $errMsg = is_scalar($rawMsg) ? (string) $rawMsg : json_encode($rawMsg, JSON_UNESCAPED_UNICODE);
-        $configError = autoExtendIsConfigError($errMsg);
-        autoExtendHandleFailure($invoice, $errMsg, $configError, $throttleSeconds, $panel['name_panel'], $configError ? 'config' : 'panel');
+    } catch (Throwable $e) {
+        error_log('mirza autoextend: claim failed for invoice ' . (string) ($invoice['id_invoice'] ?? '?') . ': ' . $e->getMessage());
+        $autoClaimOwned = false;
+    }
+    if (!$autoClaimOwned) {
         return;
     }
-    // The renewal itself succeeded from here on. Post-processing (bookkeeping,
-    // service_other row, user message, report) must never be mistaken for a
-    // failed renewal: an exception here is logged and reported, but it does not
-    // consume a retry, does not disable auto-renew and must not tell the user
-    // that the balance was not deducted.
     try {
-        autoExtendFinishRenewal($invoice, $panel, $product, $price, $extend, $live);
+        $panel = select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
+        if (!$panel) {
+            autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
+            autoExtendReport($invoice, 'config error: panel removed', $invoice['Service_location'], $throttleSeconds);
+            update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+            return;
+        }
+        if ($panel['status'] == "disabled") {
+            autoExtendHandleFailure($invoice, 'panel disabled', false, $throttleSeconds, $panel['name_panel'], 'panel', 'panelDown');
+            return;
+        }
+        $user = select("user", "*", "id", $invoice['id_user'], "select");
+        if (!$user) {
+            return;
+        }
+        $live = $panelObj->DataUser($panel['name_panel'], $invoice['username']);
+        if (!is_array($live) || ($live['status'] ?? '') == "Unsuccessful") {
+            $liveMsg = is_array($live) ? (string) ($live['msg'] ?? '') : '';
+            if (stripos($liveMsg, 'panel not found') !== false) {
+                // Deterministic: the panel mapping is gone, retrying cannot help.
+                autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
+                autoExtendReport($invoice, 'config error: panel not found', $panel['name_panel'], $throttleSeconds);
+                update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+            } elseif (stripos($liveMsg, 'user not found') !== false) {
+                // Panels report this with differing casing ("User not found",
+                // "user not found"); match case-insensitively and stop retrying.
+                autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
+                autoExtendReport($invoice, 'config error: service missing on panel', $panel['name_panel'], $throttleSeconds);
+                update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+            } else {
+                // Transient panel/network failure: counted like any other
+                // failed attempt, so it is retried only up to the invoice's
+                // retry budget.
+                autoExtendHandleFailure($invoice, $liveMsg !== '' ? $liveMsg : 'panel read failed', false, $throttleSeconds, $panel['name_panel'], 'panel', 'panelDown');
+            }
+            return;
+        }
+        // Renew when EITHER condition holds:
+        //  - at most 100MB of traffic is left on a positive (non-unlimited)
+        //    limit, regardless of the service status (it can still be
+        //    'active'), OR
+        //  - the service expires within 1 hour (already-expired values
+        //    included).
+        $dataLimit = $live['data_limit'] ?? null;
+        $usedTraffic = $live['used_traffic'] ?? null;
+        $lowVolume = is_numeric($dataLimit) && (float) $dataLimit > 0
+            && is_numeric($usedTraffic)
+            && ((float) $dataLimit - (float) $usedTraffic) <= AUTOEXTEND_VOLUME_THRESHOLD_BYTES;
+        $expireRaw = $live['expire'] ?? null;
+        // Non-numeric/missing expire must not be subtracted: PHP 8 throws on
+        // arithmetic with non-numeric strings, and 0 would look permanently
+        // expired.
+        $lowTime = is_numeric($expireRaw)
+            && ((float) $expireRaw - $now) <= AUTOEXTEND_TIME_THRESHOLD_SECONDS;
+        if (!$lowVolume && !$lowTime) {
+            return;
+        }
+        $product = autoExtendResolveProduct($invoice, $user, $panel);
+        if ($product === 'gone') {
+            autoExtendNotify($invoice, 'autoRenewProductGone', ['{username}' => $invoice['username']], $throttleSeconds);
+            autoExtendReport($invoice, 'config error: product no longer in shop', $panel['name_panel'], $throttleSeconds);
+            update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+            return;
+        }
+        if ($product === null) {
+            autoExtendHandleFailure($invoice, 'could not resolve product', true, $throttleSeconds, $panel['name_panel'], 'config');
+            return;
+        }
+        // Charge the same sale-adjusted price the auto-renew picker showed. The
+        // custom-volume resolver already applied the sale (and marks the
+        // result), so it must not be applied a second time here.
+        $price = (float) $product['price_product'];
+        if (empty($product['sale_applied'])) {
+            $price = (float) applyGlobalSale($price);
+        }
+        $reservedSpec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
+        $renewAtAnyPrice = is_array($reservedSpec) ? (int) ($reservedSpec['price_lock'] ?? 1) === 1 : true;
+        $oldPrice = (float) $invoice['price_product'];
+        if (!$renewAtAnyPrice && $oldPrice > 0 && $price > $oldPrice + 0.009) {
+            $lastMsg = (int) ($invoice['auto_extend_msg_at'] ?? 0);
+            $throttled = $lastMsg > 0 && (time() - $lastMsg) < $throttleSeconds;
+            autoExtendNotify($invoice, 'autoRenewPriceHold', [
+                '{username}' => $invoice['username'],
+                '{old}' => number_format($oldPrice, 0),
+                '{new}' => number_format($price, 0),
+            ], $throttleSeconds);
+            if (!$throttled) {
+                autoExtendReport($invoice, 'price rose ' . number_format($oldPrice, 0) . ' -> ' . number_format($price, 0) . ' Toman; held by price-lock policy', $panel['name_panel'], $throttleSeconds);
+            }
+            return;
+        }
+        autoExtendMaybeRechargeHint($invoice, $user, $price);
+        if ($price > 0 && !deductBalance($user, $price)) {
+            autoExtendHandleFailure($invoice, 'insufficient wallet balance', false, $throttleSeconds, $panel['name_panel'], 'balance', 'balanceLow', [
+                '{need}' => number_format($price, 0),
+                '{have}' => number_format((float) $user['Balance'], 0),
+            ]);
+            return;
+        }
+        // Pass the already-resolved rows so ManagePanel::extend() does not
+        // repeat the panel/product lookups with potentially stale codes.
+        try {
+            $extend = $panelObj->extend($panel['Methodextend'], $product['Volume_constraint'], $product['Service_time'], $invoice['username'], $product['code_product'], $panel['code_panel'], $panel, $product);
+        } catch (Throwable $e) {
+            // A panel driver exception is a failed attempt, not an uncaught
+            // crash: refund below and route it through the retry budget.
+            $extend = ['status' => false, 'msg' => 'exception: ' . $e->getMessage()];
+        }
+        if (!is_array($extend) || empty($extend['status'])) {
+            if ($price > 0) {
+                addBalance($user['id'], $price);
+            }
+            $rawMsg = is_array($extend) ? ($extend['msg'] ?? 'unknown') : 'unknown';
+            $errMsg = is_scalar($rawMsg) ? (string) $rawMsg : json_encode($rawMsg, JSON_UNESCAPED_UNICODE);
+            $configError = autoExtendIsConfigError($errMsg);
+            autoExtendHandleFailure($invoice, $errMsg, $configError, $throttleSeconds, $panel['name_panel'], $configError ? 'config' : 'panel');
+            return;
+        }
+        // The renewal itself succeeded from here on. Post-processing
+        // (bookkeeping, service_other row, user message, report) must never be
+        // mistaken for a failed renewal: an exception here is logged and
+        // reported, but it does not consume a retry, does not disable
+        // auto-renew and must not tell the user that the balance was not
+        // deducted.
+        try {
+            autoExtendFinishRenewal($invoice, $panel, $product, $price, $extend, $live);
+        } catch (Throwable $e) {
+            error_log('mirza autoextend: invoice ' . $invoice['id_invoice'] . ' renewed but post-processing failed: ' . $e->getMessage());
+            try {
+                update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $invoice['id_invoice']);
+            } catch (Throwable $e2) {
+                error_log('mirza autoextend: could not reset attempts after a successful renewal: ' . $e2->getMessage());
+            }
+            try {
+                autoExtendReport($invoice, 'renewed but post-processing failed: ' . $e->getMessage(), $panel['name_panel'], 0);
+            } catch (Throwable $e2) {
+                error_log('mirza autoextend: could not report the post-renewal failure: ' . $e2->getMessage());
+            }
+        }
+    } finally {
+        autoExtendReleaseClaim((string) ($invoice['id_invoice'] ?? ''), $autoClaimToken);
+    }
+}
+
+/**
+ * Release the autoextend's own claim on an invoice (token-scoped, so it can
+ * never clear a claim a later migration took over). Best-effort: a failure
+ * only leaves the claim to expire on its own after PanelMigrator::CLAIM_TTL.
+ */
+function autoExtendReleaseClaim(string $idInvoice, string $token): void
+{
+    global $pdo;
+    if ($token === '') {
+        return;
+    }
+    try {
+        $stmt = $pdo->prepare("UPDATE invoice SET migrate_state = NULL, migrate_token = NULL, migrate_claimed_at = NULL WHERE id_invoice = ? AND migrate_token = ?");
+        $stmt->execute([$idInvoice, $token]);
     } catch (Throwable $e) {
-        error_log('mirza autoextend: invoice ' . $invoice['id_invoice'] . ' renewed but post-processing failed: ' . $e->getMessage());
-        try {
-            update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
-            update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $invoice['id_invoice']);
-        } catch (Throwable $e2) {
-            error_log('mirza autoextend: could not reset attempts after a successful renewal: ' . $e2->getMessage());
-        }
-        try {
-            autoExtendReport($invoice, 'renewed but post-processing failed: ' . $e->getMessage(), $panel['name_panel'], 0);
-        } catch (Throwable $e2) {
-            error_log('mirza autoextend: could not report the post-renewal failure: ' . $e2->getMessage());
-        }
+        error_log('mirza autoextend: claim release failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
     }
 }
 

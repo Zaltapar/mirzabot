@@ -11,6 +11,27 @@
  *  - cleanup deletes only users this attempt created (token-linked),
  *  - invoice updates are by id_invoice only, never by username.
  *
+ * Stale-claim semantics (post-review fix R1), shared with
+ * cronbot/autoextend.php and cronbot/cleanup_unused.php:
+ *  - a claim is ACTIVE only while migrate_state is non-null AND
+ *    migrate_claimed_at (a missing timestamp counts as long-expired) is
+ *    within CLAIM_TTL (600s); the portable predicate everywhere is
+ *    "migrate_state IS NULL OR migrate_claimed_at IS NULL
+ *     OR migrate_claimed_at < (now - CLAIM_TTL)";
+ *  - the claim UPDATE reclaims unclaimed rows and STALE claims (including
+ *    legacy rows without a timestamp), so a worker killed by
+ *    SIGKILL/PHP fatal unblocks the crons after CLAIM_TTL seconds instead of
+ *    forever;
+ *  - a live migration never lets its own claim expire: migrate() refreshes
+ *    migrate_claimed_at (touchClaim) before every panel driver call, and each
+ *    panel HTTP request is individually capped by $request_exec_timeout
+ *    (CurlRequest, default 10s), so one driver call is far below CLAIM_TTL and
+ *    expiry cannot outrun a live migration; a second migrate() therefore
+ *    cannot reclaim a claim it does not own mid-flight;
+ *  - the crons skip an invoice only while the claim is fresh, and take the
+ *    same claim atomically (same predicate) so two processors can never own
+ *    the same invoice.
+ *
  * All SQL is SQLite/MySQL portable (PHP-bound timestamps, no LIMIT in UPDATE).
  */
 
@@ -85,6 +106,41 @@ function panelMigrateInvoiceEligible(array $invoice): array
 
 class PanelMigrator
 {
+    /**
+     * Claim TTL in seconds, shared with cronbot/autoextend.php and
+     * cronbot/cleanup_unused.php (they reference PanelMigrator::CLAIM_TTL).
+     * A claim older than this is reclaimable by anyone using the shared
+     * stale-claim predicate.
+     */
+    public const CLAIM_TTL = 600;
+
+    /**
+     * True while the row's migration claim is ACTIVE: migrate_state is set
+     * AND the claim timestamp is younger than CLAIM_TTL. A missing timestamp
+     * (legacy claim from pre-TTL code) counts as long-expired.
+     *
+     * The crons use this to decide when a claim no longer protects the
+     * invoice. The SQL predicate that mirrors it (used by the engine claim
+     * and by both crons; bare column comparisons so text-bound parameters
+     * stay numeric on SQLite and MySQL alike) is:
+     * "migrate_state IS NULL OR migrate_claimed_at IS NULL
+     *  OR migrate_claimed_at < ?" with ? = now - self::CLAIM_TTL.
+     */
+    public static function claimIsActive(?array $invoice, int $now): bool
+    {
+        if (!is_array($invoice)) {
+            return false;
+        }
+        if (empty($invoice['migrate_state'] ?? null)) {
+            return false;
+        }
+        $claimedAt = $invoice['migrate_claimed_at'] ?? null;
+        if (!is_numeric($claimedAt)) {
+            return false;
+        }
+        return ($now - (int) $claimedAt) < self::CLAIM_TTL;
+    }
+
     /** @var ManagePanel */
     private $panel;
     /** @var PDO */
@@ -354,6 +410,7 @@ class PanelMigrator
             'expire' => $ctx['expire'] ?? null,
             'target_product_code' => $ctx['target_product_code'] ?? null,
             'rebuilt_from_invoice' => (bool) ($ctx['rebuilt_from_invoice'] ?? false),
+            'source_removed' => (bool) ($ctx['source_removed'] ?? false),
         ];
         if (!empty($ctx['batch_id'])) {
             $payload['batch'] = $ctx['batch_id'];
@@ -466,8 +523,21 @@ class PanelMigrator
             if (!(($verifyLimit === null || $verifyLimit === '' || (is_numeric($verifyLimit) && (int) $verifyLimit === 0)))) {
                 return false;
             }
-        } elseif (!is_numeric($verifyLimit) || (int) $verifyLimit !== $expectedRemaining) {
+        } elseif (!is_numeric($verifyLimit)) {
             return false;
+        } else {
+            // R2 — documented quantization band: panels round the requested
+            // byte limit to their own granularity (commonly MiB or whole-GB
+            // steps), so the created user's limit may differ slightly from
+            // what was requested. Accept a symmetric band of
+            // ±max(10% of expected, 1 MiB floor) around $expectedRemaining;
+            // outside it the target copy is not the user we asked for and is
+            // cleaned up by the caller. Pinned by regression R2-* tests.
+            $verifyLimitInt = (int) $verifyLimit;
+            $band = max((int) round($expectedRemaining * 0.10), 1048576);
+            if ($verifyLimitInt < $expectedRemaining - $band || $verifyLimitInt > $expectedRemaining + $band) {
+                return false;
+            }
         }
         return true;
     }
@@ -484,6 +554,24 @@ class PanelMigrator
         }
     }
 
+    /**
+     * Refresh our own claim before a long step (R1 keep-alive). The claim of a
+     * live migration must stay fresh across every panel driver call, so a
+     * competing migrate() can never reclaim it mid-flight; a dead worker
+     * simply stops touching and its claim expires after CLAIM_TTL.
+     */
+    private function touchClaim(string $idInvoice, string $token): void
+    {
+        try {
+            $stmt = $this->pdo->prepare(
+                "UPDATE invoice SET migrate_claimed_at = ? WHERE id_invoice = ? AND migrate_token = ?"
+            );
+            $stmt->execute([time(), $idInvoice, $token]);
+        } catch (Throwable $e) {
+            $this->log('claim touch failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+        }
+    }
+
     private function bustCaches(string $srcName, string $tgtName, string $username): void
     {
         if (function_exists('clearSelectCache')) {
@@ -495,6 +583,25 @@ class PanelMigrator
         }
     }
 
+    /**
+     * DB switch by id_invoice + our token only.
+     *
+     * R3 — why uuid / user_info are nulled on switch (reader analysis, 2026-12-09):
+     * both columns snapshot the SOURCE panel's user, and no supported flow reads
+     * them for a migrated invoice:
+     *  - invoice.uuid (Marzban/Hiddify proxy settings + the "inbounds already
+     *    deactivated" marker read in panels/Drivers/Marzban.php
+     *    extendService/extraVolume/extraTime and cronbot/NoticationsService.php
+     *    active_inbound_expire): the target user is created WITHOUT proxy
+     *    settings, so keeping the source's uuid would re-inject source-panel
+     *    proxy config into the target user on the next extend/extra, and would
+     *    mark the new service as already-inbound-deactivated. Nulling is
+     *    required, not optional.
+     *  - invoice.user_info (WGDashboard public_key snapshot read only in
+     *    panels/Api/WGDashboard.php): wgdashboard pairs are never migratable
+     *    (unsupported_type), so a migrated invoice can never point at a
+     *    WGDashboard panel and that reader is unreachable for it.
+     */
     private function switchInvoiceToPanel(string $targetName, string $idInvoice, string $token): int
     {
         try {
@@ -716,13 +823,15 @@ class PanelMigrator
             return $result;
         }
 
-        // Step 0: atomic claim (mutex). 0 rows = someone else holds it.
+        // Step 0: atomic claim (mutex). 0 rows = someone else holds a FRESH
+        // claim. COALESCE makes a legacy claim without a timestamp stale, so
+        // it is reclaimable instead of permanently in_progress.
         $now = time();
         try {
             $claimStmt = $this->pdo->prepare(
-                "UPDATE invoice SET migrate_state = 'migrating', migrate_token = ?, migrate_target = ?, migrate_claimed_at = ?, time_cron = ? WHERE id_invoice = ? AND (migrate_state IS NULL OR migrate_claimed_at < ?)"
+                "UPDATE invoice SET migrate_state = 'migrating', migrate_token = ?, migrate_target = ?, migrate_claimed_at = ?, time_cron = ? WHERE id_invoice = ? AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < ?)"
             );
-            $claimStmt->execute([$token, (string) ($tgtPanel['name_panel'] ?? ''), $now, $now, $idInvoice, $now - 600]);
+            $claimStmt->execute([$token, (string) ($tgtPanel['name_panel'] ?? ''), $now, $now, $idInvoice, $now - self::CLAIM_TTL]);
         } catch (Throwable $e) {
             $this->log('claim failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
             $result['phase'] = 'blocked_ineligible';
@@ -759,6 +868,7 @@ class PanelMigrator
             'expire' => null,
             'target_product_code' => $targetProductCode,
             'rebuilt_from_invoice' => !empty($options['rebuild_from_invoice']),
+            'source_removed' => false,
             'batch_id' => isset($options['batch_id']) && is_string($options['batch_id']) ? $options['batch_id'] : null,
         ];
 
@@ -809,6 +919,7 @@ class PanelMigrator
                 }
 
                 if ($sameUrlRebind) {
+                    $this->touchClaim($idInvoice, $token);
                     $rebindUser = $this->panel->DataUser($tgtPanel['name_panel'], $username);
                     if (!is_array($rebindUser) || ($rebindUser['status'] ?? '') === 'Unsuccessful') {
                         $result['phase'] = 'source_unreadable';
@@ -865,6 +976,7 @@ class PanelMigrator
                 }
 
                 // Step 3: fresh source read (never the cached variant).
+                $this->touchClaim($idInvoice, $token);
                 $source = $this->panel->DataUser($srcPanel['name_panel'], $username);
                 $sourceUnreadable = !is_array($source) || ($source['status'] ?? '') === 'Unsuccessful';
                 if ($sourceUnreadable && !empty($options['rebuild_from_invoice'])) {
@@ -911,21 +1023,36 @@ class PanelMigrator
                 // target. The audit snapshot above is the rebuild recipe.
                 $sourceAlreadyRemoved = false;
                 if ($sameUrlDiffType && $sameServerConfirmed) {
+                    $this->touchClaim($idInvoice, $token);
                     $removeFirst = $this->panel->RemoveUser($srcPanel['name_panel'], $username);
                     if (!$this->removeSucceeded($removeFirst)) {
-                        $result['phase'] = 'create_failed';
-                        $result['reason'] = 'source_remove_failed';
-                        $result['msg'] = is_array($removeFirst) ? (string) ($removeFirst['msg'] ?? 'source removal failed') : 'source removal failed';
-                        $this->auditUpdate($auditId, $this->buildAuditPayload('create_failed', $ctx));
-                        return $result;
+                        // R4 — idempotent removal: a retry of a batch that already
+                        // removed the source user (then failed at create/verify)
+                        // meets "user not found" here. Confirm the source is
+                        // actually GONE with a re-read and proceed instead of
+                        // failing the retry forever; a still-present source
+                        // (genuine removal failure) keeps the original error.
+                        // If the panel is down the re-read is also Unsuccessful,
+                        // in which case the create below fails too — no harm.
+                        $this->touchClaim($idInvoice, $token);
+                        $recheck = $this->panel->DataUser($srcPanel['name_panel'], $username);
+                        if (is_array($recheck) && ($recheck['status'] ?? '') !== 'Unsuccessful') {
+                            $result['phase'] = 'create_failed';
+                            $result['reason'] = 'source_remove_failed';
+                            $result['msg'] = is_array($removeFirst) ? (string) ($removeFirst['msg'] ?? 'source removal failed') : 'source removal failed';
+                            $this->auditUpdate($auditId, $this->buildAuditPayload('create_failed', $ctx));
+                            return $result;
+                        }
                     }
                     $sourceAlreadyRemoved = true;
+                    $ctx['source_removed'] = true;
                     $result['source_removed'] = true;
                 }
 
                 // Step 4: duplicate check on target (skipped after remove-first).
                 $existingFound = false;
                 if (!$sourceAlreadyRemoved) {
+                    $this->touchClaim($idInvoice, $token);
                     $existing = $this->panel->DataUser($tgtPanel['name_panel'], $username);
                     $existingFound = is_array($existing) && ($existing['status'] ?? '') !== 'Unsuccessful' && ($existing['status'] ?? '') !== '';
                     if ($existingFound) {
@@ -942,6 +1069,7 @@ class PanelMigrator
                 }
                 if (!$existingFound) {
                     // Step 5: create on target with the remaining traffic.
+                    $this->touchClaim($idInvoice, $token);
                     $create = $this->panel->createUser($tgtPanel['name_panel'], $targetProductCode, $username, [
                         'expire' => $expire,
                         'data_limit' => $remaining,
@@ -960,9 +1088,11 @@ class PanelMigrator
                 }
 
                 // Step 6: verify the target copy before any DB change.
+                $this->touchClaim($idInvoice, $token);
                 $verify = $this->panel->DataUser($tgtPanel['name_panel'], $username);
                 if (!$this->verifyTargetUser($verify, $username, $expire, $remaining)) {
                     if ($createdByUs) {
+                        $this->touchClaim($idInvoice, $token);
                         try {
                             $this->panel->RemoveUser($tgtPanel['name_panel'], $username);
                         } catch (Throwable $e) {
@@ -991,12 +1121,15 @@ class PanelMigrator
                 if ($sourceStatus === 'disabled') {
                     $targetStatusNow = (string) ($verify['status'] ?? '');
                     if ($targetStatusNow === 'active') {
+                        $this->touchClaim($idInvoice, $token);
                         $this->panel->Change_status($username, $tgtPanel['name_panel']);
+                        $this->touchClaim($idInvoice, $token);
                         $afterToggle = $this->panel->DataUser($tgtPanel['name_panel'], $username);
                         $targetStatusNow = is_array($afterToggle) ? (string) ($afterToggle['status'] ?? '') : '';
                     }
                     if ($targetStatusNow !== 'disabled') {
                         if ($createdByUs) {
+                            $this->touchClaim($idInvoice, $token);
                             $this->cleanupTargetUser((string) ($tgtPanel['name_panel'] ?? ''), $username, $idInvoice);
                         }
                         $result['phase'] = 'verify_failed_cleaned';
@@ -1009,6 +1142,7 @@ class PanelMigrator
                 // Step 8: DB switch by id_invoice + our token only.
                 if ($this->switchInvoiceToPanel((string) ($tgtPanel['name_panel'] ?? ''), $idInvoice, $token) !== 1) {
                     if ($createdByUs) {
+                        $this->touchClaim($idInvoice, $token);
                         try {
                             $this->panel->RemoveUser($tgtPanel['name_panel'], $username);
                         } catch (Throwable $e) {
@@ -1027,12 +1161,15 @@ class PanelMigrator
                 // (the confirmed same-server path already removed it first).
                 if ($sourceAlreadyRemoved) {
                     $phase = 'done';
-                } elseif ($this->removeSucceeded($this->panel->RemoveUser($srcPanel['name_panel'], $username))) {
-                    $phase = 'done';
                 } else {
-                    // Never roll back a successful switch: target stays live.
-                    $phase = 'done_source_orphan';
-                    $this->log('invoice ' . $idInvoice . ' migrated but source removal failed; no rollback');
+                    $this->touchClaim($idInvoice, $token);
+                    if ($this->removeSucceeded($this->panel->RemoveUser($srcPanel['name_panel'], $username))) {
+                        $phase = 'done';
+                    } else {
+                        // Never roll back a successful switch: target stays live.
+                        $phase = 'done_source_orphan';
+                        $this->log('invoice ' . $idInvoice . ' migrated but source removal failed; no rollback');
+                    }
                 }
                 $this->auditUpdate($auditId, $this->buildAuditPayload($phase, $ctx));
                 $this->notify([
@@ -1066,6 +1203,7 @@ class PanelMigrator
                     return $result;
                 }
                 if ($createdByUs) {
+                    $this->touchClaim($idInvoice, $token);
                     try {
                         $this->panel->RemoveUser($tgtPanel['name_panel'], $username);
                     } catch (Throwable $e2) {

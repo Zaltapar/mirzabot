@@ -62,14 +62,18 @@ check(
     strpos($settingTable, "['panel_migrate_status', '0', 'VARCHAR(10)']") !== false
 );
 
+// The panel_migrate schema must stay owned by 022: no OTHER migration may
+// declare the feature's columns (later migrations may merely mention
+// panel_migrate in comments, e.g. to record number allocation).
 $migrationFiles = glob($repoRoot . '/db/migrations/*.php') ?: [];
-$has023 = false;
+$pmMigrationOwners = [];
 foreach ($migrationFiles as $f) {
-    if (strpos(basename($f), '023_') === 0) {
-        $has023 = true;
+    $content = (string) @file_get_contents($f);
+    if (strpos($content, "\$run('invoice.migrate_state'") !== false || strpos($content, "\$run('setting.panel_migrate_status'") !== false) {
+        $pmMigrationOwners[] = basename($f);
     }
 }
-check('no 023_* migration yet (022 is next after 021)', !$has023);
+check('panel_migrate schema is owned by migration 022 only', $pmMigrationOwners === ['022_panel_migrate.php'], 'owners: ' . implode(',', $pmMigrationOwners));
 
 /* ================================================================== *
  * Task 2: i18n keys in all four languages
@@ -94,6 +98,7 @@ $panelMigrateKeys = [
     'panelMigrateReportLine', 'panelMigrateCustomerNotice', 'panelServiceMigrateLabel',
     'panelMigrateSettingTitle', 'panelMigrateSettingSaved', 'panelMigrateSettingLabel',
     'panelMigrateBatchProgress', 'panelMigrateRunBatch',
+    'panelMigrateSourceRemovedWarning', 'panelMigrateRetryRebuildNote',
 ];
 foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
     $langSrc = src("lang/{$langCode}.php");
@@ -131,6 +136,12 @@ class FakeMigratePanel extends ManagePanel
     public $createExpireOverride = null;
     public $changeStatusShouldFail = false;
     public $onCreate = null;
+    // R4: when true, RemoveUser on a missing user fails with "user not found"
+    // (like a real panel) instead of the default unconditional success.
+    public $removeStrict = false;
+    // R1: usleep() at the start of every DataUser call, to space out the
+    // keep-alive claim touches so they are observable mid-flight.
+    public $sleepMicroseconds = 0;
 
     public function countCalls(string $method, ?string $panel = null): int
     {
@@ -151,6 +162,9 @@ class FakeMigratePanel extends ManagePanel
     public function DataUser($name_panel, $username)
     {
         $this->calls[] = ['DataUser', $name_panel, $username];
+        if ($this->sleepMicroseconds > 0) {
+            usleep($this->sleepMicroseconds);
+        }
         $user = $this->users[$name_panel][$username] ?? null;
         if ($user === null) {
             return ['status' => 'Unsuccessful', 'msg' => 'user not found'];
@@ -186,6 +200,9 @@ class FakeMigratePanel extends ManagePanel
         $this->calls[] = ['RemoveUser', $name_panel, $username];
         if (in_array($name_panel, $this->removeFailPanels, true)) {
             return ['status' => 'Unsuccessful', 'msg' => 'forced remove failure'];
+        }
+        if ($this->removeStrict && !isset($this->users[$name_panel][$username])) {
+            return ['status' => 'Unsuccessful', 'msg' => 'user not found'];
         }
         unset($this->users[$name_panel][$username]);
         return ['status' => 'successful', 'msg' => 'ok'];
@@ -578,14 +595,23 @@ echo "== cron guards ==\n";
 
 $autoextendSrc = src('cronbot/autoextend.php');
 $cleanupSrc = src('cronbot/cleanup_unused.php');
-check('autoextend selection skips claimed invoices', strpos($autoextendSrc, 'migrate_state IS NULL') !== false);
+$engineSrcTtl = src('panels/PanelMigrator.php');
+check('engine defines shared CLAIM_TTL = 600', strpos($engineSrcTtl, 'public const CLAIM_TTL = 600;') !== false);
+check('engine defines claimIsActive fresh-claim predicate', strpos($engineSrcTtl, 'public static function claimIsActive(') !== false);
+check('engine claim UPDATE reclaims stale/legacy claims (portable predicate)', strpos($engineSrcTtl, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < ?') !== false && strpos($engineSrcTtl, 'now - self::CLAIM_TTL') !== false);
+check('engine keep-alive touchClaim exists', strpos($engineSrcTtl, 'private function touchClaim(') !== false);
+check('autoextend shares the engine claim TTL', strpos($autoextendSrc, 'PanelMigrator::CLAIM_TTL') !== false && strpos($autoextendSrc, 'panels/PanelMigrator.php') !== false);
+check('autoextend selection skips only FRESH claims (TTL-aware)', strpos($autoextendSrc, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim') !== false);
 $autoProcessPos = strpos($autoextendSrc, 'function autoExtendProcess');
-$autoProcessSegment = $autoProcessPos === false ? '' : substr($autoextendSrc, $autoProcessPos, 2500);
-check('autoExtendProcess re-reads migrate_state guard', strpos($autoProcessSegment, 'migrate_state') !== false);
-check('cleanup candidate query skips claimed invoices', strpos($cleanupSrc, "COALESCE(migrate_state") !== false || strpos($cleanupSrc, 'migrate_state IS NULL') !== false);
+$autoProcessSegment = $autoProcessPos === false ? '' : substr($autoextendSrc, $autoProcessPos, 12000);
+check('autoExtendProcess guard is TTL-aware (claimIsActive)', strpos($autoProcessSegment, 'PanelMigrator::claimIsActive') !== false);
+check('autoExtendProcess takes the claim atomically + releases in finally', strpos($autoProcessSegment, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < ?') !== false && strpos($autoProcessSegment, 'autoExtendReleaseClaim') !== false);
+check('cleanup candidate query skips only FRESH claims (TTL-aware)', strpos($cleanupSrc, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim') !== false && strpos($cleanupSrc, 'PanelMigrator::CLAIM_TTL') !== false && strpos($cleanupSrc, 'panels/PanelMigrator.php') !== false);
 $siblingPos = strpos($cleanupSrc, 'function cleanupUnusedLiveSiblingCount');
 $siblingSegment = $siblingPos === false ? '' : substr($cleanupSrc, $siblingPos, 1500);
-check('cleanup sibling check treats claimed rows as live', strpos($siblingSegment, 'migrate_state IS NOT NULL') !== false);
+check('cleanup sibling check counts only FRESH claims as live', strpos($siblingSegment, 'migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= ?') !== false);
+check('cleanup revalidate is TTL-aware (claimIsActive)', strpos($cleanupSrc, 'PanelMigrator::claimIsActive($fresh, time())') !== false);
+check('cleanup destructive step is claim-gated (atomic claim + release)', strpos($cleanupSrc, "UPDATE invoice SET migrate_state = 'migrating', migrate_token = ?, migrate_claimed_at = ?") !== false && strpos($cleanupSrc, 'cleanupUnusedReleaseClaim') !== false);
 
 // Behavioral: a claimed invoice returns from autoExtendProcess with no DataUser call.
 $GLOBALS['pm_cron_fresh_invoice'] = null;
@@ -679,11 +705,15 @@ require_once __DIR__ . '/../cronbot/cleanup_unused.php';
 if (function_exists('autoExtendProcess')) {
     $GLOBALS['pdo'] = pmNewStore();
     $claimCheckInvoice = pmInvoiceRow(['auto_extend' => '1']);
-    $GLOBALS['pm_cron_fresh_invoice'] = array_merge($claimCheckInvoice, ['migrate_state' => 'migrating', 'migrate_token' => 'tok-x']);
+    // A FRESH claim (within the shared CLAIM_TTL) still blocks auto-renew.
+    $GLOBALS['pm_cron_fresh_invoice'] = array_merge($claimCheckInvoice, ['migrate_state' => 'migrating', 'migrate_token' => 'tok-x', 'migrate_claimed_at' => time()]);
+    pmInsert($GLOBALS['pdo'], 'invoice', $GLOBALS['pm_cron_fresh_invoice']);
     $fakeCronPanel = new FakeMigratePanel();
     $fakeCronPanel->users['Panel A']['aliceuser'] = ['status' => 'active', 'username' => 'aliceuser', 'data_limit' => 100, 'expire' => time() + 100, 'used_traffic' => 99];
     autoExtendProcess($claimCheckInvoice, $fakeCronPanel, 0, time(), 3 * 86400);
-    check('case14 claimed invoice: autoExtendProcess makes no DataUser call', $fakeCronPanel->countCalls('DataUser') === 0, json_encode($fakeCronPanel->calls));
+    check('case14 fresh claim: autoExtendProcess makes no DataUser call', $fakeCronPanel->countCalls('DataUser') === 0, json_encode($fakeCronPanel->calls));
+    $row14 = pmInvoice($GLOBALS['pdo'], 'INV1');
+    check('case14 fresh claim left intact (skipped before claiming)', ($row14['migrate_state'] ?? null) === 'migrating' && ($row14['migrate_token'] ?? null) === 'tok-x', json_encode($row14));
 } else {
     check('case14 autoExtendProcess available', false);
 }
@@ -692,10 +722,14 @@ if (function_exists('cleanupUnusedLiveSiblingCount')) {
     $sibPdo = pmNewStore();
     pmInsert($sibPdo, 'invoice', pmInvoiceRow([
         'id_invoice' => 'INV-DISABLED', 'username' => 'shareduser', 'Service_location' => 'Panel A',
-        'Status' => 'disabled', 'migrate_state' => 'migrating', 'migrate_token' => 'tok-sib',
+        'Status' => 'disabled', 'migrate_state' => 'migrating', 'migrate_token' => 'tok-sib', 'migrate_claimed_at' => time(),
     ]));
     $sibCount = cleanupUnusedLiveSiblingCount($sibPdo, 'shareduser', 'Panel A', 'INV-OTHER');
-    check('case14 claimed disabled sibling counts as live', $sibCount === 1, 'count=' . var_export($sibCount, true));
+    check('case14 fresh-claim disabled sibling counts as live', $sibCount === 1, 'count=' . var_export($sibCount, true));
+    // A STALE claim no longer protects the sibling (crashed worker, R1).
+    $sibPdo->prepare("UPDATE invoice SET migrate_claimed_at = ? WHERE id_invoice = 'INV-DISABLED'")->execute([time() - (PanelMigrator::CLAIM_TTL + 1)]);
+    $sibCountStale = cleanupUnusedLiveSiblingCount($sibPdo, 'shareduser', 'Panel A', 'INV-OTHER');
+    check('case14 stale-claim sibling no longer counts as live', $sibCountStale === 0, 'count=' . var_export($sibCountStale, true));
 } else {
     check('case14 cleanupUnusedLiveSiblingCount available', false);
 }
@@ -847,7 +881,191 @@ foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
 }
 check('page surfaces source-removed recovery warning', strpos(src('panel/panel_migrate.php'), 'panelMigrateSourceRemovedWarning') !== false);
 
-// __APPEND__
+// __APPEND__ removed — post-review fix tests (R1-R5) follow.
+
+/* ================================================================== *
+ * Post-review fix R1: stale-claim TTL symmetry (shared CLAIM_TTL)
+ * ================================================================== */
+
+echo "== R1 stale-claim TTL symmetry ==\n";
+
+if ($pmEngineLoaded) {
+    // R1a: a STALE claim (crashed worker: SIGKILL/PHP fatal skipped the
+    // engine's finally) no longer blocks auto-renew — autoextend reclaims it
+    // atomically, processes, and releases it.
+    $GLOBALS['pdo'] = pmNewStore();
+    $staleInvoice = pmInvoiceRow(['auto_extend' => '1', 'migrate_state' => 'migrating', 'migrate_token' => 'tok-stale', 'migrate_claimed_at' => time() - (PanelMigrator::CLAIM_TTL + 1)]);
+    pmInsert($GLOBALS['pdo'], 'invoice', $staleInvoice);
+    $GLOBALS['pm_cron_fresh_invoice'] = $staleInvoice;
+    $fakeR1a = new FakeMigratePanel();
+    $fakeR1a->users['Panel A']['aliceuser'] = ['status' => 'active', 'username' => 'aliceuser', 'data_limit' => 100, 'expire' => time() + 100, 'used_traffic' => 99];
+    autoExtendProcess($staleInvoice, $fakeR1a, 0, time(), 3 * 86400);
+    check('R1a stale claim: autoextend reclaims + processes (DataUser called)', $fakeR1a->countCalls('DataUser') === 1, json_encode($fakeR1a->calls));
+    $rowR1a = pmInvoice($GLOBALS['pdo'], 'INV1');
+    check('R1a autoextend released its claim after processing', ($rowR1a['migrate_state'] ?? null) === null && ($rowR1a['migrate_token'] ?? null) === null && ($rowR1a['migrate_claimed_at'] ?? null) === null, json_encode($rowR1a));
+
+    // R1b: a legacy claim without a timestamp counts as long-expired.
+    $GLOBALS['pdo'] = pmNewStore();
+    $legacyInvoice = pmInvoiceRow(['auto_extend' => '1', 'migrate_state' => 'migrating', 'migrate_token' => 'tok-legacy', 'migrate_claimed_at' => null]);
+    pmInsert($GLOBALS['pdo'], 'invoice', $legacyInvoice);
+    $GLOBALS['pm_cron_fresh_invoice'] = $legacyInvoice;
+    $fakeR1b = new FakeMigratePanel();
+    $fakeR1b->users['Panel A']['aliceuser'] = ['status' => 'active', 'username' => 'aliceuser', 'data_limit' => 100, 'expire' => time() + 100, 'used_traffic' => 99];
+    autoExtendProcess($legacyInvoice, $fakeR1b, 0, time(), 3 * 86400);
+    check('R1b legacy claim (no timestamp): autoextend reclaims it', $fakeR1b->countCalls('DataUser') === 1, json_encode($fakeR1b->calls));
+    check('R1b claim released after processing', (pmInvoice($GLOBALS['pdo'], 'INV1')['migrate_state'] ?? null) === null);
+
+    // R1c: the engine reclaims a legacy stuck claim too (COALESCE predicate).
+    $sc = pmScenario();
+    $sc['pdo']->prepare("UPDATE invoice SET migrate_state = 'migrating', migrate_token = 'tok-stuck' WHERE id_invoice = 'INV1'")->execute();
+    $resR1c = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r1c');
+    check('R1c legacy stuck claim is reclaimable by the engine', ($resR1c['phase'] ?? '') === 'done', json_encode($resR1c));
+
+    // R1d: keep-alive — a live migration refreshes its claim before every
+    // panel call, so a competing migrate() started mid-flight sees a FRESH
+    // claim and backs off (never a mid-flight reclaim of a foreign claim).
+    $sc = pmScenario();
+    $sc['fake']->sleepMicroseconds = 2000000; // 2s per DataUser call
+    $sc['fake']->onCreate = static function ($fake, $panelName, $username) use ($sc): void {
+        $GLOBALS['pm_r1d_competing'] = pmMigrator($sc)->migrate('INV1', 'PB', 'admin2', 'tok-r1d-compete');
+    };
+    $resR1d = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r1d');
+    $competing = $GLOBALS['pm_r1d_competing'] ?? null;
+    unset($GLOBALS['pm_r1d_competing']);
+    check('R1d first migration finishes done', ($resR1d['ok'] ?? false) === true && ($resR1d['phase'] ?? '') === 'done', json_encode($resR1d));
+    check('R1d competing migrate blocked mid-flight (in_progress)', is_array($competing) && ($competing['reason'] ?? '') === 'in_progress' && ($competing['ok'] ?? true) === false, json_encode($competing));
+    check('R1d claim released after completion', (pmInvoice($sc['pdo'], 'INV1')['migrate_state'] ?? null) === null);
+}
+
+/* ================================================================== *
+ * Post-review fix R2: verify-target quantization band
+ * (±max(10% of expected, 1 MiB floor))
+ * ================================================================== */
+
+echo "== R2 verify-target quantization band ==\n";
+
+if ($pmEngineLoaded) {
+    $expected = 75161927680; // 70 GiB remaining in the standard scenario
+
+    // Exact equality still passes (fake panel returns exact values).
+    $sc = pmScenario();
+    $sc['fake']->createLimitOverride = $expected;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r2-exact');
+    check('R2 exact limit passes verify', ($res['phase'] ?? '') === 'done', json_encode($res));
+
+    // Downward quantization: panel rounds 70 GiB -> 64 GiB (whole-GB step).
+    $sc = pmScenario();
+    $sc['fake']->createLimitOverride = 64 * 1073741824; // 64 GiB
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r2-down');
+    $r2User = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('R2 quantized-down limit (64GiB for 70GiB) passes verify', ($res['phase'] ?? '') === 'done' && $r2User !== null && ($r2User['data_limit'] ?? null) === 64 * 1073741824, json_encode([$res, $r2User]));
+
+    // Upward quantization: 70 GiB -> 72 GiB.
+    $sc = pmScenario();
+    $sc['fake']->createLimitOverride = 72 * 1073741824; // 72 GiB
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r2-up');
+    check('R2 quantized-up limit (72GiB for 70GiB) passes verify', ($res['phase'] ?? '') === 'done', json_encode($res));
+
+    // 1 MiB floor for small remainders: expected 5 MiB, panel quantizes to 4 MiB.
+    $sc = pmScenario(['srcUser' => ['data_limit' => 104857600, 'used_traffic' => 99614720]]); // remaining = 5242880 (5 MiB)
+    $sc['fake']->createLimitOverride = 4194304; // 4 MiB
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r2-mib');
+    check('R2 small-limit 1MiB floor quantization passes', ($res['phase'] ?? '') === 'done', json_encode($res));
+
+    // Band edge pinned exactly: expected - band accepted, one byte past rejected.
+    $band = max((int) round($expected * 0.10), 1048576); // 7516192768
+    $sc = pmScenario();
+    $sc['fake']->createLimitOverride = $expected - $band;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r2-edge-ok');
+    check('R2 band lower edge accepted (expected - max(10%, 1MiB))', ($res['phase'] ?? '') === 'done', json_encode($res));
+    $sc = pmScenario();
+    $sc['fake']->createLimitOverride = $expected - $band - 1;
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r2-edge-bad');
+    check('R2 one byte past the band edge is rejected + target cleaned once', ($res['phase'] ?? '') === 'verify_failed_cleaned' && $sc['fake']->countCalls('RemoveUser', 'Panel B') === 1 && isset($sc['fake']->users['Panel A']['aliceuser']), json_encode($res));
+}
+
+/* ================================================================== *
+ * Post-review fix R3: uuid/user_info nulling on switch is required
+ * ================================================================== */
+
+echo "== R3 uuid/user_info nulling ==\n";
+
+if ($pmEngineLoaded) {
+    // The standard scenario invoice carries uuid '{"proxy":"x"}' + user_info
+    // '{}'; after a done migration both must be null (the target user was
+    // created without proxy settings, and the only user_info reader —
+    // WGDashboard — is unreachable for migrated invoices).
+    $sc = pmScenario();
+    $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r3');
+    $invR3 = pmInvoice($sc['pdo'], 'INV1');
+    check('R3 migrated invoice has uuid + user_info nulled', ($res['phase'] ?? '') === 'done' && ($invR3['uuid'] ?? null) === null && ($invR3['user_info'] ?? null) === null, json_encode([$res, $invR3]));
+    $engineSrcR3 = src('panels/PanelMigrator.php');
+    $switchPos = strpos($engineSrcR3, 'uuid = NULL, user_info = NULL');
+    $switchSeg = $switchPos === false ? '' : substr($engineSrcR3, $switchPos - 1600, 1600);
+    check('R3 nulling is documented with the reader analysis (WGDashboard/Marzban)', $switchPos !== false && strpos($switchSeg, 'WGDashboard') !== false && strpos($switchSeg, 'Marzban') !== false);
+}
+
+/* ================================================================== *
+ * Post-review fix R4: bulk retry after source removal
+ * ================================================================== */
+
+echo "== R4 bulk retry after source removal ==\n";
+
+if ($pmEngineLoaded) {
+    // R4a: first confirmed same-server attempt removes the source, then the
+    // create fails -> the audit row must flag source_removed.
+    $sc = pmScenario([
+        'tgtPanel' => ['url_panel' => 'https://a.example', 'type' => 'x-ui_single', 'inbounds' => '{"1":"inbound-a"}'],
+    ]);
+    $sc['fake']->createShouldFail = true;
+    $res1 = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r4', ['same_server_confirmed' => true, 'batch_id' => 'batch-r4']);
+    check('R4a failed same-server attempt flags source_removed', ($res1['phase'] ?? '') === 'create_failed' && ($res1['source_removed'] ?? null) === true, json_encode($res1));
+    $r4Audit = pmLastAudit($sc['pdo']);
+    check('R4a audit row carries source_removed for the retry path', ($r4Audit['_json']['source_removed'] ?? null) === true, json_encode($r4Audit['_json'] ?? null));
+    check('R4a source user removed by the first attempt', !isset($sc['fake']->users['Panel A']['aliceuser']));
+
+    // R4b: the retry (what bulk_retry now auto-engages) runs with
+    // rebuild_from_invoice=true against real panel semantics (a missing user
+    // makes RemoveUser fail): the idempotent re-read lets it complete.
+    $sc['fake']->createShouldFail = false;
+    $sc['fake']->removeStrict = true;
+    $sc['fake']->resetCalls();
+    $res2 = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r4', ['same_server_confirmed' => true, 'rebuild_from_invoice' => true, 'batch_id' => 'batch-r4']);
+    $r4User = $sc['fake']->users['Panel B']['aliceuser'] ?? null;
+    check('R4b retry with rebuild completes after source removal', ($res2['phase'] ?? '') === 'done' && $r4User !== null && ($r4User['data_limit'] ?? null) === 107374182400, json_encode([$res2, $r4User]));
+    check('R4b retry makes exactly one source RemoveUser call', $sc['fake']->countCalls('RemoveUser', 'Panel A') === 1);
+    check('R4b invoice switched to target on retry', (pmInvoice($sc['pdo'], 'INV1')['Service_location'] ?? '') === 'Panel B');
+
+    // R4c: a retry WITHOUT rebuild still fails source_unreadable — the
+    // constraint the UI surfaces and auto-engages.
+    $sc2 = pmScenario([
+        'tgtPanel' => ['url_panel' => 'https://a.example', 'type' => 'x-ui_single', 'inbounds' => '{"1":"inbound-a"}'],
+    ]);
+    unset($sc2['fake']->users['Panel A']['aliceuser']);
+    $sc2['fake']->removeStrict = true;
+    $res3 = pmMigrator($sc2)->migrate('INV1', 'PB', 'admin1', 'tok-r4c', ['same_server_confirmed' => true, 'batch_id' => 'batch-r4']);
+    check('R4c retry without rebuild fails source_unreadable (rebuild required)', ($res3['phase'] ?? '') === 'source_unreadable', json_encode($res3));
+
+    // UI: the bulk retry path reads source_removed from the last audit row,
+    // auto-engages rebuild per item, and surfaces the constraint in i18n.
+    $pmPageSrc = src('panel/panel_migrate.php');
+    check('R4 bulk retry reads source_removed from the last audit', strpos($pmPageSrc, "\$pmLastData['source_removed']") !== false);
+    check('R4 bulk retry auto-engages rebuild per item', strpos($pmPageSrc, "\$pmBulkRebuild || !empty(\$pmFailedInfo['rebuild'])") !== false && strpos($pmPageSrc, "'rebuild_from_invoice' => \$pmItemRebuild") !== false);
+    check('R4 retry UI surfaces the auto-rebuild constraint', strpos($pmPageSrc, 'panelMigrateRetryRebuildNote') !== false && strpos($pmPageSrc, '$pmBulkAutoRebuild') !== false);
+    foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
+        check("{$langCode} has panelMigrateRetryRebuildNote key", strpos(src("lang/{$langCode}.php"), "'panelMigrateRetryRebuildNote' =>") !== false);
+    }
+}
+
+/* ================================================================== *
+ * Post-review fix R5: panel IP allow-list (verified non-issue)
+ * ================================================================== */
+
+echo "== R5 IP allow-list ==\n";
+
+$pmConfigSrc = src('panel/inc/config.php');
+check('R5 panel IP allow-list enforced at config load (403 + exit, before auth)', strpos($pmConfigSrc, 'panel_ip_allowed(panel_client_ip()') !== false && strpos($pmConfigSrc, 'http_response_code(403)') !== false);
+check('R5 panel_migrate page loads the enforcing config first', strpos(src('panel/panel_migrate.php'), "require_once __DIR__ . '/inc/config.php';") !== false);
 
 echo "\n----------------------------------------\n";
 echo "Passed: {$passed}  Failed: {$failures}\n";

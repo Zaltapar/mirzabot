@@ -98,6 +98,7 @@ $pmBulkBatchId = trim((string) ($_POST['batch_id'] ?? $_GET['batch_id'] ?? ''));
 $pmBulkNextCursor = trim((string) ($_POST['next_cursor'] ?? ''));
 $pmBulkDry = null;
 $pmBulkResults = [];
+$pmBulkAutoRebuild = 0;
 
 // Single-mode POST: toggle and CSRF are enforced server-side before any
 // engine call; UI hiding is never the gate.
@@ -167,11 +168,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($pmLastPhase === 'done' || $pmLastPhase === 'done_source_orphan') {
                         continue;
                     }
-                    $pmFailedByInvoice[$pmLastId] = (string) ($pmLastData['token'] ?? '');
+                    $pmFailedByInvoice[$pmLastId] = [
+                        'token' => (string) ($pmLastData['token'] ?? ''),
+                        // R4: a failed confirmed same-server attempt that
+                        // already removed the source user can only be retried
+                        // from the invoice data (rebuild): the source read is
+                        // dead. Auto-engage rebuild for these items below.
+                        'rebuild' => !empty($pmLastData['source_removed']),
+                    ];
                 }
-                foreach ($pmFailedByInvoice as $pmFailedId => $pmFailedToken) {
+                $pmBulkAutoRebuild = 0;
+                foreach ($pmFailedByInvoice as $pmFailedId => $pmFailedInfo) {
                     if ($pmFailedId !== '') {
-                        $pmBulkItems[] = [$pmFailedId, $pmFailedToken !== '' ? $pmFailedToken : bin2hex(random_bytes(16))];
+                        $pmItemRebuild = $pmBulkRebuild || !empty($pmFailedInfo['rebuild']);
+                        if ($pmItemRebuild && !$pmBulkRebuild) {
+                            $pmBulkAutoRebuild++;
+                        }
+                        $pmBulkItems[] = [$pmFailedId, $pmFailedInfo['token'] !== '' ? $pmFailedInfo['token'] : bin2hex(random_bytes(16)), $pmItemRebuild];
                     }
                 }
                 $pmBulkNextCursor = '';
@@ -209,12 +222,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ? (string) ($pmBatchRows[count($pmBatchRows) - 1]['id_invoice'] ?? '')
                     : '';
                 foreach ($pmBatchRows as $pmBatchRow) {
-                    $pmBulkItems[] = [(string) ($pmBatchRow['id_invoice'] ?? ''), bin2hex(random_bytes(16))];
+                    $pmBulkItems[] = [(string) ($pmBatchRow['id_invoice'] ?? ''), bin2hex(random_bytes(16)), $pmBulkRebuild];
                 }
             }
-            foreach ($pmBulkItems as [$pmItemId, $pmItemToken]) {
+            foreach ($pmBulkItems as [$pmItemId, $pmItemToken, $pmItemRebuild]) {
                 $pmItemResult = $pmBulkMigrator->migrate($pmItemId, $pmBulkTo, (string) ($_SESSION['admin_user'] ?? ''), $pmItemToken, [
-                    'rebuild_from_invoice' => $pmBulkRebuild,
+                    'rebuild_from_invoice' => $pmItemRebuild,
                     'same_server_confirmed' => $pmBulkSameServer,
                     'batch_id' => $pmBulkBatchId !== '' ? $pmBulkBatchId : null,
                 ]);
@@ -501,6 +514,9 @@ include __DIR__ . '/inc/layout_head.php';
                         </tbody>
                     </table>
                 </div>
+                <?php if ($pmBulkAutoRebuild > 0): ?>
+                    <div class="notice notice-warn"><?= htmlspecialchars($textbotlang['panel']['panelMigrateRetryRebuildNote'] ?? '') ?></div>
+                <?php endif; ?>
                 <?php if ($pmBulkNextCursor !== ''): ?>
                     <form method="POST" id="pmBulkContinue">
                         <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">

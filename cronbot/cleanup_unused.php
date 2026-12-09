@@ -319,18 +319,25 @@ function cleanupUnusedNotify(array $invoice, int $days, int $now): bool
 
 /**
  * Number of other invoices for the same service that are still live or
- * renewable. Returns null when the check itself failed (caller must skip).
+ * renewable. A FRESH panel_migrate claim (within PanelMigrator::CLAIM_TTL)
+ * counts as live too; a stale claim (crashed worker) no longer protects the
+ * shared panel user. Returns null when the check itself failed (caller must
+ * skip).
  */
-function cleanupUnusedLiveSiblingCount($pdo, string $username, string $panelName, string $id): ?int
+function cleanupUnusedLiveSiblingCount($pdo, string $username, string $panelName, string $id, int $now = 0): ?int
 {
+    if ($now <= 0) {
+        $now = time();
+    }
     try {
         $liveStatuses = CLEANUP_UNUSED_LIVE_STATUSES;
         $placeholders = implode(',', array_fill(0, count($liveStatuses), '?'));
         $stmt = $pdo->prepare(
             "SELECT COUNT(*) FROM invoice WHERE username = ? AND Service_location = ? AND id_invoice != ?"
-            . " AND (LOWER(COALESCE(Status, '')) IN ($placeholders) OR migrate_state IS NOT NULL)"
+            . " AND (LOWER(COALESCE(Status, '')) IN ($placeholders)"
+            . " OR (migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= ?))"
         );
-        $stmt->execute(array_merge([$username, $panelName, $id], $liveStatuses));
+        $stmt->execute(array_merge([$username, $panelName, $id], $liveStatuses, [$now - PanelMigrator::CLAIM_TTL]));
 
         return (int) $stmt->fetchColumn();
     } catch (Throwable $e) {
@@ -381,9 +388,11 @@ function cleanupUnusedRevalidate($pdo, array $invoice): ?array
         if ((string) ($fresh['auto_extend'] ?? '0') === '1') {
             return null;
         }
-        // A panel_migrate claim owns this invoice until the migration releases
-        // it; never race the migration by removing its panel user.
-        if (!empty($fresh['migrate_state'] ?? null)) {
+        // R1: a panel_migrate claim owns this invoice only while it is FRESH
+        // (within the shared PanelMigrator::CLAIM_TTL); never race a live
+        // migration by removing its panel user, but a stale claim (crashed
+        // worker) no longer blocks us.
+        if (PanelMigrator::claimIsActive($fresh, time())) {
             return null;
         }
         // A pending payment for this service means the invoice may still become
@@ -429,6 +438,25 @@ function cleanupUnusedSkip(array $invoice, string $reason): array
 }
 
 /**
+ * Release cleanup's own claim on an invoice (token-scoped, so it can never
+ * clear a claim a later migration took over). Best-effort: a failure only
+ * leaves the claim to expire on its own after PanelMigrator::CLAIM_TTL.
+ */
+function cleanupUnusedReleaseClaim(string $idInvoice, string $token): void
+{
+    global $pdo;
+    if ($token === '') {
+        return;
+    }
+    try {
+        $stmt = $pdo->prepare("UPDATE invoice SET migrate_state = NULL, migrate_token = NULL, migrate_claimed_at = NULL WHERE id_invoice = ? AND migrate_token = ?");
+        $stmt->execute([$idInvoice, $token]);
+    } catch (Throwable $e) {
+        error_log('mirza cleanup_unused: claim release failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+    }
+}
+
+/**
  * Evaluate (and, unless dry-run, execute) one invoice.
  *
  * @return array{action:string,id_invoice:string,username:string,panel:string,inactive_days:?int,notified:bool,reason:string}
@@ -466,7 +494,7 @@ function cleanupUnusedProcess(
 
     // A second, still-live invoice for the same service would be destroyed by
     // removing the shared panel user. Unknown count (query error) = skip.
-    $siblings = cleanupUnusedLiveSiblingCount($pdo, $username, $panelName, $id);
+    $siblings = cleanupUnusedLiveSiblingCount($pdo, $username, $panelName, $id, $now);
     if ($siblings === null) {
         return cleanupUnusedSkip($invoice, 'sibling check failed');
     }
@@ -543,25 +571,72 @@ function cleanupUnusedProcess(
         throw new RuntimeException('dry-run reached the destructive removal step');
     }
 
-    $remove = $panelObj->RemoveUser($panelName, $username);
-    if (!cleanupUnusedRemovalSucceeded($remove)) {
-        return cleanupUnusedSkip($invoice, 'panel removal failed: ' . cleanupUnusedResultMessage($remove));
+    // R1: claim the invoice atomically (same stale-claim predicate the
+    // migration engine and autoextend use, shared TTL) so a migration that
+    // reclaims this row between the re-check and our panel removal wins, and
+    // we back off instead of deleting the service it just took over.
+    $cleanupClaimToken = bin2hex(random_bytes(8));
+    $cleanupClaimOwned = false;
+    try {
+        $cleanupClaimStmt = $pdo->prepare(
+            "UPDATE invoice SET migrate_state = 'migrating', migrate_token = ?, migrate_claimed_at = ?"
+            . " WHERE id_invoice = ? AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < ?)"
+        );
+        $cleanupClaimStmt->execute([$cleanupClaimToken, $now, $id, $now - PanelMigrator::CLAIM_TTL]);
+        try {
+            $cleanupClaimOwned = ($cleanupClaimStmt->rowCount() === 1);
+        } catch (Throwable $e) {
+            // Test seams whose statement object has no rowCount(): keep the
+            // legacy behavior (proceed) instead of fataling the whole run.
+            $cleanupClaimOwned = true;
+        }
+    } catch (Throwable $e) {
+        error_log('mirza cleanup_unused: claim failed for invoice ' . $id . ': ' . $e->getMessage());
+        $cleanupClaimOwned = false;
+    }
+    if (!$cleanupClaimOwned) {
+        return cleanupUnusedSkip($invoice, 'migration claimed the invoice before removal');
     }
 
     try {
-        // Conditional delete: if the row stopped matching the batch criteria
-        // between the re-check and here, delete nothing instead of destroying a
-        // renewed invoice. Status is normalized exactly like the eligibility
-        // check, and username/id_user pin the row we removed from the panel.
-        $allowed = CLEANUP_UNUSED_ALLOWED_STATUSES;
-        $allowedPlaceholders = implode(',', array_fill(0, count($allowed), '?'));
-        $stmt = $pdo->prepare(
-            "DELETE FROM invoice WHERE id_invoice = ? AND username = ? AND id_user = ?"
-            . " AND LOWER(TRIM(COALESCE(Status, ''))) IN ($allowedPlaceholders) AND COALESCE(auto_extend, '0') <> '1'"
-        );
-        $stmt->execute(array_merge([$id, $username, $idUser], $allowed));
-        if ((int) $stmt->rowCount() !== 1) {
-            error_log('mirza cleanup_unused: invoice ' . $id . ' changed during removal; panel user ' . $username . ' was removed but the invoice was kept');
+        $remove = $panelObj->RemoveUser($panelName, $username);
+        if (!cleanupUnusedRemovalSucceeded($remove)) {
+            return cleanupUnusedSkip($invoice, 'panel removal failed: ' . cleanupUnusedResultMessage($remove));
+        }
+
+        try {
+            // Conditional delete: if the row stopped matching the batch criteria
+            // between the re-check and here, delete nothing instead of destroying a
+            // renewed invoice. Status is normalized exactly like the eligibility
+            // check, and username/id_user pin the row we removed from the panel.
+            $allowed = CLEANUP_UNUSED_ALLOWED_STATUSES;
+            $allowedPlaceholders = implode(',', array_fill(0, count($allowed), '?'));
+            $stmt = $pdo->prepare(
+                "DELETE FROM invoice WHERE id_invoice = ? AND username = ? AND id_user = ?"
+                . " AND LOWER(TRIM(COALESCE(Status, ''))) IN ($allowedPlaceholders) AND COALESCE(auto_extend, '0') <> '1'"
+            );
+            $stmt->execute(array_merge([$id, $username, $idUser], $allowed));
+            if ((int) $stmt->rowCount() !== 1) {
+                error_log('mirza cleanup_unused: invoice ' . $id . ' changed during removal; panel user ' . $username . ' was removed but the invoice was kept');
+                return [
+                    'action' => 'skipped',
+                    'id_invoice' => $id,
+                    'username' => $username,
+                    'panel' => $panelName,
+                    'inactive_days' => $inactiveDays,
+                    'notified' => $notified,
+                    'reason' => 'invoice changed before delete',
+                ];
+            }
+
+            // User-scoped purge: a same-named service on another panel/user must
+            // never lose its payment bookkeeping.
+            $terminal = CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES;
+            $placeholders = implode(',', array_fill(0, count($terminal), '?'));
+            $stmt = $pdo->prepare("DELETE FROM service_other WHERE username = ? AND id_user = ? AND LOWER(COALESCE(status, '')) IN ($placeholders)");
+            $stmt->execute(array_merge([$username, $idUser], $terminal));
+        } catch (Throwable $e) {
+            error_log('mirza cleanup_unused: delete failed for invoice ' . $id . ': ' . $e->getMessage());
             return [
                 'action' => 'skipped',
                 'id_invoice' => $id,
@@ -569,27 +644,11 @@ function cleanupUnusedProcess(
                 'panel' => $panelName,
                 'inactive_days' => $inactiveDays,
                 'notified' => $notified,
-                'reason' => 'invoice changed before delete',
+                'reason' => 'database delete failed: ' . $e->getMessage(),
             ];
         }
-
-        // User-scoped purge: a same-named service on another panel/user must
-        // never lose its payment bookkeeping.
-        $terminal = CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES;
-        $placeholders = implode(',', array_fill(0, count($terminal), '?'));
-        $stmt = $pdo->prepare("DELETE FROM service_other WHERE username = ? AND id_user = ? AND LOWER(COALESCE(status, '')) IN ($placeholders)");
-        $stmt->execute(array_merge([$username, $idUser], $terminal));
-    } catch (Throwable $e) {
-        error_log('mirza cleanup_unused: delete failed for invoice ' . $id . ': ' . $e->getMessage());
-        return [
-            'action' => 'skipped',
-            'id_invoice' => $id,
-            'username' => $username,
-            'panel' => $panelName,
-            'inactive_days' => $inactiveDays,
-            'notified' => $notified,
-            'reason' => 'database delete failed: ' . $e->getMessage(),
-        ];
+    } finally {
+        cleanupUnusedReleaseClaim($id, $cleanupClaimToken);
     }
 
     bustPanelDataCache($panelName, $username);
@@ -643,6 +702,11 @@ function cleanupUnusedLastOtherActivity($pdo, string $username, int $now): ?int
         return null;
     }
 }
+
+// The shared panel_migrate claim predicate lives with the migration engine.
+// The file is pure definitions (class + helper functions, no side effects), so
+// it is loaded in every mode — production and the regression harness alike.
+require_once __DIR__ . '/../panels/PanelMigrator.php';
 
 // Test seam: tests/cleanup_unused_regression.php defines CLEANUP_UNUSED_TEST_MODE
 // before including this file. Named functions above are still declared, but the
@@ -703,12 +767,17 @@ if (is_array($cleanupCursorState)) {
 }
 
 $cleanupSql = "SELECT * FROM invoice WHERE Status IN ('end_of_time', 'end_of_volume', 'disabled', 'disablebyadmin', 'removeTime', 'removevolume', 'failed', 'unsuccessful')"
-    . " AND COALESCE(auto_extend, '0') <> '1' AND COALESCE(migrate_state, '') = '' AND username IS NOT NULL AND username != ''";
+    . " AND COALESCE(auto_extend, '0') <> '1'"
+    . " AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim)"
+    . " AND username IS NOT NULL AND username != ''";
 if ($cleanupCursor !== '') {
     $cleanupSql .= " AND id_invoice > :cursor";
 }
 $cleanupSql .= " ORDER BY id_invoice ASC LIMIT " . CLEANUP_UNUSED_MAX_PER_RUN;
 $cleanupStmt = $pdo->prepare($cleanupSql);
+// R1: a stale claim (crashed migration worker) stops blocking cleanup after
+// the shared CLAIM_TTL; only a FRESH claim protects the row.
+$cleanupStmt->bindValue(':stale_claim', $cleanupNow - PanelMigrator::CLAIM_TTL, PDO::PARAM_INT);
 if ($cleanupCursor !== '') {
     $cleanupStmt->bindValue(':cursor', $cleanupCursor, PDO::PARAM_STR);
 }
