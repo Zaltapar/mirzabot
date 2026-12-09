@@ -1373,7 +1373,15 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.10.0|1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.10.0
+- Panel rescue & migration operations: move services between panels
+  while preserving the remaining traffic and expiry, with a group
+  (bulk) rescue mode and protection from the automatic cleanup
+  (default off - admin toggle).
+- Standalone website: browser login via the Telegram Login Widget,
+  public catalog without login, and gateway payment in the browser;
+  the Telegram app is unchanged (default off - browser login toggle).
 v1.9.2
 - Unused-subscription cleanup (off by default): removes only expired services
   with no activity for N days (default 30), after notifying the customer.
