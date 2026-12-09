@@ -288,10 +288,20 @@ function mockTelegram() {
         window.__test.swipes.push('enable')
       },
       BackButton: {
-        show() {},
-        hide() {},
-        onClick() {},
-        offClick() {},
+        isVisible: false,
+        callbacks: [],
+        show() {
+          this.isVisible = true
+        },
+        hide() {
+          this.isVisible = false
+        },
+        onClick(callback) {
+          this.callbacks.push(callback)
+        },
+        offClick(callback) {
+          this.callbacks = this.callbacks.filter((item) => item !== callback)
+        },
       },
       MainButton: {
         setText() {},
@@ -422,6 +432,28 @@ async function run() {
       }
     }
 
+    /** Fires the topmost registered Telegram BackButton handler, like a tap. */
+    const pressBackButton = (page) =>
+      page.evaluate(() => window.Telegram?.WebApp?.BackButton?.callbacks?.at(-1)?.())
+
+    /** data-testids of the account sections in DOM order. */
+    const accountSections = (page) =>
+      page
+        .locator('[data-testid^="account-section-"]')
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid')))
+
+    const expectedAccountSections = [
+      'account-section-profile',
+      'account-section-stats',
+      'account-section-info',
+      'account-section-referral',
+      'account-section-preferences',
+      'account-section-status',
+      'account-section-history',
+      'account-section-support',
+      'account-section-logout',
+    ]
+
     // ------------------------------------------------------------------
     // English / LTR
     // ------------------------------------------------------------------
@@ -441,6 +473,54 @@ async function run() {
       assert.doesNotMatch(await en.locator('body').innerText(), /1403\/01\/01/)
       await snap(en, 'account-en')
     })
+
+    await step('account sections render in the new hierarchy order', async () => {
+      // The status group appears only after terms + channel data resolve.
+      await en.getByTestId('account-section-status').waitFor()
+      assert.deepEqual(await accountSections(en), expectedAccountSections)
+    })
+
+    await step(
+      'help marks open for group, balance and referral and close via Escape, backdrop and BackButton',
+      async () => {
+        // Group badge: Escape closes the sheet.
+        await en.getByRole('button', { name: 'Help: Account type' }).click()
+        let dialog = en.getByRole('dialog')
+        await dialog.waitFor()
+        await dialog.getByText('regular user, sales representative', { exact: false }).waitFor()
+        await en.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'detached' })
+
+        // Balance tile: the backdrop closes the sheet.
+        await en.getByRole('button', { name: 'Help: Balance' }).click()
+        dialog = en.getByRole('dialog')
+        await dialog.waitFor()
+        await dialog.getByText('wallet credit', { exact: false }).waitFor()
+        await snap(en, 'account-help-balance-en')
+        await en
+          .locator('button[aria-label="Close"]')
+          .first()
+          .click({ position: { x: 5, y: 5 } })
+        await dialog.waitFor({ state: 'detached' })
+
+        // Referral: Telegram BackButton closes the sheet, not the page.
+        await en.getByRole('button', { name: 'Help: Referral' }).click()
+        dialog = en.getByRole('dialog')
+        await dialog.waitFor()
+        await dialog.getByText('invite code', { exact: false }).waitFor()
+        await pressBackButton(en)
+        await dialog.waitFor({ state: 'detached' })
+        assert.equal(
+          await en.evaluate(() => window.Telegram?.WebApp?.BackButton?.callbacks?.length),
+          0,
+          'closing the help sheet must unregister its BackButton handler',
+        )
+        assert.ok(
+          en.url().endsWith('/account'),
+          'closing the help sheet with BackButton must not navigate away',
+        )
+      },
+    )
 
     await step('language switch flips the document direction and back', async () => {
       await en.getByRole('button', { name: 'فارسی' }).click()
@@ -626,7 +706,19 @@ async function run() {
       await fa.getByText('invite123', { exact: true }).waitFor()
       await fa.getByText(/۱۴۰۳\/۰۱\/۰۱/).waitFor()
       assert.match(await fa.locator('body').innerText(), /[۰-۹]/, 'expected Persian digits')
+      await fa.getByTestId('account-section-status').waitFor()
+      assert.deepEqual(await accountSections(fa), expectedAccountSections)
       await snap(fa, 'account-fa')
+    })
+
+    await step('Persian help mark opens with Persian explanation and closes', async () => {
+      await fa.getByRole('button', { name: 'راهنما: موجودی' }).click()
+      const dialog = fa.getByRole('dialog')
+      await dialog.waitFor()
+      await dialog.getByText('کیف پول', { exact: false }).first().waitFor()
+      await snap(fa, 'account-help-balance-fa')
+      await fa.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
     })
 
     await step('wallet renders RTL in Persian', async () => {

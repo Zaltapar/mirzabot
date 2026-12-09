@@ -49,6 +49,7 @@ const fa = {
   'common.close': 'بستن',
   'common.done': 'تمام',
   'common.change': 'تغییر',
+  'common.help': 'راهنما: {topic}',
 
   'home.title': 'خانه',
   'home.greeting': 'سلام',
@@ -330,6 +331,26 @@ const fa = {
   'account.logoutTitle': 'خروج از حساب؟',
   'account.logoutWarning': 'نشست شما بسته می‌شود و برای ورود دوباره باید مینی‌اپ را از تلگرام باز کنید.',
   'account.logoutSuccess': 'از حساب خارج شدید',
+  'account.infoTitle': 'اطلاعات حساب',
+  'account.referralTitle': 'دعوت دوستان',
+  'account.preferences': 'ترجیحات',
+  'account.statusTitle': 'وضعیت',
+  'account.balanceHelp':
+    'موجودی کیف پول شماست و خرید و تمدید سرویس در مینی‌اپ از آن پرداخت می‌شود. برای شارژ، از صفحه کیف پول مبلغ را واریز کنید؛ کارت‌به‌کارت یا درگاه آنلاین بسته به روش‌های فعال نمایش داده می‌شود.',
+  'account.servicesHelp':
+    'تعداد سرویس‌هایی که خریده‌اید (سرویس آزمایشی شمرده نمی‌شود)؛ سرویس‌های منقضی و متوقف‌شده هم در این عدد هستند.',
+  'account.invoicesHelp':
+    'تعداد پرداخت‌هایی که تأیید و «پرداخت‌شده» ثبت شده‌اند؛ این عدد مجموع مبلغ پرداخت‌ها نیست.',
+  'account.groupHelp':
+    'نوع حساب شما: کاربر عادی، نماینده فروش یا نماینده ویژه. نمایندگان از همین صفحه به پنل نمایندگی دسترسی دارند.',
+  'account.referralHelp':
+    'با کد دعوت، دوستانتان از لینک شما وارد ربات می‌شوند. اگر کمیسیون معرفی فعال باشد، در ازای خرید کاربران معرفی‌شده درصدی از مبلغ خرید به کیف پول شما اضافه می‌شود؛ درصد و این‌که فقط اولین خرید یا همه خریدها پاداش داشته باشند از تنظیمات برنامه پیروی می‌کند. اگر برنامه هدیه ورود داشته باشد، کاربر جدید هم می‌تواند تخفیف شروع را از ربات بگیرد، و پس از رسیدن تعداد زیرمجموعه‌ها به آستانه تعیین‌شده ممکن است حجم یا زمان هدیه بگیرید.',
+  'account.channelHelp':
+    'خرید در مینی‌اپ فقط وقتی ممکن است که عضو کانال‌های اعلام‌شده باشید. پس از عضویت، «بررسی عضویت» را بزنید تا وضعیت از تلگرام دوباره خوانده شود و خرید باز شود.',
+  'account.languageHelp':
+    'زبان متن‌های مینی‌اپ و شکل نمایش اعداد (فارسی یا لاتین) را تغییر می‌دهد. این انتخاب فقط روی همین دستگاه ذخیره می‌شود و روی حساب شما در ربات اثری ندارد.',
+  'account.themeHelp':
+    'ظاهر روشن، تیره یا خودکار را انتخاب می‌کند. در حالت خودکار از ساعت ۲۱ تا ۷ صبح (به وقت محلی) تیره است. این انتخاب هم فقط روی همین دستگاه ذخیره می‌شود.',
 
   'support.title': 'پشتیبانی',
   'support.subtitle': 'تیکت و راهنمای سرویس',
@@ -644,6 +665,7 @@ const en: Record<TranslationKey, string> = {
   'common.close': 'Close',
   'common.done': 'Done',
   'common.change': 'Change',
+  'common.help': 'Help: {topic}',
 
   'home.title': 'Home',
   'home.greeting': 'Hello',
@@ -925,6 +947,26 @@ const en: Record<TranslationKey, string> = {
   'account.logoutTitle': 'Log out?',
   'account.logoutWarning': 'Your session closes and you will sign in again by reopening the mini app from Telegram.',
   'account.logoutSuccess': 'You are logged out',
+  'account.infoTitle': 'Account information',
+  'account.referralTitle': 'Referral',
+  'account.preferences': 'Preferences',
+  'account.statusTitle': 'Status',
+  'account.balanceHelp':
+    'This is your wallet credit; purchases and renewals in the mini app are paid from it. To top it up, open the Wallet screen and pay by card-to-card or an online gateway, depending on the methods the bot has enabled.',
+  'account.servicesHelp':
+    'How many services you have bought (the trial service is not counted); expired and on-hold services are included too.',
+  'account.invoicesHelp':
+    'How many of your payments are confirmed as paid; this is a count, not the total amount.',
+  'account.groupHelp':
+    'Your account type: regular user, sales representative or advanced representative. Representatives can open the agency console from this screen.',
+  'account.referralHelp':
+    'Friends who use your invite code join the bot through your link. When referral commission is enabled, a share of the purchases made by users you invited is added to your wallet; the percentage, and whether only the first purchase or every purchase earns a reward, follow the program settings. If the program offers a start gift, the new user can claim a starting discount from the bot too, and after enough referrals you may receive bonus volume or time.',
+  'account.channelHelp':
+    'Purchases in the mini app require membership in the announced channels. After joining, tap “Check membership” so the status is verified with Telegram again and purchases unlock.',
+  'account.languageHelp':
+    'Changes the mini app language and how numbers are shown (Persian or Latin digits). The choice is saved on this device only and does not affect your account in the bot.',
+  'account.themeHelp':
+    'Chooses light, dark or auto appearance. Auto is dark from 21:00 to 07:00 local time. This choice is stored on this device only.',
 
   'support.title': 'Support',
   'support.subtitle': 'Tickets and service help',
