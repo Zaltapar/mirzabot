@@ -9,8 +9,8 @@ import type { PaginationMeta } from './types'
  * - POST actions go to /api/miniapp with {actions: <name>, ...} JSON.
  * - /api/verify is called with the raw Telegram initData body and returns a
  *   bearer token, kept in memory and mirrored to localStorage.
- * - /api/widget_verify exchanges a Telegram Login Widget callback for the
- *   same bearer token in a normal browser (browser mode only).
+ * - /api/widget_verify exchanges a Telegram OIDC Login Widget id_token for
+ *   the same bearer token in a normal browser (browser mode only).
  * - A 403 clears the token and re-verifies exactly once before retrying.
  */
 
@@ -33,15 +33,35 @@ export const PUBLIC_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   'terms',
 ])
 
-/** The legacy Login Widget callback object (data-onauth). */
-export interface WidgetAuthUser {
-  id: number | string
-  first_name?: string
-  last_name?: string
-  username?: string
-  photo_url?: string
-  auth_date: number | string
-  hash: string
+/**
+ * The decoded OIDC user (the `user` field of the widget's data-onauth
+ * callback): the flat id_token claims (id/sub, name, preferred_username,
+ * picture, ...) plus the standard JWT fields.
+ */
+export interface WidgetOidcUser {
+  id?: number | string
+  sub?: string
+  name?: string
+  given_name?: string
+  family_name?: string
+  preferred_username?: string
+  picture?: string
+  phone_number?: string
+  phone_number_verified?: boolean
+  iss?: string
+  aud?: string | string[]
+  iat?: number
+  exp?: number
+}
+
+/**
+ * The OIDC Login Widget data-onauth callback object:
+ * {id_token, user} on success, {error} on failure.
+ */
+export interface WidgetAuthResult {
+  id_token?: string
+  user?: WidgetOidcUser | null
+  error?: string
 }
 
 export type ApiErrorCode =
@@ -283,26 +303,22 @@ interface WidgetVerifyResponse {
 }
 
 /**
- * Exchanges a Telegram Login Widget callback for the identical 12h bearer
+ * Exchanges an OIDC Login Widget id_token for the identical 12h bearer
  * token (POST /api/widget_verify). Browser mode only: the server verifies
- * the HMAC signature, enforces the single-use replay store and creates the
- * user row on first login.
+ * the RS256 signature against the Telegram JWKS, checks iss/aud/exp/iat,
+ * and creates the user row on first login. The endpoint path is unchanged.
  */
-export async function loginWithTelegramWidget(user: WidgetAuthUser): Promise<string> {
+export async function loginWithTelegramWidget(auth: WidgetAuthResult): Promise<string> {
+  const idToken = typeof auth.id_token === 'string' ? auth.id_token.trim() : ''
+  if (idToken === '') {
+    throw new ApiError(auth.error || 'Telegram sign-in failed.', 0, 'invalid')
+  }
   let response: Response
   try {
     response = await fetch(`${getApiBase()}/widget_verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id: user.id,
-        first_name: user.first_name,
-        last_name: user.last_name,
-        username: user.username,
-        photo_url: user.photo_url,
-        auth_date: user.auth_date,
-        hash: user.hash,
-      }),
+      body: JSON.stringify({ id_token: idToken }),
     })
   } catch {
     throw new ApiError('Network error while signing in with Telegram.', 0, 'network')
@@ -319,7 +335,10 @@ export async function loginWithTelegramWidget(user: WidgetAuthUser): Promise<str
   }
 
   setToken(payload.token)
-  rememberTokenOwnerId(payload.user_id ? String(payload.user_id) : String(user.id))
+  const ownerFromToken = payload.user_id ? String(payload.user_id) : ''
+  const ownerFromUser =
+    auth.user?.id != null ? String(auth.user.id) : auth.user?.sub ? String(auth.user.sub) : ''
+  rememberTokenOwnerId(ownerFromToken || ownerFromUser)
   return payload.token
 }
 

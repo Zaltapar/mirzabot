@@ -109,6 +109,11 @@ export interface FeatureStatus {
   browser_login_enabled: boolean
   /** Login Widget bot username (only when browser_login_enabled). */
   bot_username?: string
+  /**
+   * Telegram OIDC client id for the Login Widget script tag (only when
+   * browser_login_enabled; '' when the admin has not configured it).
+   */
+  browser_oidc_client_id?: string
 }
 
 export interface ChannelCheck {

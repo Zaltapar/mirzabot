@@ -14,7 +14,7 @@ import {
   getToken,
   loginWithTelegramWidget,
   storedTokenOwner,
-  type WidgetAuthUser,
+  type WidgetAuthResult,
 } from './api'
 import { clearIdentityStorage, reconcileIdentity } from './identity'
 import { isTelegram } from './telegram'
@@ -30,8 +30,8 @@ interface SessionValue {
   mode: 'telegram' | 'browser'
   /** Browser mode: a 403-expired session awaiting re-login. */
   sessionExpired: boolean
-  /** Browser mode: complete a Login Widget callback. */
-  loginWithTelegram: (user: WidgetAuthUser) => Promise<void>
+  /** Browser mode: complete an OIDC Login Widget callback. */
+  loginWithTelegram: (auth: WidgetAuthResult) => Promise<void>
   /** Both modes: revoke the token server-side, clear all stored identity. */
   logout: () => Promise<void>
 }
@@ -75,14 +75,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void check()
   }, [check])
 
-  const loginWithTelegram = useCallback(async (user: WidgetAuthUser) => {
+  const loginWithTelegram = useCallback(async (auth: WidgetAuthResult) => {
     // A widget login for a different account must drop the previous
     // account's token and per-account caches before storing the new one.
+    const incomingId =
+      auth.user?.id != null
+        ? String(auth.user.id)
+        : auth.user?.sub
+          ? String(auth.user.sub)
+          : ''
     const owner = storedTokenOwner()
-    if (owner !== '' && owner !== String(user.id)) {
+    if (owner !== '' && incomingId !== '' && owner !== incomingId) {
       clearIdentityStorage()
     }
-    await loginWithTelegramWidget(user)
+    await loginWithTelegramWidget(auth)
     setSessionExpired(false)
     setStatus('ready')
   }, [])
@@ -134,7 +140,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         mode: 'telegram' | 'browser'
         status: SessionStatus
         sessionExpired: boolean
-        login: (user: WidgetAuthUser) => Promise<void>
+        login: (auth: WidgetAuthResult) => Promise<void>
         logout: () => Promise<void>
       }
     }

@@ -50,6 +50,9 @@ const state = {
   expiredToken: null,
   /** When true, feature_status reports browser_login_enabled: false. */
   featureDisabled: false,
+  /** When true, feature_status (enabled) omits the OIDC client id, so the
+   *  widget must fall back to the t.me link. */
+  oidcClientIdMissing: false,
   /** Gateway payment_url for the wallet_topup mock. */
   gatewayUrl: null,
 }
@@ -131,6 +134,12 @@ function handleMiniapp(action, params, authorization) {
             test_account_available: false,
             browser_login_enabled: !state.featureDisabled,
             bot_username: 'ZaltiVPNbot',
+            // The OIDC client id is public (the Login Widget script tag
+            // needs it in data-client-id). Present and non-empty when the
+            // feature is enabled, unless the flag forces the missing case.
+            browser_oidc_client_id: state.featureDisabled || state.oidcClientIdMissing
+              ? ''
+              : '998877665',
           },
         },
       }
@@ -284,9 +293,19 @@ async function run() {
         const request = route.request()
         const url = new URL(request.url())
         if (url.pathname.endsWith('/api/widget_verify')) {
+          // The OIDC widget_verify endpoint accepts {id_token} and nothing
+          // else: the mock mirrors the server's 400 for a missing/empty
+          // id_token so a regression to the legacy payload shape is caught.
           const body = request.postDataJSON() ?? {}
           state.widgetCalls.push(body)
+          if (typeof body.id_token !== 'string' || body.id_token.trim() === '') {
+            return route.fulfill({
+              status: 400,
+              json: { status: false, msg: 'Payload invalid', token: null },
+            })
+          }
           return route.fulfill({
+            status: 200,
             json: { status: true, msg: 'User verified', token: 'browser-token', user_id: '4242' },
           })
         }
@@ -366,14 +385,26 @@ async function run() {
       timeout: 15_000,
     })
 
+    await step('widget error callback shows the failure state and stores nothing', async () => {
+      await login.evaluate(() => {
+        window.__zaltiOnTelegramAuth({ error: 'popup_closed' })
+      })
+      await login.getByTestId('browser-auth-error').waitFor({ timeout: 15_000 })
+      const stored = await login.evaluate(() => ({
+        token: localStorage.getItem('mirza.miniapp.token'),
+        status: window.__zaltiSession?.status,
+      }))
+      assert.equal(stored.token, null, 'an errored callback must not store a token')
+      assert.equal(stored.status, 'guest', 'an errored callback must keep the guest session')
+    })
+
     await step('simulated widget callback stores token + owner and flips to ready', async () => {
+      // The OIDC callback shape: {id_token, user}. Only the id_token is
+      // forwarded to the server; `user` is the decoded token (untrusted).
       await login.evaluate(() => {
         window.__zaltiOnTelegramAuth({
-          id: 4242,
-          first_name: 'Test',
-          username: 'tester',
-          auth_date: Math.floor(Date.now() / 1000),
-          hash: 'deadbeefcafe',
+          id_token: 'simulated-id-token',
+          user: { id: 4242, name: 'Test', preferred_username: 'tester' },
         })
       })
       await login.waitForFunction(() => window.__zaltiSession?.status === 'ready', null, {
@@ -386,7 +417,9 @@ async function run() {
       assert.equal(stored.token, 'browser-token')
       assert.equal(stored.owner, '4242')
       assert.equal(state.widgetCalls.length, 1)
-      assert.equal(String(state.widgetCalls[0].id), '4242')
+      assert.equal(state.widgetCalls[0].id_token, 'simulated-id-token')
+      assert.equal('hash' in state.widgetCalls[0], false, 'legacy HMAC fields must not be sent')
+      assert.equal('auth_date' in state.widgetCalls[0], false, 'legacy HMAC fields must not be sent')
     })
 
     // ------------------------------------------------------------------
@@ -482,7 +515,9 @@ async function run() {
     })
 
     await step('widget script is injected once and re-injected after remount', async () => {
-      const widgetTag = 'script[data-telegram-login="ZaltiVPNbot"][data-request-access="write"][src="https://telegram.org/js/telegram-login.js"]'
+      // The OIDC script tag: data-client-id from feature_status, the app's
+      // callback global, write access, and the current locale.
+      const widgetTag = 'script[data-client-id="998877665"][data-request-access="write"][data-lang="en"][src="https://telegram.org/js/telegram-login.js"]'
       // A <script> tag never has a layout box: wait for attachment, not visibility.
       await catalog.locator(widgetTag).waitFor({ state: 'attached' })
       assert.equal(await catalog.locator(widgetTag).count(), 1)
@@ -496,6 +531,12 @@ async function run() {
       }))
       assert.ok(registered.emitsGlobal, 'registered global is not the one the widget emits')
       assert.ok(registered.legacyGlobal, 'legacy misspelled global is still registered')
+      // The library wires document-level click delegation to a
+      // `.tg-auth-button` element; the wall must provide it in the slot.
+      const widgetButton = catalog.locator('[data-testid="browser-widget-slot"] .tg-auth-button')
+      await widgetButton.waitFor({ state: 'attached' })
+      assert.equal(await widgetButton.count(), 1, 'the login button is missing from the slot')
+      assert.equal(await widgetButton.first().textContent(), 'Sign in with Telegram')
       // Unmount (plans CTA) -> another mount (wallet wall) -> re-injected.
       await catalog.goto(`${BASE_URL}/plans`)
       await catalog.getByText('Iran').first().waitFor()
@@ -503,6 +544,7 @@ async function run() {
       await catalog.getByText('Login required', { exact: true }).waitFor()
       await catalog.locator(widgetTag).waitFor({ state: 'attached' })
       assert.equal(await catalog.locator(widgetTag).count(), 1, 'stale widget flag blocked re-injection')
+      assert.equal(await catalog.locator('[data-testid="browser-widget-slot"] .tg-auth-button').count(), 1, 'stale button left behind on remount')
     })
 
     await step('after the widget callback the catalog refetches personalized, route kept', async () => {
@@ -511,11 +553,8 @@ async function run() {
       await catalog.getByText('Iran').first().waitFor()
       await catalog.evaluate(() => {
         window.__zaltiOnTelegramAuth({
-          id: 4242,
-          first_name: 'Test',
-          username: 'tester',
-          auth_date: Math.floor(Date.now() / 1000),
-          hash: 'deadbeefcafe',
+          id_token: 'simulated-id-token',
+          user: { id: 4242, name: 'Test', preferred_username: 'tester' },
         })
       })
       await catalog.waitForFunction(() => window.__zaltiSession?.status === 'ready', null, {
@@ -545,12 +584,40 @@ async function run() {
         'https://t.me/ZaltiVPNbot',
       )
       assert.equal(
-        await disabled.locator('script[data-telegram-login]').count(),
+        await disabled.locator('script[data-client-id]').count(),
         0,
         'widget script injected while the feature is disabled',
       )
+      assert.equal(
+        await disabled.locator('.tg-auth-button').count(),
+        0,
+        'widget button rendered while the feature is disabled',
+      )
       await disabledContext.close()
       state.featureDisabled = false
+    })
+
+    await step('enabled without an OIDC client id falls back to t.me, no script', async () => {
+      state.oidcClientIdMissing = true
+      const { context: noClientContext, page: noClient } = await openContext()
+      await noClient.goto(`${BASE_URL}/wallet`)
+      await noClient.getByTestId('browser-bot-fallback').waitFor()
+      assert.equal(
+        await noClient.getByTestId('browser-bot-fallback').getAttribute('href'),
+        'https://t.me/ZaltiVPNbot',
+      )
+      assert.equal(
+        await noClient.locator('script[data-client-id]').count(),
+        0,
+        'widget script injected without a client id',
+      )
+      assert.equal(
+        await noClient.locator('.tg-auth-button').count(),
+        0,
+        'widget button rendered without a client id',
+      )
+      await noClientContext.close()
+      state.oidcClientIdMissing = false
     })
 
     // ------------------------------------------------------------------
