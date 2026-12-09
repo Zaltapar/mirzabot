@@ -9,11 +9,40 @@ import type { PaginationMeta } from './types'
  * - POST actions go to /api/miniapp with {actions: <name>, ...} JSON.
  * - /api/verify is called with the raw Telegram initData body and returns a
  *   bearer token, kept in memory and mirrored to localStorage.
+ * - /api/widget_verify exchanges a Telegram Login Widget callback for the
+ *   same bearer token in a normal browser (browser mode only).
  * - A 403 clears the token and re-verifies exactly once before retrying.
  */
 
 const TOKEN_KEY = 'mirza.miniapp.token'
 const TOKEN_OWNER_KEY = 'mirza.miniapp.token.owner'
+
+/**
+ * The 7 read-only catalog actions the server allow-lists for anonymous
+ * browser guests (api/miniapp.php MINIAPP_PUBLIC_ACTIONS, toggle-gated).
+ * Guest reads carry no Authorization header; a stored token still wins
+ * (personalized path).
+ */
+export const PUBLIC_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
+  'countries',
+  'categories',
+  'time_ranges',
+  'services',
+  'custom_price',
+  'feature_status',
+  'terms',
+])
+
+/** The legacy Login Widget callback object (data-onauth). */
+export interface WidgetAuthUser {
+  id: number | string
+  first_name?: string
+  last_name?: string
+  username?: string
+  photo_url?: string
+  auth_date: number | string
+  hash: string
+}
 
 export type ApiErrorCode =
   | 'network'
@@ -100,6 +129,25 @@ export function clearTokenOwner(): void {
   } catch {
     // Ignore storage failures.
   }
+}
+
+/**
+ * Records which Telegram account a browser (Login Widget) token belongs to.
+ * The widget flow knows the user id from the callback; `rememberTokenOwner()`
+ * keys off the running WebApp user, which is empty outside Telegram.
+ */
+export function rememberTokenOwnerId(id: string): void {
+  if (!id) return
+  try {
+    localStorage.setItem(TOKEN_OWNER_KEY, id)
+  } catch {
+    // Storage can be unavailable; the token still works for this session.
+  }
+}
+
+/** The owner id recorded for the stored token ('' when unknown). */
+export function storedTokenOwner(): string {
+  return readTokenOwner()
 }
 
 /**
@@ -226,6 +274,55 @@ export function verify(): Promise<string> {
   return verifyPromise
 }
 
+interface WidgetVerifyResponse {
+  status?: boolean
+  msg?: string
+  token?: string | null
+  user_id?: string
+  retry_after?: number
+}
+
+/**
+ * Exchanges a Telegram Login Widget callback for the identical 12h bearer
+ * token (POST /api/widget_verify). Browser mode only: the server verifies
+ * the HMAC signature, enforces the single-use replay store and creates the
+ * user row on first login.
+ */
+export async function loginWithTelegramWidget(user: WidgetAuthUser): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${getApiBase()}/widget_verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: user.id,
+        first_name: user.first_name,
+        last_name: user.last_name,
+        username: user.username,
+        photo_url: user.photo_url,
+        auth_date: user.auth_date,
+        hash: user.hash,
+      }),
+    })
+  } catch {
+    throw new ApiError('Network error while signing in with Telegram.', 0, 'network')
+  }
+
+  const payload = await readJson<WidgetVerifyResponse>(response)
+  if (!response.ok || payload?.status !== true || !payload.token) {
+    const retryAfter =
+      Number(response.headers.get('Retry-After')) ||
+      (typeof payload?.retry_after === 'number' ? payload.retry_after : undefined)
+    throw new ApiError(payload?.msg || 'Telegram sign-in failed.', response.status, mapStatus(response.status), {
+      retryAfter,
+    })
+  }
+
+  setToken(payload.token)
+  rememberTokenOwnerId(payload.user_id ? String(payload.user_id) : String(user.id))
+  return payload.token
+}
+
 /** Returns the stored token, verifying with initData when none exists yet. */
 export async function ensureSession(): Promise<string | null> {
   const token = getToken()
@@ -241,14 +338,23 @@ async function request(
   retried = false,
 ): Promise<Record<string, unknown>> {
   const method = options.method ?? 'GET'
-  const token = await ensureSession()
-  if (!token) {
+  // Public (browser guest) catalog reads are the only token-less requests:
+  // they go out header-less. Everything else still needs a session.
+  const isPublicAction = PUBLIC_MINIAPP_ACTIONS.has(name) && method === 'GET'
+  let token = getToken()
+  if (!token && getInitData()) {
+    // Telegram mode: exchange initData for a token, exactly as before.
+    token = await verify()
+  }
+  if (!token && !isPublicAction) {
     throw new ApiError('Open this mini app inside Telegram to sign in.', 0, 'no_init_data')
   }
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    Authorization: `Bearer ${token}`,
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
   }
   if (options.idempotencyKey) {
     headers['Idempotency-Key'] = options.idempotencyKey
@@ -284,11 +390,20 @@ async function request(
   // 403s (purchase/renew permissions) must never wipe the session or replay.
   if (response.status === 403 && !retried && options.retryOnAuth !== false) {
     if (await isTokenError(response.clone())) {
-      try {
-        await verify()
-        return request(name, params, options, true)
-      } catch {
-        // Keep the existing token; surface the original 403 below.
+      if (getInitData()) {
+        try {
+          await verify()
+          return request(name, params, options, true)
+        } catch {
+          // Keep the existing token; surface the original 403 below.
+        }
+      } else {
+        // Browser mode: there is no initData to re-verify with. Clear the
+        // stale session and let the session layer offer a re-login. The
+        // original 403 is surfaced once below — never a loop.
+        clearToken()
+        clearTokenOwner()
+        window.dispatchEvent(new CustomEvent('zalti:session-expired'))
       }
     }
   }

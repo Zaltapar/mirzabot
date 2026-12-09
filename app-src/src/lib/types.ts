@@ -105,6 +105,10 @@ export interface FeatureStatus {
   terms_required: boolean
   terms_accepted: boolean
   test_account_available: boolean
+  /** Standalone website (browser mode) master toggle, off by default. */
+  browser_login_enabled: boolean
+  /** Login Widget bot username (only when browser_login_enabled). */
+  bot_username?: string
 }
 
 export interface ChannelCheck {

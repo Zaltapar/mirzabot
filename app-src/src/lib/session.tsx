@@ -7,33 +7,60 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 
-import { ensureSession } from './api'
-import { reconcileIdentity } from './identity'
+import {
+  ensureSession,
+  getToken,
+  loginWithTelegramWidget,
+  storedTokenOwner,
+  type WidgetAuthUser,
+} from './api'
+import { clearIdentityStorage, reconcileIdentity } from './identity'
+import { isTelegram } from './telegram'
+import { logoutSession } from './account-actions'
 
-export type SessionStatus = 'checking' | 'ready' | 'unauthenticated' | 'error'
+export type SessionStatus = 'checking' | 'ready' | 'unauthenticated' | 'error' | 'guest'
 
 interface SessionValue {
   status: SessionStatus
   error: unknown
   retry: () => void
+  /** 'telegram' when the WebApp host is present, 'browser' otherwise. */
+  mode: 'telegram' | 'browser'
+  /** Browser mode: a 403-expired session awaiting re-login. */
+  sessionExpired: boolean
+  /** Browser mode: complete a Login Widget callback. */
+  loginWithTelegram: (user: WidgetAuthUser) => Promise<void>
+  /** Both modes: revoke the token server-side, clear all stored identity. */
+  logout: () => Promise<void>
 }
 
 const SessionContext = createContext<SessionValue | null>(null)
 
 /**
- * Verifies the Telegram initData (once) and exposes whether API calls can run.
- * In a normal browser there is no initData, so the status becomes
- * "unauthenticated" and screens show the open-in-Telegram notice.
+ * Telegram mode: verifies the initData (once) and exposes whether API calls
+ * can run. Browser mode: boots to 'guest' (public catalog) when no token is
+ * stored, or 'ready' (optimistic) when one is; a 403-expired clears it and
+ * offers re-login through the Login Widget.
  */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionStatus>('checking')
   const [error, setError] = useState<unknown>(null)
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const mode = useMemo<'telegram' | 'browser'>(() => (isTelegram() ? 'telegram' : 'browser'), [])
+  const queryClient = useQueryClient()
 
   const check = useCallback(async () => {
     setStatus('checking')
     setError(null)
     try {
+      if (mode === 'browser') {
+        // A stored widget token is optimistic-ready; a later 403-expired
+        // clears it (zalti:session-expired). No token at all -> guest.
+        setStatus(getToken() ? 'ready' : 'guest')
+        return
+      }
       // A token stored by another Telegram account is never reused.
       reconcileIdentity()
       const token = await ensureSession()
@@ -42,15 +69,100 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setStatus('error')
       setError(cause)
     }
-  }, [])
+  }, [mode])
 
   useEffect(() => {
     void check()
   }, [check])
 
+  const loginWithTelegram = useCallback(async (user: WidgetAuthUser) => {
+    // A widget login for a different account must drop the previous
+    // account's token and per-account caches before storing the new one.
+    const owner = storedTokenOwner()
+    if (owner !== '' && owner !== String(user.id)) {
+      clearIdentityStorage()
+    }
+    await loginWithTelegramWidget(user)
+    setSessionExpired(false)
+    setStatus('ready')
+  }, [])
+
+  const logout = useCallback(async () => {
+    try {
+      await logoutSession()
+    } catch {
+      // Best effort: the local session is dropped regardless.
+    }
+    clearIdentityStorage()
+    setSessionExpired(false)
+    // Browser mode returns to the guest catalog wall. Telegram mode keeps its
+    // current status on purpose: the WebView is closed by the caller, and
+    // while the mock/real initData still exists, live queries re-verify
+    // transparently (smoke-audit-fixes I2 pins that exact behavior).
+    if (mode === 'browser') {
+      setStatus('guest')
+    }
+  }, [mode])
+
+  useEffect(() => {
+    const onSessionExpired = () => {
+      if (mode !== 'browser') {
+        // Telegram never dispatches the event; keep the existing semantics.
+        void check()
+        return
+      }
+      setSessionExpired(true)
+      setStatus('guest')
+      // Public catalog queries that failed with the stale token must
+      // refetch immediately as guest — nothing else would recover them
+      // (query defaults are retry: 1, refetchOnWindowFocus: false).
+      void queryClient.invalidateQueries()
+    }
+    window.addEventListener('zalti:session-expired', onSessionExpired)
+    return () => window.removeEventListener('zalti:session-expired', onSessionExpired)
+  }, [mode, check, queryClient])
+
+  // Browser-mode bridges: the Login Widget script is injected with
+  // data-onauth="window.__zaltiOnTelegramAuth" (Task 7 component), and the
+  // smoke tests read window.__zaltiSession.
+  useEffect(() => {
+    if (mode !== 'browser') return
+    const w = window as unknown as {
+      __zaltiSession?: {
+        mode: 'telegram' | 'browser'
+        status: SessionStatus
+        sessionExpired: boolean
+        login: (user: WidgetAuthUser) => Promise<void>
+        logout: () => Promise<void>
+      }
+      __zaltiOnTelegramAuth?: (user: WidgetAuthUser) => void
+    }
+    w.__zaltiSession = {
+      mode,
+      status,
+      sessionExpired,
+      login: loginWithTelegram,
+      logout,
+    }
+    w.__zaltiOnTelegramAuth = (user) => {
+      void loginWithTelegram(user)
+    }
+    return () => {
+      delete w.__zaltiOnTelegramAuth
+    }
+  }, [mode, status, sessionExpired, loginWithTelegram, logout])
+
   const value = useMemo<SessionValue>(
-    () => ({ status, error, retry: () => void check() }),
-    [status, error, check],
+    () => ({
+      status,
+      error,
+      retry: () => void check(),
+      mode,
+      sessionExpired,
+      loginWithTelegram,
+      logout,
+    }),
+    [status, error, check, mode, sessionExpired, loginWithTelegram, logout],
   )
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

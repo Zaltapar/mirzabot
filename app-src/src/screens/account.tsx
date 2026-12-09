@@ -35,13 +35,12 @@ import { Card, CardHeader, CardTitle } from '../components/ui/card'
 import { HelpMark } from '../components/ui/help-mark'
 import { Skeleton } from '../components/ui/skeleton'
 import { ErrorState } from '../components/ui/state'
-import { acceptTerms, logoutSession } from '../lib/account-actions'
+import { acceptTerms } from '../lib/account-actions'
 import { getBotLink } from '../lib/bot-link'
 import { copyText } from '../lib/clipboard'
 import { formatJalaliDate } from '../lib/dates'
 import { apiErrorMessage } from '../lib/error-message'
 import { formatNumber } from '../lib/format'
-import { clearIdentityStorage } from '../lib/identity'
 import { useI18n, type Lang } from '../lib/i18n'
 import {
   queryKeys,
@@ -222,11 +221,10 @@ export function AccountScreen() {
   })
 
   const logout = useMutation({
-    mutationFn: logoutSession,
+    mutationFn: () => session.logout(),
     onSuccess: () => {
-      // Token, cached subscription links, QR source and bot link all belong to
-      // the account that just logged out.
-      clearIdentityStorage()
+      // session.logout() revokes the token server-side (best effort), clears
+      // token/owner/cached identity and flips browser mode back to guest.
       queryClient.clear()
       haptic.notification('success')
       toast.success(t('account.logoutSuccess'))
