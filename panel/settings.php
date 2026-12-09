@@ -67,6 +67,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
         try {
             update("setting", "owner_inactive_days", (string) $days);
             update("setting", "card_protect_content", isset($_POST['card_protect_content']) ? '1' : '0');
+            update("setting", "browser_login_enabled", isset($_POST['browser_login_enabled']) ? '1' : '0');
+            update("setting", "browser_login_bot_username", trim((string) ($_POST['browser_login_bot_username'] ?? '')));
             flash('success', 'Automation settings saved.');
         } catch (Throwable $e) {
             error_log('settings automation save: ' . $e->getMessage());
@@ -211,6 +213,15 @@ try {
 }
 $ownerInactiveDays = (int) ($automationSettings['owner_inactive_days'] ?? 0);
 $cardProtectContent = (string) ($automationSettings['card_protect_content'] ?? '1');
+$browserLoginEnabled = '0';
+$browserLoginBotUsername = '';
+try {
+    $browserSettings = db_fetch($pdo, "SELECT browser_login_enabled, browser_login_bot_username FROM setting LIMIT 1");
+    $browserLoginEnabled = (string) ($browserSettings['browser_login_enabled'] ?? '0');
+    $browserLoginBotUsername = (string) ($browserSettings['browser_login_bot_username'] ?? '');
+} catch (Throwable $e) {
+    // Keep the safe defaults when the columns are not migrated yet.
+}
 
 $botStatus = 'botstatuson';
 try {
@@ -567,6 +578,21 @@ include __DIR__ . '/inc/layout_head.php';
                             <?= $cardProtectContent === '1' ? 'checked' : '' ?>>
                         Protect card-number messages (no forwarding/saving)
                     </label>
+                </div>
+                <div class="field" style="margin-bottom:14px">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                        <input type="checkbox" name="browser_login_enabled" value="1"
+                            <?= $browserLoginEnabled === '1' ? 'checked' : '' ?>>
+                        Enable browser (Login Widget) login and the public catalog
+                    </label>
+                    <span class="field-hint">Off by default: when off, /api/widget_verify rejects and the public
+                        catalog is closed; Telegram clients are unaffected either way.</span>
+                </div>
+                <div class="field" style="margin-bottom:14px">
+                    <label>Browser login widget username</label>
+                    <input type="text" name="browser_login_bot_username" class="input" dir="ltr"
+                        maxlength="100" value="<?= htmlspecialchars($browserLoginBotUsername) ?>">
+                    <span class="field-hint">Empty means "use the bot username from config".</span>
                 </div>
                 <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save</button>
             </form>

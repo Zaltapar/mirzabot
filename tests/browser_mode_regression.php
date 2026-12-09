@@ -35,4 +35,11 @@ $migrationBase = $migrationFiles ? basename($migrationFiles[0]) : '';
 check('browser migration exists with a number above 022 (never reuses panel_migrate)',
     $migrationFiles !== [] && (int) substr($migrationBase, 0, 3) > 22);
 
+// --- Task 2: admin toggle in panel settings ---
+$panelSettings = src($root . '/panel/settings.php');
+check('admin settings persist browser_login_enabled checkbox',
+    strpos($panelSettings, "update(\"setting\", \"browser_login_enabled\"") !== false);
+check('admin settings expose browser_login_bot_username field',
+    strpos($panelSettings, 'name="browser_login_bot_username"') !== false);
+
 exit($fail === 0 ? 0 : 1);
