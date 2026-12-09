@@ -328,7 +328,7 @@ function cleanupUnusedLiveSiblingCount($pdo, string $username, string $panelName
         $placeholders = implode(',', array_fill(0, count($liveStatuses), '?'));
         $stmt = $pdo->prepare(
             "SELECT COUNT(*) FROM invoice WHERE username = ? AND Service_location = ? AND id_invoice != ?"
-            . " AND LOWER(COALESCE(Status, '')) IN ($placeholders)"
+            . " AND (LOWER(COALESCE(Status, '')) IN ($placeholders) OR migrate_state IS NOT NULL)"
         );
         $stmt->execute(array_merge([$username, $panelName, $id], $liveStatuses));
 
@@ -379,6 +379,11 @@ function cleanupUnusedRevalidate($pdo, array $invoice): ?array
             return null;
         }
         if ((string) ($fresh['auto_extend'] ?? '0') === '1') {
+            return null;
+        }
+        // A panel_migrate claim owns this invoice until the migration releases
+        // it; never race the migration by removing its panel user.
+        if (!empty($fresh['migrate_state'] ?? null)) {
             return null;
         }
         // A pending payment for this service means the invoice may still become
@@ -698,7 +703,7 @@ if (is_array($cleanupCursorState)) {
 }
 
 $cleanupSql = "SELECT * FROM invoice WHERE Status IN ('end_of_time', 'end_of_volume', 'disabled', 'disablebyadmin', 'removeTime', 'removevolume', 'failed', 'unsuccessful')"
-    . " AND COALESCE(auto_extend, '0') <> '1' AND username IS NOT NULL AND username != ''";
+    . " AND COALESCE(auto_extend, '0') <> '1' AND COALESCE(migrate_state, '') = '' AND username IS NOT NULL AND username != ''";
 if ($cleanupCursor !== '') {
     $cleanupSql .= " AND id_invoice > :cursor";
 }

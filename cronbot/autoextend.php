@@ -45,7 +45,7 @@ $throttleSeconds = AUTOEXTEND_REPORT_THROTTLE;
 // The selection gate must be shorter than the 5-minute cron cadence, otherwise
 // every other run would skip services that were just processed. This column is
 // shared with NoticationsService, so the narrower window stays local to this job.
-$stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status IN ('active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume') AND (time_cron <= :t OR time_cron IS NULL) ORDER BY time_sell ASC LIMIT 50");
+$stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status IN ('active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume') AND (time_cron <= :t OR time_cron IS NULL) AND migrate_state IS NULL ORDER BY time_sell ASC LIMIT 50");
 $stmt->execute([':t' => $now - 240]);
 $invoices = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -88,6 +88,17 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
     // A copy of a row that was already disabled (e.g. exhausted retries in a
     // previous run) must not renew or notify again.
     if ((string) ($invoice['auto_extend'] ?? '1') !== '1') {
+        return;
+    }
+
+    // panel_migrate claim guard: a claimed invoice is owned by the migration
+    // engine until it releases the claim. Re-read after panel resolution so a
+    // claim taken between selection and processing wins silently.
+    if (!empty($invoice['migrate_state'] ?? null)) {
+        return;
+    }
+    $freshInvoice = select("invoice", "*", "id_invoice", $invoice['id_invoice'], "select");
+    if (is_array($freshInvoice) && !empty($freshInvoice['migrate_state'] ?? null)) {
         return;
     }
 

@@ -222,7 +222,7 @@ function pmNewStore(): PDO
     $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $pdo->exec("CREATE TABLE invoice (id_invoice TEXT PRIMARY KEY, id_user TEXT, username TEXT, Service_location TEXT, time_sell TEXT, name_product TEXT, price_product TEXT, Volume TEXT, Service_time TEXT, uuid TEXT, note TEXT, user_info TEXT, bottype TEXT, refral TEXT, time_cron TEXT, notifctions TEXT, Status TEXT, id_payment TEXT, payable_amount TEXT, code_product TEXT, auto_extend TEXT, migrate_state TEXT, migrate_token TEXT, migrate_target TEXT, migrate_claimed_at INTEGER)");
     $pdo->exec("CREATE TABLE marzban_panel (id INTEGER PRIMARY KEY AUTOINCREMENT, code_panel TEXT, name_panel TEXT, status TEXT, url_panel TEXT, type TEXT, inbounds TEXT, subvip TEXT, agent TEXT)");
-    $pdo->exec("CREATE TABLE product (id INTEGER PRIMARY KEY AUTOINCREMENT, code_product TEXT, name_product TEXT, Location TEXT, agent TEXT, inbounds TEXT, proxies TEXT, data_limit_reset TEXT)");
+    $pdo->exec("CREATE TABLE product (id INTEGER PRIMARY KEY AUTOINCREMENT, code_product TEXT, name_product TEXT, Location TEXT, agent TEXT, inbounds TEXT, proxies TEXT, data_limit_reset TEXT, status_product TEXT, one_buy_status TEXT)");
     $pdo->exec("CREATE TABLE service_other (id INTEGER PRIMARY KEY AUTOINCREMENT, id_user TEXT, username TEXT, value TEXT, time TEXT, price TEXT, type TEXT, status TEXT, output TEXT, id_payment TEXT)");
     $pdo->exec("CREATE TABLE setting (panel_migrate_status TEXT)");
     $pdo->prepare("INSERT INTO setting (panel_migrate_status) VALUES ('0')")->execute();
@@ -568,6 +568,136 @@ if (!$pmEngineLoaded || !method_exists('PanelMigrator', 'migrate')) {
         }
     }
     check('same-url diff-type removes source before create', $removeIdx !== null && $createIdx !== null && $removeIdx < $createIdx, json_encode($sc['fake']->calls));
+}
+
+/* ================================================================== *
+ * Task 6: cron guards (case 14)
+ * ================================================================== */
+
+echo "== cron guards ==\n";
+
+$autoextendSrc = src('cronbot/autoextend.php');
+$cleanupSrc = src('cronbot/cleanup_unused.php');
+check('autoextend selection skips claimed invoices', strpos($autoextendSrc, 'migrate_state IS NULL') !== false);
+$autoProcessPos = strpos($autoextendSrc, 'function autoExtendProcess');
+$autoProcessSegment = $autoProcessPos === false ? '' : substr($autoextendSrc, $autoProcessPos, 2500);
+check('autoExtendProcess re-reads migrate_state guard', strpos($autoProcessSegment, 'migrate_state') !== false);
+check('cleanup candidate query skips claimed invoices', strpos($cleanupSrc, "COALESCE(migrate_state") !== false || strpos($cleanupSrc, 'migrate_state IS NULL') !== false);
+$siblingPos = strpos($cleanupSrc, 'function cleanupUnusedLiveSiblingCount');
+$siblingSegment = $siblingPos === false ? '' : substr($cleanupSrc, $siblingPos, 1500);
+check('cleanup sibling check treats claimed rows as live', strpos($siblingSegment, 'migrate_state IS NOT NULL') !== false);
+
+// Behavioral: a claimed invoice returns from autoExtendProcess with no DataUser call.
+$GLOBALS['pm_cron_fresh_invoice'] = null;
+$GLOBALS['pm_cron_panel'] = pmPanelRow();
+if (!function_exists('select')) {
+    function select($table, $field, $whereField = null, $whereValue = null, $type = 'select', $options = [])
+    {
+        if ($table === 'invoice') {
+            return $GLOBALS['pm_cron_fresh_invoice'] ?? false;
+        }
+        if ($table === 'marzban_panel') {
+            return $GLOBALS['pm_cron_panel'] ?? false;
+        }
+        if ($table === 'user') {
+            return ['id' => 7, 'Balance' => 1000000, 'agent' => 'f', 'lang' => 'fa'];
+        }
+        if ($table === 'setting') {
+            return ['daywarn' => '2', 'Channel_Report' => '@report'];
+        }
+        return false;
+    }
+}
+if (!function_exists('update')) {
+    function update($table, $field, $newValue, $whereField = null, $whereValue = null)
+    {
+        return true;
+    }
+}
+if (!function_exists('sendmessage')) {
+    function sendmessage($chat_id, $text, $keyboard = null, $parse_mode = null, $bot_token = null)
+    {
+        return true;
+    }
+}
+if (!function_exists('telegram')) {
+    function telegram($method, $datas = [], $token = null)
+    {
+        return true;
+    }
+}
+if (!function_exists('languagechange')) {
+    function languagechange($dir = null, $lang = 'fa')
+    {
+        return ['users' => ['extend' => [], 'customSellVolume' => ['title' => 'Custom']], 'textbot' => []];
+    }
+}
+if (!function_exists('bustPanelDataCache')) {
+    function bustPanelDataCache($panelName, $username)
+    {
+    }
+}
+if (!function_exists('clearSelectCache')) {
+    function clearSelectCache($table = null)
+    {
+    }
+}
+if (!function_exists('applyGlobalSale')) {
+    function applyGlobalSale($price)
+    {
+        return (float) $price;
+    }
+}
+if (!function_exists('deductBalance')) {
+    function deductBalance($user, $price)
+    {
+        return true;
+    }
+}
+if (!function_exists('addBalance')) {
+    function addBalance($id, $price)
+    {
+        return true;
+    }
+}
+if (!function_exists('extendMethodKey')) {
+    function extendMethodKey($value, $default = 'resetVolumeTime')
+    {
+        return $value;
+    }
+}
+
+if (!defined('AUTOEXTEND_TEST_MODE')) {
+    define('AUTOEXTEND_TEST_MODE', true);
+}
+if (!defined('CLEANUP_UNUSED_TEST_MODE')) {
+    define('CLEANUP_UNUSED_TEST_MODE', true);
+}
+require_once __DIR__ . '/../cronbot/autoextend.php';
+require_once __DIR__ . '/../cronbot/cleanup_unused.php';
+
+if (function_exists('autoExtendProcess')) {
+    $GLOBALS['pdo'] = pmNewStore();
+    $claimCheckInvoice = pmInvoiceRow(['auto_extend' => '1']);
+    $GLOBALS['pm_cron_fresh_invoice'] = array_merge($claimCheckInvoice, ['migrate_state' => 'migrating', 'migrate_token' => 'tok-x']);
+    $fakeCronPanel = new FakeMigratePanel();
+    $fakeCronPanel->users['Panel A']['aliceuser'] = ['status' => 'active', 'username' => 'aliceuser', 'data_limit' => 100, 'expire' => time() + 100, 'used_traffic' => 99];
+    autoExtendProcess($claimCheckInvoice, $fakeCronPanel, 0, time(), 3 * 86400);
+    check('case14 claimed invoice: autoExtendProcess makes no DataUser call', $fakeCronPanel->countCalls('DataUser') === 0, json_encode($fakeCronPanel->calls));
+} else {
+    check('case14 autoExtendProcess available', false);
+}
+
+if (function_exists('cleanupUnusedLiveSiblingCount')) {
+    $sibPdo = pmNewStore();
+    pmInsert($sibPdo, 'invoice', pmInvoiceRow([
+        'id_invoice' => 'INV-DISABLED', 'username' => 'shareduser', 'Service_location' => 'Panel A',
+        'Status' => 'disabled', 'migrate_state' => 'migrating', 'migrate_token' => 'tok-sib',
+    ]));
+    $sibCount = cleanupUnusedLiveSiblingCount($sibPdo, 'shareduser', 'Panel A', 'INV-OTHER');
+    check('case14 claimed disabled sibling counts as live', $sibCount === 1, 'count=' . var_export($sibCount, true));
+} else {
+    check('case14 cleanupUnusedLiveSiblingCount available', false);
 }
 
 // __APPEND__
