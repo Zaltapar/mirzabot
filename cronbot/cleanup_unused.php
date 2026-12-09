@@ -25,6 +25,19 @@ const CLEANUP_UNUSED_ALLOWED_STATUSES = [
     'unsuccessful',
 ];
 
+// Statuses that mean the service is still owned by a live or renewable invoice
+// (the set used by autoextend, the panels and the miniapp). end_of_time and
+// end_of_volume are renewable, so a sibling in those states must protect the
+// shared panel user just like an active one. disabled/expired states are not
+// included: nothing will renew those.
+const CLEANUP_UNUSED_LIVE_STATUSES = [
+    'active',
+    'sendedwarn',
+    'send_on_hold',
+    'end_of_time',
+    'end_of_volume',
+];
+
 // service_other rows that are safe to drop together with the invoice. Anything
 // pending (unpaid/waiting) is left alone so no payment bookkeeping is lost.
 const CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES = [
@@ -140,8 +153,10 @@ function cleanupUnusedIsStale(?int $lastActivity, int $now, int $days): bool
  *  - panel online_at / last_subscription_update / similar snapshot fields,
  *  - a cached panel snapshot at least N days old whose used_traffic still
  *    equals the live value (proves no usage since it was fetched).
- * A zero used_traffic is itself proof that the service was never used, so the
- * invoice time fields are enough in that case.
+ * used_traffic == 0 is NOT proof of "never used": panels reset traffic
+ * monthly (and ResetUserDataUsage exists), so a zero counter can hide years of
+ * real usage. With zero traffic we still require one of the fresh evidence
+ * sources above; time_sell and service_other times only act as lower bounds.
  */
 function cleanupUnusedLastActivity(array $invoice, ?array $live, ?array $cachedRow, ?int $lastOtherActivity, int $now, int $days): ?int
 {
@@ -149,9 +164,11 @@ function cleanupUnusedLastActivity(array $invoice, ?array $live, ?array $cachedR
     $proof = [];
 
     $usedTraffic = is_array($live) ? ($live['used_traffic'] ?? null) : null;
-    $neverUsed = is_numeric($usedTraffic) && (float) $usedTraffic === 0.0;
+    $zeroTraffic = is_numeric($usedTraffic) && (float) $usedTraffic === 0.0;
 
-    if ($neverUsed) {
+    if ($zeroTraffic) {
+        // Only a lower bound: a recent sale/extension must still block cleanup,
+        // but an old one cannot prove inactivity on its own.
         $sell = cleanupUnusedParseTime($invoice['time_sell'] ?? null, $now);
         if ($sell !== null) {
             $candidates[] = $sell;
@@ -194,7 +211,7 @@ function cleanupUnusedLastActivity(array $invoice, ?array $live, ?array $cachedR
         }
     }
 
-    if (!$neverUsed && !$proof) {
+    if (!$proof) {
         return null;
     }
 
@@ -276,9 +293,17 @@ function cleanupUnusedNotify(array $invoice, int $days, int $now): bool
         $days
     );
     try {
-        sendmessage($invoice['id_user'] ?? '', $message, null, 'HTML', $invoice['bottype'] ?? null);
+        $sent = sendmessage($invoice['id_user'] ?? '', $message, null, 'HTML', $invoice['bottype'] ?? null);
     } catch (Throwable $e) {
         error_log('mirza cleanup_unused: notify failed for invoice ' . (string) ($invoice['id_invoice'] ?? '?') . ': ' . $e->getMessage());
+        return false;
+    }
+    // sendmessage() returns Telegram's ['ok' => bool] (the regression harness may
+    // return a plain bool). Persist the marker only after a successful send, so a
+    // failed notice is retried on the next run instead of being lost forever.
+    $sentOk = is_array($sent) ? (bool) ($sent['ok'] ?? false) : $sent !== false;
+    if (!$sentOk) {
+        error_log('mirza cleanup_unused: notify not delivered for invoice ' . (string) ($invoice['id_invoice'] ?? '?'));
         return false;
     }
 
@@ -293,23 +318,88 @@ function cleanupUnusedNotify(array $invoice, int $days, int $now): bool
 }
 
 /**
- * Number of other invoices for the same service that are not terminal.
- * Returns null when the check itself failed (caller must skip).
+ * Number of other invoices for the same service that are still live or
+ * renewable. Returns null when the check itself failed (caller must skip).
  */
 function cleanupUnusedLiveSiblingCount($pdo, string $username, string $panelName, string $id): ?int
 {
     try {
-        $terminal = CLEANUP_UNUSED_ALLOWED_STATUSES;
-        $placeholders = implode(',', array_fill(0, count($terminal), '?'));
+        $liveStatuses = CLEANUP_UNUSED_LIVE_STATUSES;
+        $placeholders = implode(',', array_fill(0, count($liveStatuses), '?'));
         $stmt = $pdo->prepare(
             "SELECT COUNT(*) FROM invoice WHERE username = ? AND Service_location = ? AND id_invoice != ?"
-            . " AND LOWER(COALESCE(Status, '')) NOT IN ($placeholders)"
+            . " AND LOWER(COALESCE(Status, '')) IN ($placeholders)"
         );
-        $stmt->execute(array_merge([$username, $panelName, $id], $terminal));
+        $stmt->execute(array_merge([$username, $panelName, $id], $liveStatuses));
 
         return (int) $stmt->fetchColumn();
     } catch (Throwable $e) {
         error_log('mirza cleanup_unused: sibling check failed: ' . $e->getMessage());
+
+        return null;
+    }
+}
+
+/**
+ * Re-read an invoice immediately before destructive work and confirm it still
+ * matches the batch criteria. Returns the fresh row, or null when it changed
+ * (renewed, re-enabled, reassigned) and must not be touched.
+ *
+ * This closes the window between the batch SELECT and the panel removal: the
+ * row may have been renewed by the user or by autoextend in between.
+ */
+function cleanupUnusedRevalidate($pdo, array $invoice): ?array
+{
+    $id = trim((string) ($invoice['id_invoice'] ?? ''));
+    $idUser = (string) ($invoice['id_user'] ?? '');
+    $username = trim((string) ($invoice['username'] ?? ''));
+    $panelName = trim((string) ($invoice['Service_location'] ?? ''));
+    if ($id === '' || $username === '' || $panelName === '') {
+        return null;
+    }
+
+    try {
+        $stmt = $pdo->prepare("SELECT * FROM invoice WHERE id_invoice = ? LIMIT 1");
+        $stmt->execute([$id]);
+        $fresh = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($fresh)) {
+            return null;
+        }
+        if ((string) ($fresh['id_user'] ?? '') !== $idUser) {
+            return null;
+        }
+        // Reassignment must never let us remove the panel user of another service.
+        if (trim((string) ($fresh['username'] ?? '')) !== $username) {
+            return null;
+        }
+        if (trim((string) ($fresh['Service_location'] ?? '')) !== $panelName) {
+            return null;
+        }
+        if (!cleanupUnusedStatusAllowed($fresh['Status'] ?? '')) {
+            return null;
+        }
+        if ((string) ($fresh['auto_extend'] ?? '0') === '1') {
+            return null;
+        }
+        // A pending payment for this service means the invoice may still become
+        // paid: leave it (and its panel user) alone.
+        $terminal = CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES;
+        $placeholders = implode(',', array_fill(0, count($terminal), '?'));
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM service_other WHERE username = ? AND LOWER(COALESCE(status, '')) NOT IN ($placeholders)");
+        $stmt->execute(array_merge([$username], $terminal));
+        if ((int) $stmt->fetchColumn() > 0) {
+            return null;
+        }
+        // A sibling may have become live since the batch check; removing the
+        // shared panel user would destroy it. Unknown count (query error) = skip.
+        $siblings = cleanupUnusedLiveSiblingCount($pdo, $username, $panelName, $id);
+        if ($siblings === null || $siblings > 0) {
+            return null;
+        }
+
+        return $fresh;
+    } catch (Throwable $e) {
+        error_log('mirza cleanup_unused: revalidation failed for invoice ' . $id . ': ' . $e->getMessage());
 
         return null;
     }
@@ -360,6 +450,11 @@ function cleanupUnusedProcess(
     if (!cleanupUnusedStatusAllowed($status)) {
         return cleanupUnusedSkip($invoice, 'status is not terminal: ' . $status);
     }
+    // Auto-renew owns this invoice: it may be renewed at any moment, so the
+    // cleanup must never remove its panel user.
+    if ((string) ($invoice['auto_extend'] ?? '0') === '1') {
+        return cleanupUnusedSkip($invoice, 'auto-renew is enabled');
+    }
     if ($panelName === '') {
         return cleanupUnusedSkip($invoice, 'panel location missing');
     }
@@ -407,9 +502,40 @@ function cleanupUnusedProcess(
         ];
     }
 
+    // Re-read before doing anything visible (including the notice): the batch
+    // snapshot can be minutes old and the invoice may have been renewed,
+    // re-enabled or reassigned in the meantime.
+    $fresh = cleanupUnusedRevalidate($pdo, $invoice);
+    if ($fresh === null) {
+        return cleanupUnusedSkip($invoice, 'invoice changed since selection');
+    }
+    $invoice = array_merge($invoice, $fresh);
+    $id = trim((string) ($invoice['id_invoice'] ?? $id));
+    $username = trim((string) ($invoice['username'] ?? $username));
+    $panelName = trim((string) ($invoice['Service_location'] ?? $panelName));
+    $idUser = (string) ($invoice['id_user'] ?? '');
+
     $notified = false;
     if (!empty($settings['notify']) && cleanupUnusedNotifyMarker($invoice) === 0) {
         $notified = cleanupUnusedNotify($invoice, $inactiveDays, $now);
+    }
+
+    // Re-check immediately before the destructive step: sending the notice
+    // (and the panel read before it) may have taken a while.
+    $fresh = cleanupUnusedRevalidate($pdo, $invoice);
+    if ($fresh === null) {
+        return cleanupUnusedSkip($invoice, 'invoice changed since selection');
+    }
+    $invoice = array_merge($invoice, $fresh);
+    $id = trim((string) ($invoice['id_invoice'] ?? $id));
+    $username = trim((string) ($invoice['username'] ?? $username));
+    $panelName = trim((string) ($invoice['Service_location'] ?? $panelName));
+    $idUser = (string) ($invoice['id_user'] ?? '');
+
+    if ($dryRun) {
+        // Unreachable by construction (the dry-run branch returns above). Keep
+        // it as a hard assertion: a dry run must never reach a destructive step.
+        throw new RuntimeException('dry-run reached the destructive removal step');
     }
 
     $remove = $panelObj->RemoveUser($panelName, $username);
@@ -418,13 +544,36 @@ function cleanupUnusedProcess(
     }
 
     try {
-        $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ?");
-        $stmt->execute([$id]);
+        // Conditional delete: if the row stopped matching the batch criteria
+        // between the re-check and here, delete nothing instead of destroying a
+        // renewed invoice. Status is normalized exactly like the eligibility
+        // check, and username/id_user pin the row we removed from the panel.
+        $allowed = CLEANUP_UNUSED_ALLOWED_STATUSES;
+        $allowedPlaceholders = implode(',', array_fill(0, count($allowed), '?'));
+        $stmt = $pdo->prepare(
+            "DELETE FROM invoice WHERE id_invoice = ? AND username = ? AND id_user = ?"
+            . " AND LOWER(TRIM(COALESCE(Status, ''))) IN ($allowedPlaceholders) AND COALESCE(auto_extend, '0') <> '1'"
+        );
+        $stmt->execute(array_merge([$id, $username, $idUser], $allowed));
+        if ((int) $stmt->rowCount() !== 1) {
+            error_log('mirza cleanup_unused: invoice ' . $id . ' changed during removal; panel user ' . $username . ' was removed but the invoice was kept');
+            return [
+                'action' => 'skipped',
+                'id_invoice' => $id,
+                'username' => $username,
+                'panel' => $panelName,
+                'inactive_days' => $inactiveDays,
+                'notified' => $notified,
+                'reason' => 'invoice changed before delete',
+            ];
+        }
 
+        // User-scoped purge: a same-named service on another panel/user must
+        // never lose its payment bookkeeping.
         $terminal = CLEANUP_UNUSED_TERMINAL_OTHER_STATUSES;
         $placeholders = implode(',', array_fill(0, count($terminal), '?'));
-        $stmt = $pdo->prepare("DELETE FROM service_other WHERE username = ? AND LOWER(COALESCE(status, '')) IN ($placeholders)");
-        $stmt->execute(array_merge([$username], $terminal));
+        $stmt = $pdo->prepare("DELETE FROM service_other WHERE username = ? AND id_user = ? AND LOWER(COALESCE(status, '')) IN ($placeholders)");
+        $stmt->execute(array_merge([$username, $idUser], $terminal));
     } catch (Throwable $e) {
         error_log('mirza cleanup_unused: delete failed for invoice ' . $id . ': ' . $e->getMessage());
         return [
@@ -497,6 +646,12 @@ if (defined('CLEANUP_UNUSED_TEST_MODE')) {
     return;
 }
 
+// Capture the invocation path BEFORE chdir(__DIR__): a relative $argv[0]
+// ("cronbot/cleanup_unused.php") no longer resolves from the cronbot directory,
+// which used to silently turn the documented --dry-run into a real deletion run.
+$cleanupInvocation = PHP_SAPI === 'cli' && isset($argv[0]) ? (string) $argv[0] : '';
+$cleanupInvocationReal = $cleanupInvocation !== '' ? realpath($cleanupInvocation) : false;
+
 chdir(__DIR__);
 ini_set('error_log', 'error_log');
 date_default_timezone_set('Asia/Tehran');
@@ -506,10 +661,13 @@ require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../panels.php';
 require_once __DIR__ . '/../function.php';
 
-$cleanupDirectRun = PHP_SAPI === 'cli'
-    && isset($argv[0])
-    && realpath($argv[0]) === realpath(__FILE__);
-$cleanupDryRun = $cleanupDirectRun && in_array('--dry-run', array_slice($argv ?? [], 1), true);
+$cleanupDirectRun = PHP_SAPI === 'cli' && $cleanupInvocation !== '' && (
+    ($cleanupInvocationReal !== false && $cleanupInvocationReal === realpath(__FILE__))
+    || ($cleanupInvocationReal === false && basename($cleanupInvocation) === basename(__FILE__))
+);
+// --dry-run always wins, even when the invocation path cannot be resolved:
+// asking for a dry run must never cause real deletions.
+$cleanupDryRun = in_array('--dry-run', array_slice($argv ?? [], 1), true);
 
 $cleanupSettings = cleanupUnusedSettings([
     'statuscleanup' => getShopSettingValue('statuscleanup', 'offcleanup'),
@@ -540,7 +698,7 @@ if (is_array($cleanupCursorState)) {
 }
 
 $cleanupSql = "SELECT * FROM invoice WHERE Status IN ('end_of_time', 'end_of_volume', 'disabled', 'disablebyadmin', 'removeTime', 'removevolume', 'failed', 'unsuccessful')"
-    . " AND username IS NOT NULL AND username != ''";
+    . " AND COALESCE(auto_extend, '0') <> '1' AND username IS NOT NULL AND username != ''";
 if ($cleanupCursor !== '') {
     $cleanupSql .= " AND id_invoice > :cursor";
 }
@@ -551,16 +709,6 @@ if ($cleanupCursor !== '') {
 }
 $cleanupStmt->execute();
 $cleanupRows = $cleanupStmt->fetchAll(PDO::FETCH_ASSOC);
-
-if (!$cleanupDryRun) {
-    if (!is_dir(dirname($cleanupCursorFile))) {
-        @mkdir(dirname($cleanupCursorFile), 0775, true);
-    }
-    $cleanupNextCursor = count($cleanupRows) < CLEANUP_UNUSED_MAX_PER_RUN
-        ? ''
-        : (string) ($cleanupRows[count($cleanupRows) - 1]['id_invoice'] ?? '');
-    @file_put_contents($cleanupCursorFile, json_encode(['last_id' => $cleanupNextCursor]));
-}
 
 $cleanupSummary = ['deleted' => 0, 'would_delete' => 0, 'notified' => 0, 'skipped' => 0, 'reasons' => []];
 foreach ($cleanupRows as $cleanupInvoice) {
@@ -611,6 +759,30 @@ foreach ($cleanupRows as $cleanupInvoice) {
             echo sprintf("[skip] invoice %s service %s: %s\n", $cleanupResult['id_invoice'], $cleanupResult['username'], $cleanupResult['reason']);
         }
     }
+}
+
+// Persist the cursor only after the batch was processed: a crash mid-batch then
+// re-processes rows (safe) instead of skipping them forever. The old code saved
+// it before processing, so any fatal error lost a whole page of invoices.
+if (!$cleanupDryRun) {
+    $cleanupCursorDir = dirname($cleanupCursorFile);
+    if (!is_dir($cleanupCursorDir) && !@mkdir($cleanupCursorDir, 0775, true) && !is_dir($cleanupCursorDir)) {
+        error_log('mirza cleanup_unused: cursor directory is not writable: ' . $cleanupCursorDir);
+    } else {
+        $cleanupNextCursor = count($cleanupRows) < CLEANUP_UNUSED_MAX_PER_RUN
+            ? ''
+            : (string) ($cleanupRows[count($cleanupRows) - 1]['id_invoice'] ?? '');
+        if (@file_put_contents($cleanupCursorFile, json_encode(['last_id' => $cleanupNextCursor])) === false) {
+            error_log('mirza cleanup_unused: failed to persist cursor to ' . $cleanupCursorFile);
+        }
+    }
+}
+
+// Runtime assertion: --dry-run must perform zero removals and zero deletes.
+// If this ever trips, abort loudly instead of reporting a successful dry run.
+if ($cleanupDryRun && ($cleanupSummary['deleted'] > 0 || $cleanupSummary['notified'] > 0)) {
+    fwrite(STDERR, "cleanup_unused: FATAL: dry-run performed destructive actions (deleted=" . $cleanupSummary['deleted'] . ", notified=" . $cleanupSummary['notified'] . ")\n");
+    exit(2);
 }
 
 if ($cleanupDryRun) {

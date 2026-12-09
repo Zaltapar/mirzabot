@@ -1,8 +1,13 @@
 <?php
 // Retry policy: a failed renewal is retried at most this many times, no matter
 // what the per-invoice setting says (AUTOEXTEND_MAX_RETRIES is a hard cap).
+// The attempt budget is per episode, not lifetime: it resets when the last
+// attempt is older than AUTOEXTEND_ATTEMPT_WINDOW, so unrelated failures hours
+// apart cannot permanently disable auto-renew. Panel outages do count as
+// attempts (they consume the budget too), but the 24h window bounds them.
 const AUTOEXTEND_MAX_RETRIES = 2;
 const AUTOEXTEND_DEFAULT_RETRIES = 1;
+const AUTOEXTEND_ATTEMPT_WINDOW = 86400; // 24h
 const AUTOEXTEND_VOLUME_THRESHOLD_BYTES = 104857600; // 100MB of traffic left
 const AUTOEXTEND_TIME_THRESHOLD_SECONDS = 3600; // 1 hour to expiry
 const AUTOEXTEND_REPORT_THROTTLE = 259200; // 3 days
@@ -200,8 +205,39 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
         autoExtendHandleFailure($invoice, $errMsg, $configError, $throttleSeconds, $panel['name_panel'], $configError ? 'config' : 'panel');
         return;
     }
+    // The renewal itself succeeded from here on. Post-processing (bookkeeping,
+    // service_other row, user message, report) must never be mistaken for a
+    // failed renewal: an exception here is logged and reported, but it does not
+    // consume a retry, does not disable auto-renew and must not tell the user
+    // that the balance was not deducted.
+    try {
+        autoExtendFinishRenewal($invoice, $panel, $product, $price, $extend, $live);
+    } catch (Throwable $e) {
+        error_log('mirza autoextend: invoice ' . $invoice['id_invoice'] . ' renewed but post-processing failed: ' . $e->getMessage());
+        try {
+            update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $invoice['id_invoice']);
+        } catch (Throwable $e2) {
+            error_log('mirza autoextend: could not reset attempts after a successful renewal: ' . $e2->getMessage());
+        }
+        try {
+            autoExtendReport($invoice, 'renewed but post-processing failed: ' . $e->getMessage(), $panel['name_panel'], 0);
+        } catch (Throwable $e2) {
+            error_log('mirza autoextend: could not report the post-renewal failure: ' . $e2->getMessage());
+        }
+    }
+}
+
+/**
+ * Everything that happens AFTER the panel accepted the renewal. Kept separate
+ * so an exception in any of these steps cannot be booked as a failed attempt.
+ */
+function autoExtendFinishRenewal(array $invoice, array $panel, array $product, float $price, $extend, array $live): void
+{
+    global $pdo;
     // A successful renewal resets the consecutive-failure bookkeeping.
     update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $invoice['id_invoice']);
     $meta = autoExtendMeta($invoice);
     unset($meta['renew_fail_count'], $meta['renew_fail_at'], $meta['renew_fail_reason'], $meta['recharge_hint_attempts']);
     autoExtendSaveMeta($invoice, $meta);
@@ -436,12 +472,22 @@ function autoExtendIsConfigError($msg): bool
 function autoExtendHandleFailure($invoice, string $errMsg, bool $configError, int $throttleSeconds, string $panelName, string $reason = 'panel', string $retryNotice = 'extend', array $extraParams = []): void
 {
     $meta = autoExtendMeta($invoice);
-    // The counter only resets on success or when the user re-enables
-    // auto-renew - never because time passed, otherwise a stalled cron would
-    // silently grant extra retries beyond the configured budget.
-    $attempts = (int) ($invoice['auto_extend_attempts'] ?? 0) + 1;
+    // The counter is per failure episode, not lifetime: it only resets on
+    // success, when the user re-enables auto-renew, or when the previous
+    // attempt is more than 24h old. Without the time window two unrelated
+    // transient failures (including panel outages) would disable auto-renew
+    // within minutes; with it the configured budget still caps each episode.
+    $now = time();
+    $lastAttempt = (int) ($invoice['auto_extend_last_attempt'] ?? 0);
+    $previousAttempts = (int) ($invoice['auto_extend_attempts'] ?? 0);
+    if ($lastAttempt <= 0 || ($now - $lastAttempt) > AUTOEXTEND_ATTEMPT_WINDOW) {
+        $previousAttempts = 0;
+    }
+    $attempts = $previousAttempts + 1;
     update("invoice", "auto_extend_attempts", (string) $attempts, "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_last_attempt", (string) $now, "id_invoice", $invoice['id_invoice']);
     $invoice['auto_extend_attempts'] = $attempts;
+    $invoice['auto_extend_last_attempt'] = $now;
 
     $meta['renew_fail_reason'] = $reason;
 

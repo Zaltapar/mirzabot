@@ -124,6 +124,10 @@ class FakePdo
     public function prepare($sql)
     {
         $GLOBALS['TEST']['pdo_sql'][] = $sql;
+        $throwOn = (string) ($GLOBALS['TEST']['throw_on_sql'] ?? '');
+        if ($throwOn !== '' && stripos($sql, $throwOn) !== false) {
+            throw new RuntimeException('forced database failure for: ' . $throwOn);
+        }
         return new FakeStatement($sql);
     }
 }
@@ -260,6 +264,7 @@ function resetTest(): void
     $GLOBALS['TEST']['adds'] = [];
     $GLOBALS['TEST']['pdo_sql'] = [];
     $GLOBALS['TEST']['pdo_execs'] = [];
+    $GLOBALS['TEST']['throw_on_sql'] = '';
     $GLOBALS['TEST']['deduct_ok'] = true;
     $GLOBALS['TEST']['deducts'] = [];
     $GLOBALS['TEST']['global_sale_percent'] = 0;
@@ -322,6 +327,7 @@ function mkInvoice(array $overrides = []): array
         'auto_extend_spec' => null,
         'auto_extend_retries' => 1,
         'auto_extend_attempts' => 0,
+        'auto_extend_last_attempt' => 0,
         'time_cron' => 0,
         'Status' => 'active',
         'bottype' => null,
@@ -849,6 +855,47 @@ autoExtendMaybeRechargeHint($hintInvoice, $hintUser, 100000.0);
 check('the recharge hint is not repeated for the same retry episode', messagesContaining('autoRenewRecharged') === 1);
 
 /* ------------------------------------------------------------------ *
+ * (h2) Retry budget expires after 24h + post-renewal exceptions
+ * ------------------------------------------------------------------ */
+
+section('(h2) retry budget window / post-renewal exceptions');
+
+check('the attempt window is 24h', defined('AUTOEXTEND_ATTEMPT_WINDOW') && AUTOEXTEND_ATTEMPT_WINDOW === 86400);
+
+setupWorking(['auto_extend_retries' => 1, 'auto_extend_attempts' => 1, 'auto_extend_last_attempt' => time() - 90000]);
+PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'timeout'];
+runProcess(currentInvoice());
+check('an attempt older than 24h starts a new retry episode', (int) currentInvoice()['auto_extend_attempts'] === 1);
+check('the stale episode does not disable auto-renew', currentInvoice()['auto_extend'] === '1');
+check('the failure records a fresh last-attempt timestamp', (int) currentInvoice()['auto_extend_last_attempt'] >= time() - 5);
+
+setupWorking(['auto_extend_retries' => 1, 'auto_extend_attempts' => 1, 'auto_extend_last_attempt' => time() - 60]);
+PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'timeout'];
+runProcess(currentInvoice());
+check('an attempt within 24h keeps the same episode', (int) currentInvoice()['auto_extend_attempts'] === 2);
+check('the same episode still disables at the cap', currentInvoice()['auto_extend'] === '0');
+
+// A panel outage counts as an attempt, but the 24h window bounds it.
+setupWorking(['auto_extend_retries' => 1, 'auto_extend_attempts' => 1, 'auto_extend_last_attempt' => time() - 90000]);
+PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Connection timed out'];
+runProcess(currentInvoice());
+check('a panel outage after 24h does not exhaust the old episode', currentInvoice()['auto_extend'] === '1');
+
+// Exception AFTER the panel accepted the renewal: not a failed attempt.
+setupWorking(['auto_extend_retries' => 0]);
+$GLOBALS['TEST']['throw_on_sql'] = 'INSERT INTO service_other';
+runProcess(currentInvoice());
+check('the panel renewal still happened', extendCalls() === 1);
+check('a post-renewal exception does not increment attempts', (int) currentInvoice()['auto_extend_attempts'] === 0);
+check('a post-renewal exception does not disable auto-renew', currentInvoice()['auto_extend'] === '1');
+check('no false balance-not-deducted notice is sent', messagesContaining('autoRenewExtendFailed') === 0);
+check('no disable notice is sent after a successful renewal', messagesContaining('autoRenewDisabled') === 0);
+check('no refund is issued after a successful renewal', count($GLOBALS['TEST']['adds']) === 0);
+check('the post-renewal failure is still reported', reportsContaining('post-processing failed') >= 1);
+
+
+
+/* ------------------------------------------------------------------ *
  * (i) Setup asks for the retry budget (static checks)
  * ------------------------------------------------------------------ */
 
@@ -881,8 +928,44 @@ check(
     'invoice schema declares the attempts column with default 0',
     strpos($invoiceSchemaSrc, "['auto_extend_attempts', '0', 'INT NOT NULL DEFAULT 0']") !== false
 );
+check(
+    'invoice schema declares the last-attempt column',
+    strpos($invoiceSchemaSrc, "['auto_extend_last_attempt', '0', 'INT NOT NULL DEFAULT 0']") !== false
+);
 
-foreach (['fa', 'en'] as $localeName) {
+$migrationPath = __DIR__ . '/../db/migrations/021_invoice_auto_extend_numeric.php';
+$migrationSrc = is_file($migrationPath) ? (string) file_get_contents($migrationPath) : '';
+check('migration 021 exists', $migrationSrc !== '');
+check(
+    'migration 021 declares retries as INT default 1',
+    strpos($migrationSrc, "'auto_extend_retries' => ['INT NOT NULL DEFAULT 1'") !== false
+);
+check(
+    'migration 021 declares attempts as INT default 0',
+    strpos($migrationSrc, "'auto_extend_attempts' => ['INT NOT NULL DEFAULT 0'") !== false
+);
+check(
+    'migration 021 declares last attempt as INT default 0',
+    strpos($migrationSrc, "'auto_extend_last_attempt' => ['INT NOT NULL DEFAULT 0'") !== false
+);
+check(
+    'migration 021 repairs lazily-created VARCHAR columns',
+    strpos($migrationSrc, 'information_schema.COLUMNS') !== false
+    && strpos($migrationSrc, 'MODIFY') !== false
+);
+check(
+    'migration 021 resets corrupt values before converting the type',
+    strpos($migrationSrc, ':reset') !== false
+    && strpos($migrationSrc, ':modify') !== false
+    && strpos($migrationSrc, ':reset') < strpos($migrationSrc, ':modify')
+);
+check(
+    'autoextend reads/writes the last-attempt timestamp',
+    strpos($autoextendSrc2, 'auto_extend_last_attempt') !== false
+    && strpos($autoextendSrc2, 'AUTOEXTEND_ATTEMPT_WINDOW') !== false
+);
+
+foreach (['fa', 'en', 'ru', 'zh'] as $localeName) {
     $localeSrc = (string) file_get_contents(__DIR__ . '/../lang/' . $localeName . '.php');
     check("$localeName asks how many retries", strpos($localeSrc, 'autoRenewRetriesAsk') !== false);
     check("$localeName explains the retry after the first recharge", strpos($localeSrc, 'autoRenewRetriesNote') !== false);

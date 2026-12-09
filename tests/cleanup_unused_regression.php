@@ -86,11 +86,30 @@ $cron = src('cronbot/cleanup_unused.php');
 check('cron supports --dry-run', strpos($cron, "'--dry-run'") !== false);
 check('cron removes panel users through ManagePanel', strpos($cron, 'RemoveUser(') !== false);
 check('cron never deletes Payment_report history', strpos($cron, 'DELETE FROM Payment_report') === false);
-check('cron deletes the invoice only by id after removal', strpos($cron, 'DELETE FROM invoice WHERE id_invoice = ?') !== false);
-check('cron filters service_other by username', strpos($cron, 'DELETE FROM service_other WHERE username = ?') !== false);
+check('cron deletes the invoice conditionally by id after removal', strpos($cron, 'DELETE FROM invoice WHERE id_invoice = ? AND username = ? AND id_user = ?') !== false);
+check('cron only purges terminal service_other rows', strpos($cron, 'DELETE FROM service_other WHERE username = ? AND id_user = ?') !== false);
 check(
     'cron paginates instead of starving the oldest rows',
     strpos($cron, 'cleanup_unused_cursor.json') !== false && strpos($cron, 'id_invoice > :cursor') !== false
+);
+$chdirAt = strpos($cron, 'chdir(__DIR__);');
+$invocationAt = strpos($cron, '$cleanupInvocation =');
+check(
+    'the invocation path is captured before chdir',
+    $invocationAt !== false && $chdirAt !== false && $invocationAt < $chdirAt
+);
+$dryRunLine = segment($cron, '$cleanupDryRun =', "\n");
+check('--dry-run is not gated on direct-run detection', $dryRunLine !== '' && strpos($dryRunLine, '$cleanupDirectRun') === false);
+check('dry-run has a runtime zero-deletion assertion', strpos($cron, 'dry-run performed destructive actions') !== false);
+check(
+    'the batch query excludes auto-renew invoices',
+    strpos($cron, "COALESCE(auto_extend, '0') <> '1'") !== false
+);
+$loopAt = strpos($cron, 'foreach ($cleanupRows as $cleanupInvoice)');
+$cursorWriteAt = strpos($cron, 'file_put_contents($cleanupCursorFile');
+check(
+    'the cursor is persisted only after the batch was processed',
+    $loopAt !== false && $cursorWriteAt !== false && $cursorWriteAt > $loopAt
 );
 
 /* ================================================================== *
@@ -105,6 +124,10 @@ $GLOBALS['TEST'] = [
     'pdo_sql' => [],
     'pdo_execs' => [],
     'user_lang' => 'fa',
+    'send_ok' => true,
+    'pending_other' => 0,
+    'row_count' => 1,
+    'fresh_invoice' => null,
 ];
 
 class FakeCleanupStatement
@@ -124,6 +147,10 @@ class FakeCleanupStatement
 
     public function fetch($mode = null)
     {
+        if (stripos($this->sql, 'FROM invoice WHERE id_invoice') !== false) {
+            $fresh = $GLOBALS['TEST']['fresh_invoice'] ?? null;
+            return is_array($fresh) ? $fresh : false;
+        }
         return false;
     }
 
@@ -132,11 +159,17 @@ class FakeCleanupStatement
         if (stripos($this->sql, 'SELECT COUNT(*) FROM invoice') !== false) {
             return $GLOBALS['TEST']['sibling_count'] ?? 0;
         }
+        if (stripos($this->sql, 'FROM service_other') !== false) {
+            return $GLOBALS['TEST']['pending_other'] ?? 0;
+        }
         return false;
     }
 
     public function rowCount()
     {
+        if (stripos($this->sql, 'DELETE FROM invoice') !== false) {
+            return $GLOBALS['TEST']['row_count'] ?? 1;
+        }
         return 1;
     }
 }
@@ -188,7 +221,7 @@ function update($table, $field, $newValue, $whereField = null, $whereValue = nul
 function sendmessage($chat_id, $text, $keyboard = null, $parse_mode = null, $bot_token = null)
 {
     $GLOBALS['TEST']['messages'][] = ['chat_id' => $chat_id, 'text' => $text];
-    return true;
+    return $GLOBALS['TEST']['send_ok'] ?? true;
 }
 
 function languagechange($dir = null, $lang = 'fa')
@@ -218,16 +251,22 @@ $now = time();
 function cleanupInvoice(array $overrides = []): array
 {
     global $now;
-    return array_merge([
+    $invoice = array_merge([
         'id_invoice' => 'INV1',
         'id_user' => '42',
         'username' => 'alice',
         'Service_location' => 'p1',
         'time_sell' => (string) ($now - 120 * 86400),
         'Status' => 'end_of_time',
+        'auto_extend' => '0',
         'notifctions' => json_encode(['volume' => false, 'time' => false]),
         'bottype' => null,
     ], $overrides);
+    // The pre-removal re-read returns exactly this row unless a test overrides
+    // it to simulate a concurrent change.
+    $GLOBALS['TEST']['fresh_invoice'] = $invoice;
+
+    return $invoice;
 }
 
 function resetCleanupTest(): void
@@ -238,6 +277,10 @@ function resetCleanupTest(): void
     $GLOBALS['TEST']['pdo_execs'] = [];
     $GLOBALS['TEST']['user_lang'] = 'fa';
     $GLOBALS['TEST']['sibling_count'] = 0;
+    $GLOBALS['TEST']['send_ok'] = true;
+    $GLOBALS['TEST']['pending_other'] = 0;
+    $GLOBALS['TEST']['row_count'] = 1;
+    $GLOBALS['TEST']['fresh_invoice'] = null;
 }
 
 function cleanupWroteDatabase(): bool
@@ -344,7 +387,20 @@ resetCleanupTest();
 $panel = new FakeCleanupPanel();
 $panel->live = ['status' => 'active', 'used_traffic' => 0];
 $result = cleanupUnusedProcess(cleanupInvoice(), $panel, $onSettings, $now);
-check('a never-used service can expire from time_sell', $result['action'] === 'deleted');
+check('zero traffic alone is not proof (panels reset counters)', $result['action'] === 'skipped' && $result['reason'] === 'no activity evidence');
+
+resetCleanupTest();
+$panel = new FakeCleanupPanel();
+$panel->live = ['status' => 'active', 'used_traffic' => 0, 'online_at' => date('Y-m-d H:i:s', $now - 40 * 86400)];
+$result = cleanupUnusedProcess(cleanupInvoice(), $panel, $onSettings, $now);
+check('zero traffic plus an old panel timestamp is provable', $result['action'] === 'deleted');
+
+resetCleanupTest();
+$panel = new FakeCleanupPanel();
+$panel->live = ['status' => 'active', 'used_traffic' => 0];
+$cached = ['data' => json_encode(['used_traffic' => 0]), 'fetched_at' => $now - 40 * 86400];
+$result = cleanupUnusedProcess(cleanupInvoice(), $panel, $onSettings, $now, false, $cached);
+check('zero traffic plus an old unchanged snapshot is provable', $result['action'] === 'deleted');
 
 resetCleanupTest();
 $panel = new FakeCleanupPanel();
@@ -411,6 +467,78 @@ $result = cleanupUnusedProcess(cleanupInvoice(), $panel, $onSettings, $now);
 check('a live sibling invoice blocks removal', $result['action'] === 'skipped' && stripos($result['reason'], 'owns this service') !== false);
 check('no panel removal when a live sibling exists', $panel->removeCalls === 0 && !cleanupDeletedInvoice());
 
+echo "\n== auto-renew / live sibling statuses ==\n";
+resetCleanupTest();
+$panel = new FakeCleanupPanel();
+$panel->live = ['status' => 'active', 'used_traffic' => 10, 'online_at' => date('Y-m-d H:i:s', $now - 40 * 86400)];
+$result = cleanupUnusedProcess(cleanupInvoice(['auto_extend' => '1']), $panel, $onSettings, $now);
+check('an auto-renew invoice is never cleaned', $result['action'] === 'skipped' && stripos($result['reason'], 'auto-renew') !== false);
+check('auto-renew exclusion means no panel removal', $panel->removeCalls === 0 && !cleanupDeletedInvoice());
+
+foreach (['active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume'] as $liveStatus) {
+    check("'$liveStatus' is a live sibling status", in_array($liveStatus, CLEANUP_UNUSED_LIVE_STATUSES, true));
+}
+check('disabled is not a live sibling status', !in_array('disabled', CLEANUP_UNUSED_LIVE_STATUSES, true));
+
+resetCleanupTest();
+$GLOBALS['TEST']['sibling_count'] = 1;
+cleanupUnusedLiveSiblingCount($GLOBALS['pdo'], 'alice', 'p1', 'INV1');
+$siblingExec = end($GLOBALS['TEST']['pdo_execs']);
+check(
+    'the sibling query protects renewable statuses',
+    is_array($siblingExec)
+    && in_array('end_of_time', $siblingExec[1], true)
+    && in_array('end_of_volume', $siblingExec[1], true)
+    && in_array('active', $siblingExec[1], true)
+);
+
+echo "\n== pre-removal revalidation ==\n";
+function runCleanupWithFresh(array $freshOverrides, array $testOverrides = []): array
+{
+    global $onSettings, $now;
+    resetCleanupTest();
+    foreach ($testOverrides as $key => $value) {
+        $GLOBALS['TEST'][$key] = $value;
+    }
+    $panel = new FakeCleanupPanel();
+    $panel->live = ['status' => 'active', 'used_traffic' => 10, 'online_at' => date('Y-m-d H:i:s', $now - 40 * 86400)];
+    $invoice = cleanupInvoice();
+    $GLOBALS['TEST']['fresh_invoice'] = array_merge($invoice, $freshOverrides);
+    $result = cleanupUnusedProcess($invoice, $panel, $onSettings, $now);
+
+    return [$result, $panel];
+}
+
+[$result, $panel] = runCleanupWithFresh(['Status' => 'active']);
+check('a renewed invoice is not removed', $result['action'] === 'skipped' && $result['reason'] === 'invoice changed since selection');
+check('a renewed invoice keeps its panel user', $panel->removeCalls === 0 && !cleanupDeletedInvoice());
+check('a renewed invoice gets no false removal notice', count($GLOBALS['TEST']['messages']) === 0);
+
+[$result, $panel] = runCleanupWithFresh(['auto_extend' => '1']);
+check('an invoice re-enabled for auto-renew is not removed', $result['action'] === 'skipped' && $panel->removeCalls === 0);
+
+[$result, $panel] = runCleanupWithFresh(['id_user' => '99']);
+check('a reassigned invoice is not removed', $result['action'] === 'skipped' && $panel->removeCalls === 0);
+
+[$result, $panel] = runCleanupWithFresh([], ['pending_other' => 1]);
+check('a pending payment blocks removal', $result['action'] === 'skipped' && $panel->removeCalls === 0);
+
+[$result, $panel] = runCleanupWithFresh([]);
+check('an unchanged invoice is removed', $result['action'] === 'deleted' && $panel->removeCalls === 1);
+$conditionalDelete = cleanupExecSql('DELETE FROM invoice WHERE id_invoice = ? AND username = ?');
+check(
+    'the invoice delete is conditional on the allowed statuses',
+    count($conditionalDelete) === 1 && in_array('end_of_time', $conditionalDelete[0][1], true)
+);
+check(
+    'the invoice delete pins the service and its owner',
+    count($conditionalDelete) === 1 && $conditionalDelete[0][1][1] === 'alice' && $conditionalDelete[0][1][2] === '42'
+);
+
+[$result, $panel] = runCleanupWithFresh([], ['row_count' => 0]);
+check('a row that changed during removal is not reported as deleted', $result['action'] === 'skipped' && $result['reason'] === 'invoice changed before delete');
+check('nothing else is purged when the conditional invoice delete matches no row', count(cleanupExecSql('DELETE FROM service_other')) === 0);
+
 echo "\n== notification ==\n";
 resetCleanupTest();
 $panel = new FakeCleanupPanel();
@@ -425,6 +553,8 @@ check(
     && strpos($GLOBALS['TEST']['messages'][0]['text'], '40') !== false
 );
 $invoice['notifctions'] = json_encode(['cleanup_notified_at' => $now]);
+// The re-read returns the persisted row, which now carries the marker.
+$GLOBALS['TEST']['fresh_invoice']['notifctions'] = $invoice['notifctions'];
 cleanupUnusedProcess($invoice, $panel, $onSettings, $now);
 check('a second run does not notify again', count($GLOBALS['TEST']['messages']) === 1);
 
@@ -441,6 +571,26 @@ $panel->live = ['status' => 'active', 'used_traffic' => 10, 'online_at' => date(
 $panel->removeResult = ['status' => 'Unsuccessful', 'msg' => 'boom'];
 cleanupUnusedProcess(cleanupInvoice(['id_invoice' => 'INV2', 'username' => 'a<b&c']), $panel, $onSettings, $now);
 check('notice escapes the service name', strpos($GLOBALS['TEST']['messages'][0]['text'], 'a&lt;b&amp;c') !== false);
+
+resetCleanupTest();
+$GLOBALS['TEST']['send_ok'] = ['ok' => false];
+$panel = new FakeCleanupPanel();
+$panel->live = ['status' => 'active', 'used_traffic' => 10, 'online_at' => date('Y-m-d H:i:s', $now - 40 * 86400)];
+$panel->removeResult = ['status' => 'Unsuccessful', 'msg' => 'boom'];
+$invoice = cleanupInvoice();
+cleanupUnusedProcess($invoice, $panel, $onSettings, $now);
+$notifUpdates = array_values(array_filter($GLOBALS['TEST']['updates'], static fn($u) => ($u[1] ?? '') === 'notifctions'));
+check('a failed notice send does not persist the marker', count($notifUpdates) === 0);
+
+resetCleanupTest();
+$GLOBALS['TEST']['send_ok'] = ['ok' => true];
+$panel = new FakeCleanupPanel();
+$panel->live = ['status' => 'active', 'used_traffic' => 10, 'online_at' => date('Y-m-d H:i:s', $now - 40 * 86400)];
+$panel->removeResult = ['status' => 'Unsuccessful', 'msg' => 'boom'];
+$invoice = cleanupInvoice();
+cleanupUnusedProcess($invoice, $panel, $onSettings, $now);
+$notifUpdates = array_values(array_filter($GLOBALS['TEST']['updates'], static fn($u) => ($u[1] ?? '') === 'notifctions'));
+check('a delivered notice persists the marker once', count($notifUpdates) === 1);
 
 echo "\n== dry run ==\n";
 resetCleanupTest();
@@ -459,6 +609,7 @@ $panel->live = ['status' => 'active', 'used_traffic' => 10, 'online_at' => date(
 cleanupUnusedProcess(cleanupInvoice(), $panel, $onSettings, $now);
 $otherDeletes = cleanupExecSql('DELETE FROM service_other');
 check('service_other cleanup runs for the same username', count($otherDeletes) === 1 && $otherDeletes[0][1][0] === 'alice');
+check('service_other cleanup is scoped to the invoice owner', count($otherDeletes) === 1 && $otherDeletes[0][1][1] === '42');
 check('service_other cleanup only targets terminal statuses', count($otherDeletes) === 1 && !in_array('unpaid', $otherDeletes[0][1], true));
 check('unpaid service_other rows are not terminal', !cleanupUnusedOtherStatusIsTerminal('unpaid'));
 check('paid service_other rows are terminal', cleanupUnusedOtherStatusIsTerminal('paid'));

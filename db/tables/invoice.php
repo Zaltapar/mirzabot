@@ -43,5 +43,6 @@ return [
         ['auto_extend_spec', null, 'VARCHAR(500) NULL'],
         ['auto_extend_retries', '1', 'INT NOT NULL DEFAULT 1'],
         ['auto_extend_attempts', '0', 'INT NOT NULL DEFAULT 0'],
+        ['auto_extend_last_attempt', '0', 'INT NOT NULL DEFAULT 0'],
     ],
 ];
