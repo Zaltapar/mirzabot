@@ -164,7 +164,15 @@ if ($widgetMatrixPdo) {
         $routerFile = $routerDir . '/router.php';
         file_put_contents($routerFile, '<?php' . "\n" . '$uri = parse_url($_SERVER[\'REQUEST_URI\'], PHP_URL_PATH);' . "\n" . 'if ($uri === \'/api/widget_verify\') { require ' . var_export($root . '/api/widget_verify.php', true) . '; return true; }' . "\n" . 'http_response_code(404);' . "\n");
         $port = 18000 + random_int(0, 999);
-        $server = proc_open(['php', '-S', '127.0.0.1:' . $port, '-t', $routerDir, $routerFile], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $routerDir);
+        // stdout (php -S access log) goes to /dev/null: an undrained pipe fills
+        // its ~64KB buffer and blocks the single-worker server on write(),
+        // deadlocking every later request. No pipes here, so $pipes is unused.
+        $server = proc_open(
+            ['php', '-S', '127.0.0.1:' . $port, '-t', $routerDir, $routerFile],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes,
+            $routerDir,
+        );
         if ($server === false) {
             echo "[SKIP] widget endpoint functional matrix (could not start php -S)\n";
             $widgetMatrixPdo = null;
@@ -228,12 +236,12 @@ if ($widgetMatrixPdo) {
                 $setToggle('0');
                 $r = $postWidget($freshPayload(time()), 'https://' . $expectedHost);
                 check('widget matrix: toggle off -> 403 Browser login disabled',
-                    $r['status'] === 403 && ($r['json']['msg'] ?? '') === 'Browser login disabled' && ($r['json']['token'] ?? 'x') === null);
+                    $r['status'] === 403 && ($r['json']['msg'] ?? '') === 'Browser login disabled' && empty($r['json']['token']));
 
                 // B: wrong Origin host -> 403
                 $setToggle('1');
                 $r = $postWidget($freshPayload(time()), 'https://evil.example');
-                check('widget matrix: wrong Origin host -> 403', $r['status'] === 403 && ($r['json']['token'] ?? 'x') === null);
+                check('widget matrix: wrong Origin host -> 403', $r['status'] === 403 && empty($r['json']['token']));
 
                 // H: no Origin and no Referer -> 403
                 $r = $postWidget($freshPayload(time()), '');
@@ -253,7 +261,7 @@ if ($widgetMatrixPdo) {
                     && is_string($tokenC) && strlen($tokenC) === 40 && ($r['json']['user_id'] ?? '') === '990000001');
                 $row = $widgetMatrixPdo->query("SELECT agent, Balance, User_Status, step, number, register FROM user WHERE id = '990000001'")->fetch(PDO::FETCH_ASSOC);
                 check('widget matrix: first-login row carries bot defaults',
-                    is_array($row) && $row['agent'] === 'f' && $row['Balance'] === '0' && $row['User_Status'] === 'Active'
+                    is_array($row) && $row['agent'] === 'f' && (string) $row['Balance'] === '0' && $row['User_Status'] === 'Active'
                     && $row['step'] === 'none' && $row['number'] === 'none' && (int) $row['register'] > 0);
                 $replayRow = $widgetMatrixPdo->query("SELECT COUNT(*) FROM widget_replay WHERE hash = '" . hash('sha256', $payloadC['hash']) . "'")->fetchColumn();
                 check('widget matrix: payload hash claimed in widget_replay', (int) $replayRow === 1);
@@ -295,6 +303,162 @@ if ($widgetMatrixPdo) {
             @unlink($routerFile);
             @rmdir($routerDir);
         }
+    }
+}
+
+// --- Task 5: public allow-list gate in api/miniapp.php ---
+$miniappSrc = src($root . '/api/miniapp.php');
+check('miniapp defines the 7-action public allow-list',
+    strpos($miniappSrc, "'countries','categories','time_ranges','services','custom_price','feature_status','terms'") !== false);
+check('public path requires GET and empty bearer', strpos($miniappSrc, 'MINIAPP_PUBLIC_ACTIONS') !== false && strpos($miniappSrc, "\$tokencheck === ''") !== false && strpos($miniappSrc, "\$method === 'GET'") !== false);
+check('bearer extraction is hoisted above the public gate', strpos($miniappSrc, '$tokencheck = preg_match') !== false && strpos($miniappSrc, '$tokencheck = preg_match') < strpos($miniappSrc, '$isPublicRequest'));
+check('guest panel visibility hides hide_user panels', strpos($miniappSrc, 'mini_panel_visible') !== false && strpos($miniappSrc, "'miniapp_public_ip'") !== false);
+check('catalog handlers no longer re-select by token', substr_count($miniappSrc, 'select("user", "*", "token", $tokencheck') === 0);
+check('feature_status exposes browser_login_enabled', strpos($miniappSrc, "'browser_login_enabled'") !== false);
+check('public path sends short guest cache header only on the public path', strpos($miniappSrc, "Cache-Control: public, max-age=30") !== false);
+
+$miniappMatrixPdo = $widgetMatrixPdo; // reuse the connection if available
+if ($miniappMatrixPdo && ($botTokenTest ?? '') !== '' && ($testDomainHost ?? '') !== '') {
+    // Serve both /api/widget_verify and /api/miniapp through php -S and run
+    // the 7x200 / 30x403 (toggle on) and 37x403 (toggle off) allow-list
+    // matrix, the credential-key absence assertions, and the blocked-user 402.
+    $publicActions = ['countries', 'categories', 'time_ranges', 'services', 'custom_price', 'feature_status', 'terms'];
+    $authedActions = ['invoices', 'service', 'user_info', 'purchase', 'renew', 'extra_options', 'extra_purchase', 'service_toggle', 'edit_note', 'report_issue', 'delete_expired', 'change_link', 'ticket_status', 'channel_check', 'terms_accept', 'usertest', 'wallet_topup', 'order_status', 'order_history', 'payment_history', 'agent_overview', 'agent_stats', 'agent_deposits', 'agent_customers', 'agent_customer', 'agent_naming_get', 'agent_naming_set', 'agent_prices_get', 'agent_prices_set', 'logout'];
+
+    $routerDir2 = sys_get_temp_dir() . '/mirza_miniapp_router_' . getmypid();
+    @mkdir($routerDir2);
+    $routerFile2 = $routerDir2 . '/router.php';
+    file_put_contents($routerFile2, '<?php' . "\n" . '$uri = parse_url($_SERVER[\'REQUEST_URI\'], PHP_URL_PATH);' . "\n" . 'if ($uri === \'/api/widget_verify\') { require ' . var_export($root . '/api/widget_verify.php', true) . '; return true; }' . "\n" . 'if ($uri === \'/api/miniapp\') { require ' . var_export($root . '/api/miniapp.php', true) . '; return true; }' . "\n" . 'http_response_code(404);' . "\n");
+    $port2 = 19000 + random_int(0, 999);
+    // stdout -> /dev/null (the access log is what deadlocks an undrained
+    // pipe); stderr -> a file, read after termination for the notice check.
+    $serverErrFile = $routerDir2 . '/server_stderr.log';
+    $server2 = proc_open(
+        ['php', '-S', '127.0.0.1:' . $port2, '-t', $routerDir2, $routerFile2],
+        [1 => ['file', '/dev/null', 'w'], 2 => ['file', $serverErrFile, 'w']],
+        $pipes2,
+        $routerDir2,
+    );
+    if ($server2 === false) {
+        echo "[SKIP] allow-list matrix (could not start php -S)\n";
+    } else {
+        $mhttp = static function (string $method, string $url, array $headers, string $body = '') {
+            $headerLines = [];
+            foreach ($headers as $pair) {
+                $headerLines[] = $pair[0] . ': ' . $pair[1];
+            }
+            $context = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headerLines), 'content' => $body, 'ignore_errors' => true, 'timeout' => 30]]);
+            $response = @file_get_contents($url, false, $context);
+            $status = 0;
+            foreach ($http_response_header ?? [] as $h) {
+                if (preg_match('#^HTTP/\S+\s+(\d+)#', $h, $hm)) {
+                    $status = (int) $hm[1];
+                }
+            }
+            return ['status' => $status, 'body' => $response === false ? '' : $response, 'json' => json_decode($response === false ? '' : $response, true)];
+        };
+        $callMiniapp = static function (string $action, string $token) use ($mhttp, $port2) {
+            $headers = [];
+            if ($token !== '') {
+                $headers[] = ['Authorization', 'Bearer ' . $token];
+            }
+            return $mhttp('GET', 'http://127.0.0.1:' . $port2 . '/api/miniapp?actions=' . rawurlencode($action), $headers);
+        };
+        // Wait for the server.
+        $booted = false;
+        for ($i = 0; $i < 50; $i++) {
+            $probe = $callMiniapp('countries', '');
+            if ($probe['status'] !== 0) {
+                $booted = true;
+                break;
+            }
+            usleep(200000);
+        }
+        if (!$booted || strpos($callMiniapp('countries', '')['body'], 'database connection failed') !== false) {
+            echo "[SKIP] allow-list matrix (server could not boot against the database)\n";
+        } else {
+            $savedToggle2 = (string) ($miniappMatrixPdo->query("SELECT browser_login_enabled FROM setting LIMIT 1")->fetchColumn() ?: '0');
+
+            // Toggle ON: 7 public -> 200, 30 authed -> 403, no credential keys.
+            $miniappMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '1'");
+            $publicOk = true;
+            $leaked = '';
+            foreach ($publicActions as $a) {
+                $r = $callMiniapp($a, '');
+                if ($r['status'] !== 200) {
+                    $publicOk = false;
+                }
+                if (strpos($r['body'], 'url_panel') !== false || strpos($r['body'], 'password_panel') !== false) {
+                    $leaked .= " $a:" . (strpos($r['body'], 'url_panel') !== false ? 'url_panel' : 'password_panel');
+                }
+            }
+            check('allow-list matrix: toggle on, all 7 public actions -> 200', $publicOk);
+            check('allow-list matrix: no panel credential keys in any guest response', $leaked === '');
+            $authedOk = true;
+            foreach ($authedActions as $a) {
+                if ($callMiniapp($a, '')['status'] !== 403) {
+                    $authedOk = false;
+                }
+            }
+            check('allow-list matrix: toggle on, all 30 authed actions -> 403', $authedOk);
+            $fs = $callMiniapp('feature_status', '')['json']['obj'] ?? null;
+            check('allow-list matrix: guest feature_status flags', is_array($fs) && ($fs['terms_accepted'] ?? null) === false && ($fs['test_account_available'] ?? null) === false && ($fs['browser_login_enabled'] ?? null) === true && !empty($fs['bot_username']));
+            $svc = $callMiniapp('services', '');
+            // An empty id_panel legitimately answers a business-level "panel
+            // not found" envelope (HTTP 200, status:false). The point of this
+            // check is that the guest path is well-formed and crash-free
+            // (no 500, no unencoded PHP notices).
+            check('allow-list matrix: guest services response is well-formed',
+                $svc['status'] === 200 && is_array($svc['json'])
+                && strpos($svc['body'], '<b>Warning') === false && strpos($svc['body'], 'PHP Notice') === false);
+
+            // Blocked user -> miniapp 402 (token issuance parity, Task 4).
+            // Create the row through the widget endpoint (all bot defaults),
+            // then block it: issuance has no block check by design.
+            // NOTE: this POST must target the allow-list matrix server
+            // ($port2), which serves /api/widget_verify — the widget-matrix
+            // server ($port) was already terminated when its section ended.
+            $postWidget2 = static function (array $payload, string $origin) use ($mhttp, $port2) {
+                $headers = [['Content-Type', 'application/json']];
+                if ($origin !== '') {
+                    $headers[] = ['Origin', $origin];
+                }
+                return $mhttp('POST', 'http://127.0.0.1:' . $port2 . '/api/widget_verify', $headers, json_encode($payload));
+            };
+            $blockedFields = ['id' => '990000002', 'username' => 'blocked_smoke', 'first_name' => 'Blocked', 'auth_date' => time() + 20];
+            $blockedFields['hash'] = $widgetSign($blockedFields, $botTokenTest);
+            $widgetMatrixPdo->exec("DELETE FROM widget_replay WHERE hash = '" . hash('sha256', $blockedFields['hash']) . "'");
+            $rbw = $postWidget2($blockedFields, 'https://' . $expectedHost);
+            $blockedToken = $rbw['json']['token'] ?? '';
+            $widgetMatrixPdo->exec("UPDATE user SET User_Status = 'block' WHERE id = '990000002'");
+            $rb = $callMiniapp('countries', $blockedToken);
+            check('allow-list matrix: blocked user -> 402', $rb['status'] === 402);
+
+            // Toggle OFF: all 37 token-less -> 403.
+            $miniappMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '0'");
+            $offOk = true;
+            foreach (array_merge($publicActions, $authedActions) as $a) {
+                if ($callMiniapp($a, '')['status'] !== 403) {
+                    $offOk = false;
+                }
+            }
+            check('allow-list matrix: toggle off, all 37 actions -> 403', $offOk);
+
+            // No PHP notices/warnings for the guest path (actor audit).
+            // The server's stderr was written to a file (a pipe would risk the
+            // same deadlock as stdout), so read it here after all requests.
+            $serverLog = (string) @file_get_contents($serverErrFile);
+            check('allow-list matrix: no PHP notices/warnings on guest requests', strpos($serverLog, 'PHP Notice') === false && strpos($serverLog, 'PHP Warning') === false);
+
+            // Cleanup
+            $miniappMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '" . $savedToggle2 . "'");
+            $miniappMatrixPdo->exec("DELETE FROM user WHERE id = '990000002'");
+            $miniappMatrixPdo->exec("DELETE FROM widget_replay WHERE hash = '" . hash('sha256', $blockedFields['hash']) . "'");
+        }
+        proc_terminate($server2);
+        proc_close($server2);
+        @unlink($routerFile2);
+        @rmdir($routerDir2);
     }
 }
 
