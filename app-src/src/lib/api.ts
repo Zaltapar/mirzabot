@@ -303,6 +303,27 @@ interface WidgetVerifyResponse {
 }
 
 /**
+ * Silent lifecycle tracer for the browser login flow (v1.10.4). The login
+ * card posts short events (click / callback / fetch / error / boot) here so
+ * a "login does nothing" report is diagnosable server-side, without
+ * DevTools. Fire-and-forget: failures are swallowed by design - this is
+ * diagnostics, never a trust boundary. No tokens or secrets are sent, only
+ * labels + a 200-char detail.
+ */
+export function widgetAuditPost(event: 'click' | 'callback' | 'fetch' | 'error' | 'boot', detail: string): void {
+  try {
+    void fetch(`${getApiBase()}/widget_audit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event, detail: detail.slice(0, 200) }),
+      keepalive: true,
+    }).catch(() => {})
+  } catch {
+    // Swallow: a diagnostic that breaks the login card would be a bug.
+  }
+}
+
+/**
  * Exchanges an OIDC Login Widget id_token for the identical 12h bearer
  * token (POST /api/widget_verify). Browser mode only: the server verifies
  * the RS256 signature against the Telegram JWKS, checks iss/aud/exp/iat,

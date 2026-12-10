@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useI18n } from '../../lib/i18n'
 import { useFeatureStatus } from '../../lib/queries'
 import { useSession } from '../../lib/session'
+import { widgetAuditPost } from '../../lib/api'
 import type { WidgetAuthResult } from '../../lib/api'
 import { Button } from '../ui/button'
 import { Card, CardContent } from '../ui/card'
@@ -95,8 +96,10 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
     script.onerror = () => {
       setWidgetBroken(true)
       setAuthFailed(false)
+      widgetAuditPost('error', 'widget script onerror')
     }
     container.append(button, script)
+    widgetAuditPost('boot', `client_id=${oidcClientId} lang=${lang}`)
 
     // The Login Widget's data-onauth target. Registered here (not at module
     // level) so it dies with this wall: no stale handler after unmount.
@@ -114,6 +117,12 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
         // the first two JWT segments) is safe to display - the signature is
         // what authenticates, and the server re-verifies it regardless.
         console.log('[zalti-widget-callback]', JSON.stringify(auth));
+        // Server-side tracer: the callback fired, and its payload shape.
+        widgetAuditPost('callback', JSON.stringify({
+          keys: auth ? Object.keys(auth) : [],
+          error: auth?.error !== undefined ? String(auth.error) : null,
+          hasToken: typeof auth?.id_token === 'string' && auth.id_token.trim() !== '',
+        }).slice(0, 200))
         if (auth?.error !== undefined || !(typeof auth?.id_token === 'string' && auth.id_token.trim() !== '')) {
           const detail = auth?.error !== undefined ? String(auth.error) : 'no id_token in callback';
           setWidgetDebug(`Login callback: ${detail}`);
@@ -133,6 +142,11 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
           void queryClient.invalidateQueries()
         } catch (err) {
           setWidgetDebug(`Login rejected: ${err instanceof Error ? err.message : String(err)}`)
+          // Tracer: the fetch to widget_verify was attempted and rejected -
+          // record the message + any HTTP status so the server side can be
+          // correlated with the frontend outcome.
+          const status = err instanceof Error && 'status' in err ? Number((err as { status?: number }).status) : 0
+          widgetAuditPost('fetch', `${err instanceof Error ? err.message : String(err)}${status ? ` http=${status}` : ''}`)
           // widget_verify rejected the token (or the network failed): the
           // user stays a guest; clicking the button again retries.
           setAuthFailed(true)
@@ -175,7 +189,17 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
         <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{desc}</p>
         {showWidget ? (
           <>
-            <div ref={containerRef} className="mt-3 min-h-11" data-testid="browser-widget-slot" />
+            <div
+              ref={containerRef}
+              className="mt-3 min-h-11"
+              data-testid="browser-widget-slot"
+              onClickCapture={() => {
+                // Capture-phase, non-blocking tracer: records the click
+                // (and the client id the popup was opened with) without
+                // interfering with the library's own document delegation.
+                widgetAuditPost('click', `client_id=${oidcClientId} lang=${lang}`)
+              }}
+            />
             {widgetDebug ? (
               <p
                 className="mt-1.5 rounded-lg border border-muted/30 bg-muted/20 p-2 text-[11px] leading-5 text-muted-foreground"
