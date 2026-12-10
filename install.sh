@@ -1373,7 +1373,9 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.10.4|1.10.3|1.10.2|1.10.1|1.10.0|1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.10.5|1.10.4|1.10.3|1.10.2|1.10.1|1.10.0|1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.10.5
+- Browser login diagnostics: capture raw Telegram popup message events to pinpoint silent login hand-back failures.
 v1.10.4
 - Browser login diagnostics: the login card now records its own lifecycle (click / callback / reject) to a server log so silent failures are visible.
 v1.10.3
