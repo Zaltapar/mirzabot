@@ -25,15 +25,36 @@ ini_set('error_log', 'error_log');
 // verify.php defines its own respond_json() and executes on include, so this
 // file ships a guarded local copy (identical shape, spec correction 4).
 if (!function_exists('respond_json')) {
+    /**
+     * Widget-flow audit trail: one row per attempt so login failures are
+     * server-visible. The id_token prefix is logged truncated to 32 chars
+     * (never the full token); the rest of the payload is msg + status only.
+     */
+    function widget_audit(PDO $pdo, string $event, int $status, string $msg, string $tokenPrefix): void
+    {
+        try {
+            $stmt = $pdo->prepare("INSERT INTO widget_verify_log (time, event, status, msg, token_prefix, ip) VALUES (?, ?, ?, ?, ?, ?)");
+            $stmt->execute([date('Y/m/d H:i:s'), $event, $status, mb_substr($msg, 0, 120), $tokenPrefix, $_SERVER['REMOTE_ADDR'] ?? '']);
+        } catch (Throwable $e) {
+            error_log('widget_verify audit: ' . $e->getMessage());
+        }
+    }
+
     function respond_json(int $statusCode, array $payload): void
     {
+        global $pdo, $widgetTokenPrefix;
+        $event = (string) ($payload['msg'] ?? '');
         http_response_code($statusCode);
         echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (isset($pdo) && $statusCode !== 200) {
+            widget_audit($pdo, $event, $statusCode, $event, (string) ($widgetTokenPrefix ?? ''));
+        }
         exit;
     }
 }
 
-// 0. POST only.
+// 0. POST only. (Prefix defaults to ''; set once the body is parsed.)
+$widgetTokenPrefix = '';
 if ((($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST')) {
     respond_json(405, ['status' => false, 'msg' => 'Method invalid; must be POST', 'token' => null]);
 }
@@ -71,6 +92,9 @@ $payload = $rawBody === false ? null : json_decode($rawBody, true);
 if (!is_array($payload)) {
     respond_json(400, ['status' => false, 'msg' => 'Payload invalid', 'token' => null]);
 }
+$widgetTokenPrefix = isset($payload['id_token']) && is_string($payload['id_token'])
+    ? substr(str_replace(['.', ''], '', $payload['id_token']), 0, 32)
+    : '';
 if (array_key_exists('auth_date', $payload) || array_key_exists('hash', $payload)) {
     respond_json(400, ['status' => false, 'msg' => 'legacy widget retired', 'token' => null]);
 }
