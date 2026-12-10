@@ -47,6 +47,9 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
   /** Last sign-in failure (widget error or widget_verify rejection). The
    *  button stays rendered, so clicking it again is the retry. */
   const [authFailed, setAuthFailed] = useState(false)
+  /** Field diagnostic line (v1.10.3): shows the widget callback outcome
+   *  verbatim so a silent hand-back failure is visible on any device. */
+  const [widgetDebug, setWidgetDebug] = useState('')
 
   // feature_status is public (guest-allowed) in browser mode, so this works
   // before login.
@@ -104,19 +107,32 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
     // verifies the RS256 signature, the `user` object is not trusted).
     window.__zaltiOnTelegramAuth = (auth) => {
       void (async () => {
+        // Temporary field diagnostic (v1.10.3): the widget callback is the
+        // only signal we currently have; surface it verbatim until the
+        // login hand-back is confirmed working, then this shrinks back to
+        // the authFailed flag only. The id_token prefix (first 12 chars of
+        // the first two JWT segments) is safe to display - the signature is
+        // what authenticates, and the server re-verifies it regardless.
+        console.log('[zalti-widget-callback]', JSON.stringify(auth));
         if (auth?.error !== undefined || !(typeof auth?.id_token === 'string' && auth.id_token.trim() !== '')) {
+          const detail = auth?.error !== undefined ? String(auth.error) : 'no id_token in callback';
+          setWidgetDebug(`Login callback: ${detail}`);
+          console.warn('[zalti-widget-callback] error state:', detail);
           // error -> retry state: flag the failure, the button stays the
           // retry affordance.
           setAuthFailed(true)
           return
         }
+        setWidgetDebug(`Login callback: id_token received (${auth.id_token.slice(0, 12)}…)`);
         try {
           setAuthFailed(false)
           // Stay on the current route: no redirect, no ?start= payload.
           await session.loginWithTelegram(auth)
+          setWidgetDebug('Login accepted - session active.')
           // Queries that answered as guest must refetch personalized now.
           void queryClient.invalidateQueries()
-        } catch {
+        } catch (err) {
+          setWidgetDebug(`Login rejected: ${err instanceof Error ? err.message : String(err)}`)
           // widget_verify rejected the token (or the network failed): the
           // user stays a guest; clicking the button again retries.
           setAuthFailed(true)
@@ -129,6 +145,7 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
       container.replaceChildren()
       delete window.__zaltiOnTelegramAuth
       setAuthFailed(false)
+      setWidgetDebug('')
     }
   }, [showWidget, oidcClientId, lang, t, session, queryClient])
 
@@ -159,6 +176,15 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
         {showWidget ? (
           <>
             <div ref={containerRef} className="mt-3 min-h-11" data-testid="browser-widget-slot" />
+            {widgetDebug ? (
+              <p
+                className="mt-1.5 rounded-lg border border-muted/30 bg-muted/20 p-2 text-[11px] leading-5 text-muted-foreground"
+                dir="ltr"
+                data-testid="browser-login-debug"
+              >
+                {widgetDebug}
+              </p>
+            ) : null}
             {authFailed ? (
               <p
                 className="mt-1.5 text-[11px] leading-5 text-destructive"
