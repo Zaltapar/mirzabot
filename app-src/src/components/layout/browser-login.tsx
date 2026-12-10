@@ -101,6 +101,31 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
     container.append(button, script)
     widgetAuditPost('boot', `client_id=${oidcClientId} lang=${lang}`)
 
+    // v1.10.5 diagnostic: sniff raw window.message events during a login
+    // attempt so we can see what Telegram's popup actually posts back (or
+    // that nothing arrives at all). Records only METADATA - event type,
+    // data kind, and whether it looks like an auth result - never the
+    // token itself.
+    const messageSniffer = (ev: MessageEvent) => {
+      const origin = String(ev.origin)
+      const isOauth = /oauth\.telegram\.org$|tg\.dev$/i.test(origin)
+      if (!isOauth) return
+      let meta = 'opaque'
+      try {
+        const parsed = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data
+        if (parsed && typeof parsed === 'object' && 'event' in parsed) {
+          const p = parsed as Record<string, unknown>
+          meta = `event=${String(p.event)} keys=${Object.keys(p).join('|')}`
+        } else {
+          meta = `shape=${ev.data === null ? 'null' : typeof ev.data}`
+        }
+      } catch {
+        meta = `rawString(len=${String(ev.data).length})`
+      }
+      widgetAuditPost('message', `origin=${origin} ${meta}`.slice(0, 200))
+    }
+    window.addEventListener('message', messageSniffer)
+
     // The Login Widget's data-onauth target. Registered here (not at module
     // level) so it dies with this wall: no stale handler after unmount.
     // The unified app-wide prefix is `__zalti*` (with t), matching the
@@ -158,6 +183,7 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
       // Remove the button AND the script.
       container.replaceChildren()
       delete window.__zaltiOnTelegramAuth
+      window.removeEventListener('message', messageSniffer)
       setAuthFailed(false)
       setWidgetDebug('')
     }

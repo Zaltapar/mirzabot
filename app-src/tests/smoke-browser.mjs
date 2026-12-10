@@ -309,6 +309,15 @@ async function run() {
             json: { status: true, msg: 'User verified', token: 'browser-token', user_id: '4242' },
           })
         }
+        if (url.pathname.endsWith('/api/widget_audit')) {
+          // v1.10.5 lifecycle tracer: the login card fires fire-and-forget
+          // POSTs (boot/click/callback/fetch/message/error). Record them so
+          // the tracer itself is regression-covered; a 202 keeps the
+          // swallow-on-error path quiet.
+          state.widgetAuditCalls = state.widgetAuditCalls ?? []
+          state.widgetAuditCalls.push(request.postDataJSON() ?? {})
+          return route.fulfill({ status: 202, json: { status: true } })
+        }
         if (url.pathname.endsWith('/api/verify')) {
           // Browser mode must never fall back to the Telegram initData flow.
           return route.fulfill({ status: 400, json: { status: false, msg: 'not mocked', token: null } })
@@ -418,6 +427,22 @@ async function run() {
       assert.equal(stored.owner, '4242')
       assert.equal(state.widgetCalls.length, 1)
       assert.equal(state.widgetCalls[0].id_token, 'simulated-id-token')
+      // v1.10.5 lifecycle tracer: the card fires fire-and-forget POSTs the
+      // moment the widget mounts (boot) and when the callback fires. The
+      // mock records them in state.widgetAuditCalls; keepalive POSTs can
+      // land a moment after the assertions above, so poll that array.
+      const deadline = Date.now() + 5_000
+      const auditEvents = () => (state.widgetAuditCalls ?? []).map((c) => c.event)
+      while (
+        !auditEvents().includes('boot') ||
+        !auditEvents().includes('callback') ||
+        Date.now() < deadline
+      ) {
+        if (auditEvents().includes('boot') && auditEvents().includes('callback')) break
+        await new Promise((r) => setTimeout(r, 150))
+      }
+      assert.ok(auditEvents().includes('boot'), 'boot tracer event missing')
+      assert.ok(auditEvents().includes('callback'), 'callback tracer event missing')
       assert.equal('hash' in state.widgetCalls[0], false, 'legacy HMAC fields must not be sent')
       assert.equal('auth_date' in state.widgetCalls[0], false, 'legacy HMAC fields must not be sent')
     })

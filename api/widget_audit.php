@@ -51,7 +51,7 @@ if (!$ipLimit['allowed']) {
 $body = json_decode(file_get_contents('php://input') ?: '', true);
 $event = is_scalar($body['event'] ?? null) ? (string) $body['event'] : '';
 $detail = is_scalar($body['detail'] ?? null) ? (string) $body['detail'] : '';
-$allowedEvents = ['click', 'callback', 'fetch', 'error', 'boot'];
+$allowedEvents = ['click', 'callback', 'fetch', 'error', 'boot', 'message'];
 if (!in_array($event, $allowedEvents, true)) {
     http_response_code(400);
     echo json_encode(['status' => false, 'msg' => 'unknown event']);

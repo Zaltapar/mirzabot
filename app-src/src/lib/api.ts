@@ -310,7 +310,7 @@ interface WidgetVerifyResponse {
  * diagnostics, never a trust boundary. No tokens or secrets are sent, only
  * labels + a 200-char detail.
  */
-export function widgetAuditPost(event: 'click' | 'callback' | 'fetch' | 'error' | 'boot', detail: string): void {
+export function widgetAuditPost(event: 'click' | 'callback' | 'fetch' | 'error' | 'boot' | 'message', detail: string): void {
   try {
     void fetch(`${getApiBase()}/widget_audit`, {
       method: 'POST',
