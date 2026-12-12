@@ -132,27 +132,11 @@ if (!$idLimit['allowed']) {
 }
 rate_limit_cleanup($pdo);
 
-// 7. User resolution. Create-on-first-login copies the bot's first-contact
-// defaults (index.php insert) so a widget-created user is indistinguishable
-// from a bot-created one. No block check and no channel check at issuance
-// (parity with verify.php: block is enforced per-request in miniapp, the
-// channel gate is a purchase gate).
-$userRecord = select("user", "*", "id", $userId, "select");
-if (!$userRecord) {
-    $date = time();
-    $valueverify = $setting['verifystart'] != "onverify" ? 1 : 0;
-    $codeInvitation = bin2hex(random_bytes(6));
-    $stmt = $pdo->prepare("INSERT IGNORE INTO user (id, step, limit_usertest, User_Status, number, Balance, pagenumber, username, agent, message_count, last_message_time, affiliates, affiliatescount, cardpayment, number_username, namecustom, register, verify, codeInvitation, pricediscount, maxbuyagent, joinchannel, score, status_cron) VALUES (?, 'none', ?, 'Active', 'none', '0', '1', ?, 'f', '0', '0', '0', '0', ?, '100', 'none', ?, ?, ?, '0', '0', '0', '0', '1')");
-    $stmt->execute([$userId, $setting['limit_usertest_all'], $claims['username'], $setting['showcard'], $date, $valueverify, $codeInvitation]);
-    if ($stmt->rowCount() > 0) {
-        clearSelectCache('user');
-    }
-}
-
-// 8. The identical 12h bearer token as the Telegram flow (reuse-if-valid;
-// conditional rotation).
+// 7. User resolution + 8. bearer issuance: shared with the redirect
+// callback (oidc_upsert_and_issue in api/login_widget.php, extracted
+// verbatim from the steps that used to live here).
 try {
-    $token = issue_miniapp_token($pdo, $userId);
+    $token = oidc_upsert_and_issue($pdo, $setting, $claims);
 } catch (RuntimeException $e) {
     respond_json(500, ['status' => false, 'msg' => $e->getMessage(), 'token' => null]);
 }

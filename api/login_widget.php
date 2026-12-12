@@ -395,3 +395,229 @@ function verify_telegram_oidc_id_token(string $jwt, string $expectedAud, array $
         'last_name' => is_scalar($user['last_name'] ?? null) ? (string) $user['last_name'] : '',
     ];
 }
+
+// ---------------------------------------------------------------------------
+// OIDC redirect flow (Authorization Code + PKCE S256): the popup widget
+// hand-back (telegram-login.js postMessage) proved unreliable in production,
+// so browser login now navigates the WHOLE tab to oauth.telegram.org and
+// returns through api/widget_callback.php. The id_token verification above
+// (verify_telegram_oidc_id_token / load_telegram_oidc_jwks) is unchanged and
+// reused verbatim by the callback.
+// ---------------------------------------------------------------------------
+
+/** Canonical OIDC callback URL for the redirect flow (BotFather Redirect URI). */
+function oidc_callback_url(string $domainhosts): string
+{
+    $host = parse_url('//' . $domainhosts, PHP_URL_HOST) ?: $domainhosts;
+
+    return 'https://' . $host . '/api/widget_callback.php';
+}
+
+/** Absolute app URL (the shell at /app/index.php) with a query string. */
+function oidc_app_url(string $domainhosts, array $query = []): string
+{
+    $host = parse_url('//' . $domainhosts, PHP_URL_HOST) ?: $domainhosts;
+    $url = 'https://' . $host . '/app/';
+    if ($query !== []) {
+        $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    return $url;
+}
+
+/**
+ * Fresh PKCE pair: `verifier` is 32 random bytes base64url-encoded (43
+ * chars); `challenge` is base64url(sha256(verifier)) for S256.
+ *
+ * @return array{verifier: string, challenge: string}
+ */
+function oidc_pkce_pair(): array
+{
+    $verifier = oidc_b64url_encode(random_bytes(32));
+
+    return [
+        'verifier' => $verifier,
+        'challenge' => oidc_b64url_encode(hash('sha256', $verifier, true)),
+    ];
+}
+
+/**
+ * Authorization URL for the Telegram OIDC endpoint. Scope is exactly
+ * "openid profile telegram:bot_access" when the caller passes those scopes
+ * (space-joined); no `phone` scope - we do not need the phone number, and
+ * telegram:bot_access replaces the old widget's request-access=write ask.
+ */
+function oidc_build_auth_url(int $clientId, string $redirectUri, array $scope, string $state, string $challenge): string
+{
+    $params = [
+        'client_id' => (string) $clientId,
+        'redirect_uri' => $redirectUri,
+        'response_type' => 'code',
+        'scope' => implode(' ', $scope),
+        'state' => $state,
+        'code_challenge' => $challenge,
+        'code_challenge_method' => 'S256',
+    ];
+
+    return 'https://oauth.telegram.org/auth?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
+}
+
+/**
+ * Token endpoint URL; production default is Telegram's. The
+ * MIRZA_OIDC_TOKEN_URL env var overrides it for the regression harness
+ * (its php -S router stubs /oauth/token — same portable seam as the JWKS
+ * cache seeding); it is never set in production.
+ */
+function oidc_token_url(?string $tokenUrl = null): string
+{
+    if ($tokenUrl !== null && $tokenUrl !== '') {
+        return $tokenUrl;
+    }
+    // $_SERVER first: under `php -S`, `getenv()` does NOT see variables
+    // putenv()'d by an earlier request (env is per-request), but $_SERVER
+    // does carry process env. The harness sets MIRZA_OIDC_TOKEN_URL both
+    // ways; production sets neither, so the Telegram default applies.
+    $serverVar = $_SERVER['MIRZA_OIDC_TOKEN_URL'] ?? null;
+    if (is_string($serverVar) && $serverVar !== '') {
+        return $serverVar;
+    }
+    $env = getenv('MIRZA_OIDC_TOKEN_URL');
+
+    return is_string($env) && $env !== '' ? $env : 'https://oauth.telegram.org/token';
+}
+
+/**
+ * Exchange an authorization code for an id_token at the token endpoint
+ * (Basic client credentials, per core.telegram.org/widgets/login). Returns
+ * the id_token or null on any failure; nothing sensitive is logged.
+ */
+function oidc_exchange_code(string $code, string $verifier, string $clientId, string $clientSecret, string $redirectUri, ?string $tokenUrl = null): ?string
+{
+    $url = oidc_token_url($tokenUrl);
+    $form = http_build_query([
+        'grant_type' => 'authorization_code',
+        'code' => $code,
+        'redirect_uri' => $redirectUri,
+        'client_id' => $clientId,
+        'code_verifier' => $verifier,
+    ]);
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'POST',
+            'header' => "Content-Type: application/x-www-form-urlencoded\r\n"
+                . 'Authorization: Basic ' . base64_encode($clientId . ':' . $clientSecret) . "\r\n"
+                . "User-Agent: mirza-bot-widget/1.0\r\n",
+            'content' => $form,
+            'ignore_errors' => true,
+            'timeout' => 10,
+        ],
+    ]);
+    $body = @file_get_contents($url, false, $context);
+    if ($body === false || $body === '') {
+        error_log('oidc_exchange_code: token endpoint unreachable or empty response');
+        return null;
+    }
+    $payload = json_decode($body, true);
+    $idToken = is_array($payload) ? ($payload['id_token'] ?? null) : null;
+    if (!is_string($idToken) || $idToken === '') {
+        error_log('oidc_exchange_code: no id_token (body head: ' . substr((string) $body, 0, 120) . ')');
+        return null;
+    }
+    return $idToken;
+}
+
+/**
+ * First-login user upsert + 12h bearer issuance for a verified OIDC claim
+ * set. Extracted verbatim from api/widget_verify.php steps 7-8 so the
+ * redirect callback and the legacy id_token endpoint share one
+ * implementation (create-on-first-login copies the bot's first-contact
+ * defaults; no block/channel check at issuance, parity with verify.php).
+ *
+ * @param array{id: string, username: string} $claims
+ * @throws RuntimeException from issue_miniapp_token()
+ */
+function oidc_upsert_and_issue(PDO $pdo, array $setting, array $claims): string
+{
+    $userId = (string) $claims['id'];
+    $userRecord = select('user', '*', 'id', $userId, 'select');
+    if (!$userRecord) {
+        $date = time();
+        $valueverify = ($setting['verifystart'] ?? null) != 'onverify' ? 1 : 0;
+        $codeInvitation = bin2hex(random_bytes(6));
+        $stmt = $pdo->prepare("INSERT IGNORE INTO user (id, step, limit_usertest, User_Status, number, Balance, pagenumber, username, agent, message_count, last_message_time, affiliates, affiliatescount, cardpayment, number_username, namecustom, register, verify, codeInvitation, pricediscount, maxbuyagent, joinchannel, score, status_cron) VALUES (?, 'none', ?, 'Active', 'none', '0', '1', ?, 'f', '0', '0', '0', '0', ?, '100', 'none', ?, ?, ?, '0', '0', '0', '0', '1')");
+        $stmt->execute([$userId, $setting['limit_usertest_all'] ?? null, (string) ($claims['username'] ?? ''), $setting['showcard'] ?? null, $date, $valueverify, $codeInvitation]);
+        if ($stmt->rowCount() > 0) {
+            clearSelectCache('user');
+        }
+    }
+
+    return issue_miniapp_token($pdo, $userId);
+}
+
+/** Prune expired rows, then persist one pending-login state + verifier (10 min TTL). */
+function oidc_store_state(PDO $pdo, string $state, string $codeVerifier, int $now): void
+{
+    $prune = $pdo->prepare('DELETE FROM widget_oauth_state WHERE expires_at <= ?');
+    $prune->execute([$now]);
+
+    $insert = $pdo->prepare('INSERT INTO widget_oauth_state (state, code_verifier, expires_at) VALUES (?, ?, ?)');
+    $insert->execute([$state, $codeVerifier, $now + 600]);
+}
+
+/**
+ * Consume a state row exactly once: returns its code_verifier when the
+ * state exists and is unexpired AND this call deleted the row (a replayed
+ * state loses the delete race and returns null).
+ */
+function oidc_consume_state(PDO $pdo, string $state, int $now): ?string
+{
+    $prune = $pdo->prepare('DELETE FROM widget_oauth_state WHERE expires_at <= ?');
+    $prune->execute([$now]);
+
+    $select = $pdo->prepare('SELECT code_verifier FROM widget_oauth_state WHERE state = ? AND expires_at > ?');
+    $select->execute([$state, $now]);
+    $verifier = $select->fetchColumn();
+    if (!is_string($verifier) || $verifier === '') {
+        return null;
+    }
+    $delete = $pdo->prepare('DELETE FROM widget_oauth_state WHERE state = ?');
+    $delete->execute([$state]);
+
+    return $delete->rowCount() === 1 ? $verifier : null;
+}
+
+/** Persist a freshly issued bearer behind a one-time bridge id (10 min TTL). */
+function oidc_store_bridge(PDO $pdo, string $bridgeId, string $token, string $userId, int $now): void
+{
+    $prune = $pdo->prepare('DELETE FROM widget_oidc_bridge WHERE expires_at <= ?');
+    $prune->execute([$now]);
+
+    $insert = $pdo->prepare('INSERT INTO widget_oidc_bridge (bridge, token, user_id, expires_at) VALUES (?, ?, ?, ?)');
+    $insert->execute([$bridgeId, $token, $userId, $now + 600]);
+}
+
+/**
+ * Consume a bridge row exactly once: returns {token, user_id} when the id
+ * exists, is unexpired, and this call deleted the row.
+ *
+ * @return array{token: string, user_id: string}|null
+ */
+function oidc_consume_bridge(PDO $pdo, string $bridgeId, int $now): ?array
+{
+    $prune = $pdo->prepare('DELETE FROM widget_oidc_bridge WHERE expires_at <= ?');
+    $prune->execute([$now]);
+
+    $select = $pdo->prepare('SELECT token, user_id FROM widget_oidc_bridge WHERE bridge = ? AND expires_at > ?');
+    $select->execute([$bridgeId, $now]);
+    $row = $select->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row) || !isset($row['token'], $row['user_id'])) {
+        return null;
+    }
+    $delete = $pdo->prepare('DELETE FROM widget_oidc_bridge WHERE bridge = ?');
+    $delete->execute([$bridgeId]);
+    if ($delete->rowCount() !== 1) {
+        return null;
+    }
+
+    return ['token' => (string) $row['token'], 'user_id' => (string) $row['user_id']];
+}

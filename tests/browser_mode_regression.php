@@ -183,7 +183,9 @@ check('widget endpoint no longer calls the legacy HMAC validator', strpos($endpo
 check('widget endpoint is POST-only', strpos($endpoint, 'REQUEST_METHOD') !== false);
 check('widget endpoint rate-limits by ip before the token check', strpos($endpoint, "'widget_verify_ip'") !== false);
 check('widget endpoint rate-limits by telegram id', strpos($endpoint, "'widget_verify_id'") !== false);
-check('widget endpoint creates first-login user with bot defaults', strpos($endpoint, 'INSERT IGNORE INTO user') !== false);
+check('widget endpoint creates first-login user with bot defaults via the shared upsert helper',
+    strpos($endpoint, 'INSERT IGNORE INTO user') === false && strpos($endpoint, 'oidc_upsert_and_issue($pdo, $setting, $claims)') !== false
+    && strpos(src($root . '/api/login_widget.php'), 'INSERT IGNORE INTO user') !== false);
 check('widget endpoint order: feature gate before origin check',
     strpos($endpoint, 'browser_login_enabled') !== false && strpos($endpoint, 'HTTP_ORIGIN') !== false
     && strpos($endpoint, 'browser_login_enabled') < strpos($endpoint, 'HTTP_ORIGIN'));
@@ -192,7 +194,7 @@ check('widget endpoint order: ip rate limit before the JWKS load',
 check('widget endpoint order: JWKS load before signature check',
     strpos($endpoint, 'load_telegram_oidc_jwks(') < strpos($endpoint, 'verify_telegram_oidc_id_token('));
 check('widget endpoint order: verification before token issuance',
-    strpos($endpoint, 'verify_telegram_oidc_id_token(') < strpos($endpoint, 'issue_miniapp_token('));
+    strpos($endpoint, 'verify_telegram_oidc_id_token(') < strpos($endpoint, 'oidc_upsert_and_issue($pdo, $setting, $claims)'));
 
 $widgetMatrixPdo = null;
 $widgetDsn = getenv('MIRZA_TEST_PDO_DSN');
@@ -598,6 +600,389 @@ if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') 
         proc_close($server2);
         @unlink($routerFile2);
         @rmdir($routerDir2);
+    }
+}
+
+// --- Task 6: redirect (Authorization Code + PKCE) login flow ---
+//
+// The popup postMessage hand-back is retired: browser-login.tsx now asks
+// /api/widget_login {action:'start'} for an auth_url and navigates SAME TAB
+// to oauth.telegram.org; the callback lands on /api/widget_callback, which
+// exchanges the code server-side, verifies the id_token with the SAME
+// RS256 verifier above, stores the issued bearer in a one-time bridge row,
+// and redirects to /app/?oidc_bridge=<id>. The SPA exchanges the bridge id
+// once ({action:'bridge'}) for {token, user_id}.
+//
+// The token endpoint is stubbed through the harness's php -S router (same
+// portable seam as the JWKS cache): the router serves /oauth/token and
+// login_widget.php reads the endpoint from the MIRZA_OIDC_TOKEN_URL env
+// var when set (production default: https://oauth.telegram.org/token).
+// The tests run against a live MySQL when MIRZA_TEST_PDO_DSN is set —
+// docker run the matrix container, e.g.:
+//   docker run --rm --network host -v /root/mirzabot:/work -w /work \
+//     -e MIRZA_TEST_PDO_DSN='mysql:host=127.0.0.1;port=3306;dbname=mirza_test' \
+//     -e MIRZA_TEST_DB_USER=root -e MIRZA_TEST_DB_PASS=<pass> \
+//     php:8.2-cli php tests/browser_mode_regression.php
+
+check('redirect flow: migration 028 creates widget_oauth_state + widget_oidc_bridge',
+    strpos(src($root . '/db/migrations/028_widget_oauth_state.php'), 'widget_oauth_state') !== false
+    && strpos(src($root . '/db/migrations/028_widget_oauth_state.php'), 'widget_oidc_bridge') !== false
+    && strpos(src($root . '/db/migrations/028_widget_oauth_state.php'), 'CREATE TABLE IF NOT EXISTS') !== false);
+if (function_exists('oidc_pkce_pair') && function_exists('oidc_build_auth_url')) {
+    $pkce = oidc_pkce_pair();
+    check('redirect flow: PKCE verifier is 43-char base64url (32 random bytes)',
+        strlen($pkce['verifier']) === 43 && preg_match('/\A[A-Za-z0-9_-]{43}\z/', $pkce['verifier']) === 1);
+    check('redirect flow: PKCE challenge is base64url(sha256(verifier))',
+        $pkce['challenge'] === oidc_b64url_encode(hash('sha256', $pkce['verifier'], true)));
+    check('redirect flow: PKCE pairs are unique per call',
+        oidc_pkce_pair()['verifier'] !== $pkce['verifier']);
+    $authUrl = oidc_build_auth_url(7398150212, 'https://bot.zalti.ir/api/widget_callback.php', ['openid', 'profile', 'telegram:bot_access'], 'state-seed', $pkce['challenge']);
+    $authQuery = [];
+    parse_str((string) parse_url($authUrl, PHP_URL_QUERY), $authQuery);
+    check('redirect flow: auth URL targets https://oauth.telegram.org/auth with exact scope',
+        strpos($authUrl, 'https://oauth.telegram.org/auth?') === 0
+        && ($authQuery['scope'] ?? '') === 'openid profile telegram:bot_access'
+        && !str_contains($authQuery['scope'] ?? '', 'phone'));
+    check('redirect flow: auth URL carries code flow + S256 challenge + state + redirect_uri',
+        ($authQuery['response_type'] ?? '') === 'code'
+        && ($authQuery['code_challenge_method'] ?? '') === 'S256'
+        && ($authQuery['code_challenge'] ?? '') === $pkce['challenge']
+        && ($authQuery['state'] ?? '') === 'state-seed'
+        && ($authQuery['redirect_uri'] ?? '') === 'https://bot.zalti.ir/api/widget_callback.php'
+        && ($authQuery['client_id'] ?? '') === '7398150212');
+} else {
+    check('redirect flow: PKCE pair + auth URL helpers exist in login_widget.php', false);
+}
+check('redirect flow: widget_login.php exposes start + bridge actions with kill-switch and origin gate',
+    is_file($root . '/api/widget_login.php')
+    && strpos(src($root . '/api/widget_login.php'), "action") !== false
+    && strpos(src($root . '/api/widget_login.php'), "browser_login_enabled") !== false
+    && strpos(src($root . '/api/widget_login.php'), "HTTP_ORIGIN") !== false
+    && strpos(src($root . '/api/widget_login.php'), "oidc_build_auth_url") !== false);
+check('redirect flow: widget_callback.php exchanges code, verifies id_token, audits failures, redirects with bridge id',
+    is_file($root . '/api/widget_callback.php')
+    && strpos(src($root . '/api/widget_callback.php'), 'oidc_exchange_code(') !== false
+    && strpos(src($root . '/api/widget_callback.php'), 'verify_telegram_oidc_id_token(') !== false
+    && strpos(src($root . '/api/widget_callback.php'), 'oauth_state_bad') !== false
+    && strpos(src($root . '/api/widget_callback.php'), 'oauth_exchange_failed') !== false
+    && strpos(src($root . '/api/widget_callback.php'), 'oauth_verify_failed') !== false
+    && strpos(src($root . '/api/widget_callback.php'), 'oidc_bridge') !== false);
+check('redirect flow: no popup widget remnants in browser-login.tsx (no widget script include, no popup button class, no message sniffer)',
+    strpos(src($root . '/app-src/src/components/layout/browser-login.tsx'), "src = 'https://" . "telegram.org/js/") === false
+    && strpos(src($root . '/app-src/src/components/layout/browser-login.tsx'), "className = 'tg" . "-" . "auth" . "-" . "button'") === false
+    && strpos(src($root . '/app-src/src/components/layout/browser-login.tsx'), '__zaltiOnTelegramAuth') === false
+    && strpos(src($root . '/app-src/src/components/layout/browser-login.tsx'), "addEventListener('message'") === false);
+check('redirect flow: browser-login.tsx starts the same-tab redirect via widget_login',
+    strpos(src($root . '/app-src/src/components/layout/browser-login.tsx'), "loginStart()") !== false
+    && strpos(src($root . '/app-src/src/components/layout/browser-login.tsx'), "window.location.href = authUrl") !== false);
+check('redirect flow: oidc_bridge boot exchange + auth=failed surfacing lives in session.tsx',
+    strpos(src($root . '/app-src/src/lib/session.tsx'), 'exchangeOidcBridge') !== false
+    && strpos(src($root . '/app-src/src/lib/session.tsx'), 'auth_error') !== false);
+check('redirect flow: api.ts exposes loginStart/bridgeExchange and drops the popup id_token path',
+    strpos(src($root . '/app-src/src/lib/api.ts'), 'export async function loginStart') !== false
+    && strpos(src($root . '/app-src/src/lib/api.ts'), 'export async function exchangeOidcBridge') !== false
+    && strpos(src($root . '/app-src/src/lib/api.ts'), 'loginWithTelegramWidget') === false);
+
+// --- Task 6 (functional): state/bridge stores + callback end-to-end ---
+//
+// Runs only against a live MySQL (same MIRZA_TEST_PDO_DSN gate as above).
+// The token endpoint is stubbed through the harness's own php -S router
+// (MIRZA_OIDC_TOKEN_URL seam), the same portable pattern the JWKS cache
+// seeding uses for the verify endpoint: no real network, no bot token.
+$redirectMatrixPdo = $widgetMatrixPdo;
+if ($redirectMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') {
+    // Migration 028 tables may not exist on an older matrix DB: create them
+    // guarded (identical DDL to the migration), like the 025 column guards.
+    $redirectMatrixPdo->exec("CREATE TABLE IF NOT EXISTS `widget_oauth_state` (`state` CHAR(32) NOT NULL, `code_verifier` VARCHAR(128) NOT NULL, `expires_at` INT NOT NULL, PRIMARY KEY (`state`), INDEX idx_widget_oauth_state_expires (expires_at))");
+    $redirectMatrixPdo->exec("CREATE TABLE IF NOT EXISTS `widget_oidc_bridge` (`bridge` CHAR(32) NOT NULL, `token` VARCHAR(64) NOT NULL, `user_id` VARCHAR(32) NOT NULL, `expires_at` INT NOT NULL, PRIMARY KEY (`bridge`), INDEX idx_widget_oidc_bridge_expires (expires_at))");
+    // The D-step audit assertion reads widget_verify_log (migration 026);
+    // create it guarded for matrix DBs that predate the migration.
+    $redirectMatrixPdo->exec("CREATE TABLE IF NOT EXISTS `widget_verify_log` (`id` INT AUTO_INCREMENT PRIMARY KEY, `time` DATETIME NOT NULL, `event` VARCHAR(120) NOT NULL, `status` INT NOT NULL, `msg` VARCHAR(255) NOT NULL, `token_prefix` VARCHAR(64) NULL, `ip` VARCHAR(64) NOT NULL, INDEX idx_widget_verify_log_time (time))");
+
+    // Pure store round-trips (function level; also covered end-to-end below).
+    $storeNow = time();
+    $storeState = bin2hex(random_bytes(16));
+    oidc_store_state($redirectMatrixPdo, $storeState, 'test-verifier', $storeNow);
+    $consumedVerifier = oidc_consume_state($redirectMatrixPdo, $storeState, $storeNow);
+    check('redirect matrix: state store round-trip returns the verifier',
+        $consumedVerifier === 'test-verifier');
+    check('redirect matrix: consumed state cannot be replayed',
+        oidc_consume_state($redirectMatrixPdo, $storeState, $storeNow) === null);
+    $expiredState = bin2hex(random_bytes(16));
+    oidc_store_state($redirectMatrixPdo, $expiredState, 'expired-verifier', $storeNow - 601);
+    check('redirect matrix: expired state is rejected on consume',
+        oidc_consume_state($redirectMatrixPdo, $expiredState, $storeNow) === null);
+    $storeBridge = bin2hex(random_bytes(16));
+    oidc_store_bridge($redirectMatrixPdo, $storeBridge, 'bridge-token-value', '4242', $storeNow);
+    $consumedBridge = oidc_consume_bridge($redirectMatrixPdo, $storeBridge, $storeNow);
+    check('redirect matrix: bridge store round-trip returns token + user_id',
+        is_array($consumedBridge) && $consumedBridge['token'] === 'bridge-token-value' && $consumedBridge['user_id'] === '4242');
+    check('redirect matrix: consumed bridge cannot be replayed',
+        oidc_consume_bridge($redirectMatrixPdo, $storeBridge, $storeNow) === null);
+
+    // The stub token endpoint: accepts ONLY the fixture code + Basic auth
+    // (client=test-client-id, secret=test-double-colon-secret) and answers
+    // with a freshly minted id_token for user 990000010. Expiration is
+    // recomputed per request so the fixture never goes stale.
+    //
+    // TWO php -S processes (endpoint server + token-stub server on a
+    // second port): the callback's outbound exchange would deadlock a
+    // single-threaded php -S (the exchange holds the only worker while
+    // the stub request queues behind it).
+    $redirectRouterDir = sys_get_temp_dir() . '/mirza_redirect_router_' . getmypid();
+    @mkdir($redirectRouterDir);
+    $redirectRouterFile = $redirectRouterDir . '/router.php';
+    $redirectStubRouterFile = $redirectRouterDir . '/stub_router.php';
+    $redirectStubCode = <<<'PHP'
+<?php
+$uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+if ($uri === '/api/widget_login') { require __ROOT__ . '/api/widget_login.php'; return true; }
+if ($uri === '/api/widget_callback') { putenv('MIRZA_OIDC_TOKEN_URL=http://127.0.0.1:__STUB_PORT__/__stub_token'); $_SERVER['MIRZA_OIDC_TOKEN_URL'] = 'http://127.0.0.1:__STUB_PORT__/__stub_token'; require __ROOT__ . '/api/widget_callback.php'; return true; }
+http_response_code(404);
+PHP;
+    $redirectStubTokenCode = <<<'PHP'
+<?php
+$auth = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
+$expected = 'Basic ' . base64_encode('998877665:test-double-colon-secret');
+parse_str((string) file_get_contents('php://input'), $form);
+$okBasic = hash_equals($expected, $auth);
+$okCode = in_array($form['code'] ?? '', ['stub-auth-code', 'stub-auth-code-wrong-aud'], true);
+$okForm = ($form['grant_type'] ?? '') === 'authorization_code'
+    && $okCode
+    && ($form['client_id'] ?? '') === '998877665'
+    && ($form['redirect_uri'] ?? '') === 'https://__HOST__/api/widget_callback.php'
+    && isset($form['code_verifier']) && is_string($form['code_verifier']) && $form['code_verifier'] !== '';
+if (!$okBasic || !$okForm) {
+    http_response_code(400);
+    echo json_encode(['error' => 'invalid_grant', 'basic_ok' => $okBasic, 'form_ok' => $okForm, 'error_description' => 'stub rejected']);
+    return true;
+}
+$priv = file_get_contents(__ROOT__ . '/tests/fixtures/redirect_stub_key.pem');
+$header = ['alg' => 'RS256', 'typ' => 'JWT', 'kid' => 'mirza-test-1'];
+$aud = ($form['code'] ?? '') === 'stub-auth-code-wrong-aud' ? '12345' : '998877665';
+$claims = ['iss' => 'https://oauth.telegram.org', 'aud' => $aud, 'iat' => time(), 'exp' => time() + 600, 'id' => 990000010, 'preferred_username' => 'redirect_smoke'];
+$b64 = static function (string $bin): string { return rtrim(strtr(base64_encode($bin), '+/', '-_'), '='); };
+$h = $b64((string) json_encode($header));
+$p = $b64((string) json_encode($claims));
+openssl_sign("$h.$p", $sig, $priv, OPENSSL_ALGO_SHA256);
+echo json_encode(['access_token' => 'stub-access', 'token_type' => 'Bearer', 'expires_in' => 3600, 'id_token' => "$h.$p." . $b64($sig)]);
+return true;
+PHP;
+    $redirectStubCode = str_replace('__ROOT__', var_export($root, true), $redirectStubCode);
+    $redirectStubTokenCode = str_replace(['__ROOT__', '__HOST__'], [var_export($root, true), $expectedHost], $redirectStubTokenCode);
+
+    // The stub's RSA key lives in a fixture the router reads (written here,
+    // removed at cleanup).
+    $stubKeyDir = $root . '/tests/fixtures';
+    @mkdir($stubKeyDir, 0775, true);
+    $stubKeyFile = $stubKeyDir . '/redirect_stub_key.pem';
+    $prevStubKey = @file_get_contents($stubKeyFile);
+    file_put_contents($stubKeyFile, $oidcPrivPem);
+
+    $redirectPort = 19500 + random_int(0, 999);
+    $redirectStubPort = $redirectPort + 500;
+    $redirectStubCode = str_replace('__STUB_PORT__', (string) $redirectStubPort, $redirectStubCode);
+    file_put_contents($redirectRouterFile, $redirectStubCode);
+    file_put_contents($redirectStubRouterFile, $redirectStubTokenCode);
+    // The dev server's env must carry the stub token URL for the callback.
+    putenv('MIRZA_OIDC_TOKEN_URL=http://127.0.0.1:' . $redirectStubPort . '/__stub_token');
+    $redirectStubServer = proc_open(
+        ['php', '-S', '127.0.0.1:' . $redirectStubPort, '-t', $redirectRouterDir, $redirectStubRouterFile],
+        [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $rspipes,
+        $redirectRouterDir,
+    );
+    $redirectServer = $redirectStubServer === false ? false : proc_open(
+        ['php', '-S', '127.0.0.1:' . $redirectPort, '-t', $redirectRouterDir, $redirectRouterFile],
+        [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $rpipes,
+        $redirectRouterDir,
+    );
+    if ($redirectServer === false || $redirectStubServer === false) {
+        echo "[SKIP] redirect flow functional matrix (could not start php -S)\n";
+        if ($redirectStubServer !== false) {
+            proc_terminate($redirectStubServer);
+            proc_close($redirectStubServer);
+        }
+    } else {
+        // Warmup: both servers must actually answer before the matrix runs
+        // (proc_open success only means the process spawned).
+        $warmupOk = false;
+        for ($attempt = 0; $attempt < 30; $attempt++) {
+            $warmContext = stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 5]]);
+            $warm = @file_get_contents('http://127.0.0.1:' . $redirectPort . '/api/widget_login', false, $warmContext);
+            if ($warm !== false) {
+                $warmupOk = true;
+                break;
+            }
+            usleep(200000);
+        }
+        if (!$warmupOk) {
+            echo "[SKIP] redirect flow functional matrix (php -S did not boot)\n";
+            proc_terminate($redirectServer);
+            proc_close($redirectServer);
+            proc_terminate($redirectStubServer);
+            proc_close($redirectStubServer);
+            @unlink($redirectRouterFile);
+            @unlink($redirectStubRouterFile);
+            @rmdir($redirectRouterDir);
+            putenv('MIRZA_OIDC_TOKEN_URL');
+            if ($prevStubKey === false) {
+                @unlink($stubKeyFile);
+            } else {
+                @file_put_contents($stubKeyFile, $prevStubKey);
+            }
+            @rmdir($stubKeyDir);
+            $redirectServer = false;
+        }
+    }
+    if ($redirectServer !== false) {
+        $rhttp = static function (string $method, string $url, array $headers, string $body = '', bool $follow = false) {
+            $headerLines = [];
+            foreach ($headers as $pair) {
+                $headerLines[] = $pair[0] . ': ' . $pair[1];
+            }
+            $context = stream_context_create(['http' => [
+                'method' => $method,
+                'header' => implode("\r\n", $headerLines),
+                'content' => $body,
+                'ignore_errors' => true,
+                'timeout' => 15,
+                'follow_location' => $follow ? 1 : 0,
+                'max_redirects' => $follow ? 5 : 1,
+            ]]);
+            $response = @file_get_contents($url, false, $context);
+            $status = 0;
+            $location = '';
+            foreach ($http_response_header ?? [] as $h) {
+                if (preg_match('#^HTTP/\S+\s+(\d+)#', $h, $hm)) {
+                    $status = (int) $hm[1];
+                }
+                if (preg_match('#^Location:\s*(.+)$#i', $h, $lm)) {
+                    $location = trim($lm[1]);
+                }
+            }
+            return ['status' => $status, 'body' => $response === false ? '' : $response, 'json' => json_decode($response === false ? '' : $response, true), 'location' => $location];
+        };
+
+        $savedToggle3 = (string) ($redirectMatrixPdo->query("SELECT browser_login_enabled FROM setting LIMIT 1")->fetchColumn() ?: '0');
+        $savedOidcId3 = (string) ($redirectMatrixPdo->query("SELECT oidc_client_id FROM setting LIMIT 1")->fetchColumn() ?: '');
+        $savedOidcSecret3 = (string) ($redirectMatrixPdo->query("SELECT oidc_client_secret FROM setting LIMIT 1")->fetchColumn() ?: '');
+        $redirectMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '1', oidc_client_id = '" . $oidcAud . "', oidc_client_secret = 'test-double-colon-secret'");
+        $redirectMatrixPdo->exec("DELETE FROM user WHERE id = '990000010'");
+        $redirectMatrixPdo->exec("DELETE FROM rate_limits WHERE (bucket = 'widget_verify_id' AND identifier LIKE 'id:990000010%') OR (bucket LIKE 'widget_login%' OR bucket LIKE 'widget_bridge%' OR bucket LIKE 'widget_callback%')");
+
+        // Seed the JWKS cache with the harness key (restored/cleaned below).
+        $prevJwksCache3 = @file_get_contents($oidcJwksCacheFile);
+        file_put_contents($oidcJwksCacheFile, json_encode(['fetched_at' => time(), 'keys' => $oidcJwks['keys']]));
+
+        $originHdr = [['Origin', 'https://' . $expectedHost], ['Content-Type', 'application/json']];
+        $loginUrl = 'http://127.0.0.1:' . $redirectPort . '/api/widget_login';
+        $callbackUrl = 'http://127.0.0.1:' . $redirectPort . '/api/widget_callback';
+
+        // A: start -> auth_url with PKCE + state; the state row is persisted.
+        $r = $rhttp('POST', $loginUrl, $originHdr, json_encode(['action' => 'start']));
+        $authUrl = (string) ($r['json']['auth_url'] ?? '');
+        $authQuery = [];
+        if ($authUrl !== '') {
+            parse_str((string) parse_url($authUrl, PHP_URL_QUERY), $authQuery);
+        }
+        $stateA = (string) ($authQuery['state'] ?? '');
+        $stmtState = $redirectMatrixPdo->prepare('SELECT code_verifier FROM widget_oauth_state WHERE state = ?');
+        $stmtState->execute([$stateA]);
+        $storedVerifier = $stmtState->fetchColumn();
+        check('redirect matrix: start returns an auth_url with S256 challenge, exact scope, redirect_uri, state',
+            $r['status'] === 200 && strpos($authUrl, 'https://oauth.telegram.org/auth?') === 0
+            && ($authQuery['response_type'] ?? '') === 'code'
+            && ($authQuery['code_challenge_method'] ?? '') === 'S256'
+            && ($authQuery['scope'] ?? '') === 'openid profile telegram:bot_access'
+            && ($authQuery['redirect_uri'] ?? '') === 'https://' . $expectedHost . '/api/widget_callback.php'
+            && preg_match('/\A[0-9a-f]{32}\z/', $stateA) === 1
+            && ($authQuery['code_challenge'] ?? '') === oidc_b64url_encode(hash('sha256', (string) $storedVerifier, true)));
+
+        // B: callback with the fixture code -> 302 /app/?oidc_bridge=<id>.
+        $r = $rhttp('GET', $callbackUrl . '?code=stub-auth-code&state=' . $stateA, [['Origin', 'https://' . $expectedHost]]);
+        $bridgeLocation = $r['location'];
+        $bridgeQuery = [];
+        parse_str((string) parse_url($bridgeLocation, PHP_URL_QUERY), $bridgeQuery);
+        $bridgeId = (string) ($bridgeQuery['oidc_bridge'] ?? '');
+        check('redirect matrix: callback exchanges stub code and redirects to /app/?oidc_bridge=<32hex>',
+            $r['status'] === 302 && strpos($bridgeLocation, 'https://' . $expectedHost . '/app/?oidc_bridge=') === 0
+            && preg_match('/\A[0-9a-f]{32}\z/', $bridgeId) === 1);
+
+        // C: bridge exchange once -> 200 token+user_id; replay -> 400.
+        $r = $rhttp('POST', $loginUrl, $originHdr, json_encode(['action' => 'bridge', 'bridge' => $bridgeId]));
+        $bridgeToken = (string) ($r['json']['token'] ?? '');
+        check('redirect matrix: bridge exchange returns the issued token + user_id',
+            $r['status'] === 200 && strlen($bridgeToken) === 40 && ($r['json']['user_id'] ?? '') === '990000010');
+        $rowUser = $redirectMatrixPdo->query("SELECT username, agent FROM user WHERE id = '990000010'")->fetch(PDO::FETCH_ASSOC);
+        check('redirect matrix: user row created with bot defaults (username from id_token)',
+            is_array($rowUser) && $rowUser['username'] === 'redirect_smoke' && $rowUser['agent'] === 'f');
+        $r = $rhttp('POST', $loginUrl, $originHdr, json_encode(['action' => 'bridge', 'bridge' => $bridgeId]));
+        check('redirect matrix: bridge replay is rejected (400 bridge invalid)',
+            $r['status'] === 400 && ($r['json']['msg'] ?? '') === 'bridge invalid' && empty($r['json']['token']));
+
+        // D: replayed state callback -> 302 auth=failed&reason=state_bad + audit row.
+        $r = $rhttp('GET', $callbackUrl . '?code=stub-auth-code&state=' . $stateA, [['Origin', 'https://' . $expectedHost]]);
+        $stmtAudit = $redirectMatrixPdo->prepare("SELECT COUNT(*) FROM widget_verify_log WHERE event = 'oauth_state_bad' AND msg LIKE '%already used%'");
+        $stmtAudit->execute();
+        check('redirect matrix: replayed state -> auth=failed&reason=state_bad + oauth_state_bad audit',
+            $r['status'] === 302 && strpos($r['location'], 'auth=failed') !== false && strpos($r['location'], 'reason=state_bad') !== false
+            && (int) $stmtAudit->fetchColumn() >= 1);
+
+        // E: Telegram denial (error param) -> auth=failed&reason=oauth_error.
+        $r = $rhttp('GET', $callbackUrl . '?error=access_denied&state=' . str_repeat('a', 32), [['Origin', 'https://' . $expectedHost]]);
+        check('redirect matrix: error param -> auth=failed&reason=oauth_error',
+            $r['status'] === 302 && strpos($r['location'], 'reason=oauth_error') !== false);
+
+        // F: wrong-audience id_token from the stub -> verify failure bounce.
+        $r = $rhttp('POST', $loginUrl, $originHdr, json_encode(['action' => 'start']));
+        $authQueryF = [];
+        parse_str((string) parse_url((string) ($r['json']['auth_url'] ?? ''), PHP_URL_QUERY), $authQueryF);
+        $stateF = (string) ($authQueryF['state'] ?? '');
+        // Point the callback exchange at the wrong-aud stub by using its code.
+        $r = $rhttp('GET', $callbackUrl . '?code=stub-auth-code-wrong-aud&state=' . $stateF, [['Origin', 'https://' . $expectedHost]]);
+        check('redirect matrix: wrong-aud id_token -> auth=failed&reason=verify_failed (stub token endpoint seam)',
+            $r['status'] === 302 && strpos($r['location'], 'reason=verify_failed') !== false);
+
+        // G: start with a bad Origin -> 403; bridge with a bad Origin -> 403.
+        $r = $rhttp('POST', $loginUrl, [['Origin', 'https://evil.example'], ['Content-Type', 'application/json']], json_encode(['action' => 'start']));
+        check('redirect matrix: start with wrong Origin -> 403', $r['status'] === 403 && empty($r['json']['auth_url']));
+        $r = $rhttp('POST', $loginUrl, [['Origin', 'https://evil.example'], ['Content-Type', 'application/json']], json_encode(['action' => 'bridge', 'bridge' => str_repeat('b', 32)]));
+        check('redirect matrix: bridge with wrong Origin -> 403', $r['status'] === 403 && empty($r['json']['token']));
+
+        // H: kill-switch off -> start 403 feature off; callback bounces feature_off.
+        $redirectMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '0'");
+        $r = $rhttp('POST', $loginUrl, $originHdr, json_encode(['action' => 'start']));
+        check('redirect matrix: toggle off -> start 403 feature off', $r['status'] === 403 && ($r['json']['msg'] ?? '') === 'feature off');
+        $r = $rhttp('GET', $callbackUrl . '?code=stub-auth-code&state=' . str_repeat('c', 32), [['Origin', 'https://' . $expectedHost]]);
+        check('redirect matrix: toggle off -> callback bounces reason=feature_off',
+            $r['status'] === 302 && strpos($r['location'], 'reason=feature_off') !== false);
+        $redirectMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '1'");
+
+        // Cleanup: settings, fixture user, JWKS cache, stub key, router.
+        $redirectMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '" . $savedToggle3 . "', oidc_client_id = '" . $savedOidcId3 . "', oidc_client_secret = '" . $savedOidcSecret3 . "'");
+        $redirectMatrixPdo->exec("DELETE FROM user WHERE id = '990000010'");
+        if ($prevJwksCache3 === false) {
+            @unlink($oidcJwksCacheFile);
+        } else {
+            @file_put_contents($oidcJwksCacheFile, $prevJwksCache3);
+        }
+
+        proc_terminate($redirectServer);
+        proc_close($redirectServer);
+        proc_terminate($redirectStubServer);
+        proc_close($redirectStubServer);
+        @unlink($redirectRouterFile);
+        @unlink($redirectStubRouterFile);
+        @rmdir($redirectRouterDir);
+        putenv('MIRZA_OIDC_TOKEN_URL');
+        if ($prevStubKey === false) {
+            @unlink($stubKeyFile);
+        } else {
+            @file_put_contents($stubKeyFile, $prevStubKey);
+        }
+        @rmdir($stubKeyDir);
     }
 }
 
