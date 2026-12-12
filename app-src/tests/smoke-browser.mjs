@@ -46,6 +46,7 @@ async function loadPlaywright() {
 const state = {
   requests: [],
   widgetCalls: [],
+  widgetLoginCalls: [],
   /** When set, miniapp answers requests carrying this bearer with 403. */
   expiredToken: null,
   /** When true, feature_status reports browser_login_enabled: false. */
@@ -260,6 +261,7 @@ async function run() {
     const openContext = async (seed = {}) => {
       state.requests = []
       state.widgetCalls = []
+      state.widgetLoginCalls = []
       state.expiredToken = seed.expiredToken ?? null
       const context = await browser.newContext({
         viewport: { width: 390, height: 844 },
@@ -292,21 +294,54 @@ async function run() {
       await context.route('**/api/**', async (route) => {
         const request = route.request()
         const url = new URL(request.url())
-        if (url.pathname.endsWith('/api/widget_verify')) {
-          // The OIDC widget_verify endpoint accepts {id_token} and nothing
-          // else: the mock mirrors the server's 400 for a missing/empty
-          // id_token so a regression to the legacy payload shape is caught.
+        if (url.pathname.endsWith('/api/widget_login')) {
+          // Redirect flow (Authorization Code + PKCE): {action:'start'}
+          // returns the authorize URL; the test intercepts that host and
+          // simulates Telegram redirecting back to the app with a bridge
+          // id, which {action:'bridge'} then exchanges once for the token.
           const body = request.postDataJSON() ?? {}
-          state.widgetCalls.push(body)
-          if (typeof body.id_token !== 'string' || body.id_token.trim() === '') {
+          state.widgetLoginCalls.push(body)
+          if (body.action === 'start') {
+            // The real authorize URL carries client_id + PKCE challenge +
+            // state; the stub asserts their shape before "approving".
+            const auth_url = 'https://oauth.telegram.org/auth'
+              + '?client_id=998877665'
+              + '&redirect_uri=https%3A%2F%2Fbot.zalti.ir%2Fapi%2Fwidget_callback.php'
+              + '&response_type=code'
+              + '&scope=openid%20profile%20telegram%3Abot_access'
+              + '&state=0123456789abcdef0123456789abcdef'
+              + '&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
+              + '&code_challenge_method=S256'
             return route.fulfill({
-              status: 400,
-              json: { status: false, msg: 'Payload invalid', token: null },
+              status: 200,
+              json: { status: true, msg: 'auth_url', auth_url },
+            })
+          }
+          if (body.action === 'bridge') {
+            if (typeof body.bridge !== 'string' || body.bridge.trim() === '') {
+              return route.fulfill({
+                status: 400,
+                json: { status: false, msg: 'bridge invalid' },
+              })
+            }
+            return route.fulfill({
+              status: 200,
+              json: { status: true, msg: 'User verified', token: 'browser-token', user_id: '4242' },
             })
           }
           return route.fulfill({
-            status: 200,
-            json: { status: true, msg: 'User verified', token: 'browser-token', user_id: '4242' },
+            status: 400,
+            json: { status: false, msg: 'action invalid' },
+          })
+        }
+        if (url.pathname.endsWith('/api/widget_verify')) {
+          // Legacy popup endpoint: BrowserMode must no longer call it. The
+          // mock keeps the 400 shape so a regression to the popup path is
+          // caught, but no step should reach this handler.
+          state.widgetCalls.push(request.postDataJSON() ?? {})
+          return route.fulfill({
+            status: 400,
+            json: { status: false, msg: 'Payload invalid', token: null },
           })
         }
         if (url.pathname.endsWith('/api/widget_audit')) {
@@ -386,36 +421,47 @@ async function run() {
     await guestContext.close()
 
     // ------------------------------------------------------------------
-    // 2. Simulated widget callback stores the token + owner.
+    // 2. Redirect flow: click -> start -> stub oauth -> callback landing
+    //    with oidc_bridge -> bridge exchange -> session ready.
     // ------------------------------------------------------------------
     const { context: loginContext, page: login } = await openContext()
+    // Stub the Telegram authorize host: the app navigates same-tab to the
+    // auth_url; we assert its PKCE shape, then "approve" by landing back
+    // on the app with a fresh bridge id (what /api/widget_callback does
+    // after exchanging the code server-side).
+    await loginContext.route('https://oauth.telegram.org/**', async (route) => {
+      const url = new URL(route.request().url())
+      assert.equal(url.searchParams.get('response_type'), 'code', 'authorize URL must use the code flow')
+      assert.equal(url.searchParams.get('code_challenge_method'), 'S256', 'authorize URL must use S256 PKCE')
+      assert.equal(url.searchParams.get('scope'), 'openid profile telegram:bot_access', 'authorize URL scope must be exact')
+      assert.ok(url.searchParams.get('code_challenge'), 'authorize URL must carry a PKCE challenge')
+      assert.ok(/^[0-9a-f]{32}$/.test(url.searchParams.get('state') ?? ''), 'authorize URL must carry a 32-hex state')
+      assert.equal(
+        url.searchParams.get('redirect_uri'),
+        'https://bot.zalti.ir/api/widget_callback.php',
+        'authorize URL must carry the production callback redirect_uri',
+      )
+      return route.fulfill({
+        status: 302,
+        headers: {
+          location: `${BASE_URL}/?oidc_bridge=0123456789abcdef0123456789abcdef`,
+        },
+      })
+    })
     await login.goto(`${BASE_URL}/`)
-    await login.waitForFunction(() => window.__zaltiOnTelegramAuth !== undefined, null, {
-      timeout: 15_000,
+
+    await step('click starts the same-tab redirect (no popup, no postMessage)', async () => {
+      await login.getByTestId('browser-login-button').waitFor({ timeout: 15_000 })
+      await login.getByTestId('browser-login-button').click()
+      // The whole tab navigates to the authorize host, then the stub
+      // redirects back with the bridge id.
+      await login.waitForURL(/oidc_bridge=/, { timeout: 15_000 })
+      const bridgeCalls = state.widgetLoginCalls.map((c) => c.action)
+      assert.ok(bridgeCalls.includes('start'), 'login start was not requested')
+      assert.equal(await login.evaluate(() => typeof window.__zaltiOnTelegramAuth), 'undefined', 'popup callback global still registered')
     })
 
-    await step('widget error callback shows the failure state and stores nothing', async () => {
-      await login.evaluate(() => {
-        window.__zaltiOnTelegramAuth({ error: 'popup_closed' })
-      })
-      await login.getByTestId('browser-auth-error').waitFor({ timeout: 15_000 })
-      const stored = await login.evaluate(() => ({
-        token: localStorage.getItem('mirza.miniapp.token'),
-        status: window.__zaltiSession?.status,
-      }))
-      assert.equal(stored.token, null, 'an errored callback must not store a token')
-      assert.equal(stored.status, 'guest', 'an errored callback must keep the guest session')
-    })
-
-    await step('simulated widget callback stores token + owner and flips to ready', async () => {
-      // The OIDC callback shape: {id_token, user}. Only the id_token is
-      // forwarded to the server; `user` is the decoded token (untrusted).
-      await login.evaluate(() => {
-        window.__zaltiOnTelegramAuth({
-          id_token: 'simulated-id-token',
-          user: { id: 4242, name: 'Test', preferred_username: 'tester' },
-        })
-      })
+    await step('bridge exchange on boot stores token + owner and flips to ready', async () => {
       await login.waitForFunction(() => window.__zaltiSession?.status === 'ready', null, {
         timeout: 15_000,
       })
@@ -425,26 +471,43 @@ async function run() {
       }))
       assert.equal(stored.token, 'browser-token')
       assert.equal(stored.owner, '4242')
-      assert.equal(state.widgetCalls.length, 1)
-      assert.equal(state.widgetCalls[0].id_token, 'simulated-id-token')
-      // v1.10.5 lifecycle tracer: the card fires fire-and-forget POSTs the
-      // moment the widget mounts (boot) and when the callback fires. The
-      // mock records them in state.widgetAuditCalls; keepalive POSTs can
-      // land a moment after the assertions above, so poll that array.
+      const bridgeCall = state.widgetLoginCalls.find((c) => c.action === 'bridge')
+      assert.ok(bridgeCall, 'bridge exchange was not requested')
+      assert.equal(bridgeCall.bridge, '0123456789abcdef0123456789abcdef')
+      assert.equal(state.widgetCalls.length, 0, 'legacy widget_verify must not be called')
+      // The bridge param is stripped after consumption (no replay on refresh).
+      const url = new URL(login.url())
+      assert.equal(url.searchParams.has('oidc_bridge'), false, 'bridge param was not stripped')
+      // Lifecycle tracer: click + callback events land server-side.
       const deadline = Date.now() + 5_000
       const auditEvents = () => (state.widgetAuditCalls ?? []).map((c) => c.event)
       while (
-        !auditEvents().includes('boot') ||
+        !auditEvents().includes('click') ||
         !auditEvents().includes('callback') ||
         Date.now() < deadline
       ) {
-        if (auditEvents().includes('boot') && auditEvents().includes('callback')) break
+        if (auditEvents().includes('click') && auditEvents().includes('callback')) break
         await new Promise((r) => setTimeout(r, 150))
       }
-      assert.ok(auditEvents().includes('boot'), 'boot tracer event missing')
+      assert.ok(auditEvents().includes('click'), 'click tracer event missing')
       assert.ok(auditEvents().includes('callback'), 'callback tracer event missing')
-      assert.equal('hash' in state.widgetCalls[0], false, 'legacy HMAC fields must not be sent')
-      assert.equal('auth_date' in state.widgetCalls[0], false, 'legacy HMAC fields must not be sent')
+    })
+
+    await step('callback failure bounce surfaces the reason and stores nothing', async () => {
+      const { context: failContext, page: fail } = await openContext()
+      await fail.goto(`${BASE_URL}/?auth=failed&reason=code_exchange`)
+      await fail.getByTestId('browser-auth-error').waitFor({ timeout: 15_000 })
+      await fail.getByTestId('browser-login-debug').waitFor()
+      const debugText = await fail.getByTestId('browser-login-debug').innerText()
+      assert.ok(debugText.includes('code_exchange'), `debug line missing the reason: ${debugText}`)
+      const session = await fail.evaluate(() => window.__zaltiSession)
+      assert.equal(session.authError, 'code_exchange')
+      const stored = await fail.evaluate(() => localStorage.getItem('mirza.miniapp.token'))
+      assert.equal(stored, null, 'a failed callback must not store a token')
+      // The failure params are stripped after surfacing (no stale replay).
+      const url = new URL(fail.url())
+      assert.equal(url.searchParams.has('auth'), false, 'auth failure param was not stripped')
+      await failContext.close()
     })
 
     // ------------------------------------------------------------------
@@ -539,49 +602,31 @@ async function run() {
       )
     })
 
-    await step('widget script is injected once and re-injected after remount', async () => {
-      // The OIDC script tag: data-client-id from feature_status, the app's
-      // callback global, write access, and the current locale.
-      const widgetTag = 'script[data-client-id="998877665"][data-request-access="write"][data-lang="en"][src="https://telegram.org/js/telegram-login.js"]'
-      // A <script> tag never has a layout box: wait for attachment, not visibility.
-      await catalog.locator(widgetTag).waitFor({ state: 'attached' })
-      assert.equal(await catalog.locator(widgetTag).count(), 1)
-      // The global the widget emits must be the one the app registered, and
-      // the legacy misspelled spelling must not exist at all.
-      const onauth = await catalog.locator(widgetTag).getAttribute('data-onauth')
-      assert.equal(onauth, 'window.__zaltiOnTelegramAuth')
-      const registered = await catalog.evaluate(() => ({
-        emitsGlobal: typeof window.__zaltiOnTelegramAuth === 'function',
-        legacyGlobal: typeof window.__zalliOnTelegramAuth === 'undefined',
-      }))
-      assert.ok(registered.emitsGlobal, 'registered global is not the one the widget emits')
-      assert.ok(registered.legacyGlobal, 'legacy misspelled global is still registered')
-      // The library wires document-level click delegation to a
-      // `.tg-auth-button` element; the wall must provide it in the slot.
-      const widgetButton = catalog.locator('[data-testid="browser-widget-slot"] .tg-auth-button')
-      await widgetButton.waitFor({ state: 'attached' })
-      assert.equal(await widgetButton.count(), 1, 'the login button is missing from the slot')
-      assert.equal(await widgetButton.first().textContent(), 'Sign in with Telegram')
-      // Unmount (plans CTA) -> another mount (wallet wall) -> re-injected.
+    await step('login button renders on remount, no stale popup remnants', async () => {
+      // The redirect flow renders a plain button (no widget script tag, no
+      // popup button element, no registered callback global).
+      const loginButton = catalog.getByTestId('browser-login-button')
+      await loginButton.waitFor()
+      assert.equal(await loginButton.innerText(), 'Sign in with Telegram')
+      assert.equal(await catalog.locator('script[data-client-id]').count(), 0, 'widget script injected')
+      assert.equal(
+        await catalog.evaluate(() => typeof window.__zaltiOnTelegramAuth),
+        'undefined',
+        'popup callback global still registered',
+      )
+      // Unmount (plans CTA) -> another mount (wallet wall) -> button renders again.
       await catalog.goto(`${BASE_URL}/plans`)
       await catalog.getByText('Iran').first().waitFor()
       await catalog.goto(`${BASE_URL}/wallet`)
       await catalog.getByText('Login required', { exact: true }).waitFor()
-      await catalog.locator(widgetTag).waitFor({ state: 'attached' })
-      assert.equal(await catalog.locator(widgetTag).count(), 1, 'stale widget flag blocked re-injection')
-      assert.equal(await catalog.locator('[data-testid="browser-widget-slot"] .tg-auth-button').count(), 1, 'stale button left behind on remount')
+      await catalog.getByTestId('browser-login-button').waitFor()
+      assert.equal(await catalog.getByTestId('browser-login-button').count(), 1, 'stale button left behind on remount')
     })
 
-    await step('after the widget callback the catalog refetches personalized, route kept', async () => {
-      // The catalog must be observed when the callback fires: run it on /plans.
-      await catalog.goto(`${BASE_URL}/plans`)
-      await catalog.getByText('Iran').first().waitFor()
-      await catalog.evaluate(() => {
-        window.__zaltiOnTelegramAuth({
-          id_token: 'simulated-id-token',
-          user: { id: 4242, name: 'Test', preferred_username: 'tester' },
-        })
-      })
+    await step('after the bridge exchange the catalog refetches personalized, route kept', async () => {
+      // Simulate the redirect callback landing on /plans directly (that is
+      // where widget_callback's bridge redirect lands the browser).
+      await catalog.goto(`${BASE_URL}/plans?oidc_bridge=0123456789abcdef0123456789abcdef`)
       await catalog.waitForFunction(() => window.__zaltiSession?.status === 'ready', null, {
         timeout: 15_000,
       })
@@ -595,7 +640,7 @@ async function run() {
         if (personalized) break
         await delay(200)
       }
-      assert.ok(personalized, 'catalog did not refetch with the widget token')
+      assert.ok(personalized, 'catalog did not refetch with the bridge token')
     })
     await catalogContext.close()
 
@@ -614,9 +659,9 @@ async function run() {
         'widget script injected while the feature is disabled',
       )
       assert.equal(
-        await disabled.locator('.tg-auth-button').count(),
+        await disabled.locator('[data-testid="browser-login-button"]').count(),
         0,
-        'widget button rendered while the feature is disabled',
+        'login button rendered while the feature is disabled',
       )
       await disabledContext.close()
       state.featureDisabled = false
@@ -637,9 +682,9 @@ async function run() {
         'widget script injected without a client id',
       )
       assert.equal(
-        await noClient.locator('.tg-auth-button').count(),
+        await noClient.locator('[data-testid="browser-login-button"]').count(),
         0,
-        'widget button rendered without a client id',
+        'login button rendered without a client id',
       )
       await noClientContext.close()
       state.oidcClientIdMissing = false

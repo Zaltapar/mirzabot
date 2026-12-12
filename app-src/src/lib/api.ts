@@ -37,6 +37,9 @@ export const PUBLIC_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
  * The decoded OIDC user (the `user` field of the widget's data-onauth
  * callback): the flat id_token claims (id/sub, name, preferred_username,
  * picture, ...) plus the standard JWT fields.
+ *
+ * Kept for the __zaltiSession smoke bridge (login(user)-style handoff in
+ * tests); the production redirect flow never hands an id_token to the SPA.
  */
 export interface WidgetOidcUser {
   id?: number | string
@@ -56,7 +59,9 @@ export interface WidgetOidcUser {
 
 /**
  * The OIDC Login Widget data-onauth callback object:
- * {id_token, user} on success, {error} on failure.
+ * {id_token, user} on success, {error} on failure. Only used by the
+ * __zaltiSession smoke bridge's login entry point; the production flow
+ * is the same-tab redirect (loginStart / exchangeOidcBridge).
  */
 export interface WidgetAuthResult {
   id_token?: string
@@ -324,27 +329,55 @@ export function widgetAuditPost(event: 'click' | 'callback' | 'fetch' | 'error' 
 }
 
 /**
- * Exchanges an OIDC Login Widget id_token for the identical 12h bearer
- * token (POST /api/widget_verify). Browser mode only: the server verifies
- * the RS256 signature against the Telegram JWKS, checks iss/aud/exp/iat,
- * and creates the user row on first login. The endpoint path is unchanged.
+ * Runs the Telegram OIDC redirect flow inside the browser: the server
+ * mints a PKCE pair + state and returns the authorize URL; the caller
+ * navigates the whole tab there. After approval the callback endpoint
+ * exchanges the code and parks the issued bearer behind a one-time
+ * bridge id (see exchangeOidcBridge). POST /api/widget_login
+ * {action: 'start'} -> {auth_url}.
  */
-export async function loginWithTelegramWidget(auth: WidgetAuthResult): Promise<string> {
-  const idToken = typeof auth.id_token === 'string' ? auth.id_token.trim() : ''
-  if (idToken === '') {
-    throw new ApiError(auth.error || 'Telegram sign-in failed.', 0, 'invalid')
-  }
+export async function loginStart(): Promise<string> {
   let response: Response
   try {
-    response = await fetch(`${getApiBase()}/widget_verify`, {
+    response = await fetch(`${getApiBase()}/widget_login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id_token: idToken }),
+      body: JSON.stringify({ action: 'start' }),
     })
   } catch {
     throw new ApiError('Network error while signing in with Telegram.', 0, 'network')
   }
+  const payload = await readJson<{ status?: boolean; msg?: string; auth_url?: string; retry_after?: number }>(response)
+  if (!response.ok || payload?.status !== true || typeof payload.auth_url !== 'string' || payload.auth_url === '') {
+    const retryAfter =
+      Number(response.headers.get('Retry-After')) ||
+      (typeof payload?.retry_after === 'number' ? payload.retry_after : undefined)
+    throw new ApiError(payload?.msg || 'Telegram sign-in failed.', response.status, mapStatus(response.status), {
+      retryAfter,
+    })
+  }
+  return payload.auth_url
+}
 
+/**
+ * Exchanges a one-time OIDC bridge id (from the post-login redirect
+ * /app/?oidc_bridge=<id>) for the issued 12h bearer token. POST
+ * /api/widget_login {action: 'bridge', bridge} -> {token, user_id}.
+ * The server consumes the row atomically, so a bridge id works once.
+ * Does NOT store the token: the session layer drops the previous
+ * account's identity first (owner mismatch), then stores it.
+ */
+export async function exchangeOidcBridge(bridgeId: string): Promise<{ token: string; userId: string }> {
+  let response: Response
+  try {
+    response = await fetch(`${getApiBase()}/widget_login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'bridge', bridge: bridgeId }),
+    })
+  } catch {
+    throw new ApiError('Network error while signing in with Telegram.', 0, 'network')
+  }
   const payload = await readJson<WidgetVerifyResponse>(response)
   if (!response.ok || payload?.status !== true || !payload.token) {
     const retryAfter =
@@ -354,13 +387,7 @@ export async function loginWithTelegramWidget(auth: WidgetAuthResult): Promise<s
       retryAfter,
     })
   }
-
-  setToken(payload.token)
-  const ownerFromToken = payload.user_id ? String(payload.user_id) : ''
-  const ownerFromUser =
-    auth.user?.id != null ? String(auth.user.id) : auth.user?.sub ? String(auth.user.sub) : ''
-  rememberTokenOwnerId(ownerFromToken || ownerFromUser)
-  return payload.token
+  return { token: payload.token, userId: payload.user_id ? String(payload.user_id) : '' }
 }
 
 /** Returns the stored token, verifying with initData when none exists yet. */
