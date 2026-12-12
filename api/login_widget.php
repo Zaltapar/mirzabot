@@ -477,13 +477,19 @@ function oidc_token_url(?string $tokenUrl = null): string
     // putenv()'d by an earlier request (env is per-request), but $_SERVER
     // does carry process env. The harness sets MIRZA_OIDC_TOKEN_URL both
     // ways; production sets neither, so the Telegram default applies.
+    // Hardened (Gemini review): the override is accepted ONLY for loopback
+    // http URLs, so a production misconfiguration can never point the
+    // client-secret exchange at an external/untrusted host.
     $serverVar = $_SERVER['MIRZA_OIDC_TOKEN_URL'] ?? null;
-    if (is_string($serverVar) && $serverVar !== '') {
+    if (is_string($serverVar) && preg_match('#\Ahttp://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/.*)?\z#', $serverVar)) {
         return $serverVar;
     }
     $env = getenv('MIRZA_OIDC_TOKEN_URL');
+    if (is_string($env) && preg_match('#\Ahttp://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/.*)?\z#', $env)) {
+        return $env;
+    }
 
-    return is_string($env) && $env !== '' ? $env : 'https://oauth.telegram.org/token';
+    return 'https://oauth.telegram.org/token';
 }
 
 /**
