@@ -1387,7 +1387,9 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.10.7|1.10.6|1.10.5|1.10.4|1.10.3|1.10.2|1.10.1|1.10.0|1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.10.8|1.10.7|1.10.6|1.10.5|1.10.4|1.10.3|1.10.2|1.10.1|1.10.0|1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.10.8
+- Maintenance: the daily cleanup cron no longer runs its browser-login prune pass twice.
 v1.10.7
 - Security hardening from a full paranoid review: secrets no longer reach the settings log, browser login tokens are single-use, blocked accounts are refused at login, rate limits fail closed on error, real client IPs behind a trusted proxy, safer first-login row, bounded panel-migration calls, canonical login callback URL, louder installer schema errors, and automatic pruning of login audit tables.
 v1.10.6
