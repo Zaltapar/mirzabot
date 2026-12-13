@@ -23,6 +23,55 @@ $deletedLogs = $stmt->rowCount();
 $stmt = $pdo->prepare("DELETE FROM callback_token WHERE created_at < :olderThan");
 $stmt->execute([':olderThan' => date('Y/m/d H:i:s', time() - 7 * 86400)]);
 
+// Browser-login audit/state tables (migrations 023/026/027/028) and the
+// rate-limit journal otherwise grow forever. widget_verify_log/widget_audit
+// store DATETIME as 'Y/m/d H:i:s' (the same format the writers use), so the
+// cutoff must use that format; state/bridge/replay key on unix expires_at.
+// Each prune is isolated: an install that has not run table.php yet must not
+// break the invoice/log cleanup above.
+$prune = static function (string $sql, array $params) use ($pdo): void {
+    try {
+        $pdo->prepare($sql)->execute($params);
+    } catch (Throwable $e) {
+        error_log('optimize_order prune failed: ' . $e->getMessage());
+    }
+};
+$now = time();
+$auditCutoff = date('Y/m/d H:i:s', $now - 30 * 86400);
+$prune("DELETE FROM widget_verify_log WHERE time < ?", [$auditCutoff]);
+$prune("DELETE FROM widget_audit WHERE time < ?", [$auditCutoff]);
+$prune("DELETE FROM widget_oauth_state WHERE expires_at <= ?", [$now]);
+$prune("DELETE FROM widget_oidc_bridge WHERE expires_at <= ?", [$now]);
+$prune("DELETE FROM widget_replay WHERE expires_at <= ?", [$now]);
+$prune("DELETE FROM rate_limits WHERE window_start < ?", [$now - 86400]);
+
+// Browser-login diagnostics and one-time stores (OIDC redirect flow).
+// widget_verify_log/widget_audit are append-only audit trails: keep 30 days
+// so a login complaint can still be investigated long after it happened.
+// widget_oauth_state/widget_oidc_bridge/widget_replay are ephemeral (10 min
+// / 10 min / token-exp): purge anything expired, not just on next read, so
+// an abandoned login never leaves rows behind. rate_limits is the fixed-
+// window journal: drop windows older than a day (the longest window is 300s).
+// Every prune is isolated: a not-yet-migrated install must not break the
+// invoice/log cleanup above.
+$now = time();
+foreach ([
+    'widget_verify_log' => ["DELETE FROM widget_verify_log WHERE time < ?", [date('Y/m/d H:i:s', $now - 30 * 86400)]],
+    'widget_audit' => ["DELETE FROM widget_audit WHERE time < ?", [date('Y/m/d H:i:s', $now - 30 * 86400)]],
+    'widget_oauth_state' => ['DELETE FROM widget_oauth_state WHERE expires_at <= ?', [$now]],
+    'widget_oidc_bridge' => ['DELETE FROM widget_oidc_bridge WHERE expires_at <= ?', [$now]],
+    'widget_replay' => ['DELETE FROM widget_replay WHERE expires_at <= ?', [$now]],
+    'rate_limits' => ['DELETE FROM rate_limits WHERE window_start < ?', [$now - 86400]],
+] as $pruneTable => [$pruneSql, $pruneArgs]) {
+    try {
+        $stmt = $pdo->prepare($pruneSql);
+        $stmt->execute($pruneArgs);
+        $deletedLogs += $stmt->rowCount();
+    } catch (Throwable $e) {
+        error_log("optimize_order prune failed ($pruneTable): " . $e->getMessage());
+    }
+}
+
 if (($deletedInvoices > 0 || $deletedLogs > 0) && !isTelegramChatIdEmpty($setting['Channel_Report'] ?? '')) {
     telegram('sendmessage', [
         'chat_id' => $setting['Channel_Report'],
