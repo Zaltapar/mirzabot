@@ -147,8 +147,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     bridgeDone.current = true
     const params = new URLSearchParams(window.location.search)
     const bridgeId = params.get('oidc_bridge')
-    const failed = params.get('auth') === 'failed' ? params.get('reason') : null
-    if (!bridgeId && !failed) return
+    // `auth=failed` itself is the trigger: a missing/empty reason still
+    // fails closed to 'unknown' (and the params are always stripped below),
+    // so a bare failure bounce never leaves a dirty URL or a silent card.
+    const hasFailed = params.get('auth') === 'failed'
+    if (!bridgeId && !hasFailed) return
     const url = new URL(window.location.href)
     url.searchParams.delete('oidc_bridge')
     url.searchParams.delete('auth')
@@ -161,8 +164,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setAuthError('unknown')
         setStatus(getToken() ? 'ready' : 'guest')
       })
-    } else if (failed) {
-      const reason = parseAuthErrorReason(failed) ?? 'unknown'
+    } else if (hasFailed) {
+      const reason = parseAuthErrorReason(params.get('reason')) ?? 'unknown'
       widgetAuditPost('callback', `callback failed reason=${reason}`)
       setAuthError(reason)
     }
@@ -206,8 +209,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Browser-mode bridge: the smoke tests read window.__zaltiSession. The
   // login entry point exchanges a one-time OIDC bridge id (the same call
-  // the boot path makes after the redirect callback).
+  // the boot path makes after the redirect callback). Gated to dev builds
+  // (import.meta.env.DEV, i.e. the Vite dev server the smoke harnesses run
+  // against): in production builds the constant folds to false and the
+  // bridge code is tree-shaken out, so no test surface ships to users.
   useEffect(() => {
+    if (!import.meta.env.DEV) return
     if (mode !== 'browser') return
     const w = window as unknown as {
       __zaltiSession?: {

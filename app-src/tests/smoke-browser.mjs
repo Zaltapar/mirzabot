@@ -493,6 +493,38 @@ async function run() {
       assert.ok(auditEvents().includes('callback'), 'callback tracer event missing')
     })
 
+    await step('callback failure without a reason still surfaces unknown and strips params', async () => {
+      const { context: noReasonContext, page: noReason } = await openContext()
+      await noReason.goto(`${BASE_URL}/?auth=failed`)
+      await noReason.getByTestId('browser-auth-error').waitFor({ timeout: 15_000 })
+      await noReason.getByTestId('browser-login-debug').waitFor()
+      const debugText = await noReason.getByTestId('browser-login-debug').innerText()
+      assert.ok(debugText.includes('unknown'), `debug line missing the unknown fallback: ${debugText}`)
+      const session = await noReason.evaluate(() => window.__zaltiSession)
+      assert.equal(session.authError, 'unknown')
+      assert.equal(session.status, 'guest')
+      // Both params are stripped even without a reason (F2: no dirty URL,
+      // no replay loop on refresh).
+      const url = new URL(noReason.url())
+      assert.equal(url.searchParams.has('auth'), false, 'auth failure param was not stripped')
+      assert.equal(url.searchParams.has('reason'), false, 'reason param was not stripped')
+      const stored = await noReason.evaluate(() => localStorage.getItem('mirza.miniapp.token'))
+      assert.equal(stored, null, 'a bare failed callback must not store a token')
+      await noReasonContext.close()
+    })
+
+    await step('callback failure with an empty reason also surfaces unknown', async () => {
+      const { context: emptyReasonContext, page: emptyReason } = await openContext()
+      await emptyReason.goto(`${BASE_URL}/?auth=failed&reason=`)
+      await emptyReason.getByTestId('browser-auth-error').waitFor({ timeout: 15_000 })
+      const session = await emptyReason.evaluate(() => window.__zaltiSession)
+      assert.equal(session.authError, 'unknown')
+      const url = new URL(emptyReason.url())
+      assert.equal(url.searchParams.has('auth'), false, 'auth failure param was not stripped')
+      assert.equal(url.searchParams.has('reason'), false, 'empty reason param was not stripped')
+      await emptyReasonContext.close()
+    })
+
     await step('callback failure bounce surfaces the reason and stores nothing', async () => {
       const { context: failContext, page: fail } = await openContext()
       await fail.goto(`${BASE_URL}/?auth=failed&reason=code_exchange`)

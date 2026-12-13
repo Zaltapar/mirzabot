@@ -9,8 +9,9 @@ import type { PaginationMeta } from './types'
  * - POST actions go to /api/miniapp with {actions: <name>, ...} JSON.
  * - /api/verify is called with the raw Telegram initData body and returns a
  *   bearer token, kept in memory and mirrored to localStorage.
- * - /api/widget_verify exchanges a Telegram OIDC Login Widget id_token for
- *   the same bearer token in a normal browser (browser mode only).
+ * - Browser mode signs in through the Telegram OIDC redirect flow
+ *   (/api/widget_login start -> oauth.telegram.org -> callback bridge ->
+ *   /api/widget_login bridge) for the same bearer token.
  * - A 403 clears the token and re-verifies exactly once before retrying.
  */
 
@@ -32,42 +33,6 @@ export const PUBLIC_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   'feature_status',
   'terms',
 ])
-
-/**
- * The decoded OIDC user (the `user` field of the widget's data-onauth
- * callback): the flat id_token claims (id/sub, name, preferred_username,
- * picture, ...) plus the standard JWT fields.
- *
- * Kept for the __zaltiSession smoke bridge (login(user)-style handoff in
- * tests); the production redirect flow never hands an id_token to the SPA.
- */
-export interface WidgetOidcUser {
-  id?: number | string
-  sub?: string
-  name?: string
-  given_name?: string
-  family_name?: string
-  preferred_username?: string
-  picture?: string
-  phone_number?: string
-  phone_number_verified?: boolean
-  iss?: string
-  aud?: string | string[]
-  iat?: number
-  exp?: number
-}
-
-/**
- * The OIDC Login Widget data-onauth callback object:
- * {id_token, user} on success, {error} on failure. Only used by the
- * __zaltiSession smoke bridge's login entry point; the production flow
- * is the same-tab redirect (loginStart / exchangeOidcBridge).
- */
-export interface WidgetAuthResult {
-  id_token?: string
-  user?: WidgetOidcUser | null
-  error?: string
-}
 
 export type ApiErrorCode =
   | 'network'
@@ -157,9 +122,10 @@ export function clearTokenOwner(): void {
 }
 
 /**
- * Records which Telegram account a browser (Login Widget) token belongs to.
- * The widget flow knows the user id from the callback; `rememberTokenOwner()`
- * keys off the running WebApp user, which is empty outside Telegram.
+ * Records which Telegram account a browser (OIDC redirect) token belongs to.
+ * The redirect flow knows the user id from the bridge exchange;
+ * `rememberTokenOwner()` keys off the running WebApp user, which is empty
+ * outside Telegram.
  */
 export function rememberTokenOwnerId(id: string): void {
   if (!id) return
@@ -309,13 +275,13 @@ interface WidgetVerifyResponse {
 
 /**
  * Silent lifecycle tracer for the browser login flow (v1.10.4). The login
- * card posts short events (click / callback / fetch / error / boot) here so
+ * card posts short events (click / callback / fetch / error) here so
  * a "login does nothing" report is diagnosable server-side, without
  * DevTools. Fire-and-forget: failures are swallowed by design - this is
  * diagnostics, never a trust boundary. No tokens or secrets are sent, only
  * labels + a 200-char detail.
  */
-export function widgetAuditPost(event: 'click' | 'callback' | 'fetch' | 'error' | 'boot' | 'message', detail: string): void {
+export function widgetAuditPost(event: 'click' | 'callback' | 'fetch' | 'error', detail: string): void {
   try {
     void fetch(`${getApiBase()}/widget_audit`, {
       method: 'POST',
@@ -355,6 +321,20 @@ export async function loginStart(): Promise<string> {
     throw new ApiError(payload?.msg || 'Telegram sign-in failed.', response.status, mapStatus(response.status), {
       retryAfter,
     })
+  }
+  // Allowlist hardening (mirrors openPaymentUrl/openTelegramLink in
+  // telegram.ts): the caller navigates the whole tab to this URL, so only
+  // an absolute https: URL on the Telegram authorize host may proceed. A
+  // tampered or misconfigured auth_url (javascript:, another host, plain
+  // http:) must fail closed into the caller's error state instead.
+  let parsed: URL
+  try {
+    parsed = new URL(payload.auth_url)
+  } catch {
+    throw new ApiError('Invalid authorization URL from the server.', response.status, 'server')
+  }
+  if (parsed.protocol !== 'https:' || parsed.host !== 'oauth.telegram.org') {
+    throw new ApiError('Invalid authorization URL from the server.', response.status, 'server')
   }
   return payload.auth_url
 }

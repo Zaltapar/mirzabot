@@ -66,13 +66,27 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
     widgetAuditPost('click', `client_id=${oidcClientId}`)
     try {
       const authUrl = await loginStart()
+      // loginStart() already allowlists https: + oauth.telegram.org; re-check
+      // at the sink so a navigation can never happen to an unvalidated URL.
+      let parsed: URL | null = null
+      try {
+        parsed = new URL(authUrl)
+      } catch {
+        parsed = null
+      }
+      if (!parsed || parsed.protocol !== 'https:' || parsed.host !== 'oauth.telegram.org') {
+        widgetAuditPost('error', 'auth_url invalid')
+        throw new Error('Invalid authorization URL from the server.')
+      }
       widgetAuditPost('callback', 'redirecting to oauth.telegram.org')
       window.location.href = authUrl
     } catch (err) {
       setStarting(false)
       setStartFailed(true)
       const message = err instanceof Error ? err.message : String(err)
-      setDebug(`Sign-in start failed: ${message}`)
+      // F4: the user-facing prefix is localized; the detail (server/err text)
+      // stays verbatim diagnostics inside this dir=ltr strip.
+      setDebug(`${t('auth.signInStartFailed')} ${message}`)
       widgetAuditPost('fetch', `login start failed: ${message}`)
     }
   }
@@ -122,7 +136,7 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
                 dir="ltr"
                 data-testid="browser-login-debug"
               >
-                {`Sign-in failed (${session.authError}). Try again.`}
+                {`${t('auth.failed')} (${session.authError}). ${t('auth.retry')}`}
               </p>
             ) : debug ? (
               <p
@@ -146,14 +160,14 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
         ) : (
           <div className="mt-3 space-y-1.5">
             {showBrokenNote ? (
-              <p className="text-[11px] leading-5 text-muted-foreground">{t('auth.widgetLoadFailed')}</p>
+              <p className="text-[11px] leading-5 text-muted-foreground">{t('auth.oidcNotConfigured')}</p>
             ) : null}
-            {botUsername !== '' ? (
+            {/^[A-Za-z0-9_]{5,32}$/.test(botUsername) ? (
               <a
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-primary underline-offset-2 hover:underline"
                 href={`https://t.me/${botUsername}`}
                 target="_blank"
-                rel="noopener"
+                rel="noopener noreferrer"
                 data-testid="browser-bot-fallback"
               >
                 {t('auth.openBotInstead')}
