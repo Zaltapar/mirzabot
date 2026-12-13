@@ -136,6 +136,9 @@ class FakeMigratePanel extends ManagePanel
     public $createExpireOverride = null;
     public $changeStatusShouldFail = false;
     public $onCreate = null;
+    // I-6: hook fired inside DataUser so a test can reclaim the claim while a
+    // driver call is "in flight".
+    public $onDataUser = null;
     // R4: when true, RemoveUser on a missing user fails with "user not found"
     // (like a real panel) instead of the default unconditional success.
     public $removeStrict = false;
@@ -164,6 +167,9 @@ class FakeMigratePanel extends ManagePanel
         $this->calls[] = ['DataUser', $name_panel, $username];
         if ($this->sleepMicroseconds > 0) {
             usleep($this->sleepMicroseconds);
+        }
+        if (is_callable($this->onDataUser)) {
+            ($this->onDataUser)($this, $name_panel, $username);
         }
         $user = $this->users[$name_panel][$username] ?? null;
         if ($user === null) {
@@ -500,13 +506,19 @@ if (!$pmEngineLoaded || !method_exists('PanelMigrator', 'migrate')) {
     check('case6 invoice unchanged + claim released', (pmInvoice($sc['pdo'], 'INV1')['Service_location'] ?? '') === 'Panel A' && (pmInvoice($sc['pdo'], 'INV1')['migrate_token'] ?? null) === null);
 
     // Case 11 (Review Focus #3b): token stolen between verify and switch.
+    // With the claim re-check after every driver call, the loss is detected
+    // immediately: the migration aborts before the switch and does NOT
+    // delete the target copy, because the new claim owner may already be
+    // working on the same username - removing panel state we can no longer
+    // prove is ours is worse than a visible, admin-removable orphan (the
+    // next attempt reports duplicate_on_target instead of destroying data).
     $sc = pmScenario();
     $sc['fake']->onCreate = static function ($fake, $panelName, $username) use ($sc): void {
         $sc['pdo']->prepare("UPDATE invoice SET migrate_token = 'tok-thief' WHERE id_invoice = 'INV1'")->execute();
     };
     $res = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-case11');
-    check('case11 verify_failed_cleaned on switch token loss', ($res['phase'] ?? '') === 'verify_failed_cleaned', json_encode($res));
-    check('case11 our target copy cleaned exactly once', $sc['fake']->countCalls('RemoveUser', 'Panel B') === 1 && !isset($sc['fake']->users['Panel B']['aliceuser']));
+    check('case11 claim_lost aborts before the switch', ($res['phase'] ?? '') === 'blocked_ineligible' && ($res['reason'] ?? '') === 'claim_lost', json_encode($res));
+    check('case11 target copy NOT deleted under a lost claim (no unowned panel writes)', $sc['fake']->countCalls('RemoveUser', 'Panel B') === 0);
     $inv11 = pmInvoice($sc['pdo'], 'INV1');
     check('case11 source still authoritative', ($inv11['Service_location'] ?? '') === 'Panel A' && isset($sc['fake']->users['Panel A']['aliceuser']));
     check('case11 thief token not cleared by our finally', ($inv11['migrate_token'] ?? '') === 'tok-thief');
@@ -600,6 +612,10 @@ check('engine defines shared CLAIM_TTL = 600', strpos($engineSrcTtl, 'public con
 check('engine defines claimIsActive fresh-claim predicate', strpos($engineSrcTtl, 'public static function claimIsActive(') !== false);
 check('engine claim UPDATE reclaims stale/legacy claims (portable predicate)', strpos($engineSrcTtl, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < ?') !== false && strpos($engineSrcTtl, 'now - self::CLAIM_TTL') !== false);
 check('engine keep-alive touchClaim exists', strpos($engineSrcTtl, 'private function touchClaim(') !== false);
+check('engine caps the driver HTTP timeout below CLAIM_TTL', strpos($engineSrcTtl, 'public const DRIVER_TIMEOUT_MS = 30000;') !== false);
+check('driver timeout cap leaves ample headroom under the claim TTL', PanelMigrator::DRIVER_TIMEOUT_MS * 10 <= PanelMigrator::CLAIM_TTL * 1000);
+check('migrate() caps and restores $request_exec_timeout', strpos($engineSrcTtl, "\$GLOBALS['request_exec_timeout'] = \$cappedTimeout;") !== false && strpos($engineSrcTtl, "\$GLOBALS['request_exec_timeout'] = \$prevRequestTimeout;") !== false);
+check('post-call claim re-check aborts on a reclaimed claim', strpos($engineSrcTtl, 'private function assertClaimHeld(') !== false && strpos($engineSrcTtl, 'throw new PanelMigrateClaimLostException(') !== false && strpos($engineSrcTtl, 'class PanelMigrateClaimLostException extends RuntimeException') !== false);
 check('autoextend shares the engine claim TTL', strpos($autoextendSrc, 'PanelMigrator::CLAIM_TTL') !== false && strpos($autoextendSrc, 'panels/PanelMigrator.php') !== false);
 check('autoextend selection skips only FRESH claims (TTL-aware)', strpos($autoextendSrc, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim') !== false);
 $autoProcessPos = strpos($autoextendSrc, 'function autoExtendProcess');
@@ -935,6 +951,26 @@ if ($pmEngineLoaded) {
     check('R1d first migration finishes done', ($resR1d['ok'] ?? false) === true && ($resR1d['phase'] ?? '') === 'done', json_encode($resR1d));
     check('R1d competing migrate blocked mid-flight (in_progress)', is_array($competing) && ($competing['reason'] ?? '') === 'in_progress' && ($competing['ok'] ?? true) === false, json_encode($competing));
     check('R1d claim released after completion', (pmInvoice($sc['pdo'], 'INV1')['migrate_state'] ?? null) === null);
+
+    // R1e (I-6): a driver call that outlives CLAIM_TTL can lose the claim to
+    // another worker. The post-call re-check must abort instead of writing
+    // under the new owner, and the finally must not release the thief's claim.
+    $sc = pmScenario();
+    $reclaimed = false;
+    $sc['fake']->onDataUser = static function ($fake, $panelName, $username) use ($sc, &$reclaimed): void {
+        if ($reclaimed) {
+            return;
+        }
+        $reclaimed = true;
+        $sc['pdo']->prepare("UPDATE invoice SET migrate_token = 'tok-thief', migrate_claimed_at = ? WHERE id_invoice = 'INV1'")->execute([time()]);
+    };
+    $resR1e = pmMigrator($sc)->migrate('INV1', 'PB', 'admin1', 'tok-r1e');
+    $rowR1e = pmInvoice($sc['pdo'], 'INV1');
+    check('R1e lost claim aborts before any target write',
+        ($resR1e['phase'] ?? '') === 'blocked_ineligible' && ($resR1e['reason'] ?? '') === 'claim_lost'
+        && $sc['fake']->countCalls('createUser') === 0, json_encode($resR1e));
+    check('R1e lost claim is not released from under the new owner',
+        ($rowR1e['migrate_token'] ?? null) === 'tok-thief' && ($rowR1e['migrate_state'] ?? null) === 'migrating', json_encode($rowR1e));
 }
 
 /* ================================================================== *

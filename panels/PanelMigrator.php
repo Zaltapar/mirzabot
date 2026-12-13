@@ -23,11 +23,15 @@
  *    SIGKILL/PHP fatal unblocks the crons after CLAIM_TTL seconds instead of
  *    forever;
  *  - a live migration never lets its own claim expire: migrate() refreshes
- *    migrate_claimed_at (touchClaim) before every panel driver call, and each
- *    panel HTTP request is individually capped by $request_exec_timeout
- *    (CurlRequest, default 10s), so one driver call is far below CLAIM_TTL and
- *    expiry cannot outrun a live migration; a second migrate() therefore
- *    cannot reclaim a claim it does not own mid-flight;
+ *    migrate_claimed_at (touchClaim) before every panel driver call, and
+ *    each panel HTTP request is individually capped ($request_exec_timeout
+ *    — CurlRequest defaults to 10s when unset, the wgmate driver to 30s;
+ *    migratable drivers are unsupported_type for WGDashboard/mikrotik,
+ *    whose transports use CURLOPT_TIMEOUT => 0). migrate() additionally
+ *    caps $request_exec_timeout at 30s for its own driver calls where the
+ *    driver's transport honors it, and re-checks the claim right after,
+ *    so a hung call cannot outrun CLAIM_TTL silently; a second migrate()
+ *    therefore cannot reclaim a claim it does not own mid-flight;
  *  - the crons skip an invoice only while the claim is fresh, and take the
  *    same claim atomically (same predicate) so two processors can never own
  *    the same invoice.
@@ -104,6 +108,16 @@ function panelMigrateInvoiceEligible(array $invoice): array
     return [false, 'status_blocked'];
 }
 
+/**
+ * Thrown when the migration claim is no longer owned by this worker (it was
+ * reclaimed after CLAIM_TTL, e.g. by cleanup/autoextend during a hung driver
+ * call). Aborts without further panel writes; it is caught separately from
+ * generic errors so nothing is cleaned up under the new owner's claim.
+ */
+class PanelMigrateClaimLostException extends RuntimeException
+{
+}
+
 class PanelMigrator
 {
     /**
@@ -113,6 +127,17 @@ class PanelMigrator
      * stale-claim predicate.
      */
     public const CLAIM_TTL = 600;
+
+    /**
+     * Per-driver-call HTTP budget (ms) applied by migrate() via the
+     * $request_exec_timeout global that every migratable driver's
+     * transport reads (CurlRequest timeout, Marzban/marzneshin/hiddify/
+     * wgmate CURLOPT_TIMEOUT_MS). 30s is wgmate's own default — the
+     * slowest migratable transport — and is 1/20th of CLAIM_TTL, so a
+     * hung driver call alone can never let the claim go stale; the
+     * post-call claim re-check in migrate() is the backstop.
+     */
+    public const DRIVER_TIMEOUT_MS = 30000;
 
     /**
      * True while the row's migration claim is ACTIVE: migrate_state is set
@@ -583,7 +608,45 @@ class PanelMigrator
      * live migration must stay fresh across every panel driver call, so a
      * competing migrate() can never reclaim it mid-flight; a dead worker
      * simply stops touching and its claim expires after CLAIM_TTL.
+     *
+     * Worst-case overrun is bounded by the post-call re-check in migrate():
+     * if a single driver call itself ran past CLAIM_TTL (e.g. a transport
+     * that ignores $request_exec_timeout), ensureClaimHeld() fails and the
+     * migration aborts instead of writing under a reclaimed claim.
+     *
+     * @return bool false when this token no longer owns the row (the row
+     *              was reclaimed) or the read failed
      */
+    public function ensureClaimHeld(string $idInvoice, string $token): bool
+    {
+        try {
+            // A plain SELECT (not a no-op UPDATE): rowCount() on an UPDATE
+            // that writes an unchanged value is 0 on MySQL, which would look
+            // like a lost claim inside the same second.
+            $stmt = $this->pdo->prepare(
+                "SELECT migrate_token FROM invoice WHERE id_invoice = ?"
+            );
+            $stmt->execute([$idInvoice]);
+            $owner = $stmt->fetchColumn();
+            return is_string($owner) && hash_equals($owner, $token) && $owner !== '';
+        } catch (Throwable $e) {
+            $this->log('post-call claim re-check failed for invoice ' . $idInvoice . ': ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Post-call guard: abort the migration when another worker reclaimed the
+     * claim while a panel driver call was in flight. Nothing is cleaned up
+     * here on purpose — the new owner may already be operating on the same
+     * username/target, so deleting anything would race it.
+     */
+    private function assertClaimHeld(string $idInvoice, string $token): void
+    {
+        if (!$this->ensureClaimHeld($idInvoice, $token)) {
+            throw new PanelMigrateClaimLostException('migration claim lost for invoice ' . $idInvoice);
+        }
+    }
     private function touchClaim(string $idInvoice, string $token): void
     {
         try {
@@ -875,6 +938,18 @@ class PanelMigrator
             return $result;
         }
 
+        // Bound every driver HTTP call below CLAIM_TTL: the migratable
+        // drivers read the $request_exec_timeout global for their
+        // per-request cap. Cap it at DRIVER_TIMEOUT_MS (preserving a
+        // shorter operator setting) and restore it when migrate()
+        // returns — including on the early returns inside the try block,
+        // which flow through the finally below.
+        $prevRequestTimeout = $GLOBALS['request_exec_timeout'] ?? null;
+        $cappedTimeout = is_numeric($prevRequestTimeout) && (int) $prevRequestTimeout > 0
+            ? min((int) $prevRequestTimeout, self::DRIVER_TIMEOUT_MS)
+            : self::DRIVER_TIMEOUT_MS;
+        $GLOBALS['request_exec_timeout'] = $cappedTimeout;
+
         $auditId = 0;
         $createdByUs = false;
         $switched = false;
@@ -945,6 +1020,7 @@ class PanelMigrator
                 if ($sameUrlRebind) {
                     $this->touchClaim($idInvoice, $token);
                     $rebindUser = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                    $this->assertClaimHeld($idInvoice, $token);
                     if (!is_array($rebindUser) || ($rebindUser['status'] ?? '') === 'Unsuccessful') {
                         $result['phase'] = 'source_unreadable';
                         $result['reason'] = 'source_unreadable';
@@ -1002,6 +1078,7 @@ class PanelMigrator
                 // Step 3: fresh source read (never the cached variant).
                 $this->touchClaim($idInvoice, $token);
                 $source = $this->panel->DataUser($srcPanel['name_panel'], $username);
+                $this->assertClaimHeld($idInvoice, $token);
                 $sourceUnreadable = !is_array($source) || ($source['status'] ?? '') === 'Unsuccessful';
                 if ($sourceUnreadable && !empty($options['rebuild_from_invoice'])) {
                     // Bulk-only dead-source rebuild (spec §6.6): synthesize the
@@ -1049,6 +1126,7 @@ class PanelMigrator
                 if ($sameUrlDiffType && $sameServerConfirmed) {
                     $this->touchClaim($idInvoice, $token);
                     $removeFirst = $this->panel->RemoveUser($srcPanel['name_panel'], $username);
+                    $this->assertClaimHeld($idInvoice, $token);
                     if (!$this->removeSucceeded($removeFirst)) {
                         // R4 — idempotent removal: a retry of a batch that already
                         // removed the source user (then failed at create/verify)
@@ -1078,6 +1156,7 @@ class PanelMigrator
                 if (!$sourceAlreadyRemoved) {
                     $this->touchClaim($idInvoice, $token);
                     $existing = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                    $this->assertClaimHeld($idInvoice, $token);
                     $existingFound = is_array($existing) && ($existing['status'] ?? '') !== 'Unsuccessful' && ($existing['status'] ?? '') !== '';
                     if ($existingFound) {
                         $isResume = $resumeAuditExists
@@ -1101,6 +1180,7 @@ class PanelMigrator
                         'username' => $username,
                         'type' => 'panel_migrate',
                     ]);
+                    $this->assertClaimHeld($idInvoice, $token);
                     if (!$this->createSucceeded($create)) {
                         $result['phase'] = 'create_failed';
                         $result['reason'] = 'create_failed';
@@ -1114,6 +1194,7 @@ class PanelMigrator
                 // Step 6: verify the target copy before any DB change.
                 $this->touchClaim($idInvoice, $token);
                 $verify = $this->panel->DataUser($tgtPanel['name_panel'], $username);
+                $this->assertClaimHeld($idInvoice, $token);
                 if (!$this->verifyTargetUser($verify, $username, $expire, $remaining)) {
                     if ($createdByUs) {
                         $this->touchClaim($idInvoice, $token);
@@ -1147,6 +1228,7 @@ class PanelMigrator
                     if ($targetStatusNow === 'active') {
                         $this->touchClaim($idInvoice, $token);
                         $this->panel->Change_status($username, $tgtPanel['name_panel']);
+                        $this->assertClaimHeld($idInvoice, $token);
                         $this->touchClaim($idInvoice, $token);
                         $afterToggle = $this->panel->DataUser($tgtPanel['name_panel'], $username);
                         $targetStatusNow = is_array($afterToggle) ? (string) ($afterToggle['status'] ?? '') : '';
@@ -1162,6 +1244,11 @@ class PanelMigrator
                         return $result;
                     }
                 }
+
+                // Post-call claim re-check (backstop for a driver call that
+                // overran CLAIM_TTL despite the 30s cap): never write the
+                // switch under a claim we no longer own.
+                $this->assertClaimHeld($idInvoice, $token);
 
                 // Step 8: DB switch by id_invoice + our token only.
                 if ($this->switchInvoiceToPanel((string) ($tgtPanel['name_panel'] ?? ''), $idInvoice, $token) !== 1) {
@@ -1187,7 +1274,9 @@ class PanelMigrator
                     $phase = 'done';
                 } else {
                     $this->touchClaim($idInvoice, $token);
-                    if ($this->removeSucceeded($this->panel->RemoveUser($srcPanel['name_panel'], $username))) {
+                    $removedSource = $this->panel->RemoveUser($srcPanel['name_panel'], $username);
+                    $this->assertClaimHeld($idInvoice, $token);
+                    if ($this->removeSucceeded($removedSource)) {
                         $phase = 'done';
                     } else {
                         // Never roll back a successful switch: target stays live.
@@ -1215,6 +1304,24 @@ class PanelMigrator
                 if ($phase === 'done_source_orphan') {
                     $result['msg'] = 'Source user removal failed; invoice stays on target panel.';
                 }
+                return $result;
+            } catch (PanelMigrateClaimLostException $e) {
+                // Claim reclaimed mid-flight (hung driver call > CLAIM_TTL):
+                // stop writing immediately. No target cleanup here: the new
+                // owner may already be working on the same username.
+                $this->log('invoice ' . $idInvoice . ' aborted: ' . $e->getMessage());
+                if ($switched) {
+                    $this->auditUpdate($auditId, $this->buildAuditPayload('done_source_orphan', $ctx));
+                    $result['ok'] = true;
+                    $result['phase'] = 'done_source_orphan';
+                    $result['reason'] = 'claim_lost';
+                    $result['msg'] = 'Migration switched the invoice but lost its claim before source removal; invoice stays on target panel.';
+                    return $result;
+                }
+                $result['phase'] = 'blocked_ineligible';
+                $result['reason'] = 'claim_lost';
+                $result['msg'] = 'Migration claim was lost mid-flight; aborted without further panel writes.';
+                $this->auditUpdate($auditId, $this->buildAuditPayload('blocked_ineligible', $ctx));
                 return $result;
             } catch (Throwable $e) {
                 $this->log('invoice ' . $idInvoice . ' migration exception: ' . $e->getMessage());
@@ -1244,6 +1351,7 @@ class PanelMigrator
                 return $result;
             }
         } finally {
+            $GLOBALS['request_exec_timeout'] = $prevRequestTimeout;
             $this->releaseClaim($idInvoice, $token);
         }
     }
