@@ -75,8 +75,11 @@ return [
         text_edit JSON NULL,
         limitnumber varchar(200) NULL,
         webhook_secret varchar(200) NOT NULL DEFAULT '',
-        browser_login_enabled varchar(10) NULL,
-        browser_login_bot_username varchar(100) NULL
+        browser_login_enabled varchar(10) NOT NULL DEFAULT '0',
+        browser_login_bot_username varchar(100) NOT NULL DEFAULT '',
+        panel_migrate_status varchar(10) NOT NULL DEFAULT '0',
+        oidc_client_id varchar(20) NULL,
+        oidc_client_secret varchar(200) NULL
         SQL,
     'seedOnCreate' => [
         [
