@@ -1275,7 +1275,13 @@ class PanelMigrator
                 } else {
                     $this->touchClaim($idInvoice, $token);
                     $removedSource = $this->panel->RemoveUser($srcPanel['name_panel'], $username);
-                    $this->assertClaimHeld($idInvoice, $token);
+                    // After the DB switch the claim is already semantically
+                    // released (switchInvoiceToPanel nulls migrate_state), so a
+                    // concurrent worker may legitimately take it over here.
+                    // Record the outcome but do not abort a completed migration.
+                    if (!$this->ensureClaimHeld($idInvoice, $token)) {
+                        $this->log('invoice ' . $idInvoice . ': claim lost after the DB switch; recording source-removal outcome without further panel writes');
+                    }
                     if ($this->removeSucceeded($removedSource)) {
                         $phase = 'done';
                     } else {
