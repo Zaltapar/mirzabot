@@ -83,7 +83,8 @@ if ($code === '' || $state === '' || !preg_match('/\A[0-9a-f]{32}\z/', $state)) 
 }
 
 // 3. Per-IP rate limit before the token-point work (brute-force bound).
-$ipLimit = rate_limit_check($pdo, 'widget_callback_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 30, 300);
+// Fail closed: a limiter DB failure rejects instead of opening the door.
+$ipLimit = rate_limit_check($pdo, 'widget_callback_ip', 'ip:' . (api_client_ip() ?: 'unknown'), 30, 300, true);
 if (!$ipLimit['allowed']) {
     $fail('oauth_state_bad', 'Too many requests', 'rate_limited', 429);
 }
@@ -117,16 +118,20 @@ try {
 
 // 7. Per-Telegram-id rate limit (mirrors widget_verify).
 $userId = $claims['id'];
-$idLimit = rate_limit_check($pdo, 'widget_verify_id', 'id:' . $userId, 10, 300);
+$idLimit = rate_limit_check($pdo, 'widget_verify_id', 'id:' . $userId, 10, 300, true);
 if (!$idLimit['allowed']) {
     $fail('oauth_verify_failed', 'Too many requests', 'rate_limited', 429);
 }
 rate_limit_cleanup($pdo);
 
 // 8. Upsert + issue the identical 12h bearer (shared helper), then park it
-// behind a one-time bridge id and bounce to the app.
+// behind a one-time bridge id and bounce to the app. Blocked users are
+// rejected inside the helper and bounce back as verify_failed (the SPA's
+// allow-list has no blocked slug; no bridge row is created).
 try {
     $token = oidc_upsert_and_issue($pdo, $setting, $claims);
+} catch (InvalidArgumentException $e) {
+    $fail('oauth_verify_failed', 'user blocked', 'verify_failed', 400);
 } catch (RuntimeException $e) {
     $fail('oauth_verify_failed', $e->getMessage(), 'issue_failed', 500);
 }

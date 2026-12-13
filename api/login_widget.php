@@ -135,19 +135,21 @@ function issue_miniapp_token(PDO $pdo, string $userId): string
 }
 
 /**
- * Claim a widget payload hash as used (single-use replay store). Prunes
- * expired rows opportunistically, then INSERT IGNORE of sha256(hash) with
- * expires_at = now + 300.
+ * Claim a credential as used (single-use replay store). Prunes expired
+ * rows opportunistically, then INSERT IGNORE of sha256(credential) with
+ * expires_at = $now + $ttlSeconds. Used by the legacy raw-id_token door
+ * (api/widget_verify.php) with the TTL covering the token's exp.
  *
  * @return bool false when the row already existed (replay), true on first claim
  */
-function claim_widget_replay_once(PDO $pdo, string $receivedHash, int $now): bool
+function claim_widget_replay_once(PDO $pdo, string $receivedHash, int $now, int $ttlSeconds = 300): bool
 {
+    $ttlSeconds = max(1, $ttlSeconds);
     $prune = $pdo->prepare('DELETE FROM widget_replay WHERE expires_at <= ?');
     $prune->execute([$now]);
 
     $claim = $pdo->prepare('INSERT IGNORE INTO widget_replay (hash, expires_at) VALUES (?, ?)');
-    $claim->execute([hash('sha256', $receivedHash), $now + 300]);
+    $claim->execute([hash('sha256', $receivedHash), $now + $ttlSeconds]);
 
     return $claim->rowCount() === 1;
 }
@@ -393,6 +395,8 @@ function verify_telegram_oidc_id_token(string $jwt, string $expectedAud, array $
         'username' => is_scalar($username) ? (string) $username : '',
         'first_name' => is_scalar($user['first_name'] ?? null) ? (string) $user['first_name'] : '',
         'last_name' => is_scalar($user['last_name'] ?? null) ? (string) $user['last_name'] : '',
+        // Expiry is exported so replay stores can size their TTL to it.
+        'exp' => (int) $payload['exp'],
     ];
 }
 
@@ -405,12 +409,20 @@ function verify_telegram_oidc_id_token(string $jwt, string $expectedAud, array $
 // reused verbatim by the callback.
 // ---------------------------------------------------------------------------
 
-/** Canonical OIDC callback URL for the redirect flow (BotFather Redirect URI). */
+/**
+ * Canonical OIDC callback URL for the redirect flow (BotFather Redirect
+ * URI). Extensionless on purpose: api/.htaccess canonicalizes .php URLs
+ * to the extensionless form with a cacheable 301, and the internal
+ * rewrite serves /api/widget_callback from widget_callback.php — so
+ * login never depends on a 301 preserving the ?code&state query. This
+ * single helper feeds BOTH the auth URL (widget_login 'start') and the
+ * token-exchange redirect_uri (widget_callback), keeping them identical.
+ */
 function oidc_callback_url(string $domainhosts): string
 {
     $host = parse_url('//' . $domainhosts, PHP_URL_HOST) ?: $domainhosts;
 
-    return 'https://' . $host . '/api/widget_callback.php';
+    return 'https://' . $host . '/api/widget_callback';
 }
 
 /** Absolute app URL (the shell at /app/index.php) with a query string. */
@@ -526,7 +538,11 @@ function oidc_exchange_code(string $code, string $verifier, string $clientId, st
     $payload = json_decode($body, true);
     $idToken = is_array($payload) ? ($payload['id_token'] ?? null) : null;
     if (!is_string($idToken) || $idToken === '') {
-        error_log('oidc_exchange_code: no id_token (body head: ' . substr((string) $body, 0, 120) . ')');
+        // Log only the HTTP status / Telegram error code — never the raw
+        // body head, which a misconfigured token URL could fill with
+        // arbitrary (or sensitive) content.
+        $errorCode = is_array($payload) && is_scalar($payload['error'] ?? null) ? (string) $payload['error'] : 'unknown';
+        error_log('oidc_exchange_code: no id_token (telegram error: ' . $errorCode . ')');
         return null;
     }
     return $idToken;
@@ -537,10 +553,11 @@ function oidc_exchange_code(string $code, string $verifier, string $clientId, st
  * set. Extracted verbatim from api/widget_verify.php steps 7-8 so the
  * redirect callback and the legacy id_token endpoint share one
  * implementation (create-on-first-login copies the bot's first-contact
- * defaults; no block/channel check at issuance, parity with verify.php).
+ * defaults; blocked users are rejected — see the parity note below).
  *
  * @param array{id: string, username: string} $claims
  * @throws RuntimeException from issue_miniapp_token()
+ * @throws InvalidArgumentException when the resolved user is blocked
  */
 function oidc_upsert_and_issue(PDO $pdo, array $setting, array $claims): string
 {
@@ -550,11 +567,43 @@ function oidc_upsert_and_issue(PDO $pdo, array $setting, array $claims): string
         $date = time();
         $valueverify = ($setting['verifystart'] ?? null) != 'onverify' ? 1 : 0;
         $codeInvitation = bin2hex(random_bytes(6));
-        $stmt = $pdo->prepare("INSERT IGNORE INTO user (id, step, limit_usertest, User_Status, number, Balance, pagenumber, username, agent, message_count, last_message_time, affiliates, affiliatescount, cardpayment, number_username, namecustom, register, verify, codeInvitation, pricediscount, maxbuyagent, joinchannel, score, status_cron) VALUES (?, 'none', ?, 'Active', 'none', '0', '1', ?, 'f', '0', '0', '0', '0', ?, '100', 'none', ?, ?, ?, '0', '0', '0', '0', '1')");
-        $stmt->execute([$userId, $setting['limit_usertest_all'] ?? null, (string) ($claims['username'] ?? ''), $setting['showcard'] ?? null, $date, $valueverify, $codeInvitation]);
-        if ($stmt->rowCount() > 0) {
-            clearSelectCache('user');
+        // NOT NULL columns without defaults (db/tables/user.php) get safe
+        // values: limit_usertest falls back to '0' when the admin setting
+        // is unset, cardpayment ('showcard') to '1' (the column default),
+        // and the Processing_value_* / roll_Status columns the bot's
+        // first-contact insert omits are seeded with the schema's
+        // effective values ('' / '' / '' / '' / '0') so a strict-mode
+        // schema no longer turns INSERT IGNORE into a silent no-op.
+        $limitUsertest = $setting['limit_usertest_all'] ?? null;
+        if ($limitUsertest === null || $limitUsertest === '') {
+            $limitUsertest = '0';
         }
+        $showcard = $setting['showcard'] ?? null;
+        if ($showcard === null || $showcard === '') {
+            $showcard = '1';
+        }
+        $stmt = $pdo->prepare("INSERT IGNORE INTO user (id, step, limit_usertest, roll_Status, username, Processing_value, Processing_value_one, Processing_value_tow, Processing_value_four, User_Status, number, Balance, pagenumber, agent, message_count, last_message_time, affiliates, affiliatescount, cardpayment, number_username, namecustom, register, verify, codeInvitation, pricediscount, maxbuyagent, joinchannel, score, status_cron) VALUES (?, 'none', ?, '0', ?, '', '', '', '', 'Active', 'none', '0', '1', 'f', '0', '0', '0', '0', ?, '100', 'none', ?, ?, ?, '0', '0', '0', '0', '1')");
+        $stmt->execute([$userId, $limitUsertest, (string) ($claims['username'] ?? ''), $showcard, $date, $valueverify, $codeInvitation]);
+        // INSERT IGNORE hides strict-mode/truncation errors as rowCount 0.
+        // Re-read with a fresh cache: a concurrent insert shows up as the
+        // existing row, a real failure as no row at all (distinct loud error
+        // instead of issue_miniapp_token's generic 'Could not issue a token').
+        clearSelectCache('user');
+        $userRecord = select('user', '*', 'id', $userId, 'select');
+        if (!$userRecord) {
+            throw new RuntimeException('Could not create user');
+        }
+    }
+
+    // Blocked users are rejected at the identity layer instead of being
+    // issued a live bearer (miniapp.php still 402s per-request as defense
+    // in depth). Parity note: api/verify.php (Telegram initData) has no
+    // block check at issuance either — it rejects unknown users and the
+    // miniapp gates every authenticated call. The OIDC path is where a
+    // blocked identity would otherwise receive a fresh credential, so it
+    // is rejected here; callers map this to their generic failure path.
+    if (is_array($userRecord) && (string) ($userRecord['User_Status'] ?? '') === 'block') {
+        throw new InvalidArgumentException('user blocked');
     }
 
     return issue_miniapp_token($pdo, $userId);

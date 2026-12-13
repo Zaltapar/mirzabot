@@ -196,6 +196,63 @@ check('widget endpoint order: JWKS load before signature check',
 check('widget endpoint order: verification before token issuance',
     strpos($endpoint, 'verify_telegram_oidc_id_token(') < strpos($endpoint, 'oidc_upsert_and_issue($pdo, $setting, $claims)'));
 
+// I-2: the legacy id_token door keeps a single-use claim whose TTL covers the
+// token's remaining lifetime (exp + verifier leeway), so a captured token
+// cannot be replayed after the first exchange.
+check('widget endpoint claims the id_token once in the replay store (TTL covers exp)',
+    strpos($endpoint, 'claim_widget_replay_once($pdo, $idToken, $now, $replayTtl)') !== false
+    && strpos($endpoint, "(int) (\$claims['exp'] ?? 0)") !== false);
+check('widget endpoint fails closed when the replay store errors',
+    strpos($endpoint, '$firstUse = false;') !== false && strpos($endpoint, "'token replayed'") !== false);
+
+// I-3: blocked users are rejected before a bearer is issued.
+$loginWidgetSrc = src($root . '/api/login_widget.php');
+check('OIDC upsert rejects blocked users before issuance',
+    strpos($loginWidgetSrc, "\$userRecord['User_Status'] ?? '') === 'block'") !== false
+    && strpos($loginWidgetSrc, "throw new InvalidArgumentException('user blocked')") !== false);
+check('widget endpoint maps blocked users to a generic 400',
+    strpos($endpoint, "catch (InvalidArgumentException \$e)") !== false
+    && strpos($endpoint, "'user blocked'") !== false);
+
+// I-5: the first-login insert re-reads the row so a strict-mode no-op is a
+// distinct loud error instead of the generic token-issuance failure (the
+// NOT NULL column coverage itself is asserted in Task 6b below).
+check('first-login insert re-reads the row and fails loudly when it is missing',
+    strpos($loginWidgetSrc, "throw new RuntimeException('Could not create user')") !== false);
+
+// I-4: widget buckets key on the trusted-proxy client IP and fail closed.
+$widgetApiFiles = ['widget_verify.php', 'widget_login.php', 'widget_callback.php', 'widget_audit.php'];
+$widgetFailClosed = true;
+$widgetClientIp = true;
+foreach ($widgetApiFiles as $widgetFile) {
+    $widgetSrc = src($root . '/api/' . $widgetFile);
+    if (strpos($widgetSrc, 'api_client_ip()') === false) {
+        $widgetClientIp = false;
+    }
+    if (preg_match_all('/rate_limit_check\([^\n]*/', $widgetSrc, $limitCalls) > 0) {
+        foreach ($limitCalls[0] as $limitCall) {
+            if (strpos($limitCall, ', true)') === false) {
+                $widgetFailClosed = false;
+            }
+        }
+    }
+}
+check('widget endpoints key rate limits on the trusted-proxy client IP', $widgetClientIp);
+check('widget endpoints fail closed on limiter DB errors', $widgetFailClosed);
+check('miniapp/verify IP keys share the trusted-proxy client IP',
+    strpos(src($root . '/api/miniapp.php'), "'miniapp_public_ip', 'ip:' . (api_client_ip()") !== false
+    && strpos(src($root . '/api/verify.php'), "'verify_ip', 'ip:' . (api_client_ip()") !== false);
+
+require_once $root . '/lib/rate_limit.php';
+check('api_ip_in_cidr matches ipv4 inside/outside a network',
+    api_ip_in_cidr('192.0.2.5', '192.0.2.0/24') && !api_ip_in_cidr('192.0.3.5', '192.0.2.0/24'));
+check('api_ip_in_cidr matches ipv6 inside/outside a network',
+    api_ip_in_cidr('2001:db8::1', '2001:db8::/32') && !api_ip_in_cidr('2001:db9::1', '2001:db8::/32'));
+check('api_ip_in_cidr treats ::ffff:ipv4 as plain ipv4',
+    api_ip_in_cidr('::ffff:192.0.2.5', '192.0.2.0/24'));
+check('api_ip_in_cidr rejects malformed entries',
+    !api_ip_in_cidr('192.0.2.5', 'nonsense') && !api_ip_in_cidr('192.0.2.5', '192.0.2.0/99'));
+
 $widgetMatrixPdo = null;
 $widgetDsn = getenv('MIRZA_TEST_PDO_DSN');
 if ($widgetDsn === false || $widgetDsn === '') {
@@ -387,11 +444,12 @@ if ($widgetMatrixPdo && $oidcPrivPem !== '') {
                     is_array($row) && $row['agent'] === 'f' && (string) $row['Balance'] === '0' && $row['User_Status'] === 'Active'
                     && $row['step'] === 'none' && $row['number'] === 'none' && (string) $row['username'] === 'oidc_smoke' && (int) $row['register'] > 0);
 
-                // H: re-posting the same id_token reuses the unexpired bearer
-                // (JWT path has no single-use store; the rotation reuses).
+                // H: re-posting the same id_token is rejected - the token was
+                // already claimed by the single-use replay store (TTL sized
+                // to the token's exp), so a captured token cannot be reused.
                 $r = $postWidget(['id_token' => $goodToken], 'https://' . $expectedHost);
-                check('widget matrix: same id_token re-post reuses the unexpired token',
-                    $r['status'] === 200 && ($r['json']['token'] ?? '') === $tokenG);
+                check('widget matrix: same id_token re-post -> 400 token replayed',
+                    $r['status'] === 400 && ($r['json']['msg'] ?? '') === 'token replayed');
 
                 // I: wrong aud -> 400
                 $r = $postWidget(['id_token' => $makeIdToken('990000001', '12345', 0, 600, 'https://oauth.telegram.org')], 'https://' . $expectedHost);
@@ -409,12 +467,14 @@ if ($widgetMatrixPdo && $oidcPrivPem !== '') {
                 $r = $postWidget(['id_token' => $makeIdToken('990000001', $oidcAud, 0, 600, 'https://evil.example')], 'https://' . $expectedHost);
                 check('widget matrix: wrong iss -> 400', $r['status'] === 400 && ($r['json']['msg'] ?? '') === 'issuer invalid');
 
-                // M: blocked user still gets a token here (402 comes from miniapp per-request)
+                // M: blocked user is rejected at issuance (the identity layer
+                // refuses to mint a bearer for a blocked account; miniapp's
+                // per-request 402 stays as defense in depth).
                 $widgetMatrixPdo->exec("UPDATE user SET User_Status = 'block' WHERE id = '990000001'");
                 $tokenM = $makeIdToken('990000001', $oidcAud, 0, 600, 'https://oauth.telegram.org');
                 $r = $postWidget(['id_token' => $tokenM], 'https://' . $expectedHost);
-                check('widget matrix: blocked user -> 200 token issued (parity: block check is per-request in miniapp)',
-                    $r['status'] === 200 && ($r['json']['token'] ?? '') === $tokenG);
+                check('widget matrix: blocked user -> 400 user blocked (no bearer issued)',
+                    $r['status'] === 400 && ($r['json']['msg'] ?? '') === 'user blocked');
 
                 // Cleanup
                 $widgetMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '" . $savedToggle . "'");
@@ -547,7 +607,10 @@ if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') 
 
             // Blocked user -> miniapp 402 (token issuance parity, Task 4).
             // Create the row through the widget endpoint (all bot defaults),
-            // then block it: issuance has no block check by design.
+            // then block it: the token was minted while the account was
+            // Active, and miniapp's per-request gate answers 402 afterwards.
+            // (Issuance itself now also rejects blocked accounts - covered in
+            // the widget matrix above.)
             // NOTE: this POST must target the allow-list matrix server
             // ($port2), which serves /api/widget_verify — the widget-matrix
             // server ($port) was already terminated when its section ended.
@@ -636,7 +699,7 @@ if (function_exists('oidc_pkce_pair') && function_exists('oidc_build_auth_url'))
         $pkce['challenge'] === oidc_b64url_encode(hash('sha256', $pkce['verifier'], true)));
     check('redirect flow: PKCE pairs are unique per call',
         oidc_pkce_pair()['verifier'] !== $pkce['verifier']);
-    $authUrl = oidc_build_auth_url(7398150212, 'https://bot.zalti.ir/api/widget_callback.php', ['openid', 'profile', 'telegram:bot_access'], 'state-seed', $pkce['challenge']);
+    $authUrl = oidc_build_auth_url(7398150212, 'https://bot.zalti.ir/api/widget_callback', ['openid', 'profile', 'telegram:bot_access'], 'state-seed', $pkce['challenge']);
     $authQuery = [];
     parse_str((string) parse_url($authUrl, PHP_URL_QUERY), $authQuery);
     check('redirect flow: auth URL targets https://oauth.telegram.org/auth with exact scope',
@@ -648,7 +711,7 @@ if (function_exists('oidc_pkce_pair') && function_exists('oidc_build_auth_url'))
         && ($authQuery['code_challenge_method'] ?? '') === 'S256'
         && ($authQuery['code_challenge'] ?? '') === $pkce['challenge']
         && ($authQuery['state'] ?? '') === 'state-seed'
-        && ($authQuery['redirect_uri'] ?? '') === 'https://bot.zalti.ir/api/widget_callback.php'
+        && ($authQuery['redirect_uri'] ?? '') === 'https://bot.zalti.ir/api/widget_callback'
         && ($authQuery['client_id'] ?? '') === '7398150212');
 } else {
     check('redirect flow: PKCE pair + auth URL helpers exist in login_widget.php', false);
@@ -682,6 +745,79 @@ check('redirect flow: api.ts exposes loginStart/bridgeExchange and drops the pop
     strpos(src($root . '/app-src/src/lib/api.ts'), 'export async function loginStart') !== false
     && strpos(src($root . '/app-src/src/lib/api.ts'), 'export async function exchangeOidcBridge') !== false
     && strpos(src($root . '/app-src/src/lib/api.ts'), 'loginWithTelegramWidget') === false);
+
+// --- Task 6b: paranoid-review hardening regressions ---
+check('redirect flow: oidc_callback_url is extensionless and feeds BOTH the auth URL and the token exchange',
+    strpos(src($root . '/api/login_widget.php'), "'/api/widget_callback'") !== false
+    && strpos(src($root . '/api/widget_login.php'), 'oidc_callback_url($domainhosts)') !== false
+    && strpos(src($root . '/api/widget_callback.php'), 'oidc_callback_url($domainhosts)') !== false
+    && strpos(src($root . '/api/.htaccess'), 'widget_callback') !== false);
+check('redirect flow: oidc_callback_url returns the canonical extensionless URL',
+    oidc_callback_url('bot.zalti.ir') === 'https://bot.zalti.ir/api/widget_callback');
+check('redirect flow: .htaccess never 301s widget_callback (canonical form serves directly)',
+    strpos(src($root . '/api/.htaccess'), 'RewriteCond %1 !^(?:.*/)?widget_callback$') !== false
+    && strpos(src($root . '/api/.htaccess'), 'RewriteRule ^([^/]+)$ $1.php [L]') !== false);
+check('setting secret values are redacted from storage/log.txt (named + *_secret shape rule)',
+    strpos(src($root . '/function.php'), "'oidc_client_secret'") !== false
+    && strpos(src($root . '/function.php'), "str_ends_with(\$normalisedName, 'secret')") !== false);
+$optimizeSrc = src($root . '/cronbot/optimize_order.php');
+check('cron optimize_order prunes browser-login diagnostics and ephemeral OIDC stores',
+    $optimizeSrc !== ''
+    && strpos($optimizeSrc, 'widget_verify_log') !== false
+    && strpos($optimizeSrc, 'widget_audit') !== false
+    && strpos($optimizeSrc, 'widget_oauth_state') !== false
+    && strpos($optimizeSrc, 'widget_oidc_bridge') !== false
+    && strpos($optimizeSrc, 'widget_replay') !== false);
+$installSrc = src($root . '/install.sh');
+check('install.sh secondary update paths are loud on table.php failure',
+    strpos($installSrc, 'table_out=$(curl -fsS') !== false
+    && strpos($installSrc, 'table_out=$(curl -kfsS') !== false
+    && strpos($installSrc, "run_step \"Updating database tables\" \"curl -s 'https://\${DOMAIN_NAME}/table.php' > /dev/null\" || true") === false);
+
+// Strict-mode parity: every NOT NULL column WITHOUT a DEFAULT in the user table
+// must be supplied by the first-login INSERT in login_widget.php, otherwise
+// INSERT IGNORE silently no-ops (or errors) on a strict-mode schema.
+$userTableSrc = src($root . '/db/tables/user.php');
+preg_match('/create\x27\s*=>\s*<<<SQL(.*?)SQL/s', $userTableSrc, $userCreateMatch);
+$userCreateSql = $userCreateMatch[1] ?? '';
+$requiredUserCols = [];
+foreach (preg_split('/\R/', $userCreateSql) ?: [] as $ddlLine) {
+    $ddlLine = trim($ddlLine);
+    if ($ddlLine === '' || stripos($ddlLine, 'NOT NULL') === false || stripos($ddlLine, 'DEFAULT') !== false || stripos($ddlLine, 'AUTO_INCREMENT') !== false) {
+        continue;
+    }
+    $colName = strtok($ddlLine, " \t");
+    if ($colName !== false && preg_match('/\A[a-z_]+\z/i', $colName)) {
+        $requiredUserCols[] = $colName;
+    }
+}
+$firstLoginInsert = between(src($root . '/api/login_widget.php'), 'INSERT IGNORE INTO user (', ') VALUES (');
+check('first-login INSERT supplies every NOT NULL-no-default user column (' . count($requiredUserCols) . ' required)',
+    count($requiredUserCols) > 0 && $firstLoginInsert !== ''
+    && array_diff($requiredUserCols, array_map('trim', explode(',', $firstLoginInsert))) === []);
+
+// api_client_ip(): trusted-proxy XFF resolution (pure; no DB).
+require_once $root . '/lib/rate_limit.php';
+$savedServer = [$_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_X_FORWARDED_FOR'] ?? null];
+$savedTrusted = $GLOBALS['TRUSTED_PROXY_IPS'] ?? null;
+$GLOBALS['TRUSTED_PROXY_IPS'] = [];
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+unset($_SERVER['HTTP_X_FORWARDED_FOR']);
+check('api_client_ip: REMOTE_ADDR when no trusted proxy is configured', api_client_ip() === '203.0.113.9');
+$GLOBALS['TRUSTED_PROXY_IPS'] = ['203.0.113.9'];
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.7, 203.0.113.9';
+check('api_client_ip: XFF honored from a trusted proxy (right-most untrusted hop)', api_client_ip() === '198.51.100.7');
+$_SERVER['REMOTE_ADDR'] = '198.51.100.50';
+check('api_client_ip: XFF ignored from an untrusted peer', api_client_ip() === '198.51.100.50');
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+$_SERVER['HTTP_X_FORWARDED_FOR'] = 'garbage, 203.0.113.9';
+check('api_client_ip: malformed XFF hop never falls through to client-supplied values', api_client_ip() === '203.0.113.9');
+$GLOBALS['TRUSTED_PROXY_IPS'] = ['203.0.113.9', '198.51.100.7'];
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.7, 203.0.113.9';
+check('api_client_ip: all-trusted chain keeps the left-most hop (no bucket collapse)', api_client_ip() === '198.51.100.7');
+$GLOBALS['TRUSTED_PROXY_IPS'] = $savedTrusted;
+if ($savedServer[0] === null) { unset($_SERVER['REMOTE_ADDR']); } else { $_SERVER['REMOTE_ADDR'] = $savedServer[0]; }
+if ($savedServer[1] === null) { unset($_SERVER['HTTP_X_FORWARDED_FOR']); } else { $_SERVER['HTTP_X_FORWARDED_FOR'] = $savedServer[1]; }
 
 // --- Task 6 (functional): state/bridge stores + callback end-to-end ---
 //
@@ -750,7 +886,7 @@ $okCode = in_array($form['code'] ?? '', ['stub-auth-code', 'stub-auth-code-wrong
 $okForm = ($form['grant_type'] ?? '') === 'authorization_code'
     && $okCode
     && ($form['client_id'] ?? '') === '998877665'
-    && ($form['redirect_uri'] ?? '') === 'https://__HOST__/api/widget_callback.php'
+    && ($form['redirect_uri'] ?? '') === 'https://__HOST__/api/widget_callback'
     && isset($form['code_verifier']) && is_string($form['code_verifier']) && $form['code_verifier'] !== '';
 if (!$okBasic || !$okForm) {
     http_response_code(400);
@@ -896,7 +1032,7 @@ PHP;
             && ($authQuery['response_type'] ?? '') === 'code'
             && ($authQuery['code_challenge_method'] ?? '') === 'S256'
             && ($authQuery['scope'] ?? '') === 'openid profile telegram:bot_access'
-            && ($authQuery['redirect_uri'] ?? '') === 'https://' . $expectedHost . '/api/widget_callback.php'
+            && ($authQuery['redirect_uri'] ?? '') === 'https://' . $expectedHost . '/api/widget_callback'
             && preg_match('/\A[0-9a-f]{32}\z/', $stateA) === 1
             && ($authQuery['code_challenge'] ?? '') === oidc_b64url_encode(hash('sha256', (string) $storedVerifier, true)));
 

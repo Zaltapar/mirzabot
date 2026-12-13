@@ -263,7 +263,7 @@ if (!$userRecord) {
 }
 
 $idLimit = rate_limit_check($pdo, 'verify', 'id:' . $userId, 10, 300);
-$ipLimit = rate_limit_check($pdo, 'verify_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 30, 300);
+$ipLimit = rate_limit_check($pdo, 'verify_ip', 'ip:' . (api_client_ip() ?: 'unknown'), 30, 300);
 if (!$idLimit['allowed'] || !$ipLimit['allowed']) {
     respond_json(429, ['status' => false, 'msg' => 'Too many verification attempts', 'retry_after' => max($idLimit['retry_after'], $ipLimit['retry_after'])]);
 }

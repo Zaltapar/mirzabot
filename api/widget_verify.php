@@ -104,7 +104,8 @@ if ($idToken === '') {
 }
 
 // 4. Per-IP rate limit before the token check (brute-force bound).
-$ipLimit = rate_limit_check($pdo, 'widget_verify_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 30, 300);
+// Fail closed: a limiter DB failure rejects instead of opening the door.
+$ipLimit = rate_limit_check($pdo, 'widget_verify_ip', 'ip:' . (api_client_ip() ?: 'unknown'), 30, 300, true);
 if (!$ipLimit['allowed']) {
     respond_json(429, ['status' => false, 'msg' => 'Too many requests', 'retry_after' => $ipLimit['retry_after'], 'token' => null]);
 }
@@ -122,26 +123,44 @@ try {
     respond_json(400, ['status' => false, 'msg' => $e->getMessage(), 'token' => null]);
 }
 
-// 6. Per-Telegram-id rate limit (mirrors verify.php). An id_token is a
-// long-lived signed claim (no single-use store): the 12h bearer rotation
-// plus this per-id bound limits abuse of a captured token.
+// 6. Single-use claim: a presented id_token may be exchanged exactly
+// once. The claim TTL covers the token's remaining lifetime (exp, plus
+// the verifier's 60s exp leeway), so a captured token cannot be replayed
+// after the first exchange. Fail closed on a store error.
 $userId = $claims['id'];
-$idLimit = rate_limit_check($pdo, 'widget_verify_id', 'id:' . $userId, 10, 300);
+$now = time();
+$replayTtl = max(60, ((int) ($claims['exp'] ?? 0)) - $now + 120);
+try {
+    $firstUse = claim_widget_replay_once($pdo, $idToken, $now, $replayTtl);
+} catch (Throwable $e) {
+    error_log('widget_verify replay store: ' . $e->getMessage());
+    $firstUse = false;
+}
+if (!$firstUse) {
+    respond_json(400, ['status' => false, 'msg' => 'token replayed', 'token' => null]);
+}
+
+// 7. Per-Telegram-id rate limit (mirrors verify.php).
+$idLimit = rate_limit_check($pdo, 'widget_verify_id', 'id:' . $userId, 10, 300, true);
 if (!$idLimit['allowed']) {
     respond_json(429, ['status' => false, 'msg' => 'Too many requests', 'retry_after' => $idLimit['retry_after'], 'token' => null]);
 }
 rate_limit_cleanup($pdo);
 
-// 7. User resolution + 8. bearer issuance: shared with the redirect
+// 8. User resolution + bearer issuance: shared with the redirect
 // callback (oidc_upsert_and_issue in api/login_widget.php, extracted
-// verbatim from the steps that used to live here).
+// verbatim from the steps that used to live here). Blocked users are
+// rejected inside the helper (InvalidArgumentException 'user blocked').
 try {
     $token = oidc_upsert_and_issue($pdo, $setting, $claims);
+} catch (InvalidArgumentException $e) {
+    respond_json(400, ['status' => false, 'msg' => 'user blocked', 'token' => null]);
 } catch (RuntimeException $e) {
     respond_json(500, ['status' => false, 'msg' => $e->getMessage(), 'token' => null]);
 }
 
-// 9. Respond (user_id is additive to this endpoint only; verify.php's
+// 9. Respond (audit row written by respond_json's tail for non-200s;
+// user_id is additive to this endpoint only; verify.php's
 // shape is untouched).
 respond_json(200, [
     'status' => true,

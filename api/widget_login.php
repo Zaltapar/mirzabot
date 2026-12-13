@@ -77,7 +77,7 @@ if ($action === 'start') {
     if ($oidcClientSecret === '') {
         widget_login_respond(403, ['status' => false, 'msg' => 'feature off']);
     }
-    $ipLimit = rate_limit_check($pdo, 'widget_login_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 10, 300);
+    $ipLimit = rate_limit_check($pdo, 'widget_login_ip', 'ip:' . (api_client_ip() ?: 'unknown'), 10, 300, true);
     if (!$ipLimit['allowed']) {
         widget_login_respond(429, ['status' => false, 'msg' => 'Too many requests', 'retry_after' => $ipLimit['retry_after']]);
     }
@@ -99,7 +99,7 @@ if ($action === 'bridge') {
     if ($bridgeId === '' || !preg_match('/\A[0-9a-f]{32}\z/', $bridgeId)) {
         widget_login_respond(400, ['status' => false, 'msg' => 'bridge invalid']);
     }
-    $ipLimit = rate_limit_check($pdo, 'widget_bridge_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 30, 300);
+    $ipLimit = rate_limit_check($pdo, 'widget_bridge_ip', 'ip:' . (api_client_ip() ?: 'unknown'), 30, 300, true);
     if (!$ipLimit['allowed']) {
         widget_login_respond(429, ['status' => false, 'msg' => 'Too many requests', 'retry_after' => $ipLimit['retry_after']]);
     }

@@ -41,7 +41,7 @@ if ($originHost === '' || strcasecmp($originHost, $expectedHost) !== 0) {
     exit;
 }
 
-$ipLimit = rate_limit_check($pdo, 'widget_audit_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 120, 60);
+$ipLimit = rate_limit_check($pdo, 'widget_audit_ip', 'ip:' . (api_client_ip() ?: 'unknown'), 120, 60, true);
 if (!$ipLimit['allowed']) {
     http_response_code(429);
     echo json_encode(['status' => false, 'msg' => 'Too many requests', 'retry_after' => $ipLimit['retry_after']]);

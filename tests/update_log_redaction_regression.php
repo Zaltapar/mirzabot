@@ -45,6 +45,7 @@ $requiredSensitiveFields = [
     'auth',
     'authorization',
     'datelogin',
+    'oidc_client_secret',
 ];
 
 $sensitiveBlock = '';
@@ -181,6 +182,18 @@ if ($updateFunction === '' || strpos($updateFunction, $tmpLogDir) === false) {
         'line=' . $line
     );
 
+    // Any field whose normalised name ends with `secret` is redacted by shape
+    // (e.g. oidc_client_secret), even when it is not listed explicitly.
+    $resetLog();
+    update('setting', 'some_future_secret', 'dummy-shape-secret-iota', 'username', 'dummy-username-kappa');
+    $line = $readLog();
+    check(
+        'shape rule: *_secret SET field is redacted even when unlisted',
+        strpos($line, 'setting_some_future_secret_[redacted]') !== false
+            && strpos($line, 'dummy-shape-secret-iota') === false,
+        'line=' . $line
+    );
+
     // CamelCase / mixed separators for the WHERE field.
     $resetLog();
     update('botsaz', 'status', 'dummy-status-eta', 'webhookSecret', 'dummy-secret-theta');
@@ -190,6 +203,20 @@ if ($updateFunction === '' || strpos($updateFunction, $tmpLogDir) === false) {
         strpos($line, 'botsaz_status_[redacted]_webhookSecret_[redacted]_regression_') !== false
             && strpos($line, 'dummy-status-eta') === false
             && strpos($line, 'dummy-secret-theta') === false,
+        'line=' . $line
+    );
+
+    // Shape-based redaction: any normalised field ending in `secret` is
+    // redacted even when it is not in the explicit list. oidc_client_secret
+    // is the field that leaked in the paranoid review; a future *_secret
+    // column must be covered by the same rule.
+    $resetLog();
+    update('setting', 'oidc_client_secret', 'dummy-oidc-secret-omega', 'name', 'oidc_client_secret');
+    $line = $readLog();
+    check(
+        'oidc_client_secret is redacted on the value and WHERE sides',
+        strpos($line, 'setting_oidc_client_secret_[redacted]_name_[redacted]_regression_') !== false
+            && strpos($line, 'dummy-oidc-secret-omega') === false,
         'line=' . $line
     );
 
@@ -282,7 +309,9 @@ if ($updateFunction === '' || strpos($updateFunction, $tmpLogDir) === false) {
         ['webhook_secret', 'dummy-webhook-value-alpha', 'bot_token', 'dummy-token-value-beta'],
         ['bot_token', 'dummy-token-value-gamma', 'username', 'dummy-username-delta'],
         ['status', 'dummy-status-epsilon', 'api_key', 'dummy-api-key-zeta'],
+        ['some_future_secret', 'dummy-shape-secret-iota', 'username', 'dummy-username-kappa'],
         ['status', 'dummy-status-eta', 'webhookSecret', 'dummy-secret-theta'],
+        ['oidc_client_secret', 'dummy-oidc-secret-omega', 'name', 'oidc_client_secret'],
         ['ValuePay', 'dummy-gateway-key-xi', 'NamePay', 'walletaddress'],
         ['status', 'dummy-status-omicron', 'NamePay', 'webhook_secret'],
         ['status', 'dummy-status-pi', 'NamePay', 'panel_api_key'],

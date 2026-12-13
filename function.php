@@ -476,6 +476,7 @@ function update($table, $field, $newValue, $whereField = null, $whereValue = nul
         'password_panel',
         'secret_code',
         'secret',
+        'oidc_client_secret',
         'webhook_secret',
         'api_key',
         'apikey',
@@ -491,7 +492,14 @@ function update($table, $field, $newValue, $whereField = null, $whereValue = nul
             return false;
         }
         foreach ($sensitiveFields as $sensitiveField) {
-            if ($normalisedName === strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $sensitiveField))) {
+            $normalisedSensitive = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $sensitiveField));
+            if ($normalisedName === $normalisedSensitive) {
+                return true;
+            }
+            // `*_secret` columns (e.g. oidc_client_secret) are sensitive by
+            // shape: any field whose normalised form ends with `secret`
+            // redacts even when it is not listed explicitly.
+            if ($normalisedSensitive === 'secret' && str_ends_with($normalisedName, 'secret')) {
                 return true;
             }
         }

@@ -148,7 +148,7 @@ $usercheck = $guestUser;
 $data['user_id'] = '0';
 $action = $preAction;
 $textbotlang = languagechange(null, 'fa');
-$publicLimit = rate_limit_check($pdo, 'miniapp_public_ip', 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 120, 60);
+$publicLimit = rate_limit_check($pdo, 'miniapp_public_ip', 'ip:' . (api_client_ip() ?: 'unknown'), 120, 60);
 if (!$publicLimit['allowed']) {
     http_response_code(429);
     echo json_encode([
