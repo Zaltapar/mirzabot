@@ -267,6 +267,15 @@ if ($widgetDsn === false || $widgetDsn === '') {
 }
 
 if ($widgetMatrixPdo && $oidcPrivPem !== '') {
+    // Isolate from earlier runs: the endpoint's per-IP/per-id buckets are
+    // fixed windows in rate_limits, so a re-run within 300s would inherit
+    // the previous run's hit counts and flake on 429s mid-matrix.
+    try {
+        $widgetMatrixPdo->exec("DELETE FROM rate_limits WHERE bucket LIKE 'widget%'");
+    } catch (Throwable $e) {
+        // rate_limits may not exist on a very old matrix DB; the matrix
+        // itself tolerates that (the limiter fails open there).
+    }
     // Serve the endpoint through php -S (the tester host's config.php must
     // be installed; a broken install skips the matrix instead of failing
     // it). The JWKS fetch is short-circuited by seeding the endpoint's
@@ -321,6 +330,11 @@ if ($widgetMatrixPdo && $oidcPrivPem !== '') {
                 'aud' => $aud,
                 'iat' => time() + $iatOffset,
                 'exp' => time() + $expOffset,
+                // Unique per mint: iat/exp have 1-second granularity, so two
+                // tokens with identical claims minted in the same second
+                // would be byte-identical - and the single-use replay store
+                // would reject the second one as a replay.
+                'jti' => bin2hex(random_bytes(8)),
                 'user' => ['id' => (int) $userId, 'username' => 'oidc_smoke', 'first_name' => 'Oidc'],
             ];
 

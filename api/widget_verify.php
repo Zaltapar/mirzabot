@@ -154,7 +154,9 @@ rate_limit_cleanup($pdo);
 try {
     $token = oidc_upsert_and_issue($pdo, $setting, $claims);
 } catch (InvalidArgumentException $e) {
-    respond_json(400, ['status' => false, 'msg' => 'user blocked', 'token' => null]);
+    // Map only the blocked-identity rejection; any future invalid input
+    // must not be misreported as "user blocked".
+    respond_json(400, ['status' => false, 'msg' => $e->getMessage() === 'user blocked' ? 'user blocked' : 'verification failed', 'token' => null]);
 } catch (RuntimeException $e) {
     respond_json(500, ['status' => false, 'msg' => $e->getMessage(), 'token' => null]);
 }

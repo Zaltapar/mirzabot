@@ -131,7 +131,10 @@ rate_limit_cleanup($pdo);
 try {
     $token = oidc_upsert_and_issue($pdo, $setting, $claims);
 } catch (InvalidArgumentException $e) {
-    $fail('oauth_verify_failed', 'user blocked', 'verify_failed', 400);
+    // Map only the blocked-identity rejection; any future invalid input
+    // must not be misreported as "user blocked".
+    $blocked = $e->getMessage() === 'user blocked';
+    $fail('oauth_verify_failed', $blocked ? 'user blocked' : 'verification failed', 'verify_failed', 400);
 } catch (RuntimeException $e) {
     $fail('oauth_verify_failed', $e->getMessage(), 'issue_failed', 500);
 }
