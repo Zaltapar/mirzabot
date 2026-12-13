@@ -1355,7 +1355,21 @@ function import_bot() {
         DOMAIN_NAME=$(grep '^\$domainhosts' "$CONFIG_PATH" | cut -d"'" -f2 | cut -d'/' -f1)
     fi
     if [ -n "$DOMAIN_NAME" ]; then
-        run_step "Updating database tables" "curl -s 'https://${DOMAIN_NAME}/table.php' > /dev/null" || true
+        # Loud on failure: the database import above already happened, so we
+        # keep going, but the admin must SEE a failed schema update instead of
+        # the old `|| true` swallowing it. The body is scanned too: table.php
+        # can exit 0 while printing a [db:...] / Fatal / SQLSTATE error.
+        local table_rc=0
+        table_out=$(curl -fsS "https://${DOMAIN_NAME}/table.php" 2>&1) || table_rc=$?
+        case "$table_out" in
+            *'[db:'*|*'Fatal error'*|*'Parse error'*|*'Uncaught'*|*'SQLSTATE['*) table_rc=1 ;;
+        esac
+        if [ "$table_rc" -ne 0 ]; then
+            show_step_error
+            echo -e "\n  ${C_BAD}●${CR} ${C_BAD}Database table update failed after import:${CR} ${C_KEY}${DOMAIN_NAME}/table.php${CR}"
+            echo -e "  ${C_DIM}$(echo "$table_out" | tail -3)${CR}"
+            echo -e "  ${C_DIM}Run 'mirza' -> Update, or 'php table.php' in the bot dir, to retry.${CR}"
+        fi
     fi
 
     echo ""
@@ -3687,7 +3701,20 @@ EOF
     curl -F "url=https://${DOMAIN_NAME}/index.php" \
          "https://api.telegram.org/bot${OLD_API_KEY}/setWebhook"
     sleep 2
-    curl -k "https://${DOMAIN_NAME}/table.php" > /dev/null 2>&1
+    # Loud on failure: the DB was already imported, so we do not abort the
+    # migration here, but the admin must see the error instead of it being
+    # discarded by the old `> /dev/null 2>&1`. The body is scanned too:
+    # table.php can exit 0 while printing a [db:...] / Fatal / SQLSTATE error.
+    table_rc=0
+    table_out=$(curl -kfsS "https://${DOMAIN_NAME}/table.php" 2>&1) || table_rc=$?
+    case "$table_out" in
+        *'[db:'*|*'Fatal error'*|*'Parse error'*|*'Uncaught'*|*'SQLSTATE['*) table_rc=1 ;;
+    esac
+    if [ "$table_rc" -ne 0 ]; then
+        echo -e "\033[31mDatabase table update FAILED after the migration import:\033[0m"
+        echo "$table_out" | tail -3
+        echo -e "\033[33mRun 'mirza' -> Update (or 'php table.php' in the bot dir) to retry before using the bot.\033[0m"
+    fi
     ensure_cron || echo -e "\033[33mWarning: cron is not installed or not running.\033[0m"
     sed -i 's/\r$//' /root/install.sh
     chmod +x /root/install.sh

@@ -290,6 +290,44 @@ check(
         && position($updateFn, '${FILE_BACKUP}', $migrationFail) !== null
 );
 
+echo "\n== 5. import / Free->Pro schema updates are loud too ==\n";
+$importFn = extract_function($installSrc, 'import_bot');
+$migrateProFn = extract_function($installSrc, 'migrate_to_pro');
+check('import_bot() is extractable', $importFn !== '');
+check('migrate_to_pro() is extractable', $migrateProFn !== '');
+check(
+    'import path no longer swallows table.php failure',
+    strpos($importFn, "curl -s 'https://\${DOMAIN_NAME}/table.php' > /dev/null") === false
+);
+check(
+    'import path uses a failing curl and checks the exit code',
+    strpos($importFn, 'curl -fsS "https://${DOMAIN_NAME}/table.php"') !== false
+        && strpos($importFn, 'table_rc=$?') !== false
+        && strpos($importFn, 'Database table update failed after import') !== false
+);
+check(
+    'import path scans the body for [db: / Fatal / SQLSTATE markers',
+    strpos($importFn, "*'[db:'*") !== false
+        && strpos($importFn, "*'Fatal error'*") !== false
+        && strpos($importFn, "*'SQLSTATE['*") !== false
+);
+check(
+    'Free->Pro path no longer discards table.php output',
+    strpos($migrateProFn, 'curl -k "https://${DOMAIN_NAME}/table.php" > /dev/null 2>&1') === false
+);
+check(
+    'Free->Pro path uses a failing curl and checks the exit code',
+    strpos($migrateProFn, 'curl -kfsS "https://${DOMAIN_NAME}/table.php"') !== false
+        && strpos($migrateProFn, 'table_rc=$?') !== false
+        && strpos($migrateProFn, 'Database table update FAILED') !== false
+);
+check(
+    'Free->Pro path scans the body for [db: / Fatal / SQLSTATE markers',
+    strpos($migrateProFn, "*'[db:'*") !== false
+        && strpos($migrateProFn, "*'Fatal error'*") !== false
+        && strpos($migrateProFn, "*'SQLSTATE['*") !== false
+);
+
 echo "\n================ RESULT ================\n";
 echo "Passed: {$passed}, Failed: {$failures}\n";
 exit($failures === 0 ? 0 : 1);
