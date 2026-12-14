@@ -327,7 +327,7 @@ export function ServiceDetailScreen() {
   }
 
   const barTone =
-    percent >= 90 ? 'bg-destructive' : percent >= 70 ? 'bg-amber-500' : 'bg-primary'
+    percent >= 90 ? 'bg-destructive' : percent >= 70 ? 'bg-warning' : 'bg-brand'
 
   const configs = (data?.service_output ?? []).filter(
     (config) => config && config.type !== 'link' && typeof config.value === 'string',
@@ -348,7 +348,10 @@ export function ServiceDetailScreen() {
       ) : !username ? (
         <ErrorState title={t('service.notFound')} message={t('service.notFoundDesc')} />
       ) : service.isPending ? (
-        <ListSkeleton rows={4} />
+        <ListSkeleton
+          rows={4}
+          className="[&>*:nth-child(1)]:min-h-28 [&>*:nth-child(2)]:min-h-56 [&>*:nth-child(3)]:min-h-32 [&>*:nth-child(4)]:min-h-28"
+        />
       ) : service.isError && !cached ? (
         <ErrorState
           title={t('service.notFound')}
@@ -359,7 +362,7 @@ export function ServiceDetailScreen() {
       ) : !data ? (
         <Card>
           <CardContent className="space-y-3 pt-4">
-            <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-6 text-amber-700 dark:text-amber-400">
+            <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs leading-6 text-warning-foreground">
               <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden />
               <p>{t('service.offlineNotice')}</p>
             </div>
@@ -397,7 +400,7 @@ export function ServiceDetailScreen() {
               <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-muted/50 px-3 py-2">
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 text-xs font-medium">
-                    <Power className="size-3.5 text-primary" aria-hidden />
+                    <Power className="size-3.5 text-brand" aria-hidden />
                     {t('service.toggle')}
                   </p>
                   <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
@@ -428,7 +431,7 @@ export function ServiceDetailScreen() {
           <Card>
             <CardHeader className="flex-row items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2 text-sm">
-                <Gauge className="size-4 text-primary" aria-hidden />
+                <Gauge className="size-4 text-brand" aria-hidden />
                 {t('service.usage')}
               </CardTitle>
               <span className="text-[11px] font-medium text-muted-foreground">
@@ -499,7 +502,7 @@ export function ServiceDetailScreen() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-sm">
-                  <Wallet className="size-4 text-primary" aria-hidden />
+                  <Wallet className="size-4 text-brand" aria-hidden />
                   {t('service.extraTitle')}
                 </CardTitle>
               </CardHeader>
@@ -514,7 +517,7 @@ export function ServiceDetailScreen() {
                     className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <Gauge className="size-4 shrink-0 text-primary" aria-hidden />
+                      <Gauge className="size-4 shrink-0 text-brand" aria-hidden />
                       <span className="truncate">{t('service.extraVolume')}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
@@ -544,7 +547,7 @@ export function ServiceDetailScreen() {
                     className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <CalendarClock className="size-4 shrink-0 text-primary" aria-hidden />
+                      <CalendarClock className="size-4 shrink-0 text-brand" aria-hidden />
                       <span className="truncate">{t('service.extraTime')}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
@@ -572,7 +575,7 @@ export function ServiceDetailScreen() {
             <Card>
               <CardContent className="flex items-center justify-between gap-3 pt-4">
                 <span className="flex min-w-0 items-center gap-2 text-[11px] leading-5 text-muted-foreground">
-                  <AlertTriangle className="size-4 shrink-0 text-amber-500" aria-hidden />
+                  <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden />
                   <span className="min-w-0">{apiErrorMessage(extraOptions.error, t)}</span>
                 </span>
                 <Button
@@ -591,7 +594,7 @@ export function ServiceDetailScreen() {
           <Card>
             <CardHeader className="flex-row items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2 text-sm">
-                <Link2 className="size-4 text-primary" aria-hidden />
+                <Link2 className="size-4 text-brand" aria-hidden />
                 {t('service.subscription')}
               </CardTitle>
               {allowRotate ? (
@@ -617,7 +620,7 @@ export function ServiceDetailScreen() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-sm">
-                  <FileText className="size-4 text-primary" aria-hidden />
+                  <FileText className="size-4 text-brand" aria-hidden />
                   {t('service.configs')}
                 </CardTitle>
               </CardHeader>
@@ -656,7 +659,7 @@ export function ServiceDetailScreen() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="size-8 shrink-0"
+                            className="shrink-0"
                             aria-label={revealed ? t('common.close') : t('service.typePassword')}
                             onClick={() =>
                               setRevealedPasswords((current) => ({
@@ -675,7 +678,7 @@ export function ServiceDetailScreen() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-8 shrink-0"
+                          className="shrink-0"
                           aria-label={t('common.copy')}
                           onClick={() => void copyValue(config.value)}
                         >
@@ -692,7 +695,7 @@ export function ServiceDetailScreen() {
           <Card>
             <CardHeader className="flex-row items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2 text-sm">
-                <Pencil className="size-4 text-primary" aria-hidden />
+                <Pencil className="size-4 text-brand" aria-hidden />
                 {t('service.note')}
               </CardTitle>
               {allowNote ? (
@@ -726,7 +729,7 @@ export function ServiceDetailScreen() {
                 className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
               >
                 <span className="flex items-center gap-2">
-                  <Gift className="size-4 text-primary" aria-hidden />
+                  <Gift className="size-4 text-brand" aria-hidden />
                   {t('service.renew')}
                 </span>
                 <ChevronRight className="size-4 text-muted-foreground rtl:rotate-180" aria-hidden />
@@ -742,7 +745,7 @@ export function ServiceDetailScreen() {
                   className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
                 >
                   <span className="flex items-center gap-2">
-                    <MessageSquareWarning className="size-4 text-amber-500" aria-hidden />
+                    <MessageSquareWarning className="size-4 text-warning" aria-hidden />
                     {t('service.report')}
                   </span>
                   <ChevronRight className="size-4 text-muted-foreground rtl:rotate-180" aria-hidden />

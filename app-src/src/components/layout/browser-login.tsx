@@ -164,7 +164,7 @@ export function BrowserLogin({ variant = 'wall', onClose }: BrowserLoginProps) {
             ) : null}
             {/^[A-Za-z0-9_]{5,32}$/.test(botUsername) ? (
               <a
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary underline-offset-2 hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-brand underline-offset-2 hover:underline"
                 href={`https://t.me/${botUsername}`}
                 target="_blank"
                 rel="noopener noreferrer"

@@ -1,5 +1,5 @@
-import appMarkUrl from '../../assets/brand/app-mark.webp'
 import { cn } from '../../lib/cn'
+import { ZLoopMotif } from './ZLoopMotif'
 
 interface BrandMarkProps {
   /** Rendered edge length in px. */
@@ -13,27 +13,19 @@ interface BrandMarkProps {
 }
 
 /**
- * Compact ZaltiVPN mark, rendered from the generated app icon.
- *
- * The icon is a dark shield with green signal arcs on a transparent ground, so
- * it sits on a light rounded tile: that keeps the shield readable in both the
- * light and the dark theme (the SVG it replaced followed currentColor instead).
+ * Compact ZaltiVPN mark: the Z-loop motif (see ZLoopMotif) with fixed flat
+ * lemon/orange fills and dark keylines, so it reads unchanged on white/card
+ * in light theme and on charcoal in dark theme. No tile behind it.
  */
 export function BrandMark({ size = 32, className, label }: BrandMarkProps) {
   return (
-    <img
-      src={appMarkUrl}
-      width={size}
-      height={size}
-      loading="eager"
-      decoding="async"
-      alt={label ?? ''}
+    <ZLoopMotif
+      size={size}
+      variant="mark"
+      className={cn('shrink-0', className)}
       role={label ? 'img' : undefined}
+      aria-label={label || undefined}
       aria-hidden={label ? undefined : true}
-      className={cn(
-        'shrink-0 rounded-lg bg-white object-contain p-0.5 ring-1 ring-black/5',
-        className,
-      )}
       data-brand="mark"
     />
   )

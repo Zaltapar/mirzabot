@@ -84,7 +84,7 @@ export function SupportScreen() {
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-2 text-sm">
-                  <MessageSquareText className="size-4 text-primary" aria-hidden />
+                  <MessageSquareText className="size-4 text-brand" aria-hidden />
                   {t('support.reportTitle')}
                 </CardTitle>
               </CardHeader>
@@ -116,7 +116,7 @@ export function SupportScreen() {
                   </Button>
                 </div>
                 {ticketCode ? (
-                  <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-700 dark:text-emerald-400">
+                  <div className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/10 p-2.5 text-xs text-success-foreground">
                     <CheckCircle2 className="size-4 shrink-0" aria-hidden />
                     <span className="min-w-0 flex-1">{t('support.ticketCode')}</span>
                     <bdi dir="ltr" className="truncate font-mono font-semibold">
@@ -134,7 +134,7 @@ export function SupportScreen() {
               onClick={() => openTelegramLink(botLink)}
               className="mt-3 flex w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-start shadow-sm transition-colors hover:bg-muted"
             >
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-tint text-brand">
                 <MessageCircle className="size-4" aria-hidden />
               </span>
               <span className="min-w-0 flex-1">
@@ -153,7 +153,7 @@ export function SupportScreen() {
           {ticketsEnabled ? (
             <div className="mt-4">
               <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <LifeBuoy className="size-4 text-primary" aria-hidden />
+                <LifeBuoy className="size-4 text-brand" aria-hidden />
                 {t('support.tickets')}
               </h2>
               {tickets.isPending ? (
@@ -183,7 +183,7 @@ export function SupportScreen() {
                         <div className="flex items-center justify-between gap-2">
                           <p className="flex min-w-0 items-center gap-2 text-sm font-medium">
                             <MessageSquareText
-                              className="size-4 shrink-0 text-primary"
+                              className="size-4 shrink-0 text-brand"
                               aria-hidden
                             />
                             <span className="truncate">
@@ -209,8 +209,8 @@ export function SupportScreen() {
                           </p>
                         ) : null}
                         {ticket.result ? (
-                          <div className="mt-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-2.5">
-                            <p className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                          <div className="mt-2 rounded-xl border border-success/30 bg-success/5 p-2.5">
+                            <p className="text-[10px] font-medium text-success-foreground">
                               {t('support.answer')}
                             </p>
                             <p className="mt-1 whitespace-pre-line text-xs leading-5">

@@ -282,6 +282,7 @@ function mockTelegram() {
       setText(text) {
         this.text = text
       },
+      setParams(params) { (window.__mainButtonParams ??= []).push(params) },
       show() {
         this.isVisible = true
       },
@@ -339,6 +340,11 @@ async function waitForServer(url, timeoutMs = 30_000) {
   throw new Error(`Vite dev server did not start at ${url}`)
 }
 
+const pressMainButton = async (page) => {
+  await page.waitForFunction(() => window.Telegram?.WebApp?.MainButton?.isActive === true)
+  await page.evaluate(() => window.Telegram?.WebApp?.MainButton?.callback?.())
+}
+
 async function run() {
   const chromium = await loadPlaywright()
   const screenshotDir = process.env.SMOKE_SCREENSHOTS
@@ -378,6 +384,11 @@ async function run() {
           // Opaque origins have no localStorage.
         }
       }, lang)
+      if (process.env.SMOKE_FORCE_DARK === '1') {
+        await context.addInitScript((value) => {
+          try { localStorage.setItem('mirza.miniapp.theme.v2', value) } catch { /* opaque origin */ }
+        }, 'dark')
+      }
       await context.route('**/api/**', async (route) => {
         const request = route.request()
         const url = new URL(request.url())
@@ -434,6 +445,9 @@ async function run() {
       await dialog.waitFor()
       await dialog.getByText('From 1 to 30').waitFor()
       await dialog.getByText('5,000').first().waitFor()
+      await en.waitForFunction(() => (window.__mainButtonParams?.length ?? 0) > 0)
+      const mainParams = await en.evaluate(() => window.__mainButtonParams?.at(-1))
+      assert.deepEqual(mainParams, { color: '#F5E303', text_color: '#1C1B20' })
       await en.keyboard.press('Escape')
       await dialog.waitFor({ state: 'detached' })
     })
@@ -453,8 +467,13 @@ async function run() {
     await step('server insufficient balance is shown on confirm', async () => {
       state.extraMode = 'insufficient'
       const dialog = en.getByRole('dialog')
-      await dialog.getByRole('button', { name: 'Continue' }).click()
-      await dialog.getByRole('button', { name: 'Pay from wallet' }).click()
+      await en.waitForFunction(() => window.Telegram?.WebApp?.MainButton?.text === 'Continue')
+      await pressMainButton(en)
+      await en.waitForFunction(
+        () => window.Telegram?.WebApp?.MainButton?.text === 'Pay from wallet',
+      )
+      await snap(en, 'extra-sheet-step2-en')
+      await pressMainButton(en)
       await dialog.getByText('Your wallet balance is not enough.').waitFor()
       await dialog.getByText('Confirm purchase').waitFor()
     })
@@ -465,8 +484,8 @@ async function run() {
       await en.locator('#extra-amount').fill('1')
       await dialog.getByText('Shortfall').waitFor({ state: 'detached' })
       state.extraMode = 'success'
-      await dialog.getByRole('button', { name: 'Continue' }).click()
-      await dialog.getByRole('button', { name: 'Pay from wallet' }).click()
+      await pressMainButton(en)
+      await pressMainButton(en)
       await en.getByText('Extra volume purchased', { exact: true }).waitFor()
       await dialog.waitFor({ state: 'detached' })
       const request = state.requests.find((item) => item.action === 'extra_purchase')
@@ -481,8 +500,8 @@ async function run() {
       const dialog = en.getByRole('dialog')
       await dialog.waitFor()
       await en.locator('#extra-amount').fill('1')
-      await dialog.getByRole('button', { name: 'Continue' }).click()
-      await dialog.getByRole('button', { name: 'Pay from wallet' }).click()
+      await pressMainButton(en)
+      await pressMainButton(en)
       await dialog.getByText('Purchase failed; your money was refunded.').waitFor()
       await en.keyboard.press('Escape')
       await dialog.waitFor({ state: 'detached' })
@@ -502,7 +521,7 @@ async function run() {
       await dialog.getByText('7,200').first().waitFor()
       await dialog.getByText('Shortfall').waitFor()
       await dialog.getByText('2,200').first().waitFor()
-      await dialog.getByRole('button', { name: 'Continue' }).click()
+      await pressMainButton(en)
       await dialog.getByText('10% sale discount applied').first().waitFor()
       await dialog.getByText('7,200').first().waitFor()
       await snap(en, 'extra-sheet-sale-en')
@@ -519,14 +538,18 @@ async function run() {
         await input.fill(bad)
         await dialog.getByText('The amount is not valid.').waitFor()
         assert.equal(
-          await dialog.getByRole('button', { name: 'Continue' }).isDisabled(),
-          true,
+          await en.evaluate(() => window.Telegram?.WebApp?.MainButton?.isActive),
+          false,
           `${bad} must not be accepted`,
         )
       }
       await input.fill('2')
       await dialog.getByText('The amount is not valid.').waitFor({ state: 'detached' })
-      assert.equal(await dialog.getByRole('button', { name: 'Continue' }).isEnabled(), true)
+      await en.waitForFunction(() => window.Telegram?.WebApp?.MainButton?.isActive === true)
+      assert.equal(
+        await en.evaluate(() => window.Telegram?.WebApp?.MainButton?.isActive),
+        true,
+      )
       await en.keyboard.press('Escape')
       await dialog.waitFor({ state: 'detached' })
       state.sale = 0
@@ -543,10 +566,20 @@ async function run() {
       await dialog.getByText('Shortfall').waitFor()
       await dialog.getByRole('button', { name: 'Top up wallet' }).click()
       await en.locator('#topup-amount').waitFor()
+      assert.equal(
+        await en.evaluate(() => window.Telegram?.WebApp?.MainButton?.isVisible),
+        false,
+        'MainButton must hide while the nested top-up sheet is open',
+      )
       await snap(en, 'extra-sheet-topup-en')
       // Escape closes only the nested top-up sheet, leaving the extra sheet open.
       await en.keyboard.press('Escape')
       await en.locator('#topup-amount').waitFor({ state: 'detached' })
+      assert.equal(
+        await en.evaluate(() => window.Telegram?.WebApp?.MainButton?.isVisible),
+        true,
+        'MainButton must be restored after the nested top-up sheet closes',
+      )
       await en.locator('#extra-amount').waitFor()
       await en.keyboard.press('Escape')
       await dialog.waitFor({ state: 'detached' })
@@ -561,8 +594,8 @@ async function run() {
       const dialog = en.getByRole('dialog')
       await dialog.waitFor()
       await en.locator('#extra-amount').fill('1')
-      await dialog.getByRole('button', { name: 'Continue' }).click()
-      await dialog.getByRole('button', { name: 'Pay from wallet' }).click()
+      await pressMainButton(en)
+      await pressMainButton(en)
       await en
         .getByText(
           'The add-on was applied, but its payment record could not be saved. Please contact support.',
@@ -621,9 +654,16 @@ async function run() {
       await dialog.getByText('From 1 to 10,000').waitFor()
       await en.locator('#extra-amount').fill('10001')
       await dialog.getByText('The amount is not valid.').waitFor()
-      assert.equal(await dialog.getByRole('button', { name: 'Continue' }).isDisabled(), true)
+      assert.equal(
+        await en.evaluate(() => window.Telegram?.WebApp?.MainButton?.isActive),
+        false,
+      )
       await en.locator('#extra-amount').fill('10000')
-      assert.equal(await dialog.getByRole('button', { name: 'Continue' }).isEnabled(), true)
+      await en.waitForFunction(() => window.Telegram?.WebApp?.MainButton?.isActive === true)
+      assert.equal(
+        await en.evaluate(() => window.Telegram?.WebApp?.MainButton?.isActive),
+        true,
+      )
       await en.keyboard.press('Escape')
       await dialog.waitFor({ state: 'detached' })
       state.volumeMax = 100

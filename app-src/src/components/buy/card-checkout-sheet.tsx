@@ -273,7 +273,7 @@ export function CardCheckoutSheet({
                 <Link
                   to="/account"
                   onClick={onClose}
-                  className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-2 py-1 font-medium underline-offset-2 hover:underline"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-destructive/30 px-2 py-1 font-medium underline-offset-2 hover:underline"
                 >
                   {createErrorTarget === 'terms'
                     ? t('checkout.openAccount')
@@ -348,13 +348,13 @@ export function CardCheckoutSheet({
           <div className="space-y-2 rounded-2xl border border-border p-3">
             <div className="flex items-center gap-2 text-sm font-medium">
               {phase === 'delivered' ? (
-                <CheckCircle2 className="size-4 text-emerald-500" aria-hidden />
+                <CheckCircle2 className="size-4 text-success-foreground" aria-hidden />
               ) : phase === 'rejected' || phase === 'closed' ? (
                 <XCircle className="size-4 text-destructive" aria-hidden />
               ) : phase === 'held' ? (
-                <AlertTriangle className="size-4 text-amber-500" aria-hidden />
+                <AlertTriangle className="size-4 text-warning" aria-hidden />
               ) : (
-                <Clock className="size-4 text-primary" aria-hidden />
+                <Clock className="size-4 text-brand" aria-hidden />
               )}
               {phase === 'delivered'
                 ? t('checkout.cardConfirmedTitle')

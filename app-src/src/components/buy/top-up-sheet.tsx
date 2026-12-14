@@ -229,7 +229,7 @@ export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
                       setAmountInput(String(preset))
                       haptic.selection()
                     }}
-                    className="rounded-full border border-border bg-background px-2.5 py-1 text-[11px] tabular-nums transition-colors hover:bg-muted"
+                    className="min-h-11 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] tabular-nums transition-colors hover:bg-muted"
                   >
                     {formatToman(preset, lang)}
                   </button>
@@ -257,11 +257,11 @@ export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
                     }}
                     className={cn(
                       'flex w-full items-center gap-3 rounded-xl border p-3 text-start transition-colors',
-                      selected ? 'border-primary bg-primary/5' : 'border-border bg-background hover:bg-muted',
+                      selected ? 'border-brand bg-brand-tint' : 'border-border bg-background hover:bg-muted',
                       disabled && 'cursor-not-allowed opacity-50',
                     )}
                   >
-                    <Icon className="size-5 shrink-0 text-primary" aria-hidden />
+                    <Icon className="size-5 shrink-0 text-brand" aria-hidden />
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-medium">{t(label)}</span>
                       <span className="block text-[11px] text-muted-foreground">
@@ -353,9 +353,9 @@ export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-sm font-medium">
                   {confirmed ? (
-                    <CheckCircle2 className="size-4 text-emerald-500" aria-hidden />
+                    <CheckCircle2 className="size-4 text-success-foreground" aria-hidden />
                   ) : (
-                    <Clock className="size-4 text-primary" aria-hidden />
+                    <Clock className="size-4 text-brand" aria-hidden />
                   )}
                   {confirmed ? t('topup.confirmed') : t('topup.waiting')}
                 </span>

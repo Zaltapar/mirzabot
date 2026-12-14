@@ -60,16 +60,16 @@ export function SubscriptionBlock({ link: rawLink, cached = false, showQr = true
         <Button
           variant="ghost"
           size="icon"
-          className="size-8 shrink-0"
+          className="shrink-0"
           aria-label={t('service.copyLink')}
           onClick={() => void copy()}
         >
-          {copied ? <Check className="size-4 text-emerald-500" aria-hidden /> : <Copy className="size-4" aria-hidden />}
+          {copied ? <Check className="size-4 text-success-foreground" aria-hidden /> : <Copy className="size-4" aria-hidden />}
         </Button>
         <Button
           variant="ghost"
           size="icon"
-          className="size-8 shrink-0"
+          className="shrink-0"
           aria-label={t('service.openLink')}
           onClick={() => {
             haptic.selection()
@@ -90,7 +90,7 @@ export function SubscriptionBlock({ link: rawLink, cached = false, showQr = true
               size={168}
               level="M"
               bgColor="#ffffff"
-              fgColor="#0b1220"
+              fgColor="#1C1B20"
               marginSize={1}
               title={t('service.qr')}
             />
@@ -110,7 +110,7 @@ export function SubscriptionBlock({ link: rawLink, cached = false, showQr = true
               onClick={() => haptic.selection()}
               className="flex min-w-0 flex-col items-center gap-1 rounded-xl border border-border bg-background px-1 py-2 text-[10px] font-medium transition-colors hover:bg-muted active:opacity-70"
             >
-              <Smartphone className="size-4 text-primary" aria-hidden />
+              <Smartphone className="size-4 text-brand" aria-hidden />
               <bdi dir="ltr" className="w-full truncate text-center">
                 {client.label}
               </bdi>

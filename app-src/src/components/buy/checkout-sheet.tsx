@@ -217,6 +217,52 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               : t('checkout.title')
         }
         description={isRenew ? item.renewUsername : item.title}
+        footer={
+          outcome ? undefined : (
+            <div className="space-y-2">
+              <SummaryRow label={t('checkout.price')} strong>
+                <Amount value={item.price} />
+              </SummaryRow>
+              {!inTelegram ? (
+                <>
+                  <Button
+                    className="w-full"
+                    size="lg"
+                    onClick={primaryAction}
+                    disabled={primaryDisabled}
+                  >
+                    {checkout.isPending
+                      ? t('checkout.processing')
+                      : needsTopUp
+                        ? isRenew
+                          ? t('checkout.topUp')
+                          : t('checkout.cardPay')
+                        : isRenew
+                          ? t('checkout.renew')
+                          : t('checkout.pay')}
+                  </Button>
+                  {!isRenew && !needsTopUp && item.price > 0 ? (
+                    <Button
+                      variant="outline"
+                      className="w-full"
+                      onClick={() => setCardOpen(true)}
+                      disabled={checkout.isPending || usernameInvalid}
+                    >
+                      <CreditCard className="size-4" aria-hidden />
+                      {t('checkout.cardPay')}
+                    </Button>
+                  ) : null}
+                  {needsTopUp ? (
+                    <Button variant="secondary" className="w-full" onClick={() => setTopUpOpen(true)}>
+                      <Wallet className="size-4" aria-hidden />
+                      {t('checkout.topUp')}
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          )
+        }
       >
         {outcome ? (
           outcome.kind === 'renew' ? (
@@ -243,7 +289,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
                   </SummaryRow>
                 ) : null}
                 {outcome.result.warning ? (
-                  <p className="mt-2 rounded-xl bg-amber-500/10 p-2 text-[11px] leading-5 text-amber-700 dark:text-amber-400">
+                  <p className="mt-2 rounded-xl bg-warning/10 p-2 text-[11px] leading-5 text-warning-foreground">
                     {outcome.result.warning === 'bookkeeping_failed'
                       ? t('checkout.bookkeepingWarning')
                       : outcome.result.warning}
@@ -326,11 +372,6 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               <SummaryRow label={t('plans.duration')}>
                 {durationLabel(item.timeDays, t, lang)}
               </SummaryRow>
-              <div className="mt-1 border-t border-border pt-1">
-                <SummaryRow label={t('checkout.price')} strong>
-                  <Amount value={item.price} />
-                </SummaryRow>
-              </div>
             </div>
 
             {!isRenew && item.country.is_username ? (
@@ -382,7 +423,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
                   {t('checkout.balance')}
                 </span>
                 {userInfo.isPending ? (
-                  <Skeleton className="h-4 w-20" />
+                  <Skeleton className="h-5 w-20" />
                 ) : balance !== null ? (
                   <Amount value={balance} />
                 ) : (
@@ -392,7 +433,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
                 )}
               </div>
               {needsTopUp ? (
-                <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-400">
+                <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-warning/10 p-2.5 text-xs text-warning-foreground">
                   <span>{t('checkout.shortfall')}</span>
                   <Amount value={shortfall} className="font-semibold" />
                 </div>
@@ -412,7 +453,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
                   <Link
                     to="/account"
                     onClick={onClose}
-                    className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-2 py-1 font-medium underline-offset-2 hover:underline"
+                    className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-destructive/30 px-2 py-1 font-medium underline-offset-2 hover:underline"
                   >
                     {errorTarget === 'terms'
                       ? t('checkout.openAccount')
@@ -422,43 +463,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               </div>
             ) : null}
 
-            {!inTelegram ? (
-              <div className="space-y-2">
-                <Button
-                  className="w-full"
-                  size="lg"
-                  onClick={primaryAction}
-                  disabled={primaryDisabled}
-                >
-                  {checkout.isPending
-                    ? t('checkout.processing')
-                    : needsTopUp
-                      ? isRenew
-                        ? t('checkout.topUp')
-                        : t('checkout.cardPay')
-                      : isRenew
-                        ? t('checkout.renew')
-                        : t('checkout.pay')}
-                </Button>
-                {!isRenew && !needsTopUp && item.price > 0 ? (
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => setCardOpen(true)}
-                    disabled={checkout.isPending || usernameInvalid}
-                  >
-                    <CreditCard className="size-4" aria-hidden />
-                    {t('checkout.cardPay')}
-                  </Button>
-                ) : null}
-                {needsTopUp ? (
-                  <Button variant="secondary" className="w-full" onClick={() => setTopUpOpen(true)}>
-                    <Wallet className="size-4" aria-hidden />
-                    {t('checkout.topUp')}
-                  </Button>
-                ) : null}
-              </div>
-            ) : (
+            {inTelegram ? (
               <div className="space-y-2">
                 {!isRenew && !needsTopUp && item.price > 0 ? (
                   <Button
@@ -478,7 +483,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
                   </Button>
                 ) : null}
               </div>
-            )}
+            ) : null}
           </div>
         )}
       </Sheet>

@@ -17,7 +17,7 @@ export function AgentEntry({ className }: { className?: string }) {
         className,
       )}
     >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-tint text-brand">
         <Store className="size-4" aria-hidden />
       </span>
       <span className="min-w-0 flex-1">

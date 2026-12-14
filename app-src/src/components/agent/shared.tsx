@@ -18,7 +18,7 @@ export function AgentSection({ title, icon: Icon, action, children, className }:
     <Card className={className}>
       <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
         <CardTitle className="flex min-w-0 items-center gap-2 text-sm">
-          <Icon className="size-4 shrink-0 text-primary" aria-hidden />
+          <Icon className="size-4 shrink-0 text-brand" aria-hidden />
           <span className="truncate">{title}</span>
         </CardTitle>
         {action ? <div className="shrink-0">{action}</div> : null}

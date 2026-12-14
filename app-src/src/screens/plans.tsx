@@ -52,7 +52,7 @@ function Chip({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+        'rounded-full border px-3 min-h-11 py-2.5 text-xs font-medium transition-colors',
         active
           ? 'border-primary bg-primary text-primary-foreground'
           : 'border-border bg-card text-foreground hover:bg-muted',
@@ -75,7 +75,7 @@ function FilterSection({
   return (
     <section className="space-y-2">
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
-        <Icon className="size-4 text-primary" aria-hidden />
+        <Icon className="size-4 text-brand" aria-hidden />
         {title}
       </h2>
       <div className="flex flex-wrap gap-2">{children}</div>
@@ -196,7 +196,7 @@ function CustomPlanForm({
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <SlidersHorizontal className="size-4 text-primary" aria-hidden />
+          <SlidersHorizontal className="size-4 text-brand" aria-hidden />
           {t('plans.custom')}
         </CardTitle>
         <p className="text-xs text-muted-foreground">{t('plans.customDesc')}</p>
@@ -362,9 +362,9 @@ export function PlansScreen() {
   return (
     <Page title={t('plans.title')} subtitle={t('plans.subtitle')}>
       {renewUsername ? (
-        <div className="mb-3 rounded-2xl border border-primary/30 bg-primary/5 p-3">
+        <div className="mb-3 rounded-2xl border border-brand/30 bg-brand-tint p-3">
           <p className="flex items-center gap-2 text-sm font-semibold">
-            <RefreshCw className="size-4 shrink-0 text-primary" aria-hidden />
+            <RefreshCw className="size-4 shrink-0 text-brand" aria-hidden />
             {t('plans.renewBanner', { username: renewUsername })}
           </p>
           <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
@@ -422,7 +422,7 @@ export function PlansScreen() {
                   className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 text-start shadow-sm transition-colors hover:bg-muted active:opacity-80"
                 >
                   <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
-                    <Globe2 className="size-4 shrink-0 text-primary" aria-hidden />
+                    <Globe2 className="size-4 shrink-0 text-brand" aria-hidden />
                     <span className="truncate">{item.name}</span>
                   </span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
@@ -441,16 +441,16 @@ export function PlansScreen() {
             }}
             className="flex w-full items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm"
           >
-            <Globe2 className="size-4 shrink-0 text-primary" aria-hidden />
+            <Globe2 className="size-4 shrink-0 text-brand" aria-hidden />
             <span className="min-w-0 flex-1 truncate text-start font-medium">{country.name}</span>
             <span className="text-[11px] text-muted-foreground">{t('plans.change')}</span>
           </button>
 
           {categories.isPending ? (
             <div className="flex gap-2">
-              <Skeleton className="h-7 w-16 rounded-full" />
-              <Skeleton className="h-7 w-20 rounded-full" />
-              <Skeleton className="h-7 w-14 rounded-full" />
+              <Skeleton className="h-11 w-16 rounded-full" />
+              <Skeleton className="h-11 w-20 rounded-full" />
+              <Skeleton className="h-11 w-14 rounded-full" />
             </div>
           ) : categories.isError ? (
             <p className="flex items-center gap-2 text-[11px] text-destructive">
@@ -487,8 +487,8 @@ export function PlansScreen() {
 
           {timeRanges.isPending ? (
             <div className="flex gap-2">
-              <Skeleton className="h-7 w-16 rounded-full" />
-              <Skeleton className="h-7 w-20 rounded-full" />
+              <Skeleton className="h-11 w-16 rounded-full" />
+              <Skeleton className="h-11 w-20 rounded-full" />
             </div>
           ) : timeRanges.isError ? (
             <p className="flex items-center gap-2 text-[11px] text-destructive">
@@ -533,10 +533,10 @@ export function PlansScreen() {
                   haptic.selection()
                   setCustomOpen(true)
                 }}
-                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-dashed border-primary/50 bg-primary/5 p-4 text-start transition-colors hover:bg-primary/10"
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-dashed border-brand/50 bg-brand-tint p-4 text-start transition-colors hover:bg-brand/10"
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <SlidersHorizontal className="size-4 shrink-0 text-primary" aria-hidden />
+                  <SlidersHorizontal className="size-4 shrink-0 text-brand" aria-hidden />
                   <span className="min-w-0">
                     <span className="block text-sm font-medium">{t('plans.custom')}</span>
                     <span className="block truncate text-[11px] text-muted-foreground">
@@ -544,7 +544,7 @@ export function PlansScreen() {
                     </span>
                   </span>
                 </span>
-                <ChevronRight className="size-4 shrink-0 text-primary rtl:rotate-180" aria-hidden />
+                <ChevronRight className="size-4 shrink-0 text-brand rtl:rotate-180" aria-hidden />
               </button>
             )
           ) : null}
