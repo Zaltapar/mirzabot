@@ -83,7 +83,7 @@ function SectionHeader({
   return (
     <CardHeader className="pb-2">
       <CardTitle className="flex items-center gap-2 text-sm">
-        <Icon className="size-4 shrink-0 text-primary" aria-hidden />
+        <Icon className="size-4 shrink-0 text-brand" aria-hidden />
         <span className="min-w-0 truncate">{title}</span>
         {help}
         {trailing ? <span className="ms-auto shrink-0">{trailing}</span> : null}
@@ -286,7 +286,7 @@ export function AccountScreen() {
                 ) : (
                   <span
                     aria-hidden
-                    className="flex size-14 shrink-0 items-center justify-center rounded-full bg-primary/10 text-lg font-bold text-primary"
+                    className="flex size-14 shrink-0 items-center justify-center rounded-full bg-brand-tint text-lg font-bold text-brand"
                   >
                     {initials}
                   </span>
@@ -556,7 +556,7 @@ export function AccountScreen() {
                     </div>
                     {!terms.data.accepted ? (
                       <div className="mt-2 space-y-2">
-                        <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                        <p className="text-[11px] text-warning-foreground">
                           {t('account.termsRequired')}
                         </p>
                         <Button
@@ -712,7 +712,7 @@ export function AccountScreen() {
             onClick={() => haptic.selection()}
             className="flex items-center gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted"
           >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-tint text-brand">
               <History className="size-4" aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
@@ -733,7 +733,7 @@ export function AccountScreen() {
             onClick={() => haptic.selection()}
             className="flex items-center gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted"
           >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-tint text-brand">
               <LifeBuoy className="size-4" aria-hidden />
             </span>
             <span className="min-w-0 flex-1">

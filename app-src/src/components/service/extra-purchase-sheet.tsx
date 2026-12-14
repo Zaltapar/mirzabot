@@ -11,7 +11,8 @@ import { clearIdempotencyKeys, persistentIdempotencyKey } from '../../lib/idempo
 import { discountedPrice, extraPrice } from '../../lib/pricing'
 import { queryKeys, useUserInfo } from '../../lib/queries'
 import { purchaseExtra, type ExtraType } from '../../lib/service-actions'
-import { haptic } from '../../lib/telegram'
+import { haptic, isTelegram } from '../../lib/telegram'
+import { useMainButton } from '../../lib/use-telegram'
 import type { ExtraOptions, ExtraPurchaseResult } from '../../lib/types'
 import { Amount } from '../ui/amount'
 import { Button } from '../ui/button'
@@ -80,6 +81,7 @@ export function ExtraPurchaseSheet({
   const perUnit = isTime ? t('service.extraTimeUnitOne') : t('service.extraVolumeUnit')
   const Icon = type === 'volume' ? Gauge : CalendarClock
 
+  const inTelegram = isTelegram()
   const [amountInput, setAmountInput] = useState(String(Math.max(1, offer.min)))
   const [confirming, setConfirming] = useState(false)
   const [topUpOpen, setTopUpOpen] = useState(false)
@@ -141,13 +143,31 @@ export function ExtraPurchaseSheet({
     },
   })
 
+  useMainButton(
+    topUpOpen
+      ? null
+      : confirming
+        ? {
+            text: purchase.isPending ? t('service.extraProcessing') : t('service.extraPay'),
+            enabled: amountValid && !purchase.isPending,
+            progress: purchase.isPending,
+            onClick: () => purchase.mutate(),
+          }
+        : {
+            text: t('service.extraContinue'),
+            enabled: amountValid,
+            progress: false,
+            onClick: () => setConfirming(true),
+          },
+  )
+
   const serverShortfall = purchase.isError ? errorShortfall(purchase.error) : null
   const shownShortfall = serverShortfall ?? shortfall
   const title = type === 'volume' ? t('service.extraVolume') : t('service.extraTime')
 
   const shortfallBanner =
     shownShortfall > 0 ? (
-      <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-400">
+      <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 p-2.5 text-xs text-warning-foreground">
         <span className="flex items-center gap-1.5">
           <Wallet className="size-3.5 shrink-0" aria-hidden />
           {t('service.extraShortfall')}
@@ -158,7 +178,7 @@ export function ExtraPurchaseSheet({
             type="button"
             onClick={() => setTopUpOpen(true)}
             disabled={purchase.isPending}
-            className="rounded-lg border border-current/30 px-2 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-80 disabled:opacity-50"
+            className="inline-flex min-h-11 items-center rounded-lg border border-current/30 px-2 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-80 disabled:opacity-50"
           >
             {t('checkout.topUp')}
           </button>
@@ -175,35 +195,39 @@ export function ExtraPurchaseSheet({
         title={confirming ? t('service.extraConfirmTitle') : title}
         description={username}
         footer={
-          <div className="flex gap-2">
-            {confirming ? (
-              <Button
-                variant="outline"
-                className="flex-1"
-                onClick={() => setConfirming(false)}
-                disabled={purchase.isPending}
-              >
-                {t('common.back')}
-              </Button>
-            ) : null}
-            {confirming ? (
-              <Button
-                className="flex-1"
-                onClick={() => purchase.mutate()}
-                disabled={purchase.isPending || !amountValid}
-              >
-                {purchase.isPending ? t('service.extraProcessing') : t('service.extraPay')}
-              </Button>
-            ) : (
-              <Button
-                className="flex-1"
-                onClick={() => setConfirming(true)}
-                disabled={!amountValid}
-              >
-                {t('service.extraContinue')}
-              </Button>
-            )}
-          </div>
+          !inTelegram || confirming ? (
+            <div className="flex gap-2">
+              {confirming ? (
+                <Button
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setConfirming(false)}
+                  disabled={purchase.isPending}
+                >
+                  {t('common.back')}
+                </Button>
+              ) : null}
+              {!inTelegram ? (
+                confirming ? (
+                  <Button
+                    className="flex-1"
+                    onClick={() => purchase.mutate()}
+                    disabled={purchase.isPending || !amountValid}
+                  >
+                    {purchase.isPending ? t('service.extraProcessing') : t('service.extraPay')}
+                  </Button>
+                ) : (
+                  <Button
+                    className="flex-1"
+                    onClick={() => setConfirming(true)}
+                    disabled={!amountValid}
+                  >
+                    {t('service.extraContinue')}
+                  </Button>
+                )
+              ) : null}
+            </div>
+          ) : undefined
         }
       >
         {confirming ? (

@@ -126,6 +126,7 @@ function mockTelegram(user) {
       setText(text) {
         this.text = text
       },
+      setParams(params) { (window.__mainButtonParams ??= []).push(params) },
       show() {
         this.isVisible = true
       },
@@ -475,6 +476,11 @@ async function openContext(browser, { state, user, lang, locale }) {
       }
     }, lang)
   }
+  if (process.env.SMOKE_FORCE_DARK === '1') {
+    await context.addInitScript((value) => {
+      try { localStorage.setItem('mirza.miniapp.theme.v2', value) } catch { /* opaque origin */ }
+    }, 'dark')
+  }
   const requests = []
   await context.route('**/api/**', async (route) => {
     const request = route.request()
@@ -545,6 +551,12 @@ async function selectPanelAndPlan(page, planName = 'Plan 30GB') {
 // ---------------------------------------------------------------------------
 async function run() {
   const chromium = await loadPlaywright()
+  const screenshotDir = process.env.SMOKE_SCREENSHOTS
+  if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true })
+  const snap = async (page, name) => {
+    if (!screenshotDir) return
+    await page.screenshot({ path: path.join(screenshotDir, `${name}.png`), fullPage: true })
+  }
   const vite = spawn(
     path.join(appRoot, 'node_modules', '.bin', 'vite'),
     ['--host', '127.0.0.1', '--port', String(PORT), '--strictPort'],
@@ -604,16 +616,18 @@ async function run() {
       assert.equal(await dialog.count(), 1, 'pending checkout was dismissed')
 
       await page.getByRole('button', { name: 'View service' }).waitFor({ timeout: 15_000 })
-      const successArt = page.locator('img[data-brand="purchase-success"]')
+      const successArt = page.locator('[data-brand="purchase-success"]')
       assert.equal(await successArt.count(), 1, 'purchase success art missing')
+      await snap(page, 'purchase-success-en')
       assert.equal(
         await successArt.getAttribute('aria-hidden'),
         'true',
         'purchase success art must be decorative',
       )
+      const successBox = await successArt.boundingBox()
       assert.ok(
-        await successArt.evaluate((image) => image.complete && image.naturalWidth > 0),
-        'purchase success art failed to load',
+        successBox && successBox.width > 0 && successBox.height > 0,
+        'purchase success art failed to render',
       )
       const purchaseRequests = requests.filter((request) => request.action === 'purchase')
       assert.equal(purchaseRequests.length, 2, 'expected two purchase attempts')
@@ -638,23 +652,22 @@ async function run() {
       await page.goto(`${BASE_URL}/`)
       await page.getByRole('navigation', { name: 'ZaltiVPN' }).waitFor()
 
-      const mark = page.locator('header img[data-brand="mark"]')
+      const mark = page.locator('header [data-brand="mark"]')
       await mark.waitFor()
-      assert.ok(
-        await mark.evaluate((image) => image.complete && image.naturalWidth > 0),
-        'header brand mark failed to load',
-      )
+      const box = await mark.boundingBox()
+      assert.ok(box && box.width > 0 && box.height > 0, 'header brand mark failed to render')
 
-      const emptyArt = page.locator('img[data-brand="empty-service"]')
+      const emptyArt = page.locator('[data-brand="empty-service"]')
       await emptyArt.waitFor()
       assert.equal(
         await emptyArt.getAttribute('aria-hidden'),
         'true',
         'empty-state art must be decorative',
       )
+      const emptyBox = await emptyArt.boundingBox()
       assert.ok(
-        await emptyArt.evaluate((image) => image.complete && image.naturalWidth > 0),
-        'empty-state art failed to load',
+        emptyBox && emptyBox.width > 0 && emptyBox.height > 0,
+        'empty-state art failed to render',
       )
 
       const body = await page.locator('body').innerText()

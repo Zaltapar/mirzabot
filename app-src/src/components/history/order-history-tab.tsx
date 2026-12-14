@@ -43,7 +43,7 @@ function OrderCard({ item }: { item: OrderHistoryItem }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-2 text-sm font-medium">
-            <Icon className="size-4 shrink-0 text-primary" aria-hidden />
+            <Icon className="size-4 shrink-0 text-brand" aria-hidden />
             <span className="truncate">{product}</span>
           </p>
           <bdi

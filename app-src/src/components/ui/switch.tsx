@@ -19,18 +19,22 @@ export function Switch({ checked, onCheckedChange, disabled, pending, label }: S
       aria-busy={pending || undefined}
       disabled={disabled || pending}
       onClick={() => onCheckedChange(!checked)}
-      className={cn(
-        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50',
-        checked ? 'bg-primary' : 'bg-muted',
-      )}
+      className="inline-flex min-h-11 shrink-0 items-center disabled:opacity-50"
     >
       <span
         className={cn(
-          'absolute top-0.5 size-5 rounded-full bg-white shadow transition-all',
-          pending && 'animate-pulse',
-          checked ? 'start-[calc(100%-1.375rem)]' : 'start-0.5',
+          'relative h-7 w-12 shrink-0 rounded-full transition-colors',
+          checked ? 'bg-primary' : 'bg-muted',
         )}
-      />
+      >
+        <span
+          className={cn(
+            'absolute top-1/2 size-6 -translate-y-1/2 rounded-full shadow transition-all',
+            pending && 'animate-pulse',
+            checked ? 'bg-primary-foreground start-[calc(100%-1.75rem)]' : 'bg-white start-1',
+          )}
+        />
+      </span>
     </button>
   )
 }

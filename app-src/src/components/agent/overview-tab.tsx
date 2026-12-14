@@ -29,7 +29,7 @@ function SalesSeries({ series }: { series: AgentStatsDay[] }) {
             <div
               key={day.date}
               title={`${day.date} · ${day.orders} · ${day.amount}`}
-              className="flex-1 rounded-t bg-primary/70"
+              className="flex-1 rounded-t bg-brand"
               style={{ height: `${Math.max(day.amount > 0 ? 8 : 2, Math.round(ratio * 100))}%` }}
             />
           )
@@ -109,7 +109,7 @@ export function AgentOverviewTab() {
         <CardContent className="p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 text-sm font-semibold">
-              <ShieldCheck className="size-4 text-primary" aria-hidden />
+              <ShieldCheck className="size-4 text-brand" aria-hidden />
               {t('agent.role')}
             </span>
             <Badge>{roleLabel}</Badge>

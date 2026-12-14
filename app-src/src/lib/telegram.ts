@@ -329,6 +329,9 @@ export function showMainButton({
   enabled = true,
   progress = false,
 }: MainButtonOptions): () => void {
+  const rootStyle = getComputedStyle(document.documentElement)
+  const mainBg = rootStyle.getPropertyValue('--primary').trim()
+  const mainFg = rootStyle.getPropertyValue('--primary-foreground').trim()
   if (sdkActive) {
     try {
       mainButton.setText(text)
@@ -337,6 +340,7 @@ export function showMainButton({
       if (progress) mainButton.showLoader()
       else mainButton.hideLoader()
       const off = mainButton.onClick(onClick)
+      safe(() => mainButton.setParams({ bgColor: mainBg as `#${string}`, textColor: mainFg as `#${string}` }))
       mainButton.show()
       return () => {
         off()
@@ -352,6 +356,7 @@ export function showMainButton({
 
   safe(() => {
     button.setText(text)
+    button.setParams?.({ color: mainBg, text_color: mainFg })
     if (enabled) button.enable()
     else button.disable()
     if (progress) button.showProgress()

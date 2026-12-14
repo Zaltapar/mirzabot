@@ -200,11 +200,11 @@ export function HomeScreen() {
             <Link
               to="/wallet"
               onClick={() => haptic.selection()}
-              className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition-colors hover:bg-muted"
+              className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium shadow-sm transition-colors hover:bg-muted"
             >
-              <Wallet className="size-3.5 shrink-0 text-primary" aria-hidden />
+              <Wallet className="size-3.5 shrink-0 text-brand" aria-hidden />
               {userInfo.isPending ? (
-                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-4 w-16 rounded-full" />
               ) : userInfo.isError || balance === null ? (
                 <span className="text-muted-foreground">{t('common.retry')}</span>
               ) : (
@@ -218,7 +218,7 @@ export function HomeScreen() {
             <Link
               to="/services"
               onClick={() => haptic.selection()}
-              className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
             >
               {t('home.servicesCount', { count: formatNumber(servicesTotal, lang) })}
               <ChevronRight className="size-3.5 rtl:rotate-180" aria-hidden />
@@ -226,7 +226,7 @@ export function HomeScreen() {
           </div>
 
           {invoices.isPending ? (
-            <Skeleton className="h-44 w-full rounded-2xl" />
+            <Skeleton className="h-[198px] w-full rounded-2xl" />
           ) : invoices.isError ? (
             <ErrorState
               title={t('errors.title')}
@@ -283,7 +283,7 @@ export function HomeScreen() {
                       </span>
                     </div>
                     {service.isPending ? (
-                      <Skeleton className="mt-2 h-3 w-32" />
+                      <Skeleton className="mt-2 h-4 w-32 rounded-md" />
                     ) : service.isError ? (
                       <p className="mt-2 text-[11px] text-muted-foreground">
                         {apiErrorMessage(service.error, t)}
@@ -351,7 +351,7 @@ export function HomeScreen() {
                 ) : (
                   <Link
                     to="/plans"
-                    className="inline-flex h-9 items-center rounded-xl bg-primary px-4 text-xs font-medium text-primary-foreground"
+                    className="inline-flex min-h-11 items-center rounded-xl bg-primary px-4 text-xs font-medium text-primary-foreground"
                   >
                     {t('home.quickPlans')}
                   </Link>
@@ -389,7 +389,7 @@ export function HomeScreen() {
               onClick={() => void copySubLink()}
               className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card p-3 text-[11px] font-medium shadow-sm transition-colors hover:bg-muted active:opacity-80 disabled:opacity-50"
             >
-              <Copy className="size-4 text-primary" aria-hidden />
+              <Copy className="size-4 text-brand" aria-hidden />
               {t('home.copySub')}
             </button>
             <Link
@@ -397,7 +397,7 @@ export function HomeScreen() {
               onClick={() => haptic.selection()}
               className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card p-3 text-[11px] font-medium shadow-sm transition-colors hover:bg-muted active:opacity-80"
             >
-              <CreditCard className="size-4 text-primary" aria-hidden />
+              <CreditCard className="size-4 text-brand" aria-hidden />
               {t('home.quickServices')}
             </Link>
           </div>
@@ -409,7 +409,7 @@ export function HomeScreen() {
             onClick={() => haptic.selection()}
             className="mt-3 flex items-center gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted"
           >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-tint text-brand">
               <LifeBuoy className="size-4" aria-hidden />
             </span>
             <span className="min-w-0 flex-1">

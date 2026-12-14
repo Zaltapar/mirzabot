@@ -248,6 +248,7 @@ function mockTelegram() {
         setText(text) {
           this.text = text
         },
+        setParams(params) { (window.__mainButtonParams ??= []).push(params) },
         show() {
           this.isVisible = true
         },
@@ -332,6 +333,11 @@ async function openContext(browser, lang) {
       // Opaque origins have no localStorage.
     }
   }, lang)
+  if (process.env.SMOKE_FORCE_DARK === '1') {
+    await context.addInitScript((value) => {
+      try { localStorage.setItem('mirza.miniapp.theme.v2', value) } catch { /* opaque origin */ }
+    }, 'dark')
+  }
   await context.route('**/api/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -420,13 +426,20 @@ async function run() {
     // ------------------------------------------------------------------
     const { context: enContext, page: en } = await openContext(browser, 'en')
     await en.goto(`${BASE_URL}/plans`)
-    await selectPanelAndPlan(en)
+    await en.getByText('Panel One', { exact: true }).waitFor()
+    await en.getByText('Panel One', { exact: true }).click()
+    await en.getByText('Plan 30GB', { exact: true }).waitFor()
+    await snap(en, 'plans-en')
+    await en.getByText('Plan 30GB', { exact: true }).click()
     await en.getByRole('dialog').waitFor()
+    await snap(en, 'checkout-open-en')
 
     await step('short balance offers card payment as the primary choice', async () => {
       await en.getByText('Shortfall', { exact: true }).waitFor()
       const mainText = await en.evaluate(() => window.Telegram?.WebApp?.MainButton?.text)
       assert.equal(mainText, 'Pay the full amount by card-to-card')
+      const mainParams = await en.evaluate(() => window.__mainButtonParams?.at(-1))
+      assert.deepEqual(mainParams, { color: '#F5E303', text_color: '#1C1B20' })
       await en.getByRole('button', { name: 'Top up wallet' }).waitFor()
     })
 
@@ -694,8 +707,11 @@ async function run() {
     await fa.goto(`${BASE_URL}/plans`)
     await fa.getByText('Panel One', { exact: true }).waitFor()
     await fa.getByText('Panel One', { exact: true }).click()
+    await fa.getByText('Plan 30GB', { exact: true }).waitFor()
+    await snap(fa, 'plans-fa')
     await fa.getByText('Plan 30GB', { exact: true }).click()
     await fa.getByRole('dialog').waitFor()
+    await snap(fa, 'checkout-open-fa')
 
     await step('card checkout renders RTL in Persian and copies normalized digits', async () => {
       assert.equal(await fa.evaluate(() => document.documentElement.dir), 'rtl')

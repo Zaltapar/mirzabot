@@ -397,6 +397,11 @@ async function run() {
           // Opaque origins have no localStorage.
         }
       }, lang)
+      if (process.env.SMOKE_FORCE_DARK === '1') {
+        await context.addInitScript((value) => {
+          try { localStorage.setItem('mirza.miniapp.theme.v2', value) } catch { /* opaque origin */ }
+        }, 'dark')
+      }
       await context.route('**/api/**', async (route) => {
         const request = route.request()
         const url = new URL(request.url())
@@ -730,6 +735,9 @@ async function run() {
       await en.getByRole('button', { name: 'Top up' }).click()
       const dialog = en.getByRole('dialog')
       await dialog.waitFor()
+      await dialog.getByRole('button', { name: 'Continue to payment' }).waitFor()
+      await delay(500)
+      await snap(en, 'wallet-topup-open-en')
       await dialog.getByRole('button', { name: 'Continue to payment' }).click()
       await en.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
       await en.getByText('Mirza Support', { exact: true }).waitFor()

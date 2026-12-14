@@ -37,20 +37,20 @@
 :root {
   color-scheme: light;
 
-  --tg-theme-bg-color: #f4f6fb;
-  --tg-theme-secondary-bg-color: #ffffff;
-  --tg-theme-section-bg-color: #ffffff;
-  --tg-theme-text-color: #0f172a;
-  --tg-theme-hint-color: #64748b;
-  --tg-theme-subtitle-text-color: #64748b;
-  --tg-theme-link-color: #2563eb;
-  --tg-theme-button-color: #2563eb;
-  --tg-theme-button-text-color: #ffffff;
-  --tg-theme-accent-text-color: #2563eb;
-  --tg-theme-destructive-text-color: #dc2626;
-  --tg-theme-header-bg-color: #f4f6fb;
-  --tg-theme-section-header-text-color: #64748b;
-  --tg-theme-section-separator-color: #e2e8f0;
+  --tg-theme-bg-color: #FFFFFF;
+  --tg-theme-secondary-bg-color: #F5F1E6;
+  --tg-theme-section-bg-color: #FFFFFF;
+  --tg-theme-text-color: #1C1B20;
+  --tg-theme-hint-color: #57534A;
+  --tg-theme-subtitle-text-color: #57534A;
+  --tg-theme-link-color: #9A4A00;
+  --tg-theme-button-color: #F5E303;
+  --tg-theme-button-text-color: #1C1B20;
+  --tg-theme-accent-text-color: #9A4A00;
+  --tg-theme-destructive-text-color: #C81E1E;
+  --tg-theme-header-bg-color: #FFFFFF;
+  --tg-theme-section-header-text-color: #57534A;
+  --tg-theme-section-separator-color: #E8E2CF;
 
   /* Viewport / safe-area values. The Telegram SDK writes the
    * --tg-viewport-* variables; these aliases also honour browser notches. */
@@ -82,7 +82,13 @@
   --destructive-foreground: #ffffff;
   --border: var(--tg-theme-section-separator-color);
   --input: var(--tg-theme-section-separator-color);
-  --ring: var(--tg-theme-link-color);
+  --ring: #7A5200;
+  --brand: #9A4A00;
+  --brand-tint: color-mix(in srgb, var(--brand) 10%, var(--background));
+  --warning: #D97706;
+  --warning-foreground: #B45309;
+  --success: #16A34A;
+  --success-foreground: #166534;
 }
 
 /* Resolved theme from src/lib/theme.tsx: auto/light/dark. Telegram's inline
@@ -90,20 +96,28 @@
 html.dark {
   color-scheme: dark;
 
-  --tg-theme-bg-color: #0b1220;
-  --tg-theme-secondary-bg-color: #111a2e;
-  --tg-theme-section-bg-color: #111a2e;
-  --tg-theme-text-color: #e5e7eb;
-  --tg-theme-hint-color: #94a3b8;
-  --tg-theme-subtitle-text-color: #94a3b8;
-  --tg-theme-link-color: #60a5fa;
-  --tg-theme-button-color: #3b82f6;
-  --tg-theme-button-text-color: #ffffff;
-  --tg-theme-accent-text-color: #60a5fa;
-  --tg-theme-destructive-text-color: #f87171;
-  --tg-theme-header-bg-color: #0b1220;
-  --tg-theme-section-header-text-color: #94a3b8;
-  --tg-theme-section-separator-color: #1e293b;
+  --tg-theme-bg-color: #141310;
+  --tg-theme-secondary-bg-color: #1C1B20;
+  --tg-theme-section-bg-color: #1C1B20;
+  --tg-theme-text-color: #F5F2E8;
+  --tg-theme-hint-color: #B8B2A3;
+  --tg-theme-subtitle-text-color: #B8B2A3;
+  --tg-theme-link-color: #F5E303;
+  --tg-theme-button-color: #F5E303;
+  --tg-theme-button-text-color: #1C1B20;
+  --tg-theme-accent-text-color: #F5E303;
+  --tg-theme-destructive-text-color: #F87171;
+  --tg-theme-header-bg-color: #141310;
+  --tg-theme-section-header-text-color: #B8B2A3;
+  --tg-theme-section-separator-color: #2E2B21;
+
+  --ring: #F5E303;
+  --brand: #F5E303;
+  --brand-tint: color-mix(in srgb, var(--brand) 12%, var(--card));
+  --warning: #F59E0B;
+  --warning-foreground: #F5A524;
+  --success: #22C55E;
+  --success-foreground: #4ADE80;
 }
 
 /* Before the theme resolves (or without JS) follow the OS. An explicit
@@ -112,20 +126,28 @@ html.dark {
   html:not(.light):not(.dark) {
     color-scheme: dark;
 
-    --tg-theme-bg-color: #0b1220;
-    --tg-theme-secondary-bg-color: #111a2e;
-    --tg-theme-section-bg-color: #111a2e;
-    --tg-theme-text-color: #e5e7eb;
-    --tg-theme-hint-color: #94a3b8;
-    --tg-theme-subtitle-text-color: #94a3b8;
-    --tg-theme-link-color: #60a5fa;
-    --tg-theme-button-color: #3b82f6;
-    --tg-theme-button-text-color: #ffffff;
-    --tg-theme-accent-text-color: #60a5fa;
-    --tg-theme-destructive-text-color: #f87171;
-    --tg-theme-header-bg-color: #0b1220;
-    --tg-theme-section-header-text-color: #94a3b8;
-    --tg-theme-section-separator-color: #1e293b;
+    --tg-theme-bg-color: #141310;
+    --tg-theme-secondary-bg-color: #1C1B20;
+    --tg-theme-section-bg-color: #1C1B20;
+    --tg-theme-text-color: #F5F2E8;
+    --tg-theme-hint-color: #B8B2A3;
+    --tg-theme-subtitle-text-color: #B8B2A3;
+    --tg-theme-link-color: #F5E303;
+    --tg-theme-button-color: #F5E303;
+    --tg-theme-button-text-color: #1C1B20;
+    --tg-theme-accent-text-color: #F5E303;
+    --tg-theme-destructive-text-color: #F87171;
+    --tg-theme-header-bg-color: #141310;
+    --tg-theme-section-header-text-color: #B8B2A3;
+    --tg-theme-section-separator-color: #2E2B21;
+
+    --ring: #F5E303;
+    --brand: #F5E303;
+    --brand-tint: color-mix(in srgb, var(--brand) 12%, var(--card));
+    --warning: #F59E0B;
+    --warning-foreground: #F5A524;
+    --success: #22C55E;
+    --success-foreground: #4ADE80;
   }
 }
 
@@ -157,6 +179,12 @@ html[data-tg-color-scheme="dark"] {
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-brand: var(--brand);
+  --color-brand-tint: var(--brand-tint);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
 
   --font-sans: "Vazirmatn", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }

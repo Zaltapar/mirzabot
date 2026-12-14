@@ -26,8 +26,8 @@ export function BottomNav() {
             end={end}
             className={({ isActive }) =>
               cn(
-                'flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-medium transition-colors',
-                isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+                'flex min-h-11 min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-medium transition-colors',
+                isActive ? 'text-brand' : 'text-muted-foreground hover:text-foreground',
               )
             }
           >

@@ -296,6 +296,7 @@ function mockTelegram() {
       setText(text) {
         this.text = text
       },
+      setParams(params) { (window.__mainButtonParams ??= []).push(params) },
       show() {
         this.isVisible = true
       },
@@ -391,7 +392,7 @@ async function run() {
 
     const openContext = async (lang) => {
       const context = await browser.newContext({
-        viewport: { width: 390, height: 844 },
+        viewport: { width: Number(process.env.SMOKE_VIEWPORT_W ?? 390), height: 844 },
         hasTouch: true,
         isMobile: true,
         locale: lang === 'fa' ? 'fa-IR' : 'en-US',
@@ -404,6 +405,11 @@ async function run() {
           // Opaque origins (about:blank) have no localStorage.
         }
       }, lang)
+      if (process.env.SMOKE_FORCE_DARK === '1') {
+        await context.addInitScript((value) => {
+          try { localStorage.setItem('mirza.miniapp.theme.v2', value) } catch { /* opaque origin */ }
+        }, 'dark')
+      }
       await context.route('**/api/**', async (route) => {
         const request = route.request()
         const url = new URL(request.url())
@@ -451,7 +457,7 @@ async function run() {
       await en.locator('bdi', { hasText: 'alpha' }).first().waitFor()
       await en.getByRole('button', { name: 'Connect' }).waitFor()
       await en.getByRole('link', { name: /Support/ }).first().waitFor()
-      const brand = en.locator('header img[data-brand="mark"]')
+      const brand = en.locator('header [data-brand="mark"]')
       assert.equal(await brand.count(), 1, 'home header brand mark missing')
       assert.equal(await brand.getAttribute('aria-hidden'), 'true', 'decorative brand mark must be aria-hidden')
       await en.getByRole('navigation', { name: 'ZaltiVPN' }).waitFor()
@@ -681,19 +687,20 @@ async function run() {
 
     await step('services empty state shows the decorative brand illustration', async () => {
       await empty.goto(`${BASE_URL}/services`)
-      const servicesArt = empty.locator('img[data-brand="empty-service"]')
+      const servicesArt = empty.locator('[data-brand="empty-service"]')
       await servicesArt.waitFor()
       assert.equal(
         await servicesArt.getAttribute('aria-hidden'),
         'true',
         'services empty art must be decorative',
       )
+      await snap(empty, 'empty-service-en')
       await empty.goto(`${BASE_URL}/`)
       await empty.getByRole('button', { name: 'Free trial' }).waitFor()
     })
 
     await step('empty home offers the trial CTA and sends an Idempotency-Key', async () => {
-      const emptyArt = empty.locator('img[data-brand="empty-service"]')
+      const emptyArt = empty.locator('[data-brand="empty-service"]')
       await emptyArt.waitFor()
       assert.equal(await emptyArt.getAttribute('aria-hidden'), 'true', 'empty art must be decorative')
       await empty.getByRole('button', { name: 'Free trial' }).click()

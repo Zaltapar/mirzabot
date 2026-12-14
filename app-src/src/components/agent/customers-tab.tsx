@@ -197,7 +197,7 @@ export function AgentCustomersTab() {
                     }}
                     className="flex w-full items-center gap-3 rounded-2xl border border-border bg-card p-3 text-start shadow-sm transition-colors hover:bg-muted active:opacity-80"
                   >
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-tint text-brand">
                       <UserRound className="size-4" aria-hidden />
                     </span>
                     <span className="min-w-0 flex-1">

@@ -3,9 +3,9 @@ import type { ComponentProps } from 'react'
 import { cn } from '../../lib/cn'
 
 const variants = {
-  default: 'border-transparent bg-primary/10 text-primary',
-  success: 'border-transparent bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-  warning: 'border-transparent bg-amber-500/10 text-amber-600 dark:text-amber-400',
+  default: 'border-transparent bg-brand-tint text-brand',
+  success: 'border-transparent bg-success/10 text-success-foreground',
+  warning: 'border-transparent bg-warning/10 text-warning-foreground',
   destructive: 'border-transparent bg-destructive/10 text-destructive',
   muted: 'border-transparent bg-muted text-muted-foreground',
 } as const

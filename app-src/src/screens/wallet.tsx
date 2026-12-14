@@ -133,7 +133,7 @@ export function WalletScreen() {
                 {!ready ? (
                   '—'
                 ) : userInfo.isPending ? (
-                  <Skeleton className="h-8 w-28" />
+                  <Skeleton className="h-8 w-36" />
                 ) : userInfo.isError ? (
                   <span className="text-base font-medium text-muted-foreground">
                     {t('common.unknown')}
@@ -149,7 +149,7 @@ export function WalletScreen() {
               </div>
               <p className="mt-1 text-[11px] text-muted-foreground">{t('wallet.balanceHint')}</p>
             </div>
-            <Wallet className="size-8 shrink-0 text-primary" aria-hidden />
+            <Wallet className="size-8 shrink-0 text-brand" aria-hidden />
           </div>
           <Button
             className="mt-3 w-full"
@@ -169,14 +169,14 @@ export function WalletScreen() {
       <div className="mt-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-            <History className="size-4 shrink-0 text-primary" aria-hidden />
+            <History className="size-4 shrink-0 text-brand" aria-hidden />
             {t('wallet.history')}
           </h2>
           <div className="flex items-center gap-1">
             <Link
               to="/history?tab=payments"
               onClick={() => haptic.selection()}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-muted"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-brand transition-colors hover:bg-muted"
             >
               <History className="size-3.5" aria-hidden />
               {t('history.entry')}
@@ -194,7 +194,7 @@ export function WalletScreen() {
         </div>
 
         {pendingRows.length > 0 ? (
-          <div className="mb-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-400">
+          <div className="mb-3 rounded-2xl border border-warning/30 bg-warning/10 p-3 text-warning-foreground">
             <p className="flex items-center gap-2 text-xs font-medium">
               <Clock className="size-4 shrink-0" aria-hidden />
               {t('wallet.pendingTitle', { count: formatNumber(pendingRows.length, lang) })}
@@ -222,7 +222,7 @@ export function WalletScreen() {
           {session.status !== 'ready' ? (
             <SessionNotice rows={3} icon={Wallet} />
           ) : history.isPending ? (
-            <ListSkeleton rows={4} />
+            <ListSkeleton rows={4} className="[&>*]:min-h-21" />
           ) : history.isError ? (
             <ErrorState
               title={t('errors.title')}
@@ -245,13 +245,13 @@ export function WalletScreen() {
                     key={row.id_order}
                     className={cn(
                       'rounded-2xl border bg-card p-3 shadow-sm',
-                      isPaymentPending(row) ? 'border-amber-500/30' : 'border-border',
+                      isPaymentPending(row) ? 'border-warning/30' : 'border-border',
                     )}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <p className="flex items-center gap-2 text-sm font-medium">
-                          <CreditCard className="size-4 shrink-0 text-primary" aria-hidden />
+                          <CreditCard className="size-4 shrink-0 text-brand" aria-hidden />
                           <span className="truncate">
                             {methodKey ? t(methodKey) : row.Payment_Method || t('common.unknown')}
                           </span>

@@ -191,7 +191,7 @@ export function Sheet({
             onClick={onClose}
             disabled={!canClose}
             aria-label={t('common.close')}
-            className="-me-1 flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            className="-me-1 flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             <X className="size-5" aria-hidden />
           </button>

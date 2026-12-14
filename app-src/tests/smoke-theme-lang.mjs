@@ -51,7 +51,7 @@ function mockTelegram(user) {
     initData: `query_id=theme&user=${encodeURIComponent(JSON.stringify(user))}&hash=theme`,
     initDataUnsafe: { user },
     themeParams: {
-      bg_color: '#f4f6fb',
+      bg_color: '#ffffff',
       text_color: '#0f172a',
       hint_color: '#64748b',
       link_color: '#2563eb',
@@ -112,7 +112,7 @@ function mockTelegram(user) {
   // Simulates the Telegram shim re-writing inline theme vars before firing
   // themeChanged, so the app's cleanup path is exercised.
   window.__test.emitThemeChanged = () => {
-    document.documentElement.style.setProperty('--tg-theme-bg-color', '#f4f6fb')
+    document.documentElement.style.setProperty('--tg-theme-bg-color', '#ffffff')
     for (const callback of listeners.get('themeChanged') ?? []) callback()
   }
   window.__test.hasThemeListener = () => (listeners.get('themeChanged') ?? []).length > 0
@@ -351,7 +351,7 @@ async function run() {
 
       // The host light palette is only a fallback while the theme is unresolved.
       const initial = await paletteState(page)
-      assert.equal(initial.background.toLowerCase(), '#f4f6fb')
+      assert.equal(initial.background.toLowerCase(), '#ffffff')
 
       await page.goto(`${BASE_URL}/account`)
       await page.getByRole('button', { name: 'Dark', exact: true }).click()
@@ -361,18 +361,18 @@ async function run() {
         true,
       )
       const dark = await paletteState(page)
-      assert.equal(dark.background.toLowerCase(), '#0b1220')
-      assert.notEqual(dark.background.toLowerCase(), '#f4f6fb')
-      assert.equal(dark.bodyBackground, 'rgb(11, 18, 32)')
-      assert.equal(dark.header?.toLowerCase(), '#0b1220')
-      assert.equal(dark.chromeBackground?.toLowerCase(), '#0b1220')
-      assert.equal(dark.bottomBar?.toLowerCase(), '#0b1220')
+      assert.equal(dark.background.toLowerCase(), '#141310')
+      assert.notEqual(dark.background.toLowerCase(), '#ffffff')
+      assert.equal(dark.bodyBackground, 'rgb(20, 19, 16)')
+      assert.equal(dark.header?.toLowerCase(), '#141310')
+      assert.equal(dark.chromeBackground?.toLowerCase(), '#141310')
+      assert.equal(dark.bottomBar?.toLowerCase(), '#141310')
 
       // The host can push a themeChanged carrying its light palette
       // mid-session; the resolved dark theme must survive it.
       await page.evaluate(() => window.__test.emitThemeChanged())
       const afterHostEvent = await paletteState(page)
-      assert.equal(afterHostEvent.background.toLowerCase(), '#0b1220')
+      assert.equal(afterHostEvent.background.toLowerCase(), '#141310')
 
       await page.getByRole('button', { name: 'Light', exact: true }).click()
       await waitForResolved(page, 'light')
@@ -381,17 +381,17 @@ async function run() {
         false,
       )
       const light = await paletteState(page)
-      assert.equal(light.background.toLowerCase(), '#f4f6fb')
-      assert.equal(light.header?.toLowerCase(), '#f4f6fb')
-      assert.equal(light.chromeBackground?.toLowerCase(), '#f4f6fb')
+      assert.equal(light.background.toLowerCase(), '#ffffff')
+      assert.equal(light.header?.toLowerCase(), '#ffffff')
+      assert.equal(light.chromeBackground?.toLowerCase(), '#ffffff')
 
       // A stored dark choice also wins on a cold reload while the host is light.
       await page.evaluate(() => localStorage.setItem('mirza.miniapp.theme.v2', 'dark'))
       await page.reload()
       await waitForResolved(page, 'dark')
       const reloaded = await paletteState(page)
-      assert.equal(reloaded.background.toLowerCase(), '#0b1220')
-      assert.equal(reloaded.header?.toLowerCase(), '#0b1220')
+      assert.equal(reloaded.background.toLowerCase(), '#141310')
+      assert.equal(reloaded.header?.toLowerCase(), '#141310')
       await context.close()
     })
 

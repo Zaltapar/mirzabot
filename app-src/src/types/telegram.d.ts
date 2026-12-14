@@ -43,6 +43,7 @@ interface TelegramMainButton {
   isActive: boolean
   isProgressVisible: boolean
   setText(text: string): void
+  setParams?(params: { color?: string; text_color?: string }): void
   show(): void
   hide(): void
   enable(): void

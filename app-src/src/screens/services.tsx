@@ -159,7 +159,7 @@ export function ServicesScreen() {
               setFilter(item.id)
             }}
             className={cn(
-              'shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+              'min-h-11 shrink-0 rounded-full border px-3 py-2.5 text-xs font-medium transition-colors',
               filter === item.id
                 ? 'border-primary bg-primary text-primary-foreground'
                 : 'border-border bg-card text-foreground hover:bg-muted',
@@ -205,7 +205,7 @@ export function ServicesScreen() {
             action={
               <Link
                 to="/plans"
-                className="inline-flex h-9 items-center rounded-xl bg-primary px-4 text-xs font-medium text-primary-foreground"
+                className="inline-flex min-h-11 items-center rounded-xl bg-primary px-4 text-xs font-medium text-primary-foreground"
               >
                 {t('home.quickPlans')}
               </Link>

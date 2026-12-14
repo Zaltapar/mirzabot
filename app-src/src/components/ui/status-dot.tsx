@@ -3,7 +3,7 @@ import { cn } from '../../lib/cn'
 function tone(status: string): string {
   switch (status.trim().toLowerCase()) {
     case 'active':
-      return 'bg-emerald-500'
+      return 'bg-success'
     case 'disabled':
       return 'bg-muted-foreground'
     case 'expired':
@@ -14,7 +14,7 @@ function tone(status: string): string {
     case 'on_hold':
     case 'send_on_hold':
     case 'sendedwarn':
-      return 'bg-amber-500'
+      return 'bg-warning'
     default:
       return 'bg-muted-foreground'
   }
