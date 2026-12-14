@@ -1397,7 +1397,10 @@ function import_bot() {
 get_whats_new() {
     local inst="$1"
     case "$inst" in
-        1.10.8|1.10.7|1.10.6|1.10.5|1.10.4|1.10.3|1.10.2|1.10.1|1.10.0|1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+        1.11.0|1.10.8|1.10.7|1.10.6|1.10.5|1.10.4|1.10.3|1.10.2|1.10.1|1.10.0|1.9.2|1.9.1|1.9.0|1.8.0|1.7.0|1.6.1|1.6.0|1.5.1|1.5.0|1.4.4|1.4.3|1.4.2|1.4.1|1.4.0|1.4) cat <<'NOTES'
+v1.11.0
+- MiniApp redesigned in ZaltiVPN yellow & white (brand Z-loop) with UX polish: 44px tap targets, brand/warning/success tokens, native Telegram MainButton in brand colours, sticky checkout total footer, and faster/clearer service screens.
+- Security hardening: cron jobs now CLI-or-secret guarded (web triggering returns 403 without secret - curl-cron operators must set MIRZA_CRON_SECRET or $cron_secret in config.php), table.php gated, phpMyAdmin removed from public vhosts, subscription URL SSRF blocked, support-reply authorization, unescaped-input fixes in admin alerts, and MiniApp/session and /sub/ token hardening.
 v1.10.8
 - Maintenance: the daily cleanup cron no longer runs its browser-login prune pass twice.
 v1.10.7
