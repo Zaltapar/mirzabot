@@ -111,6 +111,7 @@ html.dark {
   --tg-theme-section-header-text-color: #B8B2A3;
   --tg-theme-section-separator-color: #2E2B21;
 
+  --destructive-foreground: #141310;
   --ring: #F5E303;
   --brand: #F5E303;
   --brand-tint: color-mix(in srgb, var(--brand) 12%, var(--card));
@@ -141,6 +142,7 @@ html.dark {
     --tg-theme-section-header-text-color: #B8B2A3;
     --tg-theme-section-separator-color: #2E2B21;
 
+    --destructive-foreground: #141310;
     --ring: #F5E303;
     --brand: #F5E303;
     --brand-tint: color-mix(in srgb, var(--brand) 12%, var(--card));

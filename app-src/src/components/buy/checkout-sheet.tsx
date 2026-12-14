@@ -372,11 +372,6 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               <SummaryRow label={t('plans.duration')}>
                 {durationLabel(item.timeDays, t, lang)}
               </SummaryRow>
-              <div className="mt-1 border-t border-border pt-1">
-                <SummaryRow label={t('checkout.price')} strong>
-                  <Amount value={item.price} />
-                </SummaryRow>
-              </div>
             </div>
 
             {!isRenew && item.country.is_username ? (
