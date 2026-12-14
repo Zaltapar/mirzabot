@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/guard.php';
+mirza_cron_guard_or_exit();
+
 $cronbotDir = __DIR__;
 chdir($cronbotDir);
 ini_set('error_log', 'error_log');

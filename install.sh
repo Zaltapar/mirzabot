@@ -999,7 +999,7 @@ bot_section() {
     fi
     if [ -n "$SSL_DOMAIN" ]; then
         _kv "Domain" "${C_DIM}https://${SSL_DOMAIN}${CR}"
-        _kv "phpMyAdmin" "${C_DIM}https://${SSL_DOMAIN}/phpmyadmin${CR}"
+        _kv "phpMyAdmin" "${C_DIM}not public - SSH tunnel only: a2enconf phpmyadmin, then ssh -L 8080:127.0.0.1:80 <server> -> http://127.0.0.1:8080/phpmyadmin${CR}"
     fi
 }
 
@@ -1360,13 +1360,23 @@ function import_bot() {
         # the old `|| true` swallowing it. The body is scanned too: table.php
         # can exit 0 while printing a [db:...] / Fatal / SQLSTATE error.
         local table_rc=0
-        table_out=$(curl -fsS "https://${DOMAIN_NAME}/table.php" 2>&1) || table_rc=$?
+        # Run table.php locally via the PHP CLI (this installer runs on the
+        # server); table.php is gated to CLI-or-secret, so an https curl to it
+        # is no longer a reliable way to bootstrap the schema after import.
+        if command -v php >/dev/null 2>&1; then
+            table_out=$(cd "$(dirname "$CONFIG_PATH")" && php table.php 2>&1) || table_rc=$?
+        elif [ -n "${PHP_VER:-}" ] && command -v "php${PHP_VER}" >/dev/null 2>&1; then
+            table_out=$(cd "$(dirname "$CONFIG_PATH")" && "php${PHP_VER}" table.php 2>&1) || table_rc=$?
+        else
+            table_out="PHP CLI unavailable - run 'php table.php' in the bot dir to retry"
+            table_rc=1
+        fi
         case "$table_out" in
             *'[db:'*|*'Fatal error'*|*'Parse error'*|*'Uncaught'*|*'SQLSTATE['*) table_rc=1 ;;
         esac
         if [ "$table_rc" -ne 0 ]; then
             show_step_error
-            echo -e "\n  ${C_BAD}●${CR} ${C_BAD}Database table update failed after import:${CR} ${C_KEY}${DOMAIN_NAME}/table.php${CR}"
+            echo -e "\n  ${C_BAD}●${CR} ${C_BAD}Database table update failed after import:${CR} ${C_KEY}php table.php${CR} in ${CONFIG_PATH%/*}"
             echo -e "  ${C_DIM}$(echo "$table_out" | tail -3)${CR}"
             echo -e "  ${C_DIM}Run 'mirza' -> Update, or 'php table.php' in the bot dir, to retry.${CR}"
         fi
@@ -2652,6 +2662,11 @@ function install_bot() {
             echo -e "\e[91mError: Failed to create symbolic link for phpMyAdmin configuration.\033[0m"
             install_pause "phpMyAdmin symlink"
         }
+        # Keep phpMyAdmin installed for localhost/SSH-tunnel access, but do not
+        # enable its Apache conf: the package postinst (debconf apache2) enables
+        # it globally (conf-enabled), which would expose /phpmyadmin on every
+        # public vhost regardless of vhost Include lines.
+        sudo a2disconf phpmyadmin.conf >/dev/null 2>&1 || true
 
         run_step "Installing extra modules (php-soap, php-ssh2, libssh2)" \
             "DEBIAN_FRONTEND=noninteractive apt-get install -y php${PHP_VER}-soap php${PHP_VER}-ssh2 libssh2-1-dev libssh2-1" \
@@ -2714,6 +2729,11 @@ function install_bot() {
         rm -rf "$TEMP_DIR"
         sudo chown -R www-data:www-data "$BOT_DIR"
         sudo chmod -R 755 "$BOT_DIR"
+        # The tree-wide chmod above also hits any config.php shipped in the
+        # extracted tree; keep the live config owner/group-readable only.
+        if [ -f "$BOT_DIR/config.php" ]; then
+            sudo chmod 640 "$BOT_DIR/config.php" 2>/dev/null
+        fi
         wait
         run_step "Installing PHP dependencies (composer)" "install_php_deps '$BOT_DIR'" \
             || { show_step_error; install_pause "Installing PHP dependencies"; }
@@ -2805,7 +2825,7 @@ function install_bot() {
         AllowOverride All
         Require all granted
     </Directory>
-    Include /etc/apache2/conf-available/phpmyadmin.conf
+    # phpMyAdmin intentionally not included on this public vhost (SSH tunnel/localhost only).
     ErrorLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-error.log
     CustomLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-access.log combined
 </VirtualHost>
@@ -2823,7 +2843,7 @@ EOF
         AllowOverride All
         Require all granted
     </Directory>
-    Include /etc/apache2/conf-available/phpmyadmin.conf
+    # phpMyAdmin intentionally not included on this public vhost (SSH tunnel/localhost only).
     ErrorLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-error.log
     CustomLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-access.log combined
 </VirtualHost>
@@ -3069,7 +3089,7 @@ EOF
 
     _sec "Access"
     _kv "Bot URL" "${C_DIM}https://${YOUR_DOMAIN}${CR}"
-    _kv "phpMyAdmin" "${C_DIM}https://${YOUR_DOMAIN}/phpmyadmin${CR}"
+    _kv "phpMyAdmin" "${C_DIM}not public - SSH tunnel only: a2enconf phpmyadmin, then ssh -L 8080:127.0.0.1:80 <server> -> http://127.0.0.1:8080/phpmyadmin${CR}"
 
     _sec "Database"
     _kv "Name" "${C_KEY}${dbname}${CR}"
@@ -3279,6 +3299,11 @@ function update_bot() {
     fi
     sudo chown -R www-data:www-data "$BOT_DIR"
     sudo chmod -R 755 "$BOT_DIR"
+    # config.php (restored above, before this chmod) holds DB creds + bot token;
+    # the tree-wide 755 would make it world-readable - tighten it back to 640.
+    if [ -f "$BOT_DIR/config.php" ]; then
+        sudo chmod 640 "$BOT_DIR/config.php" 2>/dev/null
+    fi
     DOMAIN_NAME=""
     if [ -f "$CONFIG_PATH" ]; then
         DOMAIN_NAME=$(grep "^\$domainhosts" "$CONFIG_PATH" | cut -d"'" -f2 | cut -d'/' -f1)
@@ -3295,7 +3320,7 @@ function update_bot() {
         AllowOverride All
         Require all granted
     </Directory>
-    Include /etc/apache2/conf-available/phpmyadmin.conf
+    # phpMyAdmin intentionally not included on this public vhost (SSH tunnel/localhost only).
     ErrorLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-error.log
     CustomLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-access.log combined
 </VirtualHost>
@@ -3313,11 +3338,14 @@ EOF
         AllowOverride All
         Require all granted
     </Directory>
-    Include /etc/apache2/conf-available/phpmyadmin.conf
+    # phpMyAdmin intentionally not included on this public vhost (SSH tunnel/localhost only).
     ErrorLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-error.log
     CustomLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-access.log combined
 </VirtualHost>
 EOF
+        # Older installs may have phpMyAdmin globally enabled via conf-enabled;
+        # the vhosts above no longer include it, but disable the global conf too.
+        sudo a2disconf phpmyadmin.conf >/dev/null 2>&1 || true
         if ! sudo apache2ctl -S 2>/dev/null | grep -q "$DOMAIN_NAME"; then
             sudo a2ensite "${DOMAIN_NAME}.conf" 2>/dev/null || true
             sudo a2ensite "${DOMAIN_NAME}-ssl.conf" 2>/dev/null || true
@@ -3350,15 +3378,14 @@ EOF
         if command -v php >/dev/null 2>&1; then
             migration_output=$(cd "$BOT_DIR" && php table.php 2>&1)
             migration_rc=$?
+        elif [ -n "${PHP_VER:-}" ] && command -v "php${PHP_VER}" >/dev/null 2>&1; then
+            migration_output=$(cd "$BOT_DIR" && "php${PHP_VER}" table.php 2>&1)
+            migration_rc=$?
         else
-            URL_PATH=$(grep "^\$domainhosts" "$CONFIG_PATH" | cut -d"'" -f2)
-            if [ -n "$URL_PATH" ]; then
-                migration_output=$(curl -fsS "https://$URL_PATH/table.php" 2>&1)
-                migration_rc=$?
-            else
-                migration_output="PHP CLI is unavailable and \$domainhosts is empty in config.php"
-                migration_rc=1
-            fi
+            # table.php is gated to CLI-or-secret, so the old https curl
+            # fallback can no longer bootstrap the schema.
+            migration_output="PHP CLI is unavailable - run 'php table.php' in $BOT_DIR to retry"
+            migration_rc=1
         fi
         # CLI and curl fallback share this check: any of these markers means
         # the migration did not complete cleanly even with exit code 0.
@@ -3656,6 +3683,11 @@ try { \$pdo = new PDO(\$dsn, \$usernamedb, \$passworddb, \$options); } catch (\P
 EOF
     chown -R www-data:www-data "$NEW_BOT_DIR"
     chmod -R 755 "$NEW_BOT_DIR"
+    # config.php was written above (before this chmod) and holds DB creds +
+    # bot token; the tree-wide 755 would make it world-readable - restore 640.
+    if [ -f "$NEW_BOT_DIR/config.php" ]; then
+        chmod 640 "$NEW_BOT_DIR/config.php" 2>/dev/null
+    fi
     run_step "Installing PHP dependencies (composer)" "install_php_deps '$NEW_BOT_DIR'" \
         || { show_step_error; echo -e "\033[31mError: Failed to install PHP dependencies. Run 'composer install' in $NEW_BOT_DIR before using the bot.\033[0m"; exit 1; }
     echo -e "\033[33mReconfiguring Apache...\033[0m"
@@ -3673,7 +3705,7 @@ EOF
         AllowOverride All
         Require all granted
     </Directory>
-    Include /etc/apache2/conf-available/phpmyadmin.conf
+    # phpMyAdmin intentionally not included on this public vhost (SSH tunnel/localhost only).
     ErrorLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-error.log
     CustomLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-access.log combined
 </VirtualHost>
@@ -3691,11 +3723,14 @@ EOF
         AllowOverride All
         Require all granted
     </Directory>
-    Include /etc/apache2/conf-available/phpmyadmin.conf
+    # phpMyAdmin intentionally not included on this public vhost (SSH tunnel/localhost only).
     ErrorLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-error.log
     CustomLog \${APACHE_LOG_DIR}/${DOMAIN_NAME}-access.log combined
 </VirtualHost>
 EOF
+    # Older installs may have phpMyAdmin globally enabled via conf-enabled;
+    # the vhosts above no longer include it, but disable the global conf too.
+    a2disconf phpmyadmin.conf >/dev/null 2>&1 || true
     a2ensite "${DOMAIN_NAME}.conf"
     a2ensite "${DOMAIN_NAME}-ssl.conf"
     a2enmod ssl
@@ -3710,7 +3745,15 @@ EOF
     # discarded by the old `> /dev/null 2>&1`. The body is scanned too:
     # table.php can exit 0 while printing a [db:...] / Fatal / SQLSTATE error.
     table_rc=0
-    table_out=$(curl -kfsS "https://${DOMAIN_NAME}/table.php" 2>&1) || table_rc=$?
+    # Local CLI run (same as import_bot): table.php is gated to CLI-or-secret.
+    if command -v php >/dev/null 2>&1; then
+        table_out=$(cd "$NEW_BOT_DIR" && php table.php 2>&1) || table_rc=$?
+    elif [ -n "${PHP_VER:-}" ] && command -v "php${PHP_VER}" >/dev/null 2>&1; then
+        table_out=$(cd "$NEW_BOT_DIR" && "php${PHP_VER}" table.php 2>&1) || table_rc=$?
+    else
+        table_out="PHP CLI unavailable - run 'php table.php' in $NEW_BOT_DIR to retry"
+        table_rc=1
+    fi
     case "$table_out" in
         *'[db:'*|*'Fatal error'*|*'Parse error'*|*'Uncaught'*|*'SQLSTATE['*) table_rc=1 ;;
     esac

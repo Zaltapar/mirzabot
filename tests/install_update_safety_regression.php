@@ -244,8 +244,12 @@ check(
     strpos($updateFn, 'cd "$BOT_DIR" && php table.php') !== false
 );
 check(
-    'curl fallback uses -fsS (fails on non-2xx)',
-    strpos($updateFn, 'curl -fsS') !== false
+    'migration has no https curl fallback; missing PHP CLI fails loudly',
+    strpos($updateFn, 'cd "$BOT_DIR" && php table.php') !== false
+        && strpos($updateFn, 'https://$URL_PATH/table.php') === false
+        && strpos($updateFn, 'PHP CLI is unavailable') !== false
+        && strpos($updateFn, 'migration_rc=1') !== false
+        && strpos($updateFn, '[ "$migration_ok" -ne 1 ]') !== false
 );
 check(
     'old silent curl migration is gone',
@@ -300,10 +304,12 @@ check(
     strpos($importFn, "curl -s 'https://\${DOMAIN_NAME}/table.php' > /dev/null") === false
 );
 check(
-    'import path uses a failing curl and checks the exit code',
-    strpos($importFn, 'curl -fsS "https://${DOMAIN_NAME}/table.php"') !== false
-        && strpos($importFn, 'table_rc=$?') !== false
+    'import path runs table.php via local CLI and checks the exit code',
+    strpos($importFn, 'php table.php 2>&1) || table_rc=$?') !== false
+        && strpos($importFn, 'PHP CLI unavailable') !== false
+        && strpos($importFn, '[ "$table_rc" -ne 0 ]') !== false
         && strpos($importFn, 'Database table update failed after import') !== false
+        && strpos($importFn, '/table.php"') === false
 );
 check(
     'import path scans the body for [db: / Fatal / SQLSTATE markers',
@@ -316,10 +322,13 @@ check(
     strpos($migrateProFn, 'curl -k "https://${DOMAIN_NAME}/table.php" > /dev/null 2>&1') === false
 );
 check(
-    'Free->Pro path uses a failing curl and checks the exit code',
-    strpos($migrateProFn, 'curl -kfsS "https://${DOMAIN_NAME}/table.php"') !== false
+    'Free->Pro path runs table.php via local CLI and checks the exit code',
+    strpos($migrateProFn, 'cd "$NEW_BOT_DIR" && php table.php') !== false
         && strpos($migrateProFn, 'table_rc=$?') !== false
+        && strpos($migrateProFn, 'PHP CLI unavailable') !== false
+        && strpos($migrateProFn, '[ "$table_rc" -ne 0 ]') !== false
         && strpos($migrateProFn, 'Database table update FAILED') !== false
+        && strpos($migrateProFn, '/table.php"') === false
 );
 check(
     'Free->Pro path scans the body for [db: / Fatal / SQLSTATE markers',

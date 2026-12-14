@@ -1,4 +1,7 @@
 <?php
+require_once __DIR__ . '/guard.php';
+mirza_cron_guard_or_exit();
+
 chdir(__DIR__);
 date_default_timezone_set('Asia/Tehran');
 require_once __DIR__ . '/../config.php';

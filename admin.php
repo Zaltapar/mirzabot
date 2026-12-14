@@ -6496,7 +6496,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     }
     $invoicePrice = $paid ? $orderPrice : 0;
     $date = time();
-    $randomString = bin2hex(random_bytes(4));
+    $randomString = bin2hex(random_bytes(16));
     $notifctions = json_encode(array(
         'volume' => false,
         'time' => false,

@@ -14,6 +14,9 @@
  * CLI: php cronbot/cleanup_unused.php --dry-run
  */
 
+require_once __DIR__ . '/guard.php';
+mirza_cron_guard_or_exit();
+
 const CLEANUP_UNUSED_ALLOWED_STATUSES = [
     'end_of_time',
     'end_of_volume',

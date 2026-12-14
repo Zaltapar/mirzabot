@@ -165,6 +165,57 @@ function readJsonBody()
     return sanitizeRecursive($data);
 }
 
+function apiLogIsSensitiveKey($key): bool
+{
+    // Normalize obfuscated spellings (api_key / API-KEY / api.key all fold
+    // to "apikey") before the substring match, so case/underscore/dash
+    // tricks cannot smuggle a secret into logs_api.
+    $normalized = strtolower((string) $key);
+    $normalized = preg_replace('/[^a-z0-9]/', '', $normalized) ?? $normalized;
+    if ($normalized === '') {
+        return false;
+    }
+    foreach (['password', 'passwd', 'pwd', 'token', 'apikey', 'secret', 'merchant', 'credential', 'authorization', 'cookie', 'privatekey'] as $needle) {
+        if (str_contains($normalized, $needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function redactSensitiveForApiLog($data, int $depth = 0)
+{
+    if ($depth > 20) {
+        return '[truncated]';
+    }
+    if (is_object($data)) {
+        $data = get_object_vars($data);
+    }
+    if (!is_array($data)) {
+        return $data;
+    }
+    $redacted = [];
+    foreach ($data as $key => $value) {
+        if (is_string($key) && apiLogIsSensitiveKey($key)) {
+            $redacted[$key] = '[redacted]';
+            continue;
+        }
+        if (is_array($value) || is_object($value)) {
+            $redacted[$key] = redactSensitiveForApiLog($value, $depth + 1);
+            continue;
+        }
+        // Defense in depth for secrets packed into a generic string
+        // field (log-only transform; API behavior is unaffected):
+        // scrub Bearer credentials and Telegram bot-token shapes.
+        if (is_string($value)) {
+            $value = preg_replace('/Bearer\s+\S+/i', 'Bearer [redacted]', $value) ?? $value;
+            $value = preg_replace('/\d{5,}:[A-Za-z0-9_-]{10,}/', '[redacted]', $value) ?? $value;
+        }
+        $redacted[$key] = $value;
+    }
+    return $redacted;
+}
+
 function logApiRequest($headers, $data, $action)
 {
     global $pdo;
@@ -175,7 +226,7 @@ function logApiRequest($headers, $data, $action)
         );
         $stmt->execute([
             json_encode(array_diff_key(array_change_key_case((array) $headers), array_flip(['token', 'authorization', 'cookie']))),
-            json_encode($data),
+            json_encode(redactSensitiveForApiLog($data)),
             date('Y/m/d H:i:s'),
             $_SERVER['REMOTE_ADDR'] ?? 'unknown',
             $action

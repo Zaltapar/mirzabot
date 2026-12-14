@@ -1,4 +1,7 @@
 <?php
+require_once __DIR__ . '/guard.php';
+mirza_cron_guard_or_exit();
+
 chdir(__DIR__);
 require_once '../config.php';
 require_once '../function.php';
@@ -177,22 +180,36 @@ if ($botlist) {
     }
 }
 
-$backup_file_name = 'backup_' . date("Y-m-d") . '.sql';
+// Dump outside the webroot with an unpredictable name: the previous
+// predictable webroot path (backup_<date>.sql) was fetchable by anyone who
+// guessed the date during the window before sendDocument + unlink below.
+$backup_file_name = rtrim(sys_get_temp_dir(), '/') . '/mirza_backup_' . date("Y-m-d") . '_' . bin2hex(random_bytes(8)) . '.sql';
 $dbhost = empty($dbhost) ? "localhost" : $dbhost;
 $isDumped = false;
 
-if (isExecAvailable()) {
-    $command = 'mysqldump -h ' . escapeshellarg($dbhost)
-        . ' -u ' . escapeshellarg($usernamedb)
-        . ' -p' . escapeshellarg($passworddb)
-        . ' --no-tablespaces --ssl-mode=DISABLED ' . escapeshellarg($dbname)
-        . ' > ' . escapeshellarg($backup_file_name) . ' 2>/dev/null';
-    $output = [];
-    $return_var = 0;
-    exec($command, $output, $return_var);
-    $isDumped = $return_var === 0 && is_file($backup_file_name) && filesize($backup_file_name) > 0;
-    if (!$isDumped) {
-        @unlink($backup_file_name);
+if (isExecAvailable() && strpos((string) $passworddb, "\n") === false && strpos((string) $passworddb, "\r") === false) {
+    // Keep the DB password off argv (visible in `ps`): pass it via a
+    // mode-0600 --defaults-extra-file instead. MySQL requires that option
+    // to be the first mysqldump argument. A password containing a newline
+    // cannot be represented in an option file, so fall through to the PDO
+    // dump below in that case.
+    $defaultsFile = tempnam(sys_get_temp_dir(), 'mirzadump_');
+    if ($defaultsFile !== false) {
+        @chmod($defaultsFile, 0600);
+        file_put_contents($defaultsFile, "[client]\npassword=" . $passworddb . "\n");
+        $command = 'mysqldump --defaults-extra-file=' . escapeshellarg($defaultsFile)
+            . ' -h ' . escapeshellarg($dbhost)
+            . ' -u ' . escapeshellarg($usernamedb)
+            . ' --no-tablespaces --ssl-mode=DISABLED ' . escapeshellarg($dbname)
+            . ' > ' . escapeshellarg($backup_file_name) . ' 2>/dev/null';
+        $output = [];
+        $return_var = 0;
+        exec($command, $output, $return_var);
+        @unlink($defaultsFile);
+        $isDumped = $return_var === 0 && is_file($backup_file_name) && filesize($backup_file_name) > 0;
+        if (!$isDumped) {
+            @unlink($backup_file_name);
+        }
     }
 }
 
@@ -212,7 +229,7 @@ if (!$isDumped) {
 telegram('sendDocument', [
     'chat_id' => $setting['Channel_Report'],
     'message_thread_id' => $reportbackup,
-    'document' => new CURLFile($backup_file_name),
+    'document' => new CURLFile($backup_file_name, 'application/sql', 'backup_' . date("Y-m-d") . '.sql'),
     'caption' => $textbotlang['Admin']['report']['backupCaption'],
 ]);
 unlink($backup_file_name);

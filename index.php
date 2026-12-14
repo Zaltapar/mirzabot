@@ -5,6 +5,9 @@ ini_set('default_charset', 'UTF-8');
 ini_set('error_log', 'error_log');
 ini_set('memory_limit', '512M');
 require_once 'config.php';
+// Record Telegram update_ids for dedup only after the IP/secret gate below,
+// so unauthenticated requests cannot poison them (see botapi.php).
+$GLOBALS['mirzaDeferUpdateDedup'] = true;
 require_once 'botapi.php';
 require_once 'jdf.php';
 require_once 'function.php';
@@ -21,6 +24,13 @@ if (!checktelegramip())
 $webhookSecret = ensureWebhookSecret();
 if (!$webhookSecret['created'] && $webhookSecret['secret'] !== '' && !webhookSecretMatches($webhookSecret['secret']))
     die("Unauthorized access");
+// Webhook is authenticated now (Telegram IP range + secret): safe to record
+// the update_id for retry dedup. Unauthenticated requests die above before
+// anything is recorded.
+if (isDuplicateUpdate($update_id)) {
+    http_response_code(200);
+    return;
+}
 if ($is_bot)
     return;
 if (isset($update['chat_member'])) {
@@ -3474,7 +3484,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     $limit_usertest = $userlimit['limit_usertest'] - 1;
     update("user", "limit_usertest", $limit_usertest, "id", $from_id);
-    $randomString = bin2hex(random_bytes(4));
+    $randomString = bin2hex(random_bytes(16));
     $text = strtolower($text);
     $marzban_list_get = select("marzban_panel", "*", "code_panel", $name_panel, "select");
     $text = strtolower($text);
@@ -3762,6 +3772,19 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
 } elseif (preg_match('/Responsesupport_(\w+)/', $datain, $dataget)) {
     $idtraking = $dataget[1];
     $trakingdetail = select("support_message", "*", "Tracking", $idtraking);
+    if (!is_array($trakingdetail) || !isset($trakingdetail['Tracking'])) {
+        return;
+    }
+    // Only the ticket's designated support admin (departman.idsupport stored
+    // on the ticket) or an administrator may answer it. Use a fresh local
+    // lookup for the acting admin's role. Unauthorized clicks fail silently.
+    $supportActor = select("admin", "*", "id_admin", $from_id, "select");
+    $supportActorRule = is_array($supportActor) ? (string) ($supportActor['rule'] ?? '') : '';
+    $supportAuthorized = in_array($supportActorRule, ['administrator', 'support'], true)
+        && ($supportActorRule === 'administrator' || (string) $from_id === (string) ($trakingdetail['idsupport'] ?? ''));
+    if (!$supportAuthorized) {
+        return;
+    }
     if ($trakingdetail['status'] == "Answered") {
         sendmessage($from_id, $textbotlang['Admin']['messageBulk']['answeredByOther'], null, 'HTML');
         return;
@@ -3771,9 +3794,40 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     step("getextsupport", $from_id);
 } elseif ($user['step'] == "getextsupport") {
     $trakingdetail = select("support_message", "*", "Tracking", $user['Processing_value']);
+    if (!is_array($trakingdetail) || !isset($trakingdetail['Tracking'])) {
+        step("home", $from_id);
+        return;
+    }
+    // Re-verify entitlement on submit (the click-time check alone is not
+    // enough: the step may have been set before this guard existed, and two
+    // staff members may race on the same ticket). Unauthorized submissions
+    // fail silently: no ticket change, nothing sent to the ticket owner.
+    $supportActor = select("admin", "*", "id_admin", $from_id, "select");
+    $supportActorRule = is_array($supportActor) ? (string) ($supportActor['rule'] ?? '') : '';
+    $supportAuthorized = in_array($supportActorRule, ['administrator', 'support'], true)
+        && ($supportActorRule === 'administrator' || (string) $from_id === (string) ($trakingdetail['idsupport'] ?? ''));
+    if (!$supportAuthorized) {
+        step("home", $from_id);
+        return;
+    }
+    if (($trakingdetail['status'] ?? '') == "Answered") {
+        sendmessage($from_id, $textbotlang['Admin']['messageBulk']['answeredByOther'], null, 'HTML');
+        step("home", $from_id);
+        return;
+    }
     $time = date('Y/m/d H:i:s');
-    update("support_message", "status", "Answered", "Tracking", $user['Processing_value']);
-    update("support_message", "result", $text, "Tracking", $user['Processing_value']);
+    // Answer exactly once: claim the ticket atomically so a racing second
+    // answer cannot silently overwrite the first result.
+    $claimReply = $pdo->prepare("UPDATE support_message SET status = 'Answered', result = :result WHERE Tracking = :tracking AND (status IS NULL OR status != 'Answered')");
+    $claimReply->bindValue(':result', $text, PDO::PARAM_STR);
+    $claimReply->bindValue(':tracking', $user['Processing_value'], PDO::PARAM_STR);
+    $claimReply->execute();
+    clearSelectCache('support_message');
+    if ($claimReply->rowCount() !== 1) {
+        sendmessage($from_id, $textbotlang['Admin']['messageBulk']['answeredByOther'], null, 'HTML');
+        step("home", $from_id);
+        return;
+    }
     $textSendAdminToUser = sprintf($textbotlang['users']['support']['messageFromAdmin'], $text);
     $Response = json_encode([
         'inline_keyboard' => [
@@ -3787,11 +3841,22 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     step("home", $from_id);
 } elseif (preg_match('/Responsesusera_(\w+)/', $datain, $dataget)) {
     $idtraking = $dataget[1];
+    $trakingdetail = select("support_message", "*", "Tracking", $idtraking);
+    // Only the ticket owner may follow up on their own ticket.
+    if (!is_array($trakingdetail) || !isset($trakingdetail['Tracking']) || (string) $from_id !== (string) ($trakingdetail['iduser'] ?? '')) {
+        return;
+    }
     sendmessage($from_id, $textbotlang['users']['support']['sendMessageText'], $backuser, 'HTML');
     update("user", "Processing_value", $idtraking, "id", $from_id);
     step("getextuserfors", $from_id);
 } elseif ($user['step'] == "getextuserfors") {
     $trakingdetail = select("support_message", "*", "Tracking", $user['Processing_value']);
+    // Re-verify ownership on submit: only the ticket owner may post a
+    // follow-up attributed to that ticket. Fail silently otherwise.
+    if (!is_array($trakingdetail) || !isset($trakingdetail['Tracking']) || (string) $from_id !== (string) ($trakingdetail['iduser'] ?? '')) {
+        step("home", $from_id);
+        return;
+    }
     step("home", $from_id);
     $time = date('Y/m/d H:i:s');
     $timejalali = jdate('Y/m/d H:i:s');
@@ -4483,7 +4548,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     $date = time();
-    $randomString = bin2hex(random_bytes(4));
+    $randomString = bin2hex(random_bytes(16));
     $random_number = rand(1000000, 9999999);
     if (rowExists("invoice", "id_invoice", $randomString)) {
         $randomString = $random_number . $randomString;
@@ -5130,7 +5195,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $username_acc = refreshUsernameSuffix($username_acc);
             $get_username_Check = panelUserCached($marzban_list_get['name_panel'], $username_acc, 30);
         }
-        $randomString = bin2hex(random_bytes(4));
+        $randomString = bin2hex(random_bytes(16));
         if (rowExists("invoice", "id_invoice", $randomString)) {
             $randomString = $random_number . $randomString;
         }
@@ -6284,7 +6349,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $service_order = $payment_order['service'];
     $service_value = $service_order ? json_decode($service_order['value'], true) : [];
     if ($get_invoice) {
-        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentService'], $get_invoice['username'], $get_invoice['name_product'], $get_invoice['Volume'], $get_invoice['Service_time'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, $caption, $text);
+        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentService'], $get_invoice['username'], $get_invoice['name_product'], $get_invoice['Volume'], $get_invoice['Service_time'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
     } elseif ($service_order && $service_order['type'] == "extend_user") {
         $usernamepanel = $service_order['username'];
         $service_other = $service_value;
@@ -6325,18 +6390,18 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 ]
             ]
         ]);
-        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentRenew'], $usernamepanel, $prodcut['name_product'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, $caption, $text);
+        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentRenew'], $usernamepanel, $prodcut['name_product'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
     } elseif ($service_order && $service_order['type'] == "extra_user") {
         $usernamepanel = $service_order['username'];
         $volumes = $service_value['volume_value'];
-        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentExtraVolume'], $usernamepanel, $volumes, $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, $caption, $text);
+        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentExtraVolume'], $usernamepanel, $volumes, $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
     } elseif ($service_order && $service_order['type'] == "extra_time_user") {
         $usernamepanel = $service_order['username'];
         $time = $service_value['day'];
-        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentExtraTime'], $usernamepanel, $time, $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, $caption, $text);
+        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentExtraTime'], $usernamepanel, $time, $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
     } else {
 
-        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentBalance'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, $caption, $text);
+        $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentBalance'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
     }
     foreach ($admin_ids as $notifyAdmin) {
         $notifyAdminRule = select("admin", "*", "id_admin", $notifyAdmin, "select");
@@ -6473,7 +6538,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         telegram('sendphoto', [
             'chat_id' => $notifyAdmin,
             'photo' => $photoid,
-            'caption' => $caption,
+            'caption' => htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
             'parse_mode' => "HTML",
         ]);
         sendmessage($notifyAdmin, $textsendrasid, $Confirm_pay, 'HTML');
@@ -6867,11 +6932,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         if (($notifyAdminRule['rule'] ?? '') == "Seller")
             continue;
         if ($text) {
-            $textsendadmin = sprintf($textbotlang['Admin']['messageBulk']['userMessage'], $from_id, $username, $caption . $text);
+            $textsendadmin = sprintf($textbotlang['Admin']['messageBulk']['userMessage'], $from_id, $username, htmlspecialchars((string) ($caption . $text), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
             sendmessage($notifyAdmin, $textsendadmin, $Response, 'HTML');
         }
         if ($photo) {
-            $textsendadmin = sprintf($textbotlang['Admin']['messageBulk']['userResponse'], $from_id, $username, $caption);
+            $textsendadmin = sprintf($textbotlang['Admin']['messageBulk']['userResponse'], $from_id, $username, htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
             telegram('sendphoto', [
                 'chat_id' => $notifyAdmin,
                 'photo' => $photoid,

@@ -1,5 +1,10 @@
 <?php
 
+// Include-only library (loaded by run.php, function.php, keyboard.php and
+// the installer checks) with no side effects: it is deliberately NOT passed
+// through cronbot/guard.php, which would break web pages that merely include
+// it to build cron commands. Each job entrypoint guards itself instead.
+
 function mirza_cron_jobs(): array
 {
     return [
@@ -73,5 +78,17 @@ function mirza_cron_dispatcher_command(string $seed = ''): string
 
 function mirza_cron_dispatcher_curl_command(string $baseUrl): string
 {
-    return '* * * * * curl -s ' . rtrim($baseUrl, '/') . '/cronbot/run.php > /dev/null 2>&1';
+    $url = rtrim($baseUrl, '/') . '/cronbot/run.php';
+
+    // Web (curl) dispatch is only accepted by cronbot/run.php when the
+    // request carries the configured cron secret (see cronbot/guard.php).
+    // Append it when one is configured; the CLI dispatcher command above
+    // needs no secret because the guard always allows the CLI SAPI.
+    require_once __DIR__ . '/guard.php';
+    $secret = mirza_cron_configured_secret();
+    if ($secret !== '') {
+        $url .= (strpos($url, '?') === false ? '?' : '&') . 'secret=' . rawurlencode($secret);
+    }
+
+    return '* * * * * curl -s ' . $url . ' > /dev/null 2>&1';
 }

@@ -232,7 +232,7 @@ function inv_invoice_add(array $data, string $method): void
 
     $stmt = $pdo->prepare("INSERT IGNORE INTO invoice (id_user, id_invoice, username, time_sell, Service_location, name_product, price_product, Volume, Service_time, Status,notifctions) VALUES (:id_user, :id_invoice, :username, :time_sell, :service_location, :name_product, :price_product, :volume, :service_time, :status, :notifctions)");
 
-    $randomString = bin2hex(random_bytes(4));
+    $randomString = bin2hex(random_bytes(16));
 
     $stmt->execute([
         ':id_user' => $data['chat_id'],

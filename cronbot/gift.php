@@ -1,4 +1,7 @@
 <?php
+require_once __DIR__ . '/guard.php';
+mirza_cron_guard_or_exit();
+
 chdir(__DIR__);
 
 ini_set('error_log', 'error_log');

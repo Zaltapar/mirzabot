@@ -457,7 +457,18 @@ function isDuplicateUpdate($updateId)
 // #-----------------------------#
 $update = json_decode(file_get_contents("php://input"), true);
 $update_id = $update['update_id'] ?? 0;
-if (isDuplicateUpdate($update_id)) {
+// Dedup must not record update_ids before webhook auth: an unauthenticated
+// request could otherwise poison a future legitimate update_id (or probe the
+// duplicate oracle). The main bot sets $GLOBALS['mirzaDeferUpdateDedup'] and
+// records the id in index.php only after the Telegram IP/secret gate. Other
+// includers (payment webhooks, api/*, cronbot/*, ...) are not Telegram
+// webhooks — their bodies carry no update_id and they have their own auth /
+// idempotency — so they must not record Telegram update_ids at all. Only a
+// script literally named index.php without the defer flag keeps the legacy
+// eager check.
+$mirzaDeferUpdateDedup = !empty($GLOBALS['mirzaDeferUpdateDedup']);
+$mirzaScriptFile = realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) ?: (string) ($_SERVER['SCRIPT_FILENAME'] ?? '');
+if (!$mirzaDeferUpdateDedup && basename($mirzaScriptFile) === 'index.php' && isDuplicateUpdate($update_id)) {
     http_response_code(200);
     exit;
 }

@@ -83,9 +83,15 @@ if (!$usercheck || !is_string($usercheck['token']) || !hash_equals($usercheck['t
     ]);
     return;
 }
-// NULL/0 expiry means a legacy token from before the migration: keep it valid.
+// Fail closed on NULL/0 expiry: issuance (issue_miniapp_token in
+// api/login_widget.php) always sets a future token_expires_at and only
+// reuses a token whose expiry is still in the future, so a NULL/0 expiry
+// can only be a pre-migration legacy token. Reject it here; the client
+// re-authenticates via Telegram initData (api/verify.php) or the OIDC
+// widget flow, both of which rotate NULL-expiry tokens to a fresh
+// token with an expiry.
 $tokenExpiresAt = (int) ($usercheck['token_expires_at'] ?? 0);
-if ($tokenExpiresAt > 0 && $tokenExpiresAt <= time()) {
+if ($tokenExpiresAt <= time()) {
     http_response_code(403);
     echo json_encode([
         'status' => false,
@@ -1268,7 +1274,10 @@ function mini_purchase(array $data, string $method): void
         $charged = true;
     }
 
-    $randomString = bin2hex(random_bytes(4));
+    // $randomString becomes invoice.id_invoice, i.e. the /sub/<token>
+    // credential: mint 32 hex chars (varchar(200) column) so it cannot
+    // be enumerated. It also feeds generateUsername() as before.
+    $randomString = bin2hex(random_bytes(16));
 
     $rolledBack = false;
     $refundOnFailure = function () use ($pdo, $user_info, $price_product, $randomString, &$charged, &$rolledBack) {
@@ -2372,9 +2381,9 @@ function mini_report_issue(array $data, string $method): void
     if (strlen((string) ($setting['Channel_Report'] ?? '')) > 0 && $errorreport) {
         $reportText = sprintf(
             $textbotlang['Admin']['reportgroup']['issueReportedMiniapp'] ?? "🚨 Report from %s%s: %s",
-            ($user['username'] ?? $user_id),
-            ($username !== '' ? " (service: $username)" : ''),
-            $text
+            htmlspecialchars((string) ($user['username'] ?? $user_id), ENT_QUOTES, 'UTF-8'),
+            ($username !== '' ? " (service: " . htmlspecialchars($username, ENT_QUOTES, 'UTF-8') . ")" : ''),
+            htmlspecialchars($text, ENT_QUOTES, 'UTF-8')
         );
         telegram('sendmessage', [
             'chat_id' => $setting['Channel_Report'],
@@ -2714,7 +2723,10 @@ function mini_usertest(array $data, string $method): void
             return;
         }
     }
-    $randomString = bin2hex(random_bytes(4));
+    // $randomString becomes invoice.id_invoice, i.e. the /sub/<token>
+    // credential: mint 32 hex chars (varchar(200) column) so it cannot
+    // be enumerated. It also feeds the usertest username as before.
+    $randomString = bin2hex(random_bytes(16));
     $username_ac = strtolower($user['username'] . "_" . $randomString);
     $datac = [
         'expire' => strtotime(date("Y-m-d H:i:s", strtotime("+" . (int) $panel['time_usertest'] . "hours"))),

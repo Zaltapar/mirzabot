@@ -5,6 +5,9 @@
 // attempt is older than AUTOEXTEND_ATTEMPT_WINDOW, so unrelated failures hours
 // apart cannot permanently disable auto-renew. Panel outages do count as
 // attempts (they consume the budget too), but the 24h window bounds them.
+require_once __DIR__ . '/guard.php';
+mirza_cron_guard_or_exit();
+
 const AUTOEXTEND_MAX_RETRIES = 2;
 const AUTOEXTEND_DEFAULT_RETRIES = 1;
 const AUTOEXTEND_ATTEMPT_WINDOW = 86400; // 24h

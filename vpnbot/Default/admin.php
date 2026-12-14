@@ -756,7 +756,7 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     }
 
     $destination = getcwd();
-    $command = "cp -r $source/* $destination 2>&1";
+    $command = "cp -r \"$source\"/* \"$destination\" 2>&1";
     $output = shell_exec($command);
     if ($has_old_text) {
         $new_text = json_decode(file_get_contents('text.json'), true);

@@ -313,7 +313,9 @@ if ($action !== '') {
         $webhookTarget = $webhookSecret === ''
             ? $webhookUrl
             : $webhookUrl . '?secret=' . rawurlencode($webhookSecret);
-        $reactivateUrl = 'https://' . $values['domainhosts'] . '/table.php';
+        // table.php is gated to CLI/cron-secret only, so opening it in a
+        // browser now 403s; admins must re-run it from the server shell.
+        $reactivateCommand = 'cd "' . mirza_install_root() . '" && php table.php';
 
         @file_put_contents(mirza_install_lock_file(), (string) time());
         $deleted = mirza_install_delete_tree(__DIR__);
@@ -329,8 +331,8 @@ if ($action !== '') {
                     ['status' => 'fail', 'label' => 'حذف پوشه install', 'detail' => 'حذف خودکار انجام نشد'],
                     ['status' => 'fail', 'label' => 'وضعیت ربات', 'detail' => 'وبهوک حذف شد و ربات غیرفعال است'],
                 ],
-                'error' => 'پوشه install حذف نشد، بنابراین ربات غیرفعال شد. پوشه install را با فایل‌منیجر یا FTP دستی حذف کنید، سپس یک بار آدرس ' . $reactivateUrl . ' را در مرورگر باز کنید تا ربات دوباره فعال شود.',
-                'reactivate_url' => $reactivateUrl,
+                'error' => 'پوشه install حذف نشد، بنابراین ربات غیرفعال شد. پوشه install را با فایل‌منیجر یا FTP دستی حذف کنید، سپس روی سرور (ترمینال/SSH) دستور ' . $reactivateCommand . ' را اجرا کنید تا ربات دوباره فعال شود. (باز کردن table.php در مرورگر دیگر ممکن نیست؛ فقط از خط فرمان اجرا می‌شود.)',
+                'reactivate_command' => $reactivateCommand,
             ], 500);
         }
 
@@ -345,8 +347,8 @@ if ($action !== '') {
                 'ok' => false,
                 'deleted' => true,
                 'steps' => $steps,
-                'error' => 'پوشه install حذف شد ولی تنظیم وبهوک ناموفق بود: ' . $webhook['error'] . ' — یک بار آدرس ' . $reactivateUrl . ' را در مرورگر باز کنید تا وبهوک ست شود.',
-                'reactivate_url' => $reactivateUrl,
+                'error' => 'پوشه install حذف شد ولی تنظیم وبهوک ناموفق بود: ' . $webhook['error'] . ' — روی سرور (ترمینال/SSH) دستور ' . $reactivateCommand . ' را اجرا کنید تا وبهوک ست شود.',
+                'reactivate_command' => $reactivateCommand,
             ], 500);
         }
 

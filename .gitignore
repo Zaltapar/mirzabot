@@ -7,6 +7,9 @@ composer.phar
 
 # Runtime / generated files
 error_log
+# Live bot config (DB credentials + bot token - never commit a filled-in copy;
+# the repo copy holds placeholders only and stays tracked until untracked)
+config.php
 cronbot/.run.lock
 /storage/**
 !/storage/cache/

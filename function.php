@@ -1792,8 +1792,215 @@ if (!function_exists('panel_proxy_options')) {
     }
 }
 
+/**
+ * SSRF guard for panel-returned subscription URLs fetched by outputlink().
+ *
+ * Trust split: panel BASE urls are operator-configured and may legitimately
+ * be LAN/private http endpoints reached with panel credentials via
+ * request.php and the panel drivers, which this guard does not touch (and
+ * normalizePanelUrl() below only rejects non-http(s) schemes there). A
+ * subscription_url, by contrast, is returned BY the panel, so it is lower
+ * trust: only http/https is allowed and hosts resolving to non-public
+ * addresses (loopback, link-local incl. the 169.254.169.254 cloud-metadata
+ * address, reserved/documentation, multicast) are refused. RFC1918/CGNAT/ULA
+ * private hosts are refused by default as well.
+ *
+ * Operators whose panel legitimately serves subscriptions from a LAN
+ * address can set $mirza_allow_private_subscription_urls = true in
+ * config.php; that re-allows RFC1918/ULA only — loopback, link-local and
+ * reserved ranges stay blocked.
+ *
+ * Residuals: the host is resolved here and again by curl, so a DNS-rebinding
+ * TOCTOU window remains; redirect hops are re-checked (scheme + host class)
+ * by the Location-header guard in outputlink(), but a public URL that
+ * redirects through a chain is only as safe as those per-hop checks.
+ *
+ * @return string 'public'|'private'|'nonpublic'
+ */
+function mirzaIpAddressClass($ip)
+{
+    $packed = @inet_pton((string) $ip);
+    if ($packed === false) {
+        return 'nonpublic';
+    }
+    if (strlen($packed) === 4) {
+        $long = unpack('N', $packed)[1];
+        $first = ($long >> 24) & 0xFF;
+        $second = ($long >> 16) & 0xFF;
+        $third = ($long >> 8) & 0xFF;
+        if ($first === 0 || $first === 127) {
+            return 'nonpublic';
+        }
+        if ($first === 10 || ($first === 172 && $second >= 16 && $second <= 31) || ($first === 192 && $second === 168)) {
+            return 'private';
+        }
+        if ($first === 100 && $second >= 64 && $second <= 127) {
+            return 'private';
+        }
+        if ($first === 169 && $second === 254) {
+            return 'nonpublic';
+        }
+        if ($first === 192 && $second === 0 && $third === 0) {
+            return 'nonpublic';
+        }
+        if ($first === 192 && $second === 0 && $third === 2) {
+            return 'nonpublic';
+        }
+        if ($first === 198 && ($second === 18 || $second === 19)) {
+            return 'nonpublic';
+        }
+        if ($first === 198 && $second === 51 && $third === 100) {
+            return 'nonpublic';
+        }
+        if ($first === 203 && $second === 0 && $third === 113) {
+            return 'nonpublic';
+        }
+        if ($first >= 224) {
+            return 'nonpublic';
+        }
+        return 'public';
+    }
+    // IPv4-mapped IPv6 (::ffff:a.b.c.d): classify by the embedded IPv4.
+    if (bin2hex(substr($packed, 0, 10)) === '00000000000000000000' && bin2hex(substr($packed, 10, 2)) === 'ffff') {
+        return mirzaIpAddressClass(implode('.', unpack('C4', substr($packed, 12))));
+    }
+    if ($packed === @inet_pton('::1') || $packed === @inet_pton('::')) {
+        return 'nonpublic';
+    }
+    $byte0 = ord($packed[0]);
+    $byte1 = ord($packed[1]);
+    if (($byte0 & 0xFE) === 0xFC) {
+        return 'private';
+    }
+    if ($byte0 === 0xFE && ($byte1 & 0xC0) === 0x80) {
+        return 'nonpublic';
+    }
+    if ($byte0 === 0xFF) {
+        return 'nonpublic';
+    }
+    if (bin2hex(substr($packed, 0, 4)) === '20010db8') {
+        return 'nonpublic';
+    }
+    if (bin2hex(substr($packed, 0, 8)) === '0100000000000000') {
+        return 'nonpublic';
+    }
+    // NAT64 well-known prefix (64:ff9b::/96) embeds an IPv4 in the last 32 bits.
+    if (bin2hex(substr($packed, 0, 12)) === '0064ff9b0000000000000000') {
+        return mirzaIpAddressClass(implode('.', unpack('C4', substr($packed, 12))));
+    }
+    return 'public';
+}
+
+/**
+ * Classify a URL host after resolving it (literal IPs are checked directly).
+ *
+ * @return string 'public'|'private'|'nonpublic'|'unknown' ('unknown' when no
+ *         address could be resolved here; curl's own resolver may still find
+ *         one — see the TOCTOU residual noted above)
+ */
+function mirzaSubscriptionHostClass($host)
+{
+    static $cache = [];
+    $host = strtolower(trim((string) $host));
+    $host = trim($host, '[]');
+    $host = rtrim($host, '.');
+    if ($host === '') {
+        return 'nonpublic';
+    }
+    if (isset($cache[$host])) {
+        return $cache[$host];
+    }
+    if ($host === 'localhost' || substr($host, -10) === '.localhost') {
+        $cache[$host] = 'nonpublic';
+        return $cache[$host];
+    }
+    if (filter_var($host, FILTER_VALIDATE_IP)) {
+        $cache[$host] = mirzaIpAddressClass($host);
+        return $cache[$host];
+    }
+    // Single-integer IPv4 spellings (decimal "2130706433", hex "0x7f000001")
+    // that some resolvers accept as 127.0.0.1: classify the decoded address
+    // instead of depending on the local resolver. Dotted dec/octal forms are
+    // already resolved by gethostbynamel() below on standard resolvers.
+    if (preg_match('/^(?:0x[0-9a-f]+|\d+)$/iD', $host) === 1) {
+        $value = stripos($host, '0x') === 0 ? (float) hexdec($host) : (float) $host;
+        if ($value >= 0 && $value <= 4294967295) {
+            $intValue = (int) $value;
+            $dotted = (($intValue >> 24) & 0xFF) . '.' . (($intValue >> 16) & 0xFF) . '.' . (($intValue >> 8) & 0xFF) . '.' . ($intValue & 0xFF);
+            $cache[$host] = mirzaIpAddressClass($dotted);
+            return $cache[$host];
+        }
+    }
+    $addresses = [];
+    $v4 = @gethostbynamel($host);
+    if (is_array($v4)) {
+        $addresses = array_merge($addresses, $v4);
+    }
+    if (function_exists('dns_get_record')) {
+        $aaaa = @dns_get_record($host, DNS_AAAA);
+        if (is_array($aaaa)) {
+            foreach ($aaaa as $record) {
+                if (!empty($record['ipv6'])) {
+                    $addresses[] = $record['ipv6'];
+                }
+            }
+        }
+    }
+    if ($addresses === []) {
+        $cache[$host] = 'unknown';
+        return $cache[$host];
+    }
+    $worst = 'public';
+    foreach ($addresses as $address) {
+        $class = mirzaIpAddressClass($address);
+        if ($class === 'nonpublic') {
+            $cache[$host] = 'nonpublic';
+            return $cache[$host];
+        }
+        if ($class === 'private') {
+            $worst = 'private';
+        }
+    }
+    $cache[$host] = $worst;
+    return $cache[$host];
+}
+
+function mirzaUrlIsSafeForSubscriptionFetch($url, $allowPrivate = false, $isRedirect = false)
+{
+    $url = trim((string) $url);
+    if ($url === '' || preg_match('/\s/', $url) === 1) {
+        return false;
+    }
+    $parts = @parse_url($url);
+    if ($parts === false || empty($parts['host'])) {
+        // A relative redirect target stays on the already-checked host.
+        return $isRedirect;
+    }
+    if (isset($parts['scheme'])) {
+        $scheme = strtolower((string) $parts['scheme']);
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            return false;
+        }
+    } elseif (!$isRedirect) {
+        return false;
+    }
+    $class = mirzaSubscriptionHostClass($parts['host']);
+    if ($class === 'nonpublic') {
+        return false;
+    }
+    if ($class === 'private' && !$allowPrivate) {
+        return false;
+    }
+    return true;
+}
+
 function outputlink($text)
 {
+    $allowPrivateSubscriptionUrls = !empty($GLOBALS['mirza_allow_private_subscription_urls']);
+    if (!mirzaUrlIsSafeForSubscriptionFetch($text, $allowPrivateSubscriptionUrls)) {
+        error_log('Blocked unsafe subscription URL in outputlink() (scheme/host policy).');
+        return null;
+    }
     $ch = curl_init();
     $sslVerify = $GLOBALS['request_ssl_verify'] ?? true;
     if (!$sslVerify && empty($GLOBALS['request_ssl_verify_warned'])) {
@@ -1806,6 +2013,17 @@ function outputlink($text)
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT_MS => ($GLOBALS['request_exec_timeout'] ?? null) ?: 10000,
         CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+        CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+        CURLOPT_HEADERFUNCTION => static function ($curl, $header) use ($allowPrivateSubscriptionUrls) {
+            if (stripos($header, 'Location:') === 0) {
+                $location = trim(substr($header, strlen('Location:')));
+                if ($location !== '' && !mirzaUrlIsSafeForSubscriptionFetch($location, $allowPrivateSubscriptionUrls, true)) {
+                    return 0;
+                }
+            }
+            return strlen($header);
+        },
         CURLOPT_SSL_VERIFYPEER => $sslVerify,
         CURLOPT_SSL_VERIFYHOST => $sslVerify ? 2 : 0,
         CURLOPT_USERAGENT => $userAgent,
@@ -4265,10 +4483,33 @@ function panelProtocolsMissingError($panelName = '')
     error_log('Panel protocols not configured' . ($panelName !== '' ? " [$panelName]" : ''));
     return array('error' => $message);
 }
+/**
+ * Explicit URL scheme, or null when there is none. A host:port opener such
+ * as "example.com:8080" or "localhost:8000" is not counted as a scheme use.
+ */
+function mirzaExplicitUrlScheme($url)
+{
+    $url = trim((string) $url);
+    if (preg_match('#^([a-zA-Z][a-zA-Z0-9+.\-]*):#', $url, $match) !== 1) {
+        return null;
+    }
+    $rest = substr($url, strlen($match[0]));
+    if ($rest !== '' && ctype_digit($rest[0])) {
+        return null;
+    }
+    return strtolower($match[1]);
+}
 function absoluteSubscriptionUrl($subUrl, $panelUrl)
 {
     $subUrl = trim((string) $subUrl);
     if ($subUrl === '') {
+        return '';
+    }
+    // Reject non-http(s) schemes outright (e.g. file:, ftp:, javascript:):
+    // a panel-returned subscription URL is only ever fetched/displayed as
+    // an http(s) link. Schemeless host:port forms keep the legacy behavior.
+    $scheme = mirzaExplicitUrlScheme($subUrl);
+    if ($scheme !== null && $scheme !== 'http' && $scheme !== 'https') {
         return '';
     }
     if (preg_match('#^[a-zA-Z][a-zA-Z0-9+.\-]*://#', $subUrl)) {
@@ -4280,6 +4521,10 @@ function absoluteSubscriptionUrl($subUrl, $panelUrl)
             return $subUrl;
         }
     }
+    $panelScheme = mirzaExplicitUrlScheme($panelUrl);
+    if ($panelScheme !== null && $panelScheme !== 'http' && $panelScheme !== 'https') {
+        return '';
+    }
     return rtrim((string) $panelUrl, '/') . '/' . ltrim($subUrl, '/');
 }
 function normalizePanelUrl($url)
@@ -4287,6 +4532,15 @@ function normalizePanelUrl($url)
     $url = trim((string) $url);
     if ($url === '') {
         return $url;
+    }
+    // Panel base URLs are operator-configured and may legitimately point at
+    // LAN/private http hosts (fetched server-side with panel credentials),
+    // so private addresses are deliberately NOT rejected at set time here.
+    // Only non-http(s) schemes are rejected; returning '' makes the existing
+    // FILTER_VALIDATE_URL checks in the setters report an invalid domain.
+    $scheme = mirzaExplicitUrlScheme($url);
+    if ($scheme !== null && $scheme !== 'http' && $scheme !== 'https') {
+        return '';
     }
     $trimmed = rtrim($url, "/");
     return $trimmed === '' ? $url : $trimmed;
@@ -5809,7 +6063,7 @@ function importSubApprove(int $rid, int $decidedBy): string
             $time = (string) max(0, (int) floor(((int) $live['expire'] - time()) / 86400));
         }
     }
-    $randomString = bin2hex(random_bytes(4));
+    $randomString = bin2hex(random_bytes(16));
     $stmt = $pdo->prepare("INSERT IGNORE INTO invoice (id_user, id_invoice, username, time_sell, Service_location, name_product, price_product, Volume, Service_time, Status, notifctions) VALUES (?, ?, ?, ?, ?, ?, '0', ?, ?, 'active', ?)");
     $stmt->execute([
         $fromId,

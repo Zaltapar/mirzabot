@@ -425,7 +425,7 @@ if ($user['step'] == "createusertest" || preg_match('/locationtest_(.*)/', $data
     }
     $limit_usertest = $userlimit['limit_usertest'] - 1;
     update("user", "limit_usertest", $limit_usertest, "id", $from_id);
-    $randomString = bin2hex(random_bytes(4));
+    $randomString = bin2hex(random_bytes(16));
     $text = strtolower($text);
     $marzban_list_get = select("marzban_panel", "*", "code_panel", $name_panel, "select");
     $text = strtolower($text);
@@ -1042,7 +1042,7 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
         $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
     }
     $date = time();
-    $randomString = bin2hex(random_bytes(4));
+    $randomString = bin2hex(random_bytes(16));
     $random_number = rand(1000000, 9999999);
     if (in_array($randomString, $id_invoice)) {
         $randomString = $random_number . $randomString;

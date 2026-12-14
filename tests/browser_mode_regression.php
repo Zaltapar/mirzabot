@@ -784,9 +784,14 @@ check('cron optimize_order prunes browser-login diagnostics and ephemeral OIDC s
     && strpos($optimizeSrc, 'widget_replay') !== false);
 $installSrc = src($root . '/install.sh');
 check('install.sh secondary update paths are loud on table.php failure',
-    strpos($installSrc, 'table_out=$(curl -fsS') !== false
-    && strpos($installSrc, 'table_out=$(curl -kfsS') !== false
-    && strpos($installSrc, "run_step \"Updating database tables\" \"curl -s 'https://\${DOMAIN_NAME}/table.php' > /dev/null\" || true") === false);
+    strpos($installSrc, 'table_out=$(cd "$(dirname "$CONFIG_PATH")" && php table.php') !== false
+    && strpos($installSrc, 'table_out=$(cd "$NEW_BOT_DIR" && php table.php') !== false
+    && strpos($installSrc, '[ "$table_rc" -ne 0 ]') !== false
+    && strpos($installSrc, 'Database table update failed after import') !== false
+    && strpos($installSrc, 'Database table update FAILED') !== false
+    && strpos($installSrc, "run_step \"Updating database tables\" \"curl -s 'https://\${DOMAIN_NAME}/table.php' > /dev/null\" || true") === false
+    && strpos($installSrc, 'https://${DOMAIN_NAME}/table.php') === false
+    && strpos($installSrc, 'https://$URL_PATH/table.php') === false);
 
 // Strict-mode parity: every NOT NULL column WITHOUT a DEFAULT in the user table
 // must be supplied by the first-login INSERT in login_widget.php, otherwise

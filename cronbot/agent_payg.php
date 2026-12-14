@@ -15,6 +15,9 @@
  *   paygnotify      notify the rep after a settlement, default on
  */
 
+require_once __DIR__ . '/guard.php';
+mirza_cron_guard_or_exit();
+
 const PAYG_LOCK_PREFIX = 'mirza_user_';
 const PAYG_SOURCE = 'payg_settlement';
 const PAYG_REASON = 'Settled from sales-bot customer wallets';
