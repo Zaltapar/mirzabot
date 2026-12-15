@@ -942,5 +942,10 @@ if ($walletFn === '' || !function_exists('mini_agent_customer_id')) {
     $removeWalletTree($walletRoot);
 }
 
+// --- Task 1: delete_service flag defaults + seed (fail-closed) ---
+check('delete_service default false fail-closed', strpos(between($miniapp,'function mini_feature_status','function mini_ticket_status'), "'delete_service' => false") !== false);
+check('delete_service merge order defaults-base', strpos($miniapp, 'array_merge($defaults, $features)') !== false);
+check('delete_service seed false', strpos(src($root.'/db/tables/setting.php'), "'delete_service' => false") !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

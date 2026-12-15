@@ -2482,6 +2482,7 @@ function mini_feature_status(array $data, string $method): void
         'ticket_status' => true,
         'channel_check' => true,
         'usertest' => true,
+        'delete_service' => false,
     ];
     $features = array_merge($defaults, $features);
     $features['terms_required'] = strlen((string) ($setting['terms_text'] ?? '')) > 0;
