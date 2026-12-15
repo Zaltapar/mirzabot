@@ -3407,9 +3407,13 @@ foreach ($t20AllPhase1Actions as $t20Action) {
         $t20SupplementalActual[] = $t20Action;
     }
     if ($t20Action === 'delete_service') {
+        // Round 1: probe the verbatim POST-check string, not bare '$method'
+        // (whose first hit is the signature param and would always pass).
+        $t20DeletePostPos = strpos($t20HandlerSrc, 'if ($method !== "POST")');
+        $t20DeleteKeyPos = strpos($t20HandlerSrc, 'mini_idempotency_key($data)');
         check('Task20 delete_service POST-first, empty-key 422 before claim',
             $t20HandlerSrc !== ''
-            && strpos($t20HandlerSrc, '$method') !== false && strpos($t20HandlerSrc, '$method') < strpos($t20HandlerSrc, 'mini_idempotency_key($data)')
+            && $t20DeletePostPos !== false && $t20DeleteKeyPos !== false && $t20DeletePostPos < $t20DeleteKeyPos
             && strpos($t20HandlerSrc, "'idempotency_key_required'") !== false
             && strpos($t20HandlerSrc, "'idempotency_key_required'") < strpos($t20HandlerSrc, 'mini_idempotency_claim'));
         continue;
@@ -3418,7 +3422,12 @@ foreach ($t20AllPhase1Actions as $t20Action) {
     $t20MethodOk = $t20IsRead
         ? (strpos($t20HandlerSrc, '$method !== "GET"') !== false || strpos($t20HandlerSrc, "\$method !== 'GET'") !== false)
         : (strpos($t20HandlerSrc, "\$method !== 'POST'") !== false || strpos($t20HandlerSrc, '$method !== "POST"') !== false);
-    $t20MethodPos = strpos($t20HandlerSrc, '$method');
+    // Round 1: position the verbatim method-check string (body), not bare
+    // '$method' (signature param at offset ~51-63, always < ctx — vacuous).
+    $t20MethodPos = strpos($t20HandlerSrc, $t20IsRead ? "if (\$method !== 'GET')" : "if (\$method !== 'POST')");
+    if ($t20MethodPos === false) {
+        $t20MethodPos = strpos($t20HandlerSrc, $t20IsRead ? 'if ($method !== "GET")' : 'if ($method !== "POST")');
+    }
     $t20CtxPos = strpos($t20HandlerSrc, 'mini_admin_context()');
     $t20NotAdminPos = strpos($t20HandlerSrc, "'not_admin'");
     $t20Code402Pos = strpos($t20HandlerSrc, '402');
