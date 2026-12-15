@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import {
   adminReceiptConfirm,
   adminReceiptOverride,
+  adminReceiptRefundHeld,
   adminReceiptReject,
 } from '../../lib/admin-actions'
 import { formatGregorianDate } from '../../lib/dates'
@@ -83,6 +84,7 @@ type FormKind = 'reject' | 'override'
 
 type ConfirmState =
   | { kind: 'confirmReceipt'; serial: number; receipt: AdminReceiptSummary }
+  | { kind: 'refundHeld'; serial: number; receipt: AdminReceiptSummary }
   | { kind: 'reject'; serial: number; receipt: AdminReceiptSummary; reason: string }
   | {
       kind: 'override'
@@ -102,6 +104,7 @@ export function AdminReceipts() {
   const { t, lang } = useI18n()
   const queryClient = useQueryClient()
   const keys = useAttemptKeys()
+  const [view, setView] = useState<'waiting' | 'held'>('waiting')
   const [page, setPage] = useState(1)
   const [formKind, setFormKind] = useState<FormKind | null>(null)
   const [selected, setSelected] = useState<AdminReceiptSummary | null>(null)
@@ -111,7 +114,7 @@ export function AdminReceipts() {
   const [overrideReason, setOverrideReason] = useState('')
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
 
-  const receipts = useAdminReceipts(true, page, PAGE_LIMIT)
+  const receipts = useAdminReceipts(true, page, PAGE_LIMIT, view === 'held' ? 'held' : '')
   const rows = receipts.data?.items ?? []
   const total = receipts.data?.total ?? rows.length
   const pages = receipts.data?.pages ?? 0
@@ -174,6 +177,13 @@ export function AdminReceipts() {
     onError: showError,
   })
 
+  const refundHeldReceipt = useMutation({
+    mutationFn: (v: { serial: number; intent: string; receiptId: string }) =>
+      adminReceiptRefundHeld(v.receiptId, keys.attemptKey('receipt-refund-held', v.serial, v.intent)),
+    onSuccess: (_data, v) => finishSuccess('receipt-refund-held', v.serial, v.intent),
+    onError: showError,
+  })
+
   const openForm = (kind: FormKind, receipt: AdminReceiptSummary) => {
     haptic.selection()
     setSelected(receipt)
@@ -192,6 +202,36 @@ export function AdminReceipts() {
 
   return (
     <div className="space-y-3" data-testid="admin-receipts">
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant={view === 'waiting' ? 'primary' : 'outline'}
+          size="sm"
+          onClick={() => {
+            haptic.selection()
+            setView('waiting')
+            setPage(1)
+            setConfirm(null)
+            setFormKind(null)
+            setSelected(null)
+          }}
+        >
+          {t('admin.pendingReceiptsView')}
+        </Button>
+        <Button
+          variant={view === 'held' ? 'primary' : 'outline'}
+          size="sm"
+          onClick={() => {
+            haptic.selection()
+            setView('held')
+            setPage(1)
+            setConfirm(null)
+            setFormKind(null)
+            setSelected(null)
+          }}
+        >
+          {t('admin.heldReceipts')}
+        </Button>
+      </div>
       {receipts.isPending ? (
         <ListSkeleton rows={4} />
       ) : receipts.isError ? (
@@ -204,8 +244,8 @@ export function AdminReceipts() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={Wallet}
-          title={t('admin.receiptsEmpty')}
-          description={t('admin.receiptsEmptyDesc')}
+          title={t(view === 'held' ? 'admin.heldReceiptsEmpty' : 'admin.receiptsEmpty')}
+          description={t(view === 'held' ? 'admin.heldReceiptsEmptyDesc' : 'admin.receiptsEmptyDesc')}
         />
       ) : (
         <>
@@ -241,34 +281,53 @@ export function AdminReceipts() {
                     </span>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        haptic.selection()
-                        setConfirm({
-                          kind: 'confirmReceipt',
-                          serial: keys.beginAttempt('receipt-confirm'),
-                          receipt: item,
-                        })
-                      }}
-                    >
-                      {t('admin.confirmReceipt')}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => openForm('reject', item)}
-                    >
-                      {t('admin.rejectReceipt')}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => openForm('override', item)}
-                    >
-                      {t('admin.overrideReceipt')}
-                    </Button>
+                    {view === 'held' ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          haptic.selection()
+                          setConfirm({
+                            kind: 'refundHeld',
+                            serial: keys.beginAttempt('receipt-refund-held'),
+                            receipt: item,
+                          })
+                        }}
+                      >
+                        {t('admin.refundHeldReceipt')}
+                      </Button>
+                    ) : (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            haptic.selection()
+                            setConfirm({
+                              kind: 'confirmReceipt',
+                              serial: keys.beginAttempt('receipt-confirm'),
+                              receipt: item,
+                            })
+                          }}
+                        >
+                          {t('admin.confirmReceipt')}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openForm('reject', item)}
+                        >
+                          {t('admin.rejectReceipt')}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openForm('override', item)}
+                        >
+                          {t('admin.overrideReceipt')}
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </li>
               )
@@ -414,6 +473,26 @@ export function AdminReceipts() {
           pending={confirmReceipt.isPending}
           onConfirm={() =>
             confirmReceipt.mutate({
+              serial: confirm.serial,
+              receiptId: confirm.receipt.id_order,
+              intent: JSON.stringify({ receiptId: confirm.receipt.id_order }),
+            })
+          }
+          onClose={() => setConfirm(null)}
+        />
+      ) : null}
+
+      {confirm?.kind === 'refundHeld' ? (
+        <ConfirmSheet
+          title={t('admin.refundHeldReceipt')}
+          description={t('admin.refundHeldReceiptDesc', {
+            amount: formatToman(confirm.receipt.price ?? 0, lang),
+          })}
+          confirmLabel={t('common.confirm')}
+          pending={refundHeldReceipt.isPending}
+          destructive
+          onConfirm={() =>
+            refundHeldReceipt.mutate({
               serial: confirm.serial,
               receiptId: confirm.receipt.id_order,
               intent: JSON.stringify({ receiptId: confirm.receipt.id_order }),

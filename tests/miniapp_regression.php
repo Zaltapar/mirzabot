@@ -1351,7 +1351,7 @@ check('Task7 admin_stats_overview handler exists beside mini_admin_context', $ad
 check(
     'Task7 admin_stats_overview method-first GET check precedes mini_admin_context',
     $adminStatsMethodPos !== false && $adminStatsCtxPos !== false && $adminStatsMethodPos < $adminStatsCtxPos
-    && strpos($adminStatsSrc, "'Method invalid; must be GET'") !== false
+    && strpos($adminStatsSrc, "'Method invalid; must be GET', 'obj' => []") !== false
 );
 check(
     'Task7 admin_stats_overview 403 not_admin block on null context before blocked/counts',
@@ -1374,7 +1374,7 @@ check(
     strpos($adminStatsSrc, "\$pdo->prepare('SELECT COUNT(*) FROM user')") !== false
     && strpos($adminStatsSrc, "\$pdo->prepare('SELECT COUNT(*) FROM invoice')") !== false
     && strpos($adminStatsSrc, "SELECT COALESCE(SUM(price), 0) FROM Payment_report WHERE payment_Status = 'paid'") !== false
-    && strpos($adminStatsSrc, "SELECT COUNT(*) FROM Payment_report WHERE payment_Status = 'waiting'") !== false
+    && strpos($adminStatsSrc, "SELECT COUNT(*) FROM Payment_report WHERE Payment_Method = 'cart to cart' AND payment_Status = 'waiting' AND (bottype IS NULL OR bottype = '')") !== false
     && strpos($adminStatsSrc, "SELECT COUNT(*) FROM invoice WHERE Status = 'active'") !== false
     && substr_count($adminStatsSrc, '(int) $stmt->fetchColumn()') === 5
 );
@@ -2269,6 +2269,14 @@ check(
     && strpos($serviceDisableSrc, "'obj' => ['status' => \$invoiceStatus]") !== false
     && strpos(substr($serviceDisableSrc, $t11DisableFirstChangePos, $t11DisableUpdatePos - $t11DisableFirstChangePos), 'http_response_code(502)') !== false
 );
+check(
+    'FinalFix disable Throwable wrap: pre-read DataUser and both Change_status+post-read panel calls are try/catch Throwable -> 502 panel_failed before any local write',
+    substr_count($serviceDisableSrc, 'catch (Throwable $e)') === 3
+    && substr_count($serviceDisableSrc, "'panel_failed'") >= 3
+    && strpos($serviceDisableSrc, '$preRead = $ManagePanel->DataUser($panelName, $invoiceUsername);') !== false
+    && strpos($serviceDisableSrc, 'catch (Throwable $e)') < $t11DisableUpdatePos
+    && strpos(substr($serviceDisableSrc, strpos($serviceDisableSrc, 'catch (Throwable $e)'), 260), 'http_response_code(502)') !== false
+);
 
 // --- Task 12: admin service remove family ---
 // Soft remove clones bot removeservice- (admin.php:4655) but per R5 keeps the
@@ -2348,7 +2356,7 @@ $t12M4NotFound = "stripos((string) (\$res['msg'] ?? ''), 'not found') !== false"
 $t12M4Status404 = "stripos((string) (\$res['msg'] ?? ''), '404') !== false";
 $t12RefundableSet = "['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin']";
 check(
-    'Task12 soft remove: M4 predicate (success/not-found/404) gates panel RemoveUser before conditional refundable-set UPDATE, rowCount!==1 -> 409, no addBalance/log_balance_change, frozen {status:removebyadmin}',
+    'FinalFix soft remove claim-first: M4 predicate (success/not-found/404) still gates panel RemoveUser, but the conditional refundable-set UPDATE + rowCount!==1 -> 409 now run FIRST inside a transaction, no addBalance/log_balance_change, frozen {status:removebyadmin}',
     $serviceRemoveSrc !== ''
     && strpos($serviceRemoveSrc, '$ManagePanel->RemoveUser($panelName, $invoiceUsername)') !== false
     && strpos($serviceRemoveSrc, $t12M4Success) !== false
@@ -2363,13 +2371,17 @@ check(
 $t12SoftRemovePos = strpos($serviceRemoveSrc, '$ManagePanel->RemoveUser($panelName, $invoiceUsername)');
 $t12SoftUpdatePos = strpos($serviceRemoveSrc, "UPDATE invoice SET Status = 'removebyadmin'");
 $t12SoftRowCountPos = strpos($serviceRemoveSrc, '$claim->rowCount() !== 1');
+$t12SoftBeginPos = strpos($serviceRemoveSrc, '$pdo->beginTransaction();');
+$t12SoftCommitPos = strpos($serviceRemoveSrc, '$pdo->commit();');
 check(
-    'Task12 soft remove panel-first order: RemoveUser < conditional UPDATE, 502 panel_failed between them keeps row, 409 after rowCount check',
-    $t12SoftRemovePos !== false && $t12SoftUpdatePos !== false && $t12SoftRowCountPos !== false
-    && $t12SoftRemovePos < $t12SoftUpdatePos && $t12SoftUpdatePos < $t12SoftRowCountPos
-    && strpos(substr($serviceRemoveSrc, $t12SoftRemovePos, $t12SoftUpdatePos - $t12SoftRemovePos), 'http_response_code(502)') !== false
-    && strpos(substr($serviceRemoveSrc, $t12SoftRemovePos, $t12SoftUpdatePos - $t12SoftRemovePos), "'panel_failed'") !== false
+    'FinalFix soft remove tx order: beginTransaction < conditional UPDATE < rowCount gate < RemoveUser < commit, panel non-proceed/Throwable rolls back with 502 panel_failed {panel_removed:false} and no panel side effect on claim-loss 409',
+    $t12SoftBeginPos !== false && $t12SoftRemovePos !== false && $t12SoftUpdatePos !== false && $t12SoftRowCountPos !== false && $t12SoftCommitPos !== false
+    && $t12SoftBeginPos < $t12SoftUpdatePos && $t12SoftUpdatePos < $t12SoftRowCountPos && $t12SoftRowCountPos < $t12SoftRemovePos && $t12SoftRemovePos < $t12SoftCommitPos
     && strpos(substr($serviceRemoveSrc, $t12SoftRowCountPos, 400), 'http_response_code(409)') !== false
+    && strpos(substr($serviceRemoveSrc, $t12SoftRowCountPos, 400), "'already_removed'") !== false
+    && strpos(substr($serviceRemoveSrc, $t12SoftRowCountPos, 400), '$pdo->rollBack();') !== false
+    && strpos($serviceRemoveSrc, "'obj' => ['panel_removed' => false]") !== false
+    && strpos($serviceRemoveSrc, '$pdo->rollBack();') !== false
 );
 $t12RefundBeginPos = strpos($serviceRemoveRefundSrc, '$pdo->beginTransaction();');
 $t12RefundClaimPos = strpos($serviceRemoveRefundSrc, "UPDATE invoice SET Status = 'removebyadmin'");
@@ -2686,7 +2698,8 @@ $receiptSummarySrc = between($miniapp, 'function mini_admin_receipt_summary', 'f
 $receiptsListSrc = between($miniapp, 'function mini_admin_receipts_list', 'function mini_admin_receipt_confirm');
 $receiptConfirmSrc = between($miniapp, 'function mini_admin_receipt_confirm', 'function mini_admin_receipt_reject');
 $receiptRejectSrc = between($miniapp, 'function mini_admin_receipt_reject', 'function mini_admin_receipt_override');
-$receiptOverrideSrc = between($miniapp, 'function mini_admin_receipt_override', 'function mini_agent_overview');
+$receiptOverrideSrc = between($miniapp, 'function mini_admin_receipt_override', 'function mini_admin_receipt_refund_held');
+$receiptRefundHeldSrc = between($miniapp, 'function mini_admin_receipt_refund_held', 'function mini_agent_overview');
 $t14MethodPos = strpos($receiptsListSrc, "if (\$method !== 'GET')");
 $t14CtxPos = strpos($receiptsListSrc, '$ctx = mini_admin_context();');
 $t14ForbiddenPos = strpos($receiptsListSrc, 'http_response_code(403)');
@@ -2719,6 +2732,13 @@ check(
     && strpos($receiptsListSrc, "'pages' => \$pages") !== false
 );
 check(
+    'FinalFix receipts list held filter: optional scalar status param reuses GET status, default (absent) keeps waiting cart-to-cart predicate unchanged, held lists paid held_limit main-bot rows, unknown status -> 422, receipt_id filter composes',
+    strpos($receiptsListSrc, "\$statusFilter = trim(mini_scalar_str(\$data, 'status'));") !== false
+    && strpos($receiptsListSrc, "\$statusFilter === 'held'") !== false
+    && strpos($receiptsListSrc, "payment_Status = 'paid' AND reconciled = 'held_limit' AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($receiptsListSrc, "!in_array(\$statusFilter, ['', 'held'], true)") !== false
+);
+check(
     'Task14 AdminReceiptSummary DTO allow-list (id_order, id_user, price, status, method, time, id_invoice), no banned keys',
     $receiptSummarySrc !== ''
     && strpos($receiptSummarySrc, "'id_order' => (string) (\$row['id_order'] ?? '')") !== false
@@ -2740,6 +2760,7 @@ foreach ([
     ['mini_admin_receipt_confirm', 'admin_receipt_confirm', $receiptConfirmSrc],
     ['mini_admin_receipt_reject', 'admin_receipt_reject', $receiptRejectSrc],
     ['mini_admin_receipt_override', 'admin_receipt_override', $receiptOverrideSrc],
+    ['mini_admin_receipt_refund_held', 'admin_receipt_refund_held', $receiptRefundHeldSrc],
 ] as [$t14Handler, $t14Action, $t14Src]) {
     $t14M = strpos($t14Src, "if (\$method !== 'POST')");
     $t14C = strpos($t14Src, '$ctx = mini_admin_context();');
@@ -2882,14 +2903,15 @@ check(
     && strpos($adminBotSrc, 'update("Payment_report", "dec_not_confirmed", $text, "id_order", $user[\'Processing_value_one\'])') !== false
 );
 $t14OvGatePos = strpos($receiptOverrideSrc, "receipt_paid_gate(\$receiptId, true, '')");
-$t14OvClaimPos = strpos($receiptOverrideSrc, "UPDATE Payment_report SET payment_Status = 'paid', reconciled = 'manual'");
-$t14OvCreditPos = strpos($receiptOverrideSrc, 'admin_manual_balance_add($payerId, $amount, $reason, $actorId)');
+$t14OvCreditPos = strpos($receiptOverrideSrc, 'admin_manual_payment_credit($receiptId, $receiptAmount, $reason, $actorId, true)');
 check(
-    'Task14 override (amendment 7 DEPOSIT only): receipt_paid_gate with override authorized (true second arg) < guarded claim < admin_manual_balance_add(payer, amount, reason, actor) manual credit; no DirectPayment deliver variant',
-    $t14OvGatePos !== false && $t14OvClaimPos !== false && $t14OvCreditPos !== false
-    && $t14OvGatePos < $t14OvClaimPos && $t14OvClaimPos < $t14OvCreditPos
+    'FinalFix override single-row (reverses amendment 7): receipt_paid_gate(true) < admin_manual_payment_credit(receiptId, receiptAmount, reason, actor, true) existing-row claim path; slice no longer calls admin_manual_balance_add (no second paid Payment_report row), no DirectPayment/credit_topup deliver variant',
+    $t14OvGatePos !== false && $t14OvCreditPos !== false && $t14OvGatePos < $t14OvCreditPos
+    && strpos($receiptOverrideSrc, 'admin_manual_balance_add(') === false
     && strpos($receiptOverrideSrc, 'DirectPayment(') === false
     && strpos($receiptOverrideSrc, 'credit_topup(') === false
+    && strpos($receiptOverrideSrc, "normalize_non_negative_amount(\$payment['price'] ?? null)") !== false
+    && strpos($adminBotSrc, 'credit_topup($id_order, true)') !== false
 );
 $t14OvAmountPos = strpos($receiptOverrideSrc, 'if ($amount <= 0)');
 $t14OvReasonPos = strpos($receiptOverrideSrc, "if (\$reason === '')");
@@ -2909,18 +2931,19 @@ check(
     && strpos($receiptOverrideSrc, "\$purpose !== 'topup'") !== false
     && strpos($receiptOverrideSrc, "in_array(\$status, ['reject', 'rejected', 'expire'], true)") !== false
 );
-$t14OvRecordPos = strpos($receiptOverrideSrc, 'receipt_record_override($receiptId, $actorId, \'\', true)');
 check(
-    'Task14 override duplicate flag recorded only on authorized path: receipt_record_override after guarded claim rowCount success, gate-blocked -> 422 duplicate before claim',
-    $t14OvRecordPos !== false && $t14OvClaimPos !== false && $t14OvRecordPos > $t14OvClaimPos
-    && strpos($receiptOverrideSrc, "if (!(\$receiptGate['allowed'] ?? false))") !== false
+    'FinalFix override duplicate handling via helper: outer receipt_paid_gate(true) blocked -> 422 duplicate before credit; helper (allowDuplicateOverride=true) owns gate/claim/receipt_record_override internally, handler maps helper duplicate -> 422 duplicate and already -> 409 already_reviewed',
+    strpos($receiptOverrideSrc, "if (!(\$receiptGate['allowed'] ?? false))") !== false
     && strpos($receiptOverrideSrc, "'duplicate'") !== false
-    && strpos($receiptOverrideSrc, '$claim->rowCount() !== 1') !== false
+    && strpos($receiptOverrideSrc, "\$overrideCode = (string) (\$overrideResult['code'] ?? 'error')") !== false
+    && strpos($receiptOverrideSrc, "=== 'duplicate'") !== false
+    && strpos($receiptOverrideSrc, "=== 'already'") !== false
+    && strpos($receiptOverrideSrc, 'receipt_record_override($receiptId') === false
 );
 check(
-    'Task14 override deposit log semantics (bot rewrite): BalanceLog by helper ref -> source=manual_override, actor_id, reason, ref_id=receipt_id (0-amount manual_override fallback), frozen {delivered:true}',
+    'FinalFix override deposit log semantics (bot rewrite): BalanceLog latest by ref_id=receipt -> source=manual_override, actor_id, reason (bot UPDATE without ref repoint, helper ref already receipt), 0-amount manual_override fallback, frozen {delivered:true}',
     strpos($receiptOverrideSrc, "SELECT id FROM BalanceLog WHERE ref_id = ? ORDER BY id DESC LIMIT 1") !== false
-    && strpos($receiptOverrideSrc, "UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ?, ref_id = ? WHERE id = ?") !== false
+    && strpos($receiptOverrideSrc, "UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ? WHERE id = ?") !== false
     && strpos($receiptOverrideSrc, "'manual_override'") !== false
     && strpos($receiptOverrideSrc, "'obj' => ['delivered' => true]") !== false
     && strpos($adminBotSrc, "UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ? WHERE id = ?") !== false
@@ -2930,10 +2953,40 @@ check(
     'Task14 override credit failure: tx rollback (claim undone) + hold_payment_for_review unless refunded + 502, stores nothing; lock released in finally when held',
     $t14OvFailPos !== false
     && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 900), '$pdo->rollBack();') !== false
-    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 1200), 'hold_payment_for_review($receiptId,') !== false
-    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 1200), 'http_response_code(502)') !== false
+    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 1800), 'hold_payment_for_review($receiptId,') !== false
+    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 1800), 'http_response_code(502)') !== false
     && strpos($receiptOverrideSrc, '} finally {') !== false
     && strpos($receiptOverrideSrc, "receipt_lock_release('mirza_receipt_gate')") !== false
+);
+check(
+    'FinalFix refund_held bot clone (admin.php refund_held_order_): load 404, main-bot 422, inlined admin_payment_refundable guards (order purpose, held_limit, paid, not refunded/terminal, linked invoice not active / service not paid) -> 409 refund_unavailable, amount = normalize_amount_input(price) with null -> 422 before tx',
+    $receiptRefundHeldSrc !== ''
+    && strpos($receiptRefundHeldSrc, "paymentOrder(\$receiptId)") !== false
+    && strpos($receiptRefundHeldSrc, "\$purpose !== 'order'") !== false
+    && strpos($receiptRefundHeldSrc, "\$reconciled !== 'held_limit'") !== false
+    && strpos($receiptRefundHeldSrc, "\$status !== 'paid'") !== false
+    && strpos($receiptRefundHeldSrc, "=== 'active'") !== false
+    && strpos($receiptRefundHeldSrc, "=== 'paid'") !== false
+    && strpos($receiptRefundHeldSrc, "'refund_unavailable'") !== false
+    && strpos($receiptRefundHeldSrc, "normalize_amount_input(\$payment['price'] ?? null)") !== false
+    && strpos($receiptRefundHeldSrc, 'receipt_lock_acquire(') === false
+    && strpos($adminBotSrc, "'refund_held_order_'") !== false
+);
+$t14RefundClaimPos = strpos($receiptRefundHeldSrc, "UPDATE Payment_report SET reconciled = 'refunded', refunded_at = ?");
+$t14RefundCreditPos = strpos($receiptRefundHeldSrc, 'addBalance($payerId, $amount);');
+check(
+    'FinalFix refund_held claim+credit: atomic held_limit->refunded claim (main-bot bottype, refunded_at empty, payment_Status paid) rowCount===1 gate before FOR UPDATE payer lock, overflow rollback 422, addBalance price + log_balance_change refund/Held order payment refunded by administrator/actor/ref=receipt, commit, frozen {receipt_id, refunded:amount}',
+    $t14RefundClaimPos !== false && $t14RefundCreditPos !== false && $t14RefundClaimPos < $t14RefundCreditPos
+    && strpos($receiptRefundHeldSrc, "AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($receiptRefundHeldSrc, "AND reconciled = 'held_limit'") !== false
+    && strpos($receiptRefundHeldSrc, "AND (refunded_at IS NULL OR refunded_at = '')") !== false
+    && strpos($receiptRefundHeldSrc, "AND payment_Status = 'paid'") !== false
+    && strpos($receiptRefundHeldSrc, '$claim->rowCount() !== 1') !== false
+    && strpos($receiptRefundHeldSrc, 'SELECT Balance FROM user WHERE id = ? FOR UPDATE') !== false
+    && strpos($receiptRefundHeldSrc, '$before + $amount > 2147483647') !== false
+    && strpos($receiptRefundHeldSrc, "log_balance_change(\$payerId, \$amount, \$before, \$before + \$amount, 'refund', 'Held order payment refunded by administrator', \$actorId, \$receiptId)") !== false
+    && strpos($receiptRefundHeldSrc, "'obj' => ['receipt_id' => \$receiptId, 'refunded' => \$amount]") !== false
+    && strpos($receiptRefundHeldSrc, "new DateTimeZone('Asia/Tehran')") !== false
 );
 $t14MovedMainBotSrc = between($functions, 'function admin_payment_is_main_bot', 'function admin_manual_payment_credit');
 $t14MovedCreditSrc = between($functions, 'function admin_manual_payment_credit', 'function admin_order_price');
@@ -3109,6 +3162,12 @@ check('Task15 admin read hooks are GET via action() with M11 param names and no 
     && strpos($t15AdminQueriesSrc, 'admin_user_balance_adjust') === false
     && strpos($t15AdminQueriesSrc, 'admin_receipt_confirm') === false
 );
+check('FinalFix useAdminReceipts carries optional status filter into query key and GET params (held view), default omits status',
+    strpos($queries15, "adminReceipts: (page: number, limit: number, status: string = '') => ['admin', 'receipts', status, page, limit]") !== false
+    && strpos($queries15, 'export function useAdminReceipts(enabled: boolean, page = 1, limit = 10, status: string = \'\')') !== false
+    && strpos($queries15, "queryKeys.adminReceipts(page, limit, status)") !== false
+    && strpos($queries15, 'status: status || undefined') !== false
+);
 check('Task15 useAdminUsers params include q/page/limit/phone/uuid/targetUserId and useAdminServices q/status/page/limit',
     strpos($t15AdminQueriesSrc, 'phone?: string') !== false
     && strpos($t15AdminQueriesSrc, 'uuid?: string') !== false
@@ -3120,10 +3179,10 @@ check('Task15 useAdminUsers params include q/page/limit/phone/uuid/targetUserId 
 // --- Task 16: admin-actions.ts mutations (source-shape mirrors) ---
 $adminActions16 = src($root . '/app-src/src/lib/admin-actions.ts');
 check('Task16 admin-actions.ts exists', $adminActions16 !== '');
-foreach (['adminUserBalanceAdjust', 'adminBalanceManualCredit', 'adminUserBlock', 'adminUserVerify', 'adminUserConfirmPhone', 'adminUserAffiliatesRemove', 'adminUserLocationLimit', 'adminUserHidePanel', 'adminUserSendMessage', 'adminServiceExtend', 'adminServiceDisable', 'adminServiceRemove', 'adminServiceRemoveRefund', 'adminServiceHardDelete', 'adminRemoveRequestDecide', 'adminReceiptConfirm', 'adminReceiptReject', 'adminReceiptOverride'] as $t16Fn) {
+foreach (['adminUserBalanceAdjust', 'adminBalanceManualCredit', 'adminUserBlock', 'adminUserVerify', 'adminUserConfirmPhone', 'adminUserAffiliatesRemove', 'adminUserLocationLimit', 'adminUserHidePanel', 'adminUserSendMessage', 'adminServiceExtend', 'adminServiceDisable', 'adminServiceRemove', 'adminServiceRemoveRefund', 'adminServiceHardDelete', 'adminRemoveRequestDecide', 'adminReceiptConfirm', 'adminReceiptReject', 'adminReceiptOverride', 'adminReceiptRefundHeld'] as $t16Fn) {
     check("Task16 admin-actions.ts defines {$t16Fn}", strpos($adminActions16, "export async function {$t16Fn}(") !== false);
 }
-foreach (['admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_request_decide', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override'] as $t16Action) {
+foreach (['admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_request_decide', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held'] as $t16Action) {
     check("Task16 admin-actions.ts dispatch literal {$t16Action} present exactly once", substr_count($adminActions16, "'{$t16Action}'") === 1);
 }
 check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never calls crypto.randomUUID directly',
@@ -3131,8 +3190,8 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
 check('Task16 admin-actions.ts sends idempotency_key in every mutation body and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 18
-    && substr_count($adminActions16, 'return response.obj') === 18
+    substr_count($adminActions16, 'idempotency_key:') === 19
+    && substr_count($adminActions16, 'return response.obj') === 19
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3259,6 +3318,15 @@ check('Task18 admin-receipts uses confirm/reject/override mutations with positio
     && strpos($adminReceipts18, 'pages === 0') !== false
     && strpos($adminReceipts18, 'export function AdminReceipts') !== false
 );
+check('FinalFix admin-receipts held view: status toggle fetches held list, held rows offer destructive refund-held ConfirmSheet (amount shown) via adminReceiptRefundHeld with stored attempt key',
+    strpos($adminReceipts18, "useState<'waiting' | 'held'>('waiting')") !== false
+    && strpos($adminReceipts18, "useAdminReceipts(true, page, PAGE_LIMIT, view === 'held' ? 'held' : '')") !== false
+    && strpos($adminReceipts18, 'adminReceiptRefundHeld') !== false
+    && strpos($adminReceipts18, "keys.attemptKey('receipt-refund-held'") !== false
+    && strpos($adminReceipts18, "t('admin.refundHeldReceipt')") !== false
+    && strpos($adminReceipts18, 'refundHeldReceiptDesc') !== false
+    && substr_count($adminReceipts18, 'destructive') >= 2
+);
 check('Task18 admin-remove-requests decides via adminRemoveRequestDecide with options placeholder plus attempt key and refund-amount copy',
     strpos($adminRemoveRequests18, 'adminRemoveRequestDecide(v.idInvoice, v.decision, v.options, keys.attemptKey(') !== false
     && strpos($adminRemoveRequests18, 'ConfirmSheet') !== false
@@ -3284,7 +3352,7 @@ check('Task18 admin.tsx mounts the four real sections per tab with overview pend
     && strpos($adminScreen18, '<AdminReceipts') !== false
     && strpos($adminScreen18, "onOpenPayments={() => setTab('payments')}") !== false
 );
-foreach (['admin.revenue', 'admin.servicesActive', 'admin.pendingReceipts', 'admin.searchUsers', 'admin.searchPhone', 'admin.searchUuid', 'admin.usersEmpty', 'admin.usersEmptyDesc', 'admin.userTitle', 'admin.affiliatesCount', 'admin.locationLimit', 'admin.hidePanel', 'admin.panelName', 'admin.hideAction', 'admin.showAction', 'admin.balanceAdjust', 'admin.directionAdd', 'admin.directionDeduct', 'admin.directionZero', 'admin.amount', 'admin.reason', 'admin.reasonOptional', 'admin.manualCredit', 'admin.blockUser', 'admin.unblockUser', 'admin.verifyUser', 'admin.unverifyUser', 'admin.confirmPhone', 'admin.removeAffiliates', 'admin.sendMessage', 'admin.messageText', 'admin.messagePlaceholder', 'admin.operationDone', 'admin.balanceAdjustDesc', 'admin.manualCreditDesc', 'admin.blockDesc', 'admin.unblockDesc', 'admin.verifyDesc', 'admin.unverifyDesc', 'admin.confirmPhoneDesc', 'admin.removeAffiliatesDesc', 'admin.hidePanelDesc', 'admin.serviceExtend', 'admin.days', 'admin.extendInvalid', 'admin.disableService', 'admin.enableService', 'admin.disableDesc', 'admin.enableDesc', 'admin.removeService', 'admin.removeDesc', 'admin.removeRefund', 'admin.removeRefundDesc', 'admin.hardDelete', 'admin.hardDeleteDesc', 'admin.serviceTitle', 'admin.searchServices', 'admin.statusFilter', 'admin.servicesEmpty', 'admin.servicesEmptyDesc', 'admin.removeRequests', 'admin.removeRequestsEmpty', 'admin.removeRequestsEmptyDesc', 'admin.decide', 'admin.decideApprove', 'admin.decideReject', 'admin.refundWithCredit', 'admin.manualRefundAmount', 'admin.decideDescApproveRefund', 'admin.decideDescApprove', 'admin.decideDescApproveRefundGeneric', 'admin.decideDescReject', 'admin.receiptsEmpty', 'admin.receiptsEmptyDesc', 'admin.confirmReceipt', 'admin.rejectReceipt', 'admin.overrideReceipt', 'admin.confirmReceiptDesc', 'admin.rejectReceiptDesc', 'admin.overrideReceiptDesc', 'admin.reasonRequired', 'admin.panelNameRequired', 'admin.userPayments', 'admin.balanceLog', 'admin.paymentsEmpty', 'admin.balanceLogEmpty', 'admin.soldAt', 'admin.location'] as $t18Key) {
+foreach (['admin.revenue', 'admin.servicesActive', 'admin.pendingReceipts', 'admin.searchUsers', 'admin.searchPhone', 'admin.searchUuid', 'admin.usersEmpty', 'admin.usersEmptyDesc', 'admin.userTitle', 'admin.affiliatesCount', 'admin.locationLimit', 'admin.hidePanel', 'admin.panelName', 'admin.hideAction', 'admin.showAction', 'admin.balanceAdjust', 'admin.directionAdd', 'admin.directionDeduct', 'admin.directionZero', 'admin.amount', 'admin.reason', 'admin.reasonOptional', 'admin.manualCredit', 'admin.blockUser', 'admin.unblockUser', 'admin.verifyUser', 'admin.unverifyUser', 'admin.confirmPhone', 'admin.removeAffiliates', 'admin.sendMessage', 'admin.messageText', 'admin.messagePlaceholder', 'admin.operationDone', 'admin.balanceAdjustDesc', 'admin.manualCreditDesc', 'admin.blockDesc', 'admin.unblockDesc', 'admin.verifyDesc', 'admin.unverifyDesc', 'admin.confirmPhoneDesc', 'admin.removeAffiliatesDesc', 'admin.hidePanelDesc', 'admin.serviceExtend', 'admin.days', 'admin.extendInvalid', 'admin.disableService', 'admin.enableService', 'admin.disableDesc', 'admin.enableDesc', 'admin.removeService', 'admin.removeDesc', 'admin.removeRefund', 'admin.removeRefundDesc', 'admin.hardDelete', 'admin.hardDeleteDesc', 'admin.serviceTitle', 'admin.searchServices', 'admin.statusFilter', 'admin.servicesEmpty', 'admin.servicesEmptyDesc', 'admin.removeRequests', 'admin.removeRequestsEmpty', 'admin.removeRequestsEmptyDesc', 'admin.decide', 'admin.decideApprove', 'admin.decideReject', 'admin.refundWithCredit', 'admin.manualRefundAmount', 'admin.decideDescApproveRefund', 'admin.decideDescApprove', 'admin.decideDescApproveRefundGeneric', 'admin.decideDescReject', 'admin.receiptsEmpty', 'admin.receiptsEmptyDesc', 'admin.confirmReceipt', 'admin.rejectReceipt', 'admin.overrideReceipt', 'admin.confirmReceiptDesc', 'admin.rejectReceiptDesc', 'admin.overrideReceiptDesc', 'admin.reasonRequired', 'admin.panelNameRequired', 'admin.userPayments', 'admin.balanceLog', 'admin.paymentsEmpty', 'admin.balanceLogEmpty', 'admin.soldAt', 'admin.location', 'admin.pendingReceiptsView', 'admin.heldReceipts', 'admin.refundHeldReceipt', 'admin.refundHeldReceiptDesc', 'admin.heldReceiptsEmpty', 'admin.heldReceiptsEmptyDesc'] as $t18Key) {
     check("Task18 i18n defines {$t18Key} in every shipped dictionary", substr_count($i18n18, "'{$t18Key}'") >= 2);
 }
 
@@ -3362,12 +3430,12 @@ foreach (['admin.entry', 'admin.entryHint'] as $t19Key) {
 // money/destructive admin handlers below (Task 10 report: affiliates-remove
 // only among its seven; Task 11 extend/disable, Task 12 all three, Task 13
 // decide, Task 14 all three receipts, Task 9 both balance ops).
-$t20AdminActions = ['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_services_list', 'admin_service_detail', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_requests', 'admin_remove_request_decide', 'admin_receipts_list', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override'];
+$t20AdminActions = ['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_services_list', 'admin_service_detail', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_requests', 'admin_remove_request_decide', 'admin_receipts_list', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held'];
 $t20ReadActions = ['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_services_list', 'admin_service_detail', 'admin_remove_requests', 'admin_receipts_list'];
 $t20MutationActions = array_values(array_diff($t20AdminActions, $t20ReadActions));
 $t20AllPhase1Actions = array_merge($t20AdminActions, ['delete_service']);
 $t20IdempotencyRequired = array_merge($t20MutationActions, ['delete_service']);
-$t20SupplementalAudit = ['admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_affiliates_remove', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_request_decide', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override'];
+$t20SupplementalAudit = ['admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_affiliates_remove', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_request_decide', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held'];
 $t20SliceFor = static function (string $functionName) use ($miniapp): string {
     $start = strpos($miniapp, 'function ' . $functionName . '(');
     if ($start === false) {
@@ -3386,7 +3454,7 @@ $t20Sorted = static function (array $values): array {
     sort($values);
     return $values;
 };
-check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (27)',
+check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchAdmin) === $t20Sorted($t20AdminActions));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);

@@ -76,7 +76,7 @@ export const queryKeys = {
   adminServices: (q: string, status: string, page: number, limit: number) =>
     ['admin', 'services', q, status, page, limit] as const,
   adminServiceDetail: (idInvoice: string) => ['admin', 'service', idInvoice] as const,
-  adminReceipts: (page: number, limit: number) => ['admin', 'receipts', page, limit] as const,
+  adminReceipts: (page: number, limit: number, status: string = '') => ['admin', 'receipts', status, page, limit] as const,
   adminRemoveRequests: (page: number, limit: number) =>
     ['admin', 'remove-requests', page, limit] as const,
 }
@@ -603,15 +603,19 @@ export function useAdminServiceDetail(enabled: boolean, idInvoice: string) {
   })
 }
 
-/** Waiting cart-to-cart receipts, paged (admin_receipts_list). */
-export function useAdminReceipts(enabled: boolean, page = 1, limit = 10) {
+/**
+ * Receipts list, paged (admin_receipts_list). Default (status omitted)
+ * keeps the waiting cart-to-cart list; status 'held' lists paid
+ * held_limit receipts for the refund-held action.
+ */
+export function useAdminReceipts(enabled: boolean, page = 1, limit = 10, status: string = '') {
   return useQuery({
-    queryKey: queryKeys.adminReceipts(page, limit),
+    queryKey: queryKeys.adminReceipts(page, limit, status),
     queryFn: async () =>
       (
         await action<AdminPage<AdminReceiptSummary>>(
           'admin_receipts_list',
-          { page, limit },
+          { page, limit, status: status || undefined },
           { method: 'GET' },
         )
       ).obj,

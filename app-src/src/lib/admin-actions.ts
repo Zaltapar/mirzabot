@@ -573,3 +573,24 @@ export async function adminReceiptOverride(
   )
   return response.obj
 }
+
+export interface AdminReceiptRefundHeldResult {
+  receipt_id: string
+  refunded: number
+}
+
+export async function adminReceiptRefundHeld(
+  receiptIdValue: unknown,
+  idempotencyKey?: string,
+): Promise<AdminReceiptRefundHeldResult> {
+  const receiptId = requireTokenId(receiptIdValue, 'Invalid receipt id.')
+  const response = await action<AdminReceiptRefundHeldResult>(
+    'admin_receipt_refund_held',
+    {
+      receipt_id: receiptId,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}

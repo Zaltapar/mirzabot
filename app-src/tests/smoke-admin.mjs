@@ -9,7 +9,8 @@
  * remove+refund, hard-delete with pending/disabled confirm, remove-request
  * decide approve-refund + reject) -> payments (receipt confirm incl. a
  * delivered:false hold retried with the same idempotency key, reject,
- * override) -> the user self-delete flows (delete_expired for an expired
+ * override claiming the single existing row, held-list refund-held)
+ * -> the user self-delete flows (delete_expired for an expired
  * service, delete_service with verbatim 32-hex id_invoice tokens:
  * letter-first and digit-prefix), in English (LTR).
  *
@@ -69,6 +70,11 @@ const RECEIPTS = [
   { id_order: 'aaaa1111aaaa1111aaaa1111aaaa1111', id_user: '7002', price: 50000, status: 'waiting', method: 'variza', time: '2026/12/05 11:00:00', id_invoice: ADMIN_SERVICES[3].id_invoice },
 ]
 const HELD_RECEIPT_ID = 'aaaa1111aaaa1111aaaa1111aaaa1111'
+const HELD_REFUND_RECEIPT_ID = 'eeee5555eeee5555eeee5555eeee5555'
+const HELD_REFUND_AMOUNT = 55000
+const HELD_RECEIPTS = [
+  { id_order: HELD_REFUND_RECEIPT_ID, id_user: '7002', price: HELD_REFUND_AMOUNT, status: 'paid', method: 'variza', time: '2026/12/06 11:00:00', id_invoice: ADMIN_SERVICES[3].id_invoice },
+]
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -88,6 +94,9 @@ const state = {
   ],
   services: ADMIN_SERVICES.map((row) => ({ ...row })),
   receipts: RECEIPTS.map((row) => ({ ...row })),
+  heldReceipts: HELD_RECEIPTS.map((row) => ({ ...row })),
+  refundHeldRequests: [],
+  overrideClaims: [],
   removeRequests: [
     { id_invoice: '1111aaaa1111aaaa1111aaaa1111aaaa', username: 'reqrefund', id_user: '7001', description: 'please remove my service', status: 'waiting', time: null },
     { id_invoice: '2222bbbb2222bbbb2222bbbb2222bbbb', username: 'reqreject', id_user: '7002', description: 'cancel please', status: 'waiting', time: null },
@@ -258,6 +267,7 @@ function handleAction(action, params) {
       return svc ? ok({ ...svc }) : { status: false, msg: 'Service not found', obj: {} }
     }
     case 'admin_receipts_list':
+      if (String(params.status ?? '') === 'held') return pageOf(state.heldReceipts, params)
       return pageOf(state.receipts, params)
     case 'admin_remove_requests':
       return pageOf(state.removeRequests, params)
@@ -360,8 +370,31 @@ function handleAction(action, params) {
       return ok({ status: 'reject' })
     }
     case 'admin_receipt_override': {
+      // Single-row claim semantics at API shape: the existing row is
+      // claimed (leaves the waiting list), no new paid row is appended,
+      // so the receipts count drops by exactly one.
+      const rowsBefore = state.receipts.length
       state.receipts = state.receipts.filter((item) => item.id_order !== String(params.receipt_id))
-      return ok({ delivered: false })
+      state.overrideClaims.push({
+        receipt_id: String(params.receipt_id),
+        amount: Number(params.amount) || 0,
+        rowsBefore,
+        rowsAfter: state.receipts.length,
+      })
+      return ok({ delivered: true })
+    }
+    case 'admin_receipt_refund_held': {
+      const receipt = state.heldReceipts.find((item) => item.id_order === String(params.receipt_id))
+      if (!receipt) return { status: false, msg: 'Refund unavailable', obj: {} }
+      state.heldReceipts = state.heldReceipts.filter((item) => item.id_order !== receipt.id_order)
+      const payer = state.users.find((item) => item.id === receipt.id_user)
+      if (payer) payer.balance += receipt.price
+      state.refundHeldRequests.push({
+        receipt_id: receipt.id_order,
+        amount: receipt.price,
+        idempotency_key: params.idempotency_key,
+      })
+      return ok({ receipt_id: receipt.id_order, refunded: receipt.price })
     }
     default:
       return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
@@ -971,6 +1004,39 @@ async function run() {
       assert.equal(Number(override.params.amount), 40000)
       assert.equal(override.params.reason, 'verified by phone')
       assert.ok([confirmOk, reject, override].every((call) => call.params.idempotency_key))
+      // Single-row claim: exactly one existing row claimed, no second paid row appended.
+      assert.equal(state.overrideClaims.length, 1, 'expected exactly one override claim in the mock')
+      assert.equal(state.overrideClaims[0].receipt_id, 'dddd4444dddd4444dddd4444dddd4444')
+      assert.equal(
+        state.overrideClaims[0].rowsAfter,
+        state.overrideClaims[0].rowsBefore - 1,
+        'override must claim the existing row without appending a second paid row',
+      )
+    })
+
+    await step('held receipts list refunds the held receipt with amount confirm', async () => {
+      const receipts = en.locator('[data-testid="admin-receipts"]')
+      await receipts.getByRole('button', { name: 'Held receipts' }).click()
+      await receipts.locator('li', { hasText: HELD_REFUND_RECEIPT_ID }).waitFor()
+      assert.ok(
+        state.requests.some(
+          (request) => request.action === 'admin_receipts_list' && String(request.params.status ?? '') === 'held',
+        ),
+        'admin_receipts_list with status=held not called',
+      )
+      await receipts.locator('li', { hasText: HELD_REFUND_RECEIPT_ID }).getByRole('button', { name: 'Refund held receipt' }).click()
+      await confirmTop(en)
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await receipts.locator('li', { hasText: HELD_REFUND_RECEIPT_ID }).waitFor({ state: 'detached' })
+      const call = state.requests.find((request) => request.action === 'admin_receipt_refund_held')
+      assert.ok(call, 'admin_receipt_refund_held not called')
+      assert.equal(call.params.receipt_id, HELD_REFUND_RECEIPT_ID)
+      assert.ok(typeof call.params.idempotency_key === 'string' && call.params.idempotency_key.trim())
+      assert.equal(state.refundHeldRequests.length, 1, 'expected exactly one held refund claim in the mock')
+      assert.equal(state.refundHeldRequests[0].receipt_id, HELD_REFUND_RECEIPT_ID)
+      assert.equal(state.refundHeldRequests[0].amount, HELD_REFUND_AMOUNT, 'held refund must credit the receipt price exactly once (claim)')
+      await snap(en, 'task-21-admin-held-refund')
     })
     await enContext.close()
 

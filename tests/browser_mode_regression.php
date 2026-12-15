@@ -519,17 +519,17 @@ check('public path sends short guest cache header only on the public path', strp
 $miniappMatrixPdo = $widgetMatrixPdo; // reuse the connection if available
 if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') {
     // Serve both /api/widget_verify and /api/miniapp through php -S and run
-    // the 7x200 / 58x403 (toggle on) and 65x403 (toggle off) allow-list
+    // the 7x200 / 59x403 (toggle on) and 66x403 (toggle off) allow-list
     // matrix, the credential-key absence assertions, and the blocked-user 402.
     // Task 20: $authedActions now partitions the whole dispatch with
-    // $publicActions (58 + 7 = 65): every Phase 1 admin_* action plus
+    // $publicActions (59 + 7 = 66): every Phase 1 admin_* action plus
     // delete_service. The harness drives GET only ($callMiniapp), so for
     // POST mutations this proves only the pre-dispatch guest gate
     // (403 before any handler runs) / not-public status — handler-level
     // method -> 403 not_admin -> 402 is pinned statically in
     // tests/miniapp_regression.php (Task20 sweep), not claimed here.
     $publicActions = ['countries', 'categories', 'time_ranges', 'services', 'custom_price', 'feature_status', 'terms'];
-    $authedActions = ['invoices', 'service', 'user_info', 'purchase', 'renew', 'extra_options', 'extra_purchase', 'service_toggle', 'edit_note', 'report_issue', 'delete_expired', 'delete_service', 'change_link', 'ticket_status', 'channel_check', 'terms_accept', 'usertest', 'wallet_topup', 'order_status', 'order_history', 'payment_history', 'agent_overview', 'agent_stats', 'agent_deposits', 'agent_customers', 'agent_customer', 'agent_naming_get', 'agent_naming_set', 'agent_prices_get', 'agent_prices_set', 'admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_services_list', 'admin_service_detail', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_requests', 'admin_remove_request_decide', 'admin_receipts_list', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'logout'];
+    $authedActions = ['invoices', 'service', 'user_info', 'purchase', 'renew', 'extra_options', 'extra_purchase', 'service_toggle', 'edit_note', 'report_issue', 'delete_expired', 'delete_service', 'change_link', 'ticket_status', 'channel_check', 'terms_accept', 'usertest', 'wallet_topup', 'order_status', 'order_history', 'payment_history', 'agent_overview', 'agent_stats', 'agent_deposits', 'agent_customers', 'agent_customer', 'agent_naming_get', 'agent_naming_set', 'agent_prices_get', 'agent_prices_set', 'admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_services_list', 'admin_service_detail', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_requests', 'admin_remove_request_decide', 'admin_receipts_list', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held', 'logout'];
 
     $routerDir2 = sys_get_temp_dir() . '/mirza_miniapp_router_' . getmypid();
     @mkdir($routerDir2);
@@ -651,7 +651,7 @@ if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') 
             $rb = $callMiniapp('countries', $blockedToken);
             check('allow-list matrix: blocked user -> 402', $rb['status'] === 402);
 
-            // Toggle OFF: all 65 token-less -> 403.
+            // Toggle OFF: all 66 token-less -> 403.
             $miniappMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '0'");
             $offOk = true;
             foreach (array_merge($publicActions, $authedActions) as $a) {
@@ -659,7 +659,7 @@ if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') 
                     $offOk = false;
                 }
             }
-            check('allow-list matrix: toggle off, all 65 actions -> 403', $offOk);
+            check('allow-list matrix: toggle off, all 66 actions -> 403', $offOk);
 
             // No PHP notices/warnings for the guest path (actor audit).
             // The server's stderr was written to a file (a pipe would risk the

@@ -3461,7 +3461,7 @@ function mini_admin_stats_overview(array $data, string $method): void
     global $pdo;
 
     if ($method !== 'GET') {
-        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
         return;
     }
     $ctx = mini_admin_context();
@@ -3488,7 +3488,7 @@ function mini_admin_stats_overview(array $data, string $method): void
     $stmt->execute();
     $revenue = (int) $stmt->fetchColumn();
 
-    $stmt = $pdo->prepare("SELECT COUNT(*) FROM Payment_report WHERE payment_Status = 'waiting'");
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM Payment_report WHERE Payment_Method = 'cart to cart' AND payment_Status = 'waiting' AND (bottype IS NULL OR bottype = '')");
     $stmt->execute();
     $pendingReceipts = (int) $stmt->fetchColumn();
 
@@ -5083,7 +5083,13 @@ function mini_admin_service_disable(array $data, string $method): void
 
     $panelName = (string) ($invoiceRow['Service_location'] ?? '');
     $invoiceUsername = (string) ($invoiceRow['username'] ?? '');
-    $preRead = $ManagePanel->DataUser($panelName, $invoiceUsername);
+    try {
+        $preRead = $ManagePanel->DataUser($panelName, $invoiceUsername);
+    } catch (Throwable $e) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+        return;
+    }
     $panelStatus = is_array($preRead) ? (string) ($preRead['status'] ?? '') : '';
     if (!is_array($preRead) || $panelStatus === 'Unsuccessful') {
         http_response_code(502);
@@ -5098,24 +5104,36 @@ function mini_admin_service_disable(array $data, string $method): void
 
     if ($disabled) {
         if ($panelStatus === 'active') {
-            $changeOut = $ManagePanel->Change_status($invoiceUsername, $panelName);
-            if (!is_array($changeOut) || empty($changeOut['status']) || $changeOut['status'] === 'Unsuccessful' || $changeOut['status'] === false) {
+            try {
+                $changeOut = $ManagePanel->Change_status($invoiceUsername, $panelName);
+                if (!is_array($changeOut) || empty($changeOut['status']) || $changeOut['status'] === 'Unsuccessful' || $changeOut['status'] === false) {
+                    http_response_code(502);
+                    echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+                    return;
+                }
+                $postRead = $ManagePanel->DataUser($panelName, $invoiceUsername);
+            } catch (Throwable $e) {
                 http_response_code(502);
                 echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
                 return;
             }
-            $postRead = $ManagePanel->DataUser($panelName, $invoiceUsername);
             $panelStatus = is_array($postRead) ? (string) ($postRead['status'] ?? '') : '';
         }
     } else {
         if ($panelStatus !== 'active') {
-            $changeOut = $ManagePanel->Change_status($invoiceUsername, $panelName);
-            if (!is_array($changeOut) || empty($changeOut['status']) || $changeOut['status'] === 'Unsuccessful' || $changeOut['status'] === false) {
+            try {
+                $changeOut = $ManagePanel->Change_status($invoiceUsername, $panelName);
+                if (!is_array($changeOut) || empty($changeOut['status']) || $changeOut['status'] === 'Unsuccessful' || $changeOut['status'] === false) {
+                    http_response_code(502);
+                    echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+                    return;
+                }
+                $postRead = $ManagePanel->DataUser($panelName, $invoiceUsername);
+            } catch (Throwable $e) {
                 http_response_code(502);
                 echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
                 return;
             }
-            $postRead = $ManagePanel->DataUser($panelName, $invoiceUsername);
             $panelStatus = is_array($postRead) ? (string) ($postRead['status'] ?? '') : '';
         }
     }
@@ -5137,8 +5155,10 @@ function mini_admin_service_disable(array $data, string $method): void
  * admin_service_remove is the soft branch of the bot remove family
  * (removeservice-, admin.php:4655). Per R5 it keeps the safer Task-3 M4
  * panel gate plus the refundable-set conditional UPDATE instead of the
- * bot's unconditional status write; a panel failure is a 502 with the row
- * kept, and a lost claim (rowCount !== 1) is a 409. No refund is issued.
+ * bot's unconditional status write. FinalFix claim-first: the conditional
+ * UPDATE runs first inside a transaction (a claim-loss 409 has no panel
+ * side effect); RemoveUser runs in the same transaction and a panel
+ * failure rolls back to a 502 {panel_removed:false}. No refund is issued.
  */
 function mini_admin_service_remove(array $data, string $method): void
 {
@@ -5192,29 +5212,64 @@ function mini_admin_service_remove(array $data, string $method): void
 
     $panelName = (string) ($invoiceRow['Service_location'] ?? '');
     $invoiceUsername = (string) ($invoiceRow['username'] ?? '');
-    try {
-        $res = $ManagePanel->RemoveUser($panelName, $invoiceUsername);
-    } catch (Throwable $e) {
-        http_response_code(502);
-        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
-        return;
-    }
-    $removedPanel = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
-    $notFoundOnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), 'not found') !== false;
-    $status404OnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), '404') !== false;
-    if (!$removedPanel && !$notFoundOnPanel && !$status404OnPanel) {
-        http_response_code(502);
-        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
-        return;
-    }
 
-    $claim = $pdo->prepare("UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ? AND Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin')");
-    $claim->bindValue(1, $idInvoice, PDO::PARAM_STR);
-    $claim->execute();
-    clearSelectCache('invoice');
-    if ($claim->rowCount() !== 1) {
-        http_response_code(409);
-        echo json_encode(['status' => false, 'msg' => 'already_removed', 'obj' => []]);
+    // FinalFix claim-first: the conditional UPDATE runs inside the
+    // transaction BEFORE any panel side effect, so a claim-loss 409 never
+    // deletes the panel user. RemoveUser (M4 proceed predicate) runs in
+    // the same transaction (mirroring remove+refund); a non-proceed
+    // result or a throwable rolls the claim back.
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $claim = $pdo->prepare("UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ? AND Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin')");
+        $claim->bindValue(1, $idInvoice, PDO::PARAM_STR);
+        $claim->execute();
+        clearSelectCache('invoice');
+        if ($claim->rowCount() !== 1) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            clearSelectCache('invoice');
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'already_removed', 'obj' => []]);
+            return;
+        }
+        try {
+            $res = $ManagePanel->RemoveUser($panelName, $invoiceUsername);
+        } catch (Throwable $e) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            clearSelectCache('invoice');
+            http_response_code(502);
+            echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => ['panel_removed' => false]]);
+            return;
+        }
+        $removedPanel = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
+        $notFoundOnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), 'not found') !== false;
+        $status404OnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), '404') !== false;
+        if (!$removedPanel && !$notFoundOnPanel && !$status404OnPanel) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            clearSelectCache('invoice');
+            http_response_code(502);
+            echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => ['panel_removed' => false]]);
+            return;
+        }
+        if ($ownTx) {
+            $pdo->commit();
+        }
+    } catch (Throwable $removeError) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        clearSelectCache('invoice');
+        error_log('admin_service_remove failed: ' . $removeError->getMessage() . '; invoice=' . $idInvoice);
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => ['panel_removed' => false]]);
         return;
     }
 
@@ -5864,7 +5919,9 @@ function mini_admin_remove_request_decide(array $data, string $method): void
  * admin_receipts_list clones the bot pending-receipts list predicate
  * (admin.php pendingReceipts: Payment_Method='cart to cart' AND
  * payment_Status='waiting' AND main-bot bottype) plus the R8 optional
- * receipt_id (= id_order, 32-hex scalar string) filter.
+ * receipt_id (= id_order, 32-hex scalar string) filter. FinalFix adds
+ * the optional status='held' filter listing paid held_limit main-bot
+ * rows for admin_receipt_refund_held; the no-param default is unchanged.
  */
 function mini_admin_receipts_list(array $data, string $method): void
 {
@@ -5889,8 +5946,17 @@ function mini_admin_receipts_list(array $data, string $method): void
     [$page, $limit] = mini_history_pagination($data, 10, 50);
     $offset = ($page - 1) * $limit;
     $receiptIdFilter = trim(mini_scalar_str($data, 'receipt_id'));
+    $statusFilter = trim(mini_scalar_str($data, 'status'));
+    if (!in_array($statusFilter, ['', 'held'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
 
     $whereSql = "WHERE Payment_Method = 'cart to cart' AND payment_Status = 'waiting' AND (bottype IS NULL OR bottype = '')";
+    if ($statusFilter === 'held') {
+        $whereSql = "WHERE payment_Status = 'paid' AND reconciled = 'held_limit' AND (bottype IS NULL OR bottype = '')";
+    }
     if ($receiptIdFilter !== '') {
         $whereSql .= ' AND id_order = :receipt_id';
     }
@@ -6160,17 +6226,22 @@ function mini_admin_receipt_reject(array $data, string $method): void
 }
 
 /**
- * admin_receipt_override implements amendment 7: the DEPOSIT variant only.
- * The bot override_deposit_ guards (recoverable + topup purpose, reason
- * required) gate a manual balance credit of the entered amount to the
- * payer via admin_manual_balance_add, claiming the receipt row
- * paid/manual (manual-credit claim predicate) so it cannot be credited
- * twice, and rewriting the new BalanceLog row to source='manual_override'
- * with the acting admin and reason (bot override_deposit_reason log
- * semantics; ref_id repointed to the receipt). The deliver-duplicate
- * variant (dup_override_ DirectPayment) is Phase 2 deferred, not here.
- * Credit failure rolls the claim back, holds the payment for review and
- * answers 502 without storing the idempotency response.
+ * admin_receipt_override implements the DEPOSIT variant only, following
+ * the FinalFix ruling that reverses the amendment-7 mapping. The bot
+ * override_deposit_ guards (recoverable + topup purpose, reason
+ * required) gate a credit through the existing-row claim path
+ * admin_manual_payment_credit (gate -> claim paid/manual -> lock ->
+ * addBalance -> BalanceLog) so exactly one paid Payment_report row
+ * exists. Per bot parity (credit_topup credits the receipt price, not
+ * an entered amount) the credited amount is the receipt price; the
+ * frozen payload amount>0 is still validated but not credited, a
+ * documented ruling-compliant deviation. The helper BalanceLog row is
+ * rewritten to source='manual_override' with the acting admin and
+ * reason (bot override_deposit_reason log semantics). The
+ * deliver-duplicate variant (dup_override_ DirectPayment) is Phase 2
+ * deferred, not here. Credit failure rolls the claim back, holds the
+ * payment for review (overflow/error only) and answers without storing
+ * the idempotency response.
  */
 function mini_admin_receipt_override(array $data, string $method): void
 {
@@ -6272,13 +6343,19 @@ function mini_admin_receipt_override(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
         return;
     }
+    $receiptAmount = normalize_non_negative_amount($payment['price'] ?? null);
+    if ($receiptAmount === null || $receiptAmount <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
 
     $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
     $overrideOwnTx = !$pdo->inTransaction();
     try {
         $receiptGate = receipt_paid_gate($receiptId, true, '');
         if (!($receiptGate['allowed'] ?? false)) {
-            logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $amount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => 'duplicate'], 'admin_receipt_override');
+            logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $receiptAmount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => 'duplicate'], 'admin_receipt_override');
             http_response_code(422);
             echo json_encode(['status' => false, 'msg' => 'duplicate', 'obj' => []]);
             return;
@@ -6286,51 +6363,37 @@ function mini_admin_receipt_override(array $data, string $method): void
         if ($overrideOwnTx) {
             $pdo->beginTransaction();
         }
-        $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', reconciled = 'manual' WHERE id_order = ? AND (bottype IS NULL OR bottype = '') AND (reconciled IS NULL OR reconciled = '' OR reconciled = 'held_limit') AND payment_Status NOT IN ('paid', 'reject', 'rejected', 'expire') AND (refunded_at IS NULL OR refunded_at = '')");
-        $claim->execute([$receiptId]);
-        clearSelectCache('Payment_report');
-        if ($claim->rowCount() !== 1) {
-            if ($overrideOwnTx && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $amount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => 'already_reviewed'], 'admin_receipt_override');
-            http_response_code(409);
-            echo json_encode(['status' => false, 'msg' => 'already_reviewed', 'obj' => []]);
-            return;
-        }
-        if (($receiptGate['flagged'] ?? false) === true && !receipt_record_override($receiptId, $actorId, '', true)) {
-            if ($overrideOwnTx && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            if (!mirzaPaymentWasRefunded($receiptId)) {
-                hold_payment_for_review($receiptId, 'Admin confirmation failed: duplicate override record failed');
-            }
-            logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $amount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => 'error'], 'admin_receipt_override');
-            http_response_code(502);
-            echo json_encode(['status' => false, 'msg' => 'payment_failed', 'obj' => []]);
-            return;
-        }
-        $overrideResult = admin_manual_balance_add($payerId, $amount, $reason, $actorId);
+        $overrideResult = admin_manual_payment_credit($receiptId, $receiptAmount, $reason, $actorId, true);
         if (!($overrideResult['ok'] ?? false)) {
-            if ($overrideOwnTx && $pdo->inTransaction()) {
-                $pdo->rollBack();
+            $overrideCode = (string) ($overrideResult['code'] ?? 'error');
+            if ($overrideOwnTx && $pdo->inTransaction()) { $pdo->rollBack(); }
+            if ($overrideCode === 'duplicate') {
+                logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $receiptAmount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => 'duplicate'], 'admin_receipt_override');
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'duplicate', 'obj' => []]);
+                return;
+            }
+            if ($overrideCode === 'already') {
+                logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $receiptAmount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => 'already_reviewed'], 'admin_receipt_override');
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'already_reviewed', 'obj' => []]);
+                return;
             }
             if (!mirzaPaymentWasRefunded($receiptId)) {
                 hold_payment_for_review($receiptId, 'Admin confirmation failed: manual override credit failed');
             }
-            logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $amount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => (string) ($overrideResult['code'] ?? 'error')], 'admin_receipt_override');
+            logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $receiptAmount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => $overrideCode], 'admin_receipt_override');
             http_response_code(502);
             echo json_encode(['status' => false, 'msg' => 'payment_failed', 'obj' => []]);
             return;
         }
-        $overrideRef = (string) ($overrideResult['ref'] ?? '');
         $overrideAfter = (int) ($overrideResult['after'] ?? 0);
         $logStmt = $pdo->prepare("SELECT id FROM BalanceLog WHERE ref_id = ? ORDER BY id DESC LIMIT 1");
-        $logStmt->execute([$overrideRef]);
+        $logStmt->execute([$receiptId]);
         $overrideLogId = (int) $logStmt->fetchColumn();
         if ($overrideLogId > 0) {
-            $logUpdate = $pdo->prepare("UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ?, ref_id = ? WHERE id = ?");
-            $logUpdate->execute([$actorId, $reason, $receiptId, $overrideLogId]);
+            $logUpdate = $pdo->prepare("UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ? WHERE id = ?");
+            $logUpdate->execute([$actorId, $reason, $overrideLogId]);
         } else {
             log_balance_change($payerId, 0, $overrideAfter, $overrideAfter, 'manual_override', $reason, $actorId, $receiptId);
         }
@@ -6344,7 +6407,7 @@ function mini_admin_receipt_override(array $data, string $method): void
         if (!mirzaPaymentWasRefunded($receiptId)) {
             hold_payment_for_review($receiptId, 'Admin confirmation failed: ' . $overrideError->getMessage());
         }
-        logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $amount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => 'error'], 'admin_receipt_override');
+        logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $receiptAmount, 'target_user_id' => $payerId, 'actor_id' => $actorId, 'result' => 'error'], 'admin_receipt_override');
         http_response_code(502);
         echo json_encode(['status' => false, 'msg' => 'payment_failed', 'obj' => []]);
         return;
@@ -6354,9 +6417,159 @@ function mini_admin_receipt_override(array $data, string $method): void
         }
     }
 
-    logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $amount, 'target_user_id' => $payerId, 'actor_id' => $actorId], 'admin_receipt_override');
+    logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $receiptAmount, 'target_user_id' => $payerId, 'actor_id' => $actorId], 'admin_receipt_override');
     $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['delivered' => true]]);
     mini_idempotency_store($pdo, $actorId, 'admin_receipt_override', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_receipt_refund_held clones the bot refund_held_order_ flow
+ * (admin.php:5192): a held order payment (payment_Status='paid' AND
+ * reconciled='held_limit', main-bot scoped) is refunded to the payer
+ * while its linked order is still undelivered. The inlined
+ * admin_payment_refundable guards (order purpose, held_limit, paid,
+ * not refunded/terminal, linked invoice not active / service not paid)
+ * fail to 409 refund_unavailable; the atomic held_limit->refunded
+ * claim (rowCount gate) guarantees exactly one refund, the payer is
+ * locked FOR UPDATE, overflow rolls back, and the credit lands via
+ * addBalance + log_balance_change ('refund', bot reason/actor/ref).
+ * The bot uses no receipt lock here, so none is taken. Idempotency
+ * stores only the success envelope {receipt_id, refunded}.
+ */
+function mini_admin_receipt_refund_held(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_receipt_refund_held', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $receiptId = trim(mini_scalar_str($data, 'receipt_id'));
+    if ($receiptId === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $payment = select("Payment_report", "*", "id_order", $receiptId, "select", ['cache' => false]);
+    if (!is_array($payment)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!admin_payment_is_main_bot($payment)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $linkedOrder = paymentOrder($receiptId);
+    $purpose = strtolower(trim((string) ($payment['purpose'] ?? '')));
+    if (!in_array($purpose, ['topup', 'order'], true)) {
+        $purpose = (is_array($linkedOrder['invoice']) || is_array($linkedOrder['service'])) ? 'order' : 'topup';
+    }
+    $status = strtolower(trim((string) ($payment['payment_Status'] ?? '')));
+    $reconciled = strtolower(trim((string) ($payment['reconciled'] ?? '')));
+    $invoiceActive = is_array($linkedOrder['invoice']) && strtolower(trim((string) ($linkedOrder['invoice']['Status'] ?? ''))) === 'active';
+    $servicePaid = is_array($linkedOrder['service']) && strtolower(trim((string) ($linkedOrder['service']['status'] ?? ''))) === 'paid';
+    if ($purpose !== 'order' || $reconciled !== 'held_limit' || $status !== 'paid' || trim((string) ($payment['refunded_at'] ?? '')) !== '' || in_array($status, ['reject', 'rejected', 'expire'], true) || $invoiceActive || $servicePaid) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'refund_unavailable', 'obj' => []]);
+        return;
+    }
+
+    $payerId = trim((string) ($payment['id_user'] ?? ''));
+    $amount = normalize_amount_input($payment['price'] ?? null);
+    if ($payerId === '' || $amount === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $refundedAt = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
+        $claim = $pdo->prepare("UPDATE Payment_report SET reconciled = 'refunded', refunded_at = ?
+            WHERE id_order = ?
+              AND (bottype IS NULL OR bottype = '')
+              AND reconciled = 'held_limit'
+              AND (refunded_at IS NULL OR refunded_at = '')
+              AND payment_Status = 'paid'");
+        $claim->execute([$refundedAt, $receiptId]);
+        clearSelectCache('Payment_report');
+        if ($claim->rowCount() !== 1) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            clearSelectCache('Payment_report');
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'refund_unavailable', 'obj' => []]);
+            return;
+        }
+        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
+        $lock->execute([$payerId]);
+        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedUser)) {
+            throw new RuntimeException('held order refund target user not found');
+        }
+        $before = intval($lockedUser['Balance'] ?? 0);
+        if ($before + $amount > 2147483647) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            clearSelectCache('Payment_report');
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        addBalance($payerId, $amount);
+        log_balance_change($payerId, $amount, $before, $before + $amount, 'refund', 'Held order payment refunded by administrator', $actorId, $receiptId);
+        if ($ownTx) {
+            $pdo->commit();
+        }
+    } catch (Throwable $refundHeldError) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        clearSelectCache('Payment_report');
+        error_log('admin_receipt_refund_held failed: ' . $refundHeldError->getMessage() . '; payment=' . $receiptId);
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'refund_failed', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('Payment_report');
+    logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => $amount, 'refunded' => $amount, 'target_user_id' => $payerId, 'actor_id' => $actorId], 'admin_receipt_refund_held');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['receipt_id' => $receiptId, 'refunded' => $amount]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_receipt_refund_held', $idemKey, $responseJson);
     echo $responseJson;
 }
 
@@ -7187,6 +7400,7 @@ match ($action) {
     'admin_receipt_confirm' => mini_admin_receipt_confirm($data, $method),
     'admin_receipt_reject' => mini_admin_receipt_reject($data, $method),
     'admin_receipt_override' => mini_admin_receipt_override($data, $method),
+    'admin_receipt_refund_held' => mini_admin_receipt_refund_held($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
