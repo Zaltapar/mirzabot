@@ -1317,8 +1317,63 @@ check(
     $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false
 );
 check(
-    'Task6 dispatch match contains no admin_ registration yet (foundation only, no dispatch in this task)',
-    $dispatchSrc !== '' && strpos($dispatchSrc, 'admin_') === false
+    'Task6 dispatch match contains admin_stats_overview registration (Task7 flipped the foundation-only no-admin_ invariant)',
+    $dispatchSrc !== '' && strpos($dispatchSrc, "'admin_stats_overview' => mini_admin_stats_overview(\$data, \$method)") !== false
+);
+
+// --- Task 7: admin_stats_overview (first admin action, proves the gate) ---
+$adminStatsSrc = between($miniapp, 'function mini_admin_stats_overview', 'function mini_agent_overview');
+$adminStatsMethodPos = strpos($adminStatsSrc, "if (\$method !== 'GET')");
+$adminStatsCtxPos = strpos($adminStatsSrc, '$ctx = mini_admin_context();');
+$adminStats403Pos = strpos($adminStatsSrc, 'http_response_code(403)');
+$adminStatsBlockedPos = strpos($adminStatsSrc, "\$ctx['user']['User_Status']");
+$adminStats402Pos = strpos($adminStatsSrc, 'http_response_code(402)');
+$adminStatsCountPos = strpos($adminStatsSrc, 'SELECT COUNT(*) FROM user');
+check('Task7 admin_stats_overview handler exists beside mini_admin_context', $adminStatsSrc !== '');
+check(
+    'Task7 admin_stats_overview method-first GET check precedes mini_admin_context',
+    $adminStatsMethodPos !== false && $adminStatsCtxPos !== false && $adminStatsMethodPos < $adminStatsCtxPos
+    && strpos($adminStatsSrc, "'Method invalid; must be GET'") !== false
+);
+check(
+    'Task7 admin_stats_overview 403 not_admin block on null context before blocked/counts',
+    strpos($adminStatsSrc, 'if (!$ctx)') !== false
+    && $adminStats403Pos !== false
+    && strpos($adminStatsSrc, "'not_admin'") !== false
+    && strpos($adminStatsSrc, "'obj' => []") !== false
+    && $adminStatsCtxPos !== false && $adminStats403Pos !== false && $adminStats402Pos !== false && $adminStatsCountPos !== false
+    && $adminStatsCtxPos < $adminStats403Pos && $adminStats403Pos < $adminStats402Pos && $adminStats402Pos < $adminStatsCountPos
+);
+check(
+    'Task7 admin_stats_overview fresh-blocked 402 on $ctx[user] User_Status with user blocked msg',
+    $adminStatsBlockedPos !== false
+    && $adminStats402Pos !== false
+    && strpos($adminStatsSrc, "'user blocked'") !== false
+    && $adminStatsBlockedPos < $adminStats402Pos
+);
+check(
+    'Task7 admin_stats_overview counts pinned queries with int casts',
+    strpos($adminStatsSrc, "\$pdo->prepare('SELECT COUNT(*) FROM user')") !== false
+    && strpos($adminStatsSrc, "\$pdo->prepare('SELECT COUNT(*) FROM invoice')") !== false
+    && strpos($adminStatsSrc, "SELECT COALESCE(SUM(price), 0) FROM Payment_report WHERE payment_Status = 'paid'") !== false
+    && strpos($adminStatsSrc, "SELECT COUNT(*) FROM Payment_report WHERE payment_Status = 'waiting'") !== false
+    && strpos($adminStatsSrc, "SELECT COUNT(*) FROM invoice WHERE Status = 'active'") !== false
+    && substr_count($adminStatsSrc, '(int) $stmt->fetchColumn()') === 5
+);
+check(
+    'Task7 admin_stats_overview success envelope carries frozen int fields',
+    strpos($adminStatsSrc, "'status' => true") !== false
+    && strpos($adminStatsSrc, "'Successful'") !== false
+    && strpos($adminStatsSrc, "'users' => \$users") !== false
+    && strpos($adminStatsSrc, "'orders' => \$orders") !== false
+    && strpos($adminStatsSrc, "'revenue' => \$revenue") !== false
+    && strpos($adminStatsSrc, "'pending_receipts' => \$pendingReceipts") !== false
+    && strpos($adminStatsSrc, "'services_active' => \$servicesActive") !== false
+);
+check('Task7 admin_stats_overview dispatch registered', strpos($miniapp, "'admin_stats_overview' => mini_admin_stats_overview(\$data, \$method)") !== false);
+check(
+    'Task7 admin_stats_overview absent from MINIAPP_PUBLIC_ACTIONS (public list still has no admin_)',
+    $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_stats_overview') === false
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";

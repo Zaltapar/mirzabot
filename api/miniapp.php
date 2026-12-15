@@ -3456,6 +3456,59 @@ function mini_admin_context(): ?array   // null = not an administrator
     return ['user' => $user, 'admin' => $admin];
 }
 
+function mini_admin_stats_overview(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET']);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM user');
+    $stmt->execute();
+    $users = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM invoice');
+    $stmt->execute();
+    $orders = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT COALESCE(SUM(price), 0) FROM Payment_report WHERE payment_Status = 'paid'");
+    $stmt->execute();
+    $revenue = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM Payment_report WHERE payment_Status = 'waiting'");
+    $stmt->execute();
+    $pendingReceipts = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE Status = 'active'");
+    $stmt->execute();
+    $servicesActive = (int) $stmt->fetchColumn();
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'users' => $users,
+            'orders' => $orders,
+            'revenue' => $revenue,
+            'pending_receipts' => $pendingReceipts,
+            'services_active' => $servicesActive,
+        ],
+    ]);
+}
+
 function mini_agent_overview(array $data, string $method): void
 {
     global $pdo;
@@ -4256,6 +4309,7 @@ match ($action) {
     'agent_naming_set' => mini_agent_naming_set($data, $method),
     'agent_prices_get' => mini_agent_prices_get($data, $method),
     'agent_prices_set' => mini_agent_prices_set($data, $method),
+    'admin_stats_overview' => mini_admin_stats_overview($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
