@@ -120,6 +120,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     exit;
 }
 
+// Mini app feature toggles (save_miniapp_features): the allow-list and
+// defaults mirror mini_feature_status() in api/miniapp.php.
+$miniappFeatureDefinitions = [
+    'toggle_service' => ['default' => true, 'label' => 'Allow pausing or resuming a subscription'],
+    'edit_note' => ['default' => true, 'label' => 'Allow editing a subscription note'],
+    'report_issue' => ['default' => true, 'label' => 'Allow reporting an issue with a subscription'],
+    'delete_expired' => ['default' => true, 'label' => 'Allow deleting expired subscriptions'],
+    'change_link' => ['default' => true, 'label' => 'Allow changing a subscription link'],
+    'ticket_status' => ['default' => true, 'label' => 'Allow viewing support ticket status'],
+    'channel_check' => ['default' => true, 'label' => 'Allow checking required-channel membership'],
+    'usertest' => ['default' => true, 'label' => 'Allow creating a test subscription'],
+    'delete_service' => ['default' => false, 'label' => 'Allow permanently deleting any own subscription (remaining days lost, no refund)'],
+];
+$miniappFeatureKeys = array_keys($miniappFeatureDefinitions);
+$miniappFeatureDefaults = [];
+foreach ($miniappFeatureDefinitions as $miniappFeatureKey => $miniappFeatureDefinition) {
+    $miniappFeatureDefaults[$miniappFeatureKey] = $miniappFeatureDefinition['default'];
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_miniapp_features') {
+    csrf_check_post();
+    try {
+        $row = db_fetch($pdo, "SELECT miniapp_features FROM setting LIMIT 1");
+        $decoded = json_decode((string) ($row['miniapp_features'] ?? ''), true);
+        $features = is_array($decoded) ? $decoded : [];
+        foreach ($miniappFeatureKeys as $key) {
+            $features[$key] = isset($_POST[$key]);
+        }
+        $encoded = json_encode($features);
+        if ($encoded === false) {
+            throw new RuntimeException('Could not encode miniapp_features.');
+        }
+        db_query($pdo, "UPDATE setting SET miniapp_features = ?", [$encoded]);
+        clearSelectCache('setting');
+        flash('success', 'Mini app features saved.');
+    } catch (Throwable $e) {
+        error_log('settings miniapp_features save: ' . $e->getMessage());
+        flash('error', 'Could not save mini app features.');
+    }
+    header('Location: settings.php?tab=automation');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_cleanup') {
     csrf_check_post();
     $days = filter_var($_POST['cleanup_days'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 3650]]);
@@ -288,6 +331,16 @@ try {
 $panelMigrateEnabledSetting = $panelMigrateStatusValue === '1';
 $cleanupEnabled = in_array(strtolower(trim($cleanupStatusValue)), ['on', 'oncleanup', '1', 'true', 'yes', 'enabled', 'active'], true);
 $cleanupNotifyEnabled = !in_array(strtolower(trim($cleanupNotifyValue)), ['off', 'offcleanupnotify', '0', 'false', 'no', 'disabled'], true);
+
+$miniappFeaturesStored = [];
+try {
+    $miniappFeaturesRow = db_fetch($pdo, "SELECT miniapp_features FROM setting LIMIT 1");
+    $decoded = json_decode((string) ($miniappFeaturesRow['miniapp_features'] ?? ''), true);
+    $miniappFeaturesStored = is_array($decoded) ? $decoded : [];
+} catch (Throwable $e) {
+    $miniappFeaturesStored = [];
+}
+$miniappFeaturesCurrent = array_merge($miniappFeatureDefaults, $miniappFeaturesStored);
 
 $tab = $_GET['tab'] ?? 'appearance';
 
@@ -657,6 +710,30 @@ include __DIR__ . '/inc/layout_head.php';
                 <span class="field-hint">Settles a representative's debt from their sales-bot customer wallets every 10 minutes.</span>
             </div>
             <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save switches</button>
+        </form>
+    </div>
+
+    <div class="card fade-up d2" style="margin-top:14px">
+        <div class="card-head">
+            <div>
+                <div class="card-title">Mini app features</div>
+                <div class="card-subtitle">Turn mini app features on or off for all users. Administrators only.</div>
+            </div>
+        </div>
+        <form method="POST" class="card-body">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <input type="hidden" name="action" value="save_miniapp_features">
+            <?php foreach ($miniappFeatureDefinitions as $miniappFeatureKey => $miniappFeatureDefinition): ?>
+                <div class="field" style="margin-bottom:14px">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                        <input type="checkbox" name="<?= htmlspecialchars($miniappFeatureKey) ?>" value="1"
+                            <?= !empty($miniappFeaturesCurrent[$miniappFeatureKey]) ? 'checked' : '' ?>>
+                        <?= htmlspecialchars($miniappFeatureDefinition['label']) ?>
+                    </label>
+                </div>
+            <?php endforeach; ?>
+            <span class="field-hint">delete_service is off by default. When on, users can permanently delete any of their own subscriptions; remaining days are lost and no refund is issued. It also covers expired subscriptions.</span>
+            <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save mini app features</button>
         </form>
     </div>
 

@@ -1115,5 +1115,51 @@ check(
     && strpos($marzbanRemoveSrc, "'msg' => \$UsernameData['status']") !== false
 );
 
+// --- Task 4: panel toggle for miniapp_features (T1) ---
+$panelSettings = src($root . '/panel/settings.php');
+$saveMiniappFeaturesSrc = between($panelSettings, 'save_miniapp_features', 'save_cleanup');
+check('T1 panel handler exists beside save_switches', $saveMiniappFeaturesSrc !== '');
+check('T1 panel file is guarded by require_auth', strpos($panelSettings, 'require_auth();') !== false);
+check('T1 handler checks CSRF', strpos($saveMiniappFeaturesSrc, 'csrf_check_post()') !== false);
+foreach (['toggle_service', 'edit_note', 'report_issue', 'delete_expired', 'change_link', 'ticket_status', 'channel_check', 'usertest', 'delete_service'] as $t1Key) {
+    check('T1 handler allow-lists key ' . $t1Key, strpos($saveMiniappFeaturesSrc, "'" . $t1Key . "'") !== false);
+}
+check(
+    'T1 handler reads current JSON and invalid decode falls back to empty array',
+    strpos($saveMiniappFeaturesSrc, 'SELECT miniapp_features FROM setting') !== false
+    && strpos($saveMiniappFeaturesSrc, '$features = is_array($decoded) ? $decoded : [];') !== false
+);
+check(
+    'T1 handler sets each allow-listed key from isset POST preserving other keys',
+    strpos($saveMiniappFeaturesSrc, 'foreach ($miniappFeatureKeys as $key)') !== false
+    && strpos($saveMiniappFeaturesSrc, '$features[$key] = isset($_POST[$key]);') !== false
+);
+check(
+    'T1 handler uses prepared UPDATE for miniapp_features only',
+    strpos($saveMiniappFeaturesSrc, 'db_query($pdo, "UPDATE setting SET miniapp_features = ?", [$encoded])') !== false
+    && strpos($saveMiniappFeaturesSrc, 'update("setting", "miniapp_features"') === false
+    && strpos($saveMiniappFeaturesSrc, "update('setting', 'miniapp_features'") === false
+);
+check(
+    'T1 handler flashes, clears setting cache, and redirects to automation tab',
+    strpos($saveMiniappFeaturesSrc, "flash('success'") !== false
+    && strpos($saveMiniappFeaturesSrc, "flash('error'") !== false
+    && strpos($saveMiniappFeaturesSrc, "clearSelectCache('setting')") !== false
+    && strpos($saveMiniappFeaturesSrc, "header('Location: settings.php?tab=automation');") !== false
+);
+$miniappFeaturesCardSrc = between($panelSettings, 'Turn mini app features on or off', 'Unused subscription cleanup');
+check(
+    'T1 automation card posts save_miniapp_features with CSRF and checkbox loop',
+    $miniappFeaturesCardSrc !== ''
+    && strpos($miniappFeaturesCardSrc, 'name="action" value="save_miniapp_features"') !== false
+    && strpos($miniappFeaturesCardSrc, 'csrf_token()') !== false
+    && strpos($miniappFeaturesCardSrc, 'type="checkbox"') !== false
+    && strpos($miniappFeaturesCardSrc, '$miniappFeatureDefinitions') !== false
+);
+check(
+    'T1 card checked state merges defaults base with stored JSON overriding',
+    strpos($panelSettings, 'array_merge($miniappFeatureDefaults, $miniappFeaturesStored)') !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
