@@ -2243,7 +2243,7 @@ elseif ($datain == "systemsms") {
             Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
             return;
         }
-        if (!receipt_record_override($order_id, (string)$from_id, '')) {
+        if (!receipt_record_override($order_id, (string)$from_id, '', true)) {
             error_log('admin-duplicate-override-confirm record_override failed order=' . $order_id . ' admin=' . $from_id . '; payment claimed but not delivered');
             telegram('answerCallbackQuery', array(
                 'callback_query_id' => $callback_query_id,

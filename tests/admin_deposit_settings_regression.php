@@ -264,7 +264,7 @@ check(
     && strpos($dupOverrideBranch, '$adminrulecheck[\'rule\'] == "Seller"') !== false
 );
 $dupGatePos = strpos($dupOverrideBranch, "receipt_paid_gate(\$order_id, true, '')");
-$dupRecordPos = strpos($dupOverrideBranch, "receipt_record_override(\$order_id, (string)\$from_id, '')");
+$dupRecordPos = strpos($dupOverrideBranch, "receipt_record_override(\$order_id, (string)\$from_id, '', true)");
 $dupDirectPos = strpos($dupOverrideBranch, "DirectPayment(\$order_id, 'images.jpg', true)");
 $dupLockPos = strpos($dupOverrideBranch, 'receipt_lock_acquire(');
 $dupFinallyPos = strpos($dupOverrideBranch, 'finally');

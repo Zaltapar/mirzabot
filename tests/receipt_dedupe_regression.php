@@ -157,6 +157,8 @@ check('override nonterminal predicate', strpos($overrideSrc, "payment_Status NOT
 check('override refunded predicate', strpos($overrideSrc, "(refunded_at IS NULL OR refunded_at='')") !== false);
 check('override bottype scope predicates', strpos($overrideSrc, '(bottype IS NULL OR bottype=') !== false && strpos($overrideSrc, 'bottype=?') !== false);
 check('override rowcount one and cache clear', strpos($overrideSrc, 'rowCount() === 1') !== false && strpos($overrideSrc, "clearSelectCache('Payment_report')") !== false);
+check('override afterGuardedClaim requires paid flagged row', strpos($overrideSrc, 'bool $afterGuardedClaim = false') !== false && strpos($overrideSrc, "payment_Status = 'paid'") !== false && strpos($overrideSrc, 'receipt_duplicate_of_order_id IS NOT NULL') !== false && strpos($overrideSrc, '$afterGuardedClaim ?') !== false);
+check('override default still excludes paid', strpos($overrideSrc, "payment_Status NOT IN ('paid','reject','rejected','expire')") !== false);
 $renderSrc = $fnSlice('receipt_render_duplicate_warning', 'receipt_send_prior_preview');
 check('render escapes with ENT_QUOTES', strpos($renderSrc, 'htmlspecialchars(') !== false && strpos($renderSrc, 'ENT_QUOTES') !== false && strpos($renderSrc, 'ENT_SUBSTITUTE') !== false);
 check('render reads duplicateWarning lang key', strpos($renderSrc, 'duplicateWarning') !== false);
@@ -328,7 +330,7 @@ check('task8 dup_override_ branch before Confirm_pay_', $dupPos8 !== false && $c
 check('task8 dup_override_credit_ before generic dup_override_ when present', $creditPos8 === false || ($creditPos8 !== false && $dupPos8 !== false && $creditPos8 < $dupPos8));
 $dupBranch8 = ($dupPos8 !== false && $confirmPos8 !== false && $confirmPos8 > $dupPos8) ? substr($adminSrc8, $dupPos8, $confirmPos8 - $dupPos8) : '';
 check('task8 dup_override_ branch has no Confirm needle', $dupBranch8 !== '' && strpos($dupBranch8, "preg_match('/Confirm_pay_(\\w+)/'") === false);
-check('task8 dup_override_ branch records override before DirectPayment true', strpos($dupBranch8, 'receipt_record_override(') !== false && strpos($dupBranch8, "DirectPayment(\$order_id, 'images.jpg', true)") !== false && strpos($dupBranch8, 'receipt_record_override(') < strpos($dupBranch8, "DirectPayment(\$order_id, 'images.jpg', true)"));
+check('task8 dup_override_ branch records override before DirectPayment true', strpos($dupBranch8, "receipt_record_override(\$order_id, (string)\$from_id, '', true)") !== false && strpos($dupBranch8, "DirectPayment(\$order_id, 'images.jpg', true)") !== false && strpos($dupBranch8, "receipt_record_override(\$order_id, (string)\$from_id, '', true)") < strpos($dupBranch8, "DirectPayment(\$order_id, 'images.jpg', true)"));
 foreach (['fa', 'en', 'ru', 'zh'] as $langCode8) {
     $langArr8 = require __DIR__ . '/../lang/' . $langCode8 . '.php';
     $btn8 = is_array($langArr8) ? ($langArr8['Admin']['Payment']['duplicateOverrideBtn'] ?? null) : null;

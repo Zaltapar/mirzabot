@@ -1081,8 +1081,15 @@ function receipt_paid_gate(string $orderId, bool $overrideAuthorized = false, st
  * Record an explicit admin override. The conditional UPDATE only
  * applies to a still-flagged, non-terminal, non-refunded row within
  * the given bottype scope (empty scope = main-bot rows).
+ *
+ * $afterGuardedClaim = true is allowed only immediately after a
+ * caller's guarded claim rowCount success (claimPaymentPaid /
+ * conditional UPDATE / manual-credit / credit claim), which flips
+ * payment_Status to 'paid'; it then requires payment_Status='paid'
+ * on the still-flagged, non-refunded, in-scope row instead of the
+ * default non-terminal predicate. Never pass true on a lost claim.
  */
-function receipt_record_override(string $orderId, string $actorId, string $ownerBottype = ''): bool
+function receipt_record_override(string $orderId, string $actorId, string $ownerBottype = '', bool $afterGuardedClaim = false): bool
 {
     global $pdo;
 
@@ -1108,7 +1115,8 @@ function receipt_record_override(string $orderId, string $actorId, string $owner
             $values[] = $scope;
         }
 
-        $stmt = $pdo->prepare("UPDATE Payment_report SET receipt_duplicate_override_by=?, receipt_duplicate_override_at=? WHERE id_order=? AND receipt_duplicate_of_order_id IS NOT NULL AND payment_Status NOT IN ('paid','reject','rejected','expire') AND (refunded_at IS NULL OR refunded_at='') AND {$ownerSql}");
+        $statusSql = $afterGuardedClaim ? "payment_Status = 'paid'" : "payment_Status NOT IN ('paid','reject','rejected','expire')";
+        $stmt = $pdo->prepare("UPDATE Payment_report SET receipt_duplicate_override_by=?, receipt_duplicate_override_at=? WHERE id_order=? AND receipt_duplicate_of_order_id IS NOT NULL AND {$statusSql} AND (refunded_at IS NULL OR refunded_at='') AND {$ownerSql}");
         foreach ($values as $index => $param) {
             $stmt->bindValue($index + 1, $param, \PDO::PARAM_STR);
         }
