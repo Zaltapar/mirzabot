@@ -90,7 +90,30 @@ check(
     'migration 029 returns static function (PDO $pdo, Schema $schema)',
     strpos($migration, 'static function (PDO $pdo, Schema $schema)') !== false
 );
-check('migration 029 uses the SHOW COLUMNS guard', strpos($migration, 'SHOW COLUMNS FROM Payment_report LIKE ?') !== false);
+$migrationCodeForGuard = preg_replace('#/\*.*?\*/#s', '', $migration) ?? '';
+$migrationCodeForGuard = preg_replace('/^\s*\/\/.*$/m', '', $migrationCodeForGuard) ?? '';
+check(
+    'migration 029 has no SHOW COLUMNS placeholder guard (MySQL rejects prepared LIKE ?)',
+    strpos($migrationCodeForGuard, 'SHOW COLUMNS') === false
+        && strpos($migrationCodeForGuard, 'SHOW COLUMNS FROM Payment_report LIKE ?') === false
+);
+check(
+    'migration 029 uses INFORMATION_SCHEMA.COLUMNS existence guard',
+    strpos($migration, 'INFORMATION_SCHEMA.COLUMNS') !== false
+        && strpos($migration, 'TABLE_SCHEMA = DATABASE()') !== false
+        && strpos($migration, "TABLE_NAME = ?") !== false
+        && strpos($migration, "COLUMN_NAME = ?") !== false
+);
+check(
+    'migration 029 adds a column only when absent',
+    strpos($migration, 'if (!$exists)') !== false
+        && strpos($migration, 'ALTER TABLE Payment_report ADD') !== false
+);
+check(
+    'version file is 1.12.1',
+    trim(src('version')) === '1.12.1',
+    trim(src('version'))
+);
 check('migration 029 skips cleanly when Payment_report is absent', strpos($migration, "\$schema->tableExists('Payment_report')") !== false);
 check(
     'migration 029 uses scoped error_log like 028',

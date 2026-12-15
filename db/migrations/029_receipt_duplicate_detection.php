@@ -11,8 +11,10 @@
  * constraint on any receipt fingerprint, so duplicate rows stay insertable
  * and flag-only. No backfill: historical rows carry no fingerprints.
  *
- * Idempotent: a SHOW COLUMNS guard runs per column and each ALTER is
- * wrapped with scoped error logging, like 028. Running twice is a no-op.
+ * Idempotent: an INFORMATION_SCHEMA.COLUMNS guard runs per column and each
+ * ALTER is wrapped with scoped error logging, like 028. Running twice is a
+ * no-op. (A prepared SHOW COLUMNS ... LIKE ? guard is not placeholder-safe:
+ * MySQL rejects it with SQLSTATE 42000 / 1064.)
  */
 return static function (PDO $pdo, Schema $schema): void {
     $run = static function (string $scope, string $sql) use ($pdo): void {
@@ -49,9 +51,12 @@ return static function (PDO $pdo, Schema $schema): void {
 
     foreach ($columns as $column => $type) {
         try {
-            $stmt = $pdo->prepare('SHOW COLUMNS FROM Payment_report LIKE ?');
-            $stmt->execute([$column]);
-            $exists = $stmt->fetch() !== false;
+            $stmt = $pdo->prepare(
+                'SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS '
+                . 'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
+            );
+            $stmt->execute(['Payment_report', $column]);
+            $exists = (int) $stmt->fetchColumn() > 0;
         } catch (Throwable $e) {
             error_log("[db:migration:receipt_duplicate_detection:Payment_report:$column] " . $e->getMessage());
             continue;
