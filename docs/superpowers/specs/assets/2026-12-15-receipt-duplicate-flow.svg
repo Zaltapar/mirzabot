@@ -1,0 +1,187 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 980" width="1240" height="980" role="img" aria-labelledby="title desc">
+  <title id="title">Duplicate-receipt detection Phase 1 flow</title>
+  <desc id="desc">Receipt photo or text intake through guards, fingerprint capture, persistence, lookup, flag-only duplicate result, admin notification with override gate, all paid-transition gates, and the planned Phase 3 OCR adapter shown dashed.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b45309"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6d28d9"/>
+    </marker>
+    <style>
+      .bg { fill: #f8fafc; }
+      .title { font: 700 24px 'Segoe UI', Arial, sans-serif; fill: #0f172a; }
+      .subtitle { font: 400 13px 'Segoe UI', Arial, sans-serif; fill: #475569; }
+      .box { fill: #ffffff; stroke: #334155; stroke-width: 1.8; rx: 10; }
+      .phase1 { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.8; rx: 10; }
+      .amber { fill: #fffbeb; stroke: #d97706; stroke-width: 1.8; rx: 10; }
+      .gate { fill: #fef2f2; stroke: #b91c1c; stroke-width: 1.8; rx: 10; }
+      .schema { fill: #f0fdf4; stroke: #15803d; stroke-width: 1.8; rx: 10; }
+      .phase3 { fill: #f5f3ff; stroke: #6d28d9; stroke-width: 1.8; stroke-dasharray: 8 6; rx: 10; }
+      .h { font: 700 14px 'Segoe UI', Arial, sans-serif; fill: #0f172a; }
+      .t { font: 400 12px 'Segoe UI', Arial, sans-serif; fill: #1e293b; }
+      .ts { font: 400 11.5px 'Segoe UI', Arial, sans-serif; fill: #1e293b; }
+      .p3t { font: 400 12px 'Segoe UI', Arial, sans-serif; fill: #4c1d95; }
+      .p3h { font: 700 13.5px 'Segoe UI', Arial, sans-serif; fill: #4c1d95; }
+      .flow { fill: none; stroke: #475569; stroke-width: 2; marker-end: url(#arrow); }
+      .flow-amber { fill: none; stroke: #b45309; stroke-width: 2; marker-end: url(#arrow-amber); }
+      .flow-dash { fill: none; stroke: #6d28d9; stroke-width: 2; stroke-dasharray: 7 5; marker-end: url(#arrow-purple); }
+      .note { font: 400 12px 'Segoe UI', Arial, sans-serif; fill: #334155; }
+      .label-purple { font: 600 11.5px 'Segoe UI', Arial, sans-serif; fill: #6d28d9; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1240" height="980"/>
+  <text class="title" x="30" y="38">Duplicate-receipt detection — Phase 1 flow (flag-only + admin approval)</text>
+  <text class="subtitle" x="30" y="61">Exact tier (Telegram IDs, SHA-256 bytes, normalized text) + visual dHash64. Global match scope (paid + waiting). Every paid path re-checks; OCR is Phase 3 only.</text>
+
+  <!-- Row 1: intake -> guard -> claim -> capture -->
+  <rect class="phase1" x="30" y="90" width="260" height="125"/>
+  <text class="h" x="44" y="112">1. Receipt intake (photo or text)</text>
+  <text class="t" x="44" y="133">• main card-to-card step</text>
+  <text class="t" x="44" y="149">• crypto-offline step</text>
+  <text class="t" x="44" y="165">• vpnbot getresidcart step</text>
+  <text class="t" x="44" y="181">Accept one photo or plain text;</text>
+  <text class="t" x="44" y="197">keep owner/status/cooldown checks</text>
+
+  <rect class="phase1" x="336" y="90" width="260" height="125"/>
+  <text class="h" x="350" y="112">2. Input guard (all paths)</text>
+  <text class="t" x="350" y="132">Text: plain, non-empty, has digit;</text>
+  <text class="t" x="350" y="147">reject /commands, raw keys,</text>
+  <text class="t" x="350" y="162">resolved &amp; vpnbot menu labels</text>
+  <text class="t" x="350" y="177">Photo: single; reject docs/PDF/</text>
+  <text class="t" x="350" y="192">media groups on card, crypto, vpnbot</text>
+  <text class="t" x="350" y="207">Invalid → prompt + back keyboard</text>
+
+  <rect class="phase1" x="642" y="90" width="260" height="125"/>
+  <text class="h" x="656" y="112">3. Atomic claim pending row</text>
+  <text class="t" x="656" y="133">payment_Status = 'waiting'</text>
+  <text class="t" x="656" y="149">(conditional UPDATE; vpnbot</text>
+  <text class="t" x="656" y="165">owner/bottype/status + waiting)</text>
+  <text class="t" x="656" y="181">120s cooldown + owner checks kept</text>
+  <text class="t" x="656" y="197">clear select cache after claim</text>
+
+  <rect class="phase1" x="948" y="90" width="260" height="125"/>
+  <text class="h" x="962" y="112">4. Fingerprints (fail-open)</text>
+  <text class="t" x="962" y="133">Exact: file_unique_id, file_id,</text>
+  <text class="t" x="962" y="148">sha256(bytes), sha256(norm text)</text>
+  <text class="t" x="962" y="163">Visual: dHash64 via adapter</text>
+  <text class="t" x="962" y="178">(jenssegers/imagehash 0.11.0)</text>
+  <text class="t" x="962" y="193">Bounded download timeout (main+vpnbot)</text>
+  <text class="t" x="962" y="208">Error → log, partial/no hash, continue</text>
+
+  <path class="flow" d="M 290 152 L 330 152"/>
+  <path class="flow" d="M 596 152 L 636 152"/>
+  <path class="flow" d="M 902 152 L 942 152"/>
+  <path class="flow" d="M 1078 215 L 1078 284"/>
+
+  <!-- Row 2: persist <- lookup <- match <- notification -->
+  <rect class="phase1" x="948" y="290" width="260" height="135"/>
+  <text class="h" x="962" y="312">5. Persist fingerprint</text>
+  <text class="t" x="962" y="333">Payment_report columns only;</text>
+  <text class="t" x="962" y="349">normal indexes, NO unique key</text>
+  <text class="t" x="962" y="365">raw image bytes never stored</text>
+  <text class="t" x="962" y="381">text preview ≤ 500 chars</text>
+  <text class="t" x="962" y="397">fp_status: ok / partial / failed</text>
+
+  <rect class="phase1" x="642" y="290" width="260" height="135"/>
+  <text class="h" x="656" y="312">6. Lookup eligible priors</text>
+  <text class="t" x="656" y="333">global; file_id matches owner-bot</text>
+  <text class="t" x="656" y="349">statuses paid + waiting only</text>
+  <text class="t" x="656" y="365">exclude rejected / expired</text>
+  <text class="t" x="656" y="381">exact keys (incl. text hash) &gt; pHash</text>
+  <text class="t" x="656" y="397">validate 16-hex phash; distance ≤</text>
+  <text class="t" x="656" y="413">threshold (default 8/64; Phase 2)</text>
+
+  <rect class="amber" x="336" y="290" width="260" height="135"/>
+  <text class="h" x="350" y="312">7. Match result (flag only)</text>
+  <text class="t" x="350" y="333">exact key or pHash ≤ threshold:</text>
+  <text class="t" x="350" y="349">→ store duplicate_of_order_id,</text>
+  <text class="t" x="350" y="365">match_type, distance, detected_at</text>
+  <text class="t" x="350" y="381">no match → leave unflagged</text>
+  <text class="t" x="350" y="397">never block intake on match/failure</text>
+
+  <rect class="amber" x="30" y="290" width="260" height="135"/>
+  <text class="h" x="44" y="312">8. Admin notification</text>
+  <text class="t" x="44" y="333">standard Confirm_pay_ / reject_pay_</text>
+  <text class="t" x="44" y="349">add warning: prior order, user,</text>
+  <text class="t" x="44" y="365">status, match type (+ distance)</text>
+  <text class="t" x="44" y="381">prior preview: photo file_id via</text>
+  <text class="t" x="44" y="397">sendPhoto, else text excerpt</text>
+  <text class="t" x="44" y="413">reject flow unchanged</text>
+
+  <path class="flow" d="M 948 357 L 908 357"/>
+  <path class="flow" d="M 642 357 L 602 357"/>
+  <path class="flow" d="M 336 357 L 296 357"/>
+  <path class="flow-amber" d="M 160 425 L 160 494"/>
+
+  <!-- Row 3: gates and paid transition -->
+  <rect class="gate" x="30" y="500" width="360" height="200"/>
+  <text class="h" x="44" y="522">9. Paid gates — admin manual confirm / override</text>
+  <text class="ts" x="44" y="544">Admin Confirm_pay_ after status checks (admin/Seller):</text>
+  <text class="ts" x="44" y="561">• recheck fresh eligible priors (catches races)</text>
+  <text class="ts" x="44" y="578">• clean → claimPaymentPaid + DirectPayment</text>
+  <text class="ts" x="44" y="595">• flagged &amp; no override → do NOT claim; show</text>
+  <text class="ts" x="44" y="612">  warning + prior preview + explicit override</text>
+  <text class="ts" x="44" y="629">• dup_override_ORDER (confirm) / _credit_ (admin</text>
+  <text class="ts" x="44" y="646">  only); override only if still flagged/non-terminal;</text>
+  <text class="ts" x="44" y="663">  claim rowCount must succeed; lock released finally</text>
+  <text class="ts" x="44" y="680">reject_pay_ / reject-dec flow unchanged</text>
+
+  <rect class="gate" x="430" y="500" width="360" height="200"/>
+  <text class="h" x="444" y="522">10. Other paid paths gate too</text>
+  <text class="ts" x="444" y="544">• Manual credit: admin_manual_payment_credit</text>
+  <text class="ts" x="444" y="560">  returns duplicate; explicit override required</text>
+  <text class="ts" x="444" y="576">  (gate addbalamceuser_ + defensive check)</text>
+  <text class="ts" x="444" y="592">• override_deposit_/credit_topup: exclude receipt</text>
+  <text class="ts" x="444" y="608">  rows; credit_topup duplicate defense</text>
+  <text class="ts" x="444" y="624">• Cron: recheck; never auto-pay flagged; skip</text>
+  <text class="ts" x="444" y="640">• vpnbot Confirm_pay_ (Default+update): same</text>
+  <text class="ts" x="444" y="656">  flag/recheck + override, bottype-scoped</text>
+  <text class="ts" x="444" y="672">Caller holds ONE lock across gate + fresh</text>
+  <text class="ts" x="444" y="688">recheck + claim/credit; release in finally</text>
+
+  <rect class="gate" x="830" y="500" width="380" height="200"/>
+  <text class="h" x="844" y="522">11. Paid transition</text>
+  <text class="ts" x="844" y="544">payment_Status = 'paid'</text>
+  <text class="ts" x="844" y="561">→ DirectPayment / DirectPaymentbot / credit</text>
+  <text class="ts" x="844" y="578">(cashback + reports unchanged)</text>
+  <text class="ts" x="844" y="595">Audit stays on Payment_report row:</text>
+  <text class="ts" x="844" y="612">duplicate flag, match, override_by/at</text>
+  <text class="ts" x="844" y="629">Lock timeout fails open (fresh check + atomic</text>
+  <text class="ts" x="844" y="646">claim predicate); never bypass persisted flag.</text>
+  <text class="ts" x="844" y="663">No unique key: recheck + held lock close</text>
+  <text class="ts" x="844" y="680">simultaneous submission/approval race.</text>
+
+  <path class="flow" d="M 390 600 L 424 600"/>
+  <path class="flow" d="M 790 600 L 824 600"/>
+
+  <!-- Row 4: schema and Phase 3 OCR -->
+  <rect class="schema" x="30" y="745" width="600" height="160"/>
+  <text class="h" x="44" y="767">Schema: Payment_report additions (no unique fingerprint key)</text>
+  <text class="ts" x="44" y="789">• receipt_type, receipt_fp_status, receipt_file_unique_id, receipt_file_id</text>
+  <text class="ts" x="44" y="806">• receipt_sha256, receipt_phash (hex16), phash_algo, phash_version</text>
+  <text class="ts" x="44" y="823">• receipt_text_hash, receipt_text_preview (≤500; no raw image)</text>
+  <text class="ts" x="44" y="840">• duplicate_of_order_id, match_type, distance, detected_at,</text>
+  <text class="ts" x="44" y="857">  override_by/at; receipt_ocr_hash reserved Phase 3</text>
+  <text class="ts" x="44" y="874">• indexes: file_unique, file_id(100), sha256, text_hash, phash; no unique</text>
+  <text class="ts" x="44" y="891">• migration 029 idempotent; api/payment.php strips new columns</text>
+
+  <rect class="phase3" x="660" y="745" width="550" height="160"/>
+  <text class="p3h" x="674" y="767">Phase 3 only — OCR receipt-data matching (NOT built now)</text>
+  <text class="p3t" x="674" y="789">ReceiptOcrAdapter interface + null implementation</text>
+  <text class="p3t" x="674" y="806">→ thiagoalessio/tesseract_ocr (MIT) + Tesseract fas/eng</text>
+  <text class="p3t" x="674" y="823">→ canonical data hash (amount/card/ref/date) → receipt_ocr_hash</text>
+  <text class="p3t" x="674" y="840">→ same flag-only notification + paid gates; never auto-pay</text>
+  <text class="p3t" x="674" y="857">Gated on measured accuracy / calibration; config flag off</text>
+  <text class="p3t" x="674" y="874">Reuses Phase 1 schema, interfaces, lookup and override UX</text>
+
+  <path class="flow-dash" d="M 810 745 L 810 465 L 777 465 L 777 431"/>
+  <text class="label-purple" x="590" y="482">Phase 3 OCR hash → same lookup</text>
+
+  <text class="note" x="30" y="938">Fail-open: download/hash/detection errors are logged and never block submission or payment. Flag-only: intake never rejects; flagged rows need admin override at paid transitions.</text>
+  <text class="note" x="30" y="958">Sources: index.php card/crypto handlers, admin.php confirm/credit, cronbot/croncard.php, vpnbot handlers, db/tables/Payment_report.php, db/indexes.php, db/migrations/029.</text>
+</svg>

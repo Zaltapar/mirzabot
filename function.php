@@ -2,6 +2,7 @@
 require_once 'vendor/autoload.php';
 require 'config.php';
 require_once __DIR__ . '/lib/amounts.php';
+require_once __DIR__ . '/lib/receipt_dedupe.php';
 require_once __DIR__ . '/agent_sale_limits.php';
 ini_set('error_log', 'error_log');
 
@@ -2605,7 +2606,14 @@ function hold_payment_for_review(string $paymentId, string $reason): string
     }
 }
 
-function credit_topup(string $paymentId, bool $allowLimitOverride = false): array
+/**
+ * Credit a wallet top-up payment.
+ * Duplicate defense: the caller owns the mirza_receipt_gate lock; this
+ * function never acquires the lock and never records a duplicate override.
+ * $allowDuplicateOverride=true is accepted only for a flagged row that
+ * already carries receipt_duplicate_override_by/at from the guarded flow.
+ */
+function credit_topup(string $paymentId, bool $allowLimitOverride = false, bool $allowDuplicateOverride = false): array
 {
     global $pdo;
 
@@ -2639,6 +2647,29 @@ function credit_topup(string $paymentId, bool $allowLimitOverride = false): arra
     $amount = normalize_amount_input($payment['price'] ?? null);
     if ($amount === null) {
         return ['ok' => false, 'code' => 'invalid', 'message' => 'Invalid payment amount.'];
+    }
+
+    try {
+        $receiptGate = receipt_paid_gate($paymentId, $allowDuplicateOverride, '');
+        if (!($receiptGate['allowed'] ?? false)) {
+            return ['ok' => false, 'code' => 'duplicate', 'message' => 'Possible duplicate receipt requires explicit admin override.'];
+        }
+        if (($receiptGate['flagged'] ?? false) || receipt_row_is_flagged($payment)) {
+            if (!$allowDuplicateOverride) {
+                return ['ok' => false, 'code' => 'duplicate', 'message' => 'Possible duplicate receipt requires explicit admin override.'];
+            }
+            $freshReceipt = select("Payment_report", "receipt_duplicate_override_by,receipt_duplicate_override_at", "id_order", $paymentId, "select", ['cache' => false]);
+            $overrideBy = is_array($freshReceipt) ? trim((string) ($freshReceipt['receipt_duplicate_override_by'] ?? '')) : '';
+            $overrideAt = is_array($freshReceipt) ? trim((string) ($freshReceipt['receipt_duplicate_override_at'] ?? '')) : '';
+            if ($overrideBy === '' || $overrideAt === '') {
+                return ['ok' => false, 'code' => 'duplicate', 'message' => 'Possible duplicate receipt requires explicit admin override.'];
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('credit_topup duplicate gate failed: ' . $e->getMessage() . '; payment=' . $paymentId);
+        if (receipt_row_is_flagged($payment)) {
+            return ['ok' => false, 'code' => 'duplicate', 'message' => 'Possible duplicate receipt requires explicit admin override.'];
+        }
     }
 
     if (!$allowLimitOverride) {
@@ -3179,7 +3210,7 @@ function notify_payment_held(string $paymentId, string $reason): void
     }
 }
 
-function DirectPayment($order_id, $image = 'images.jpg')
+function DirectPayment($order_id, $image = 'images.jpg', bool $duplicateOverrideAuthorized = false)
 {
     global $pdo, $ManagePanel, $textbotlang, $keyboardextendfnished, $keyboard, $Confirm_pay, $from_id, $message_id;
     $buyreport = select("topicid", "idreport", "report", "buyreport", "select")['idreport'];
@@ -3902,7 +3933,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
         }
         return ['ok' => true, 'code' => 'delivered', 'message' => ''];
     } else {
-        $topup = credit_topup($Payment_report['id_order']);
+        $topup = credit_topup($Payment_report['id_order'], false, $duplicateOverrideAuthorized);
         if (!($topup['ok'] ?? false)) {
             return $topup;
         }

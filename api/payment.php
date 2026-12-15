@@ -60,13 +60,17 @@ function pay_payments(array $data, string $method): void
 
 function pay_payment(array $data, string $method): void
 {
+    global $pdo;
+
     validateMethod('GET', $method);
 
     if (!isset($data['id_order']) || empty($data['id_order'])) {
         sendJsonResponse(false, "id_order empty", []);
     }
 
-    $payment = select("Payment_report", "*", "id_order", $data['id_order'], "select");
+    $stmt = $pdo->prepare("SELECT id_order,id_user,time,price,payment_Status,Payment_Method,purpose FROM Payment_report WHERE id_order = ?");
+    $stmt->execute([$data['id_order']]);
+    $payment = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$payment) {
         sendJsonResponse(false, "payment not found", [], 200);
     }

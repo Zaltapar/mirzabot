@@ -65,6 +65,12 @@ function admin_deposit_override_recoverable(array $payment): bool
     if (admin_deposit_is_manual_method($payment['Payment_Method'] ?? '')) {
         return false;
     }
+    if (receipt_row_has_fingerprint($payment)) {
+        return false;
+    }
+    if (trim((string) ($payment['receipt_type'] ?? '')) !== '' || receipt_row_is_flagged($payment)) {
+        return false;
+    }
     if (trim((string) ($payment['refunded_at'] ?? '')) !== '') {
         return false;
     }
@@ -255,8 +261,10 @@ function admin_manual_balance_deduct(string $targetId, int $amount, string $reas
 
 /**
  * Credit a manually reviewed payment with a mandatory administrator reason.
+ * The caller owns the mirza_receipt_gate lock across the duplicate gate,
+ * claim, and credit; this function never acquires the lock itself.
  */
-function admin_manual_payment_credit(string $paymentId, int $amount, string $reason, string $actorId): array
+function admin_manual_payment_credit(string $paymentId, int $amount, string $reason, string $actorId, bool $allowDuplicateOverride = false): array
 {
     global $pdo;
 
@@ -265,6 +273,14 @@ function admin_manual_payment_credit(string $paymentId, int $amount, string $rea
         if ($ownTx) {
             $pdo->beginTransaction();
         }
+        $receiptGate = receipt_paid_gate($paymentId, $allowDuplicateOverride, '');
+        if (!($receiptGate['allowed'] ?? false)) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'code' => 'duplicate'];
+        }
+        $receiptFlagged = ($receiptGate['flagged'] ?? false) === true;
         $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status='paid', reconciled='manual'
             WHERE id_order = ?
               AND (bottype IS NULL OR bottype = '')
@@ -278,6 +294,14 @@ function admin_manual_payment_credit(string $paymentId, int $amount, string $rea
                 $pdo->rollBack();
             }
             return ['ok' => false, 'code' => 'already'];
+        }
+        if ($allowDuplicateOverride && $receiptFlagged) {
+            if (!receipt_record_override($paymentId, $actorId, '', true)) {
+                if ($ownTx && $pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                return ['ok' => false, 'code' => 'duplicate'];
+            }
         }
         $payment = select("Payment_report", "*", "id_order", $paymentId, "select", ['cache' => false]);
         if (!is_array($payment)) {
@@ -512,7 +536,7 @@ if ($adminrulecheck['rule'] != "administrator") {
     $limitedRoleCallbackPrefixes = [
         "Confirm_pay_", "Response_", "acceptblock_", "addbalamceuser_", "addbalanceuser_", "affiliates-", "agenttypshowlist_",
         "banuserlist_", "blockuserfake_", "carduserhide-", "changeloclimitbyuser_", "changestatusadmin_", "confirmaccountdisableadmin_",
-        "confirmchannel-", "confirmnumber_", "confirmremovefulls-", "confirmserivceadmin-", "disableconfig-", "extendadmin_", "hidepanel_",
+        "confirmchannel-", "confirmnumber_", "confirmremovefulls-", "confirmserivceadmin-", "disableconfig-", "dup_override_", "extendadmin_", "hidepanel_",
         "limitusertest_", "lowbalanceuser_", "manageinvoice_", "manageuser_", "next_pageinvoice_", "next_pageuseragent_",
         "previous_pageinvoice_", "previous_pageuseragent_", "reject_pay_", "removeaffiliate-", "removeaffiliateuser-", "removebotsell_",
         "removefull-", "removehide_", "removeservice-", "removeserviceandback-", "sendmessageuser_", "settimepricesrc_", "setvolumesrc_",
@@ -2175,6 +2199,224 @@ elseif ($datain == "systemsms") {
     sendmessage($from_id, $textbotlang['users']['selectoption'], $setting_panel, 'HTML');
 } elseif ($text == $textbotlang['keyboard']['supportSection'] && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $textbotlang['users']['selectoption'], $supportcenter, 'HTML');
+} elseif (preg_match('/^dup_override_credit_(\w+)$/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $order_id = $dataget[1];
+    $Payment_report = select("Payment_report", "*", "id_order", $order_id, "select");
+    if (!is_array($Payment_report)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['keyboard']['transactionDeleted'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    if (!admin_payment_is_main_bot($Payment_report)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    $paymentStatusLower = strtolower(trim((string) ($Payment_report['payment_Status'] ?? '')));
+    if (in_array($paymentStatusLower, ['paid', 'reject', 'rejected', 'expire'], true) || trim((string) ($Payment_report['refunded_at'] ?? '')) !== '') {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    $targetUser = select("user", "*", "id", $Payment_report['id_user'], "select");
+    if (!is_array($targetUser)) {
+        sendmessage($from_id, $textbotlang['Admin']['notUser'], null, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "Processing_value", $order_id, "id", $from_id);
+    update("user", "Processing_value_one", "duplicate_credit_override:" . $order_id, "id", $from_id);
+    sendmessage($from_id, $textbotlang['Admin']['manageUser']['addBalanceUserDesc'], $backadmin, 'html');
+    step('addbalancemanual', $from_id);
+    Editmessagetext($from_id, $message_id, $text_inline, null);
+} elseif (preg_match('/^dup_override_credit_(\w+)$/', $datain, $dataget) && $adminrulecheck['rule'] != "administrator") {
+    telegram('answerCallbackQuery', array(
+        'callback_query_id' => $callback_query_id,
+        'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+        'show_alert' => true,
+        'cache_time' => 5,
+    ));
+    return;
+} elseif (preg_match('/^dup_override_(\w+)$/', $datain, $dataget) && ($adminrulecheck['rule'] == "administrator" || $adminrulecheck['rule'] == "Seller")) {
+    $order_id = $dataget[1];
+    $Payment_report = select("Payment_report", "*", "id_order", $order_id, "select");
+    if (!is_array($Payment_report)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['keyboard']['transactionDeleted'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    if (!admin_payment_is_main_bot($Payment_report)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    $Confirm_pay = json_encode([
+        'inline_keyboard' => [
+            [
+                ['text' => $textbotlang['keyboard']['confirmed'], 'callback_data' => "confirmpaid"],
+            ],
+            [
+                ['text' => $textbotlang['keyboard']['userManagementBtn'], 'callback_data' => "manageuser_" . $Payment_report['id_user']],
+            ]
+        ]
+    ]);
+    $format_price_cart = number_format($Payment_report['price']);
+    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
+    $paymentStatusLower = strtolower(trim((string) ($Payment_report['payment_Status'] ?? '')));
+    if (in_array($paymentStatusLower, ['paid', 'reject', 'rejected', 'expire'], true) || trim((string) ($Payment_report['refunded_at'] ?? '')) !== '') {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        $textconfrom = sprintf($textbotlang['Admin']['Payment']['approvedByOther'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
+        Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+        return;
+    }
+    $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
+    try {
+        $receiptGate = receipt_paid_gate($order_id, true, '');
+        if (!($receiptGate['allowed'] ?? false)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['duplicateOverrideAlert'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            if (!is_array($receiptGate['match'] ?? null)) {
+                $receiptGate['match'] = [];
+            }
+            $duplicatePriorOrderId = $receiptGate['match']['order_id'] ?? '';
+            $duplicatePriorRow = (is_string($duplicatePriorOrderId) && $duplicatePriorOrderId !== '') ? select("Payment_report", "*", "id_order", $duplicatePriorOrderId, "select", ['cache' => false]) : [];
+            if (!is_array($duplicatePriorRow)) {
+                $duplicatePriorRow = [];
+            }
+            receipt_send_prior_preview($from_id, $duplicatePriorRow, $APIKEY, '');
+            $duplicateKeyboard = json_encode([
+                'inline_keyboard' => [
+                    [
+                        ['text' => $textbotlang['Admin']['Payment']['duplicateOverrideBtn'], 'callback_data' => "dup_override_" . $order_id],
+                    ],
+                    [
+                        ['text' => '❌', 'callback_data' => "reject_pay_" . $order_id],
+                    ]
+                ]
+            ]);
+            sendmessage($from_id, receipt_render_duplicate_warning($receiptGate['match']), $duplicateKeyboard, 'HTML');
+            return;
+        }
+        if (!claimPaymentPaid($order_id)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            $textconfrom = sprintf($textbotlang['Admin']['Payment']['approvedByOther'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
+            Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+            return;
+        }
+        if (!receipt_record_override($order_id, (string)$from_id, '', true)) {
+            error_log('admin-duplicate-override-confirm record_override failed order=' . $order_id . ' admin=' . $from_id . '; payment claimed but not delivered');
+            if (!mirzaPaymentWasRefunded($order_id)) {
+                hold_payment_for_review($order_id, 'Admin confirmation failed: duplicate override record failed');
+            }
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['duplicateOverrideAlert'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            return;
+        }
+        try {
+            $directPaymentResult = DirectPayment($order_id, 'images.jpg', true);
+        } catch (Throwable $directPaymentError) {
+            error_log('admin-duplicate-override-confirm ' . $order_id . ': ' . $directPaymentError->getMessage());
+            if (!mirzaPaymentWasRefunded($order_id)) {
+                hold_payment_for_review($order_id, 'Admin confirmation failed: ' . $directPaymentError->getMessage());
+            }
+            $failureMessage = htmlspecialchars($directPaymentError->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $failureText = sprintf(
+                depositSettingsText('paymentFailedReview'),
+                htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                $failureMessage
+            );
+            sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
+            return;
+        }
+        $reconciledRow = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
+        $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+        $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+        if (!$deliveredOk) {
+            if ($reconciledState !== 'held_limit' && !mirzaPaymentWasRefunded($order_id)) {
+                $holdState = hold_payment_for_review(
+                    $order_id,
+                    'Admin confirmation failed: ' . (string) ($directPaymentResult['message'] ?? ($directPaymentResult['code'] ?? 'unknown'))
+                );
+                if ($holdState === 'held_limit') {
+                    $reconciledState = 'held_limit';
+                }
+            }
+            $failureText = $reconciledState === 'held_limit'
+                ? sprintf(depositSettingsText('paymentHeldReview'), htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'))
+                : sprintf(
+                    depositSettingsText('paymentFailedReview'),
+                    htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                    htmlspecialchars((string) ($directPaymentResult['message'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+                );
+            sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
+            return;
+        }
+        $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackcart", "select")['ValuePay'];
+        $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
+        if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($order_id)) {
+            $result = ($Payment_report['price'] * $pricecashback) / 100;
+            addBalance($Balance_id['id'], $result);
+            $pricecashback = number_format($pricecashback);
+            $text_report = sprintf($textbotlang['users']['Balance']['giftDepositAlt'], $result);
+            sendmessage($Balance_id['id'], $text_report, null, 'HTML');
+        }
+        $Payment_report['price'] = number_format($Payment_report['price']);
+        $text_report = sprintf($textbotlang['Admin']['reportgroup']['paymentApproved'], $Payment_report['Payment_Method'], $from_id, $Payment_report['price'], $Payment_report['id_user'], $Balance_id['username'], $order_id);
+        if (strlen($setting['Channel_Report']) > 0) {
+            telegram('sendmessage', [
+                'chat_id' => $setting['Channel_Report'],
+                'message_thread_id' => $paymentreports,
+                'text' => $text_report,
+                'parse_mode' => "HTML"
+            ]);
+        }
+        update("Payment_report", "payment_Status", "paid", "id_order", $Payment_report['id_order']);
+        update("user", "Processing_value_one", "none", "id", $Balance_id['id']);
+        update("user", "Processing_value_tow", "none", "id", $Balance_id['id']);
+        update("user", "Processing_value_four", "none", "id", $Balance_id['id']);
+    } finally {
+        if ($receiptGateLockHeld) {
+            receipt_lock_release('mirza_receipt_gate');
+        }
+    }
 } elseif (preg_match('/Confirm_pay_(\w+)/', $datain, $dataget) && ($adminrulecheck['rule'] == "administrator" || $adminrulecheck['rule'] == "Seller")) {
     $order_id = $dataget[1];
     $Payment_report = select("Payment_report", "*", "id_order", $order_id, "select");
@@ -2229,32 +2471,69 @@ elseif ($datain == "systemsms") {
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
-    if (!claimPaymentPaid($order_id)) {
-        telegram('answerCallbackQuery', array(
-            'callback_query_id' => $callback_query_id,
-            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
-            'show_alert' => true,
-            'cache_time' => 5,
-        ));
-        $textconfrom = sprintf($textbotlang['Admin']['Payment']['approvedByOther'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
-        Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
-        return;
-    }
+    $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
     try {
-        $directPaymentResult = DirectPayment($order_id);
-    } catch (Throwable $directPaymentError) {
-        error_log('admin-card-confirm ' . $order_id . ': ' . $directPaymentError->getMessage());
-        if (!mirzaPaymentWasRefunded($order_id)) {
-            hold_payment_for_review($order_id, 'Admin confirmation failed: ' . $directPaymentError->getMessage());
+        $receiptGate = receipt_paid_gate($order_id, false, '');
+        if (!($receiptGate['allowed'] ?? false)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['duplicateOverrideAlert'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            if (!is_array($receiptGate['match'] ?? null)) {
+                $receiptGate['match'] = [];
+            }
+            $duplicatePriorOrderId = $receiptGate['match']['order_id'] ?? '';
+            $duplicatePriorRow = (is_string($duplicatePriorOrderId) && $duplicatePriorOrderId !== '') ? select("Payment_report", "*", "id_order", $duplicatePriorOrderId, "select", ['cache' => false]) : [];
+            if (!is_array($duplicatePriorRow)) {
+                $duplicatePriorRow = [];
+            }
+            receipt_send_prior_preview($from_id, $duplicatePriorRow, $APIKEY, '');
+            $duplicateKeyboard = json_encode([
+                'inline_keyboard' => [
+                    [
+                        ['text' => $textbotlang['Admin']['Payment']['duplicateOverrideBtn'], 'callback_data' => "dup_override_" . $order_id],
+                    ],
+                    [
+                        ['text' => '❌', 'callback_data' => "reject_pay_" . $order_id],
+                    ]
+                ]
+            ]);
+            sendmessage($from_id, receipt_render_duplicate_warning($receiptGate['match']), $duplicateKeyboard, 'HTML');
+            return;
         }
-        $failureMessage = htmlspecialchars($directPaymentError->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $failureText = sprintf(
-            depositSettingsText('paymentFailedReview'),
-            htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-            $failureMessage
-        );
-        sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
-        return;
+        if (!claimPaymentPaid($order_id)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            $textconfrom = sprintf($textbotlang['Admin']['Payment']['approvedByOther'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
+            Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+            return;
+        }
+        try {
+            $directPaymentResult = DirectPayment($order_id);
+        } catch (Throwable $directPaymentError) {
+            error_log('admin-card-confirm ' . $order_id . ': ' . $directPaymentError->getMessage());
+            if (!mirzaPaymentWasRefunded($order_id)) {
+                hold_payment_for_review($order_id, 'Admin confirmation failed: ' . $directPaymentError->getMessage());
+            }
+            $failureMessage = htmlspecialchars($directPaymentError->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $failureText = sprintf(
+                depositSettingsText('paymentFailedReview'),
+                htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                $failureMessage
+            );
+            sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
+            return;
+        }
+    } finally {
+        if ($receiptGateLockHeld) {
+            receipt_lock_release('mirza_receipt_gate');
+        }
     }
     $reconciledRow = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
     $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
@@ -4849,6 +5128,36 @@ elseif ($datain == "systemsms") {
         ));
         return;
     }
+    $receiptGate = receipt_paid_gate($id_order, false, '');
+    if (!($receiptGate['allowed'] ?? false)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['duplicateOverrideAlert'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        if (!is_array($receiptGate['match'] ?? null)) {
+            $receiptGate['match'] = [];
+        }
+        $duplicatePriorOrderId = $receiptGate['match']['order_id'] ?? '';
+        $duplicatePriorRow = (is_string($duplicatePriorOrderId) && $duplicatePriorOrderId !== '') ? select("Payment_report", "*", "id_order", $duplicatePriorOrderId, "select", ['cache' => false]) : [];
+        if (!is_array($duplicatePriorRow)) {
+            $duplicatePriorRow = [];
+        }
+        receipt_send_prior_preview($from_id, $duplicatePriorRow, $APIKEY, '');
+        $duplicateKeyboard = json_encode([
+            'inline_keyboard' => [
+                [
+                    ['text' => $textbotlang['Admin']['Payment']['duplicateCreditBtn'], 'callback_data' => "dup_override_credit_" . $id_order],
+                ],
+                [
+                    ['text' => '❌', 'callback_data' => "reject_pay_" . $id_order],
+                ]
+            ]
+        ]);
+        sendmessage($from_id, receipt_render_duplicate_warning($receiptGate['match']), $duplicateKeyboard, 'HTML');
+        return;
+    }
     $targetUser = select("user", "*", "id", $Payment_report['id_user'], "select");
     if (!is_array($targetUser)) {
         sendmessage($from_id, $textbotlang['Admin']['notUser'], null, 'HTML');
@@ -4888,8 +5197,10 @@ elseif ($datain == "systemsms") {
         'manual_target' => (string) $Payment_report['id_user'],
         'manual_amount' => $amount,
         'manual_payment' => $id_order,
+        'manual_duplicate_override' => (($user['Processing_value_one'] ?? '') === 'duplicate_credit_override:' . ($id_order ?? '')),
     ], JSON_UNESCAPED_UNICODE);
     update("user", "Processing_value", $context, "id", $from_id);
+    update("user", "Processing_value_one", "none", "id", $from_id);
     sendmessage($from_id, depositSettingsText('manualReasonPrompt'), $backadmin, 'HTML');
     step('manual_balance_reason', $from_id);
 } elseif ($user['step'] == "manual_balance_reason" && $adminrulecheck['rule'] == "administrator") {
@@ -4994,9 +5305,41 @@ elseif ($datain == "systemsms") {
     } else {
         $logReason = substr($logReason, 0, 255);
     }
-    $result = admin_manual_payment_credit($paymentId, $amount, $logReason, (string) $from_id);
+    $allowDup = !empty($context['manual_duplicate_override']);
+    $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
+    try {
+        $result = admin_manual_payment_credit($paymentId, $amount, $logReason, (string) $from_id, $allowDup);
+    } finally {
+        if ($receiptGateLockHeld) {
+            receipt_lock_release('mirza_receipt_gate');
+        }
+    }
     if (!($result['ok'] ?? false)) {
-        if (($result['code'] ?? '') === 'already') {
+        if (($result['code'] ?? '') === 'duplicate') {
+            $receiptGate = receipt_paid_gate($paymentId, false, '');
+            if (!is_array($receiptGate['match'] ?? null)) {
+                $receiptGate['match'] = [];
+            }
+            $duplicatePriorOrderId = $receiptGate['match']['order_id'] ?? '';
+            $duplicatePriorRow = (is_string($duplicatePriorOrderId) && $duplicatePriorOrderId !== '') ? select("Payment_report", "*", "id_order", $duplicatePriorOrderId, "select", ['cache' => false]) : [];
+            if (!is_array($duplicatePriorRow)) {
+                $duplicatePriorRow = [];
+            }
+            receipt_send_prior_preview($from_id, $duplicatePriorRow, $APIKEY, '');
+            $duplicateKeyboard = json_encode([
+                'inline_keyboard' => [
+                    [
+                        ['text' => $textbotlang['Admin']['Payment']['duplicateCreditBtn'], 'callback_data' => "dup_override_credit_" . $paymentId],
+                    ],
+                    [
+                        ['text' => '❌', 'callback_data' => "reject_pay_" . $paymentId],
+                    ]
+                ]
+            ]);
+            sendmessage($from_id, receipt_render_duplicate_warning($receiptGate['match']), $duplicateKeyboard, 'HTML');
+            step('home', $from_id);
+            return;
+        } elseif (($result['code'] ?? '') === 'already') {
             sendmessage($from_id, $textbotlang['Admin']['Payment']['reviewedPayment'], $keyboardadmin, 'HTML');
         } elseif (($result['code'] ?? '') === 'overflow') {
             sendmessage($from_id, depositSettingsText('balanceOverflow'), $keyboardadmin, 'HTML');
@@ -8969,7 +9312,7 @@ elseif ($text == $textbotlang['keyboard']['hidePanelForUser'] && $adminrulecheck
     }
     foreach ($list_payment as $payment) {
         $list_payment['inline_keyboard'][] = [
-            ['text' => $payment['id_user'], 'callback_data' => "checkpay"]
+            ['text' => receipt_row_is_flagged($payment) ? '⚠️ ' . $payment['id_user'] : $payment['id_user'], 'callback_data' => "checkpay"]
         ];
         $list_payment['inline_keyboard'][] = [
             ['text' => "✅", 'callback_data' => "Confirm_pay_{$payment['id_order']}"],
@@ -9005,6 +9348,18 @@ elseif ($text == $textbotlang['keyboard']['hidePanelForUser'] && $adminrulecheck
         return;
     }
     $text_order = sprintf($textbotlang['Admin']['Payment']['detailRow2'], $paymentUser['id_order'], $paymentUser['id_user'], $paymentUser['price'], $paymentUser['payment_Status'], $paymentUser['Payment_Method'], $paymentUser['time']);
+    if (receipt_row_is_flagged($paymentUser)) {
+        $text_order .= "\nDuplicate match: " . htmlspecialchars((string) ($paymentUser['receipt_duplicate_match_type'] ?? ''), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        $text_order .= "\nDistance: " . htmlspecialchars((string) ($paymentUser['receipt_duplicate_distance'] ?? ''), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        $text_order .= "\nPrior order: " . htmlspecialchars((string) ($paymentUser['receipt_duplicate_of_order_id'] ?? ''), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        $text_order .= "\nDetected at: " . htmlspecialchars((string) ($paymentUser['receipt_duplicate_detected_at'] ?? ''), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        if (trim((string) ($paymentUser['receipt_duplicate_override_by'] ?? '')) !== '') {
+            $text_order .= "\nOverride by: " . htmlspecialchars((string) $paymentUser['receipt_duplicate_override_by'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        }
+        if (trim((string) ($paymentUser['receipt_duplicate_override_at'] ?? '')) !== '') {
+            $text_order .= "\nOverride at: " . htmlspecialchars((string) $paymentUser['receipt_duplicate_override_at'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        }
+    }
     sendmessage($from_id, $text_order, null, 'HTML');
 } elseif ($text == $textbotlang['keyboard']['setInbound']) {
     sendmessage($from_id, $textbotlang['Admin']['managepanel']['askConfigUsername'], $backadmin, 'HTML');

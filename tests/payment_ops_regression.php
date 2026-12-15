@@ -162,6 +162,66 @@ check(
     'croncard gates the auto-confirm channel report on a delivered payment',
     strpos($croncard, "if (\$deliveredOk && strlen(\$setting['Channel_Report']) > 0)") !== false
 );
+// Task 10: cron auto-confirm must never auto-pay duplicate-flagged receipts.
+$cronLockPos = strpos($croncard, "receipt_lock_acquire('mirza_receipt_gate', 5)");
+$cronGatePos = strpos($croncard, "receipt_paid_gate(\$Payment_report['id_order'], false, '')");
+$cronUpdatePos = strpos($croncard, "SET payment_Status = 'paid', dec_not_confirmed");
+$cronDirectPos = strpos($croncard, "DirectPayment(\$Payment_report['id_order']");
+$cronFinallyPos = strpos($croncard, 'finally', $cronDirectPos === false ? 0 : $cronDirectPos);
+$cronReleasePos = strpos($croncard, "receipt_lock_release('mirza_receipt_gate')");
+$cronSkipPos = strpos($croncard, 'if ($skipRow)');
+$cronCashbackPos = strpos($croncard, '$pricecashback = select(');
+check(
+    'croncard acquires the receipt gate lock before the paid gate',
+    $cronLockPos !== false && $cronGatePos !== false && $cronLockPos < $cronGatePos
+);
+check(
+    'croncard orders lock < gate < paid UPDATE < DirectPayment',
+    $cronLockPos !== false && $cronGatePos !== false && $cronUpdatePos !== false && $cronDirectPos !== false
+    && $cronLockPos < $cronGatePos && $cronGatePos < $cronUpdatePos && $cronUpdatePos < $cronDirectPos
+);
+check(
+    'croncard paid UPDATE is guarded by receipt_duplicate_of_order_id IS NULL',
+    strpos($croncard, 'receipt_duplicate_of_order_id IS NULL') !== false
+    && $cronUpdatePos !== false
+    && strpos(substr($croncard, $cronUpdatePos, 400), 'receipt_duplicate_of_order_id IS NULL') !== false
+);
+check(
+    'croncard runs DirectPayment inside the lock and releases in finally',
+    $cronDirectPos !== false && $cronFinallyPos !== false && $cronReleasePos !== false
+    && $cronDirectPos < $cronFinallyPos && $cronFinallyPos < $cronReleasePos
+    && strpos($croncard, 'if ($receiptGateLockHeld)') !== false
+);
+$cronBlockedSlice = ($cronGatePos !== false && $cronUpdatePos !== false && $cronUpdatePos > $cronGatePos)
+    ? substr($croncard, $cronGatePos, $cronUpdatePos - $cronGatePos)
+    : '';
+check(
+    'croncard blocked duplicate path logs croncard context and skips the row',
+    $cronBlockedSlice !== ''
+    && strpos($cronBlockedSlice, "mirzaReportCriticalError(") !== false
+    && strpos($cronBlockedSlice, "'croncard'") !== false
+    && strpos($cronBlockedSlice, 'duplicate receipt skipped') !== false
+    && strpos($cronBlockedSlice, '$skipRow = true') !== false
+);
+check(
+    'croncard continues past cashback and report when the row is skipped',
+    $cronSkipPos !== false && $cronCashbackPos !== false && $cronSkipPos < $cronCashbackPos
+    && strpos(substr($croncard, $cronSkipPos, 80), 'continue;') !== false
+);
+// Final-review fix 7: outer catch around per-row gate/claim logs, skips row, finally releases.
+$cronOuterCatchPos = strpos($croncard, 'catch (Throwable $receiptGateError)');
+$cronOuterCatchSlice = '';
+if ($cronOuterCatchPos !== false && $cronFinallyPos !== false && $cronFinallyPos > $cronOuterCatchPos) {
+    $cronOuterCatchSlice = substr($croncard, $cronOuterCatchPos, $cronFinallyPos - $cronOuterCatchPos);
+}
+check(
+    'croncard outer catch logs croncard critical error, skips row, and finally still releases the lock',
+    $cronOuterCatchPos !== false && $cronOuterCatchSlice !== ''
+    && strpos($cronOuterCatchSlice, "mirzaReportCriticalError(") !== false
+    && strpos($cronOuterCatchSlice, "'croncard'") !== false
+    && strpos($cronOuterCatchSlice, '$skipRow = true') !== false
+    && $cronFinallyPos !== false && $cronReleasePos !== false && $cronFinallyPos < $cronReleasePos
+);
 
 echo "\n== payment reconcile top-ups ==\n";
 $reconcile = src('cronbot/payment_reconcile.php');
@@ -328,6 +388,72 @@ check(
     strpos($api, "'set_agent_limits' => usr_set_agent_limits") !== false
 );
 
+echo "\n== API payment privacy projection (Task 12) ==\n";
+$paymentApi = src('api/payment.php');
+$payPaymentBody = functionBody($paymentApi, 'pay_payment');
+check('api pay_payment is defined', $payPaymentBody !== '');
+check(
+    'api pay_payment does not select Payment_report star',
+    strpos($payPaymentBody, 'select("Payment_report", "*"') === false
+    && strpos($payPaymentBody, "select('Payment_report', '*')") === false
+    && strpos($payPaymentBody, 'SELECT * FROM Payment_report') === false
+);
+check(
+    'api pay_payment projects exact safe columns',
+    preg_match('/SELECT\s+id_order\s*,\s*id_user\s*,\s*time\s*,\s*price\s*,\s*payment_Status\s*,\s*Payment_Method\s*,\s*purpose\s+FROM\s+Payment_report\s+WHERE\s+id_order\s*=\s*\?/i', $payPaymentBody) === 1,
+    'payPaymentBody=' . substr($payPaymentBody, 0, 400)
+);
+check('api pay_payment body has no receipt_ column', strpos($payPaymentBody, 'receipt_') === false);
+check('api pay_payment body has no dec_not_confirmed', strpos($payPaymentBody, 'dec_not_confirmed') === false);
+check(
+    'api pay_payment fetches assoc via prepared statement',
+    strpos($payPaymentBody, 'fetch(PDO::FETCH_ASSOC)') !== false
+    && strpos($payPaymentBody, '$pdo->prepare') !== false
+);
+check(
+    'api pay_payment keeps not-found and success responses',
+    strpos($payPaymentBody, 'payment not found') !== false
+    && strpos($payPaymentBody, 'Successful') !== false
+);
+$pendingSegment12 = segment(
+    $admin,
+    "\$text == \$textbotlang['keyboard']['pendingReceipts']",
+    'elseif ($datain == "removeresid")',
+    4000
+);
+check('admin pending list segment is extractable', $pendingSegment12 !== '');
+check('admin pending list marks flagged rows', strpos($pendingSegment12, 'receipt_row_is_flagged(') !== false);
+check('admin pending list prefixes flagged button with warning marker', strpos($pendingSegment12, '⚠️ ') !== false);
+check(
+    'admin pending list keeps confirm reject showinfo buttons',
+    strpos($pendingSegment12, 'Confirm_pay_') !== false
+    && strpos($pendingSegment12, 'reject_pay_') !== false
+    && strpos($pendingSegment12, 'showinfopay_') !== false
+);
+$showinfoSegment12 = segment(
+    $admin,
+    "preg_match('/showinfopay_(\\w+)/'",
+    "\$text == \$textbotlang['keyboard']['setInbound']",
+    4000
+);
+check('admin showinfopay segment is extractable', $showinfoSegment12 !== '');
+check('admin showinfopay checks flagged row', strpos($showinfoSegment12, 'receipt_row_is_flagged(') !== false);
+check(
+    'admin showinfopay shows duplicate match metadata escaped',
+    strpos($showinfoSegment12, 'receipt_duplicate_match_type') !== false
+    && strpos($showinfoSegment12, 'receipt_duplicate_distance') !== false
+    && strpos($showinfoSegment12, 'receipt_duplicate_of_order_id') !== false
+    && strpos($showinfoSegment12, 'receipt_duplicate_detected_at') !== false
+    && strpos($showinfoSegment12, 'htmlspecialchars(') !== false
+    && strpos($showinfoSegment12, 'ENT_QUOTES') !== false
+    && strpos($showinfoSegment12, 'ENT_SUBSTITUTE') !== false
+);
+check(
+    'admin showinfopay shows override metadata when present',
+    strpos($showinfoSegment12, 'receipt_duplicate_override_by') !== false
+    && strpos($showinfoSegment12, 'receipt_duplicate_override_at') !== false
+);
+
 echo "\n== panel user balance ==\n";
 $panelUser = src('panel/user.php');
 check('panel normalizes balance changes', strpos($panelUser, 'normalize_amount_input') !== false);
@@ -467,15 +593,33 @@ check(
     'receipt claims use the terminal-status guarded atomic update',
     substr_count($indexSource, $receiptClaimSql) >= 2
 );
-$receiptValidation = '$hasReceipt = !empty($photo) || trim((string) $text) !== \'\';';
-$getResidValidationPos = strpos($getResidBranch, $receiptValidation);
+$getResidGuardPos = strpos($getResidBranch, 'receipt_text_guard_accepts(');
+$getResidStepPos = strpos($getResidBranch, "step('home'");
 $getResidClaimPos = strpos($getResidBranch, $receiptClaimSql);
 $getResidNotifyPos = strpos($getResidBranch, 'foreach ($admin_ids as $notifyAdmin)');
+$getResidDecPos = strpos($getResidBranch, 'dec_not_confirmed');
 check(
-    'getresidcurrency requires a photo or non-empty text before claiming',
-    $getResidValidationPos !== false
+    'getresidcurrency text guard runs before clearing step, claiming, and dec_not_confirmed',
+    $getResidGuardPos !== false
+    && strpos($getResidBranch, 'receipt_text_guard_accepts((string)$text, receipt_main_ignored_labels(), true)') !== false
+    && $getResidStepPos !== false
     && $getResidClaimPos !== false
-    && $getResidValidationPos < $getResidClaimPos
+    && $getResidDecPos !== false
+    && $getResidGuardPos < $getResidStepPos
+    && $getResidStepPos < $getResidClaimPos
+    && $getResidClaimPos < $getResidDecPos
+);
+check(
+    'getresidcurrency supersedes the old hasReceipt validation',
+    strpos($getResidBranch, '$hasReceipt = !empty($photo) || trim((string) $text) !== \'\';') === false
+);
+check(
+    'getresidcurrency rejects invalid media with onlyOneImage and back keyboard',
+    strpos($getResidBranch, '$textbotlang[\'users\'][\'Balance\'][\'onlyOneImage\'], $backuser') !== false
+);
+check(
+    'getresidcurrency rejects invalid text with askReceiptImage and back keyboard',
+    strpos($getResidBranch, '$textbotlang[\'users\'][\'Balance\'][\'askReceiptImage\'], $backuser') !== false
 );
 check(
     'getresidcurrency claims the receipt before notifying admins',
@@ -503,9 +647,63 @@ check(
     strpos($cartClaimBlock, 'rowCount() !== 1') !== false
     && strpos($cartClaimBlock, 'return;') !== false
 );
+$cartGuardPos = strpos($cartToCartBranch, 'receipt_text_guard_accepts(');
+$cartStepPos = strpos($cartToCartBranch, "step('home'");
 check(
-    'cart_to_cart_user keeps the one-receipt-image guard',
-    strpos($cartToCartBranch, 'if (!$photo or isset($update[\'message\'][\'media_group_id\']))') !== false
+    'cart_to_cart_user text guard runs before clearing step and uses main ignored labels',
+    $cartGuardPos !== false
+    && strpos($cartToCartBranch, 'receipt_text_guard_accepts((string)$text, receipt_main_ignored_labels(), true)') !== false
+    && $cartStepPos !== false
+    && $cartGuardPos < $cartStepPos
+);
+check(
+    'cart_to_cart_user supersedes the old photo-only guard',
+    strpos($cartToCartBranch, 'if (!$photo or isset($update[\'message\'][\'media_group_id\']))') === false
+);
+check(
+    'cart_to_cart_user rejects invalid media with onlyOneImage and back keyboard',
+    strpos($cartToCartBranch, '$textbotlang[\'users\'][\'Balance\'][\'onlyOneImage\'], $backuser') !== false
+);
+check(
+    'cart_to_cart_user rejects invalid text with askReceiptImage and back keyboard',
+    strpos($cartToCartBranch, '$textbotlang[\'users\'][\'Balance\'][\'askReceiptImage\'], $backuser') !== false
+);
+$getResidCapturePos = strpos($getResidBranch, 'receipt_capture_and_flag(');
+$getResidRowCountPos = strpos($getResidBranch, 'rowCount() !== 1');
+$cartCapturePos = strpos($cartToCartBranch, 'receipt_capture_and_flag(');
+$cartRowCountPos = strpos($cartToCartBranch, 'rowCount() !== 1');
+$getResidLostClaimSlice = ($getResidRowCountPos !== false && $getResidCapturePos !== false && $getResidCapturePos > $getResidRowCountPos)
+    ? substr($getResidBranch, $getResidRowCountPos, $getResidCapturePos - $getResidRowCountPos)
+    : '';
+$cartLostClaimSlice = ($cartRowCountPos !== false && $cartCapturePos !== false && $cartCapturePos > $cartRowCountPos)
+    ? substr($cartToCartBranch, $cartRowCountPos, $cartCapturePos - $cartRowCountPos)
+    : '';
+check(
+    'both receipt branches capture and flag after the lost-claim block and before notifying',
+    $getResidCapturePos !== false
+    && $cartCapturePos !== false
+    && strpos($getResidLostClaimSlice, 'return;') !== false
+    && strpos($cartLostClaimSlice, 'return;') !== false
+    && $getResidNotifyPos !== false
+    && $cartNotifyPos !== false
+    && $getResidCapturePos < $getResidNotifyPos
+    && $cartCapturePos < $cartNotifyPos
+);
+check(
+    'both receipt branches render the duplicate warning and send the prior preview',
+    strpos($getResidBranch, 'receipt_render_duplicate_warning(') !== false
+    && strpos($getResidBranch, 'receipt_send_prior_preview(') !== false
+    && strpos($cartToCartBranch, 'receipt_render_duplicate_warning(') !== false
+    && strpos($cartToCartBranch, 'receipt_send_prior_preview(') !== false
+);
+$cartPhotoGuardPos = strpos($cartToCartBranch, 'if ($photo)');
+$cartSendPhotoPos = strpos($cartToCartBranch, "telegram('sendphoto'");
+check(
+    'cart_to_cart_user guards sendphoto with if ($photo)',
+    $cartPhotoGuardPos !== false
+    && $cartSendPhotoPos !== false
+    && $cartPhotoGuardPos < $cartSendPhotoPos
+    && ($cartSendPhotoPos - $cartPhotoGuardPos) < 300
 );
 
 echo "\n== bottype filtering in payment reconcile ==\n";

@@ -97,12 +97,12 @@ foreach ($creditBranches as $label => $branchStart) {
 }
 
 $manualCreditBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalancemanual"', 2500);
-$manualReasonBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "manual_balance_reason"', 8000);
+$manualReasonBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "manual_balance_reason"', 12000);
 $manualAddBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceusercurrent"', 1800);
 $manualDeductBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceuser"', 1800);
 $manualAddHelper = branch_segment($admin, 'function admin_manual_balance_add', 3500);
 $manualDeductHelper = branch_segment($admin, 'function admin_manual_balance_deduct', 3500);
-$manualCreditHelper = branch_segment($admin, 'function admin_manual_payment_credit', 4000);
+$manualCreditHelper = branch_segment($admin, 'function admin_manual_payment_credit', 6000);
 check(
     'manual payment credit asks for a mandatory reason before applying',
     strpos($manualCreditBranch, "manualReasonPrompt") !== false
@@ -165,6 +165,56 @@ check(
     'manual add row is protected by the 32-bit overflow guard',
     strpos($manualAddHelper, '$before + $amount > 2147483647') !== false
 );
+$manualGatePos = strpos($manualCreditHelper, 'receipt_paid_gate(');
+$manualClaimNeedlePos = strpos($manualCreditHelper, "SET payment_Status='paid', reconciled='manual'");
+$manualClaimRowCountPos = strpos($manualCreditHelper, 'rowCount() !== 1');
+$manualRecordPos = strpos($manualCreditHelper, 'receipt_record_override(');
+check(
+    'manual payment credit gates duplicates before the claim UPDATE',
+    strpos($manualCreditHelper, '$allowDuplicateOverride') !== false
+    && strpos($manualCreditHelper, "'code' => 'duplicate'") !== false
+    && $manualGatePos !== false && $manualClaimNeedlePos !== false && $manualGatePos < $manualClaimNeedlePos
+);
+check(
+    'manual payment credit records override only after the claim rowCount check',
+    $manualRecordPos !== false && $manualClaimRowCountPos !== false && $manualRecordPos > $manualClaimRowCountPos
+    && strpos($manualCreditHelper, "receipt_record_override(\$paymentId, \$actorId, '', true)") !== false
+);
+check(
+    'reason step carries manual_duplicate_override under the receipt lock to manual credit',
+    strpos($manualReasonBranch, 'manual_duplicate_override') !== false
+    && strpos($manualReasonBranch, '$allowDup') !== false
+    && strpos($manualReasonBranch, 'admin_manual_payment_credit($paymentId, $amount, $logReason, (string) $from_id, $allowDup)') !== false
+    && strpos($manualReasonBranch, "receipt_lock_acquire('mirza_receipt_gate', 5)") !== false
+    && strpos($manualReasonBranch, "receipt_lock_release('mirza_receipt_gate')") !== false
+);
+check(
+    'reason step handles the duplicate code with the credit override button',
+    strpos($manualReasonBranch, "=== 'duplicate'") !== false
+    && strpos($manualReasonBranch, 'duplicateCreditBtn') !== false
+    && strpos($manualReasonBranch, 'dup_override_credit_') !== false
+);
+check(
+    'amount step copies order-bound duplicate_credit_override into context and clears the marker',
+    strpos($manualCreditBranch, "'manual_duplicate_override' =>") !== false
+    && strpos($manualCreditBranch, "'duplicate_credit_override:' . (\$id_order ?? '')") !== false
+    && strpos($manualCreditBranch, "'duplicate_credit_override'") === false
+    && strpos($manualCreditBranch, 'update("user", "Processing_value_one", "none"') !== false
+);
+$addBalanceManualBranch = branch_segment($admin, '} elseif (preg_match(\'/addbalamceuser_(\\w+)/\'', 4000);
+$addBalanceGatePos = strpos($addBalanceManualBranch, 'receipt_paid_gate(');
+$addBalanceStepPos = strpos($addBalanceManualBranch, "step('addbalancemanual'");
+check(
+    'addbalamceuser_ duplicate pre-check runs before the manual amount step',
+    $addBalanceGatePos !== false && $addBalanceStepPos !== false && $addBalanceGatePos < $addBalanceStepPos
+    && strpos($addBalanceManualBranch, 'dup_override_credit_') !== false
+    && strpos($addBalanceManualBranch, 'duplicateCreditBtn') !== false
+    && strpos($addBalanceManualBranch, 'reject_pay_') !== false
+);
+check(
+    'fa and en define duplicateCreditBtn',
+    preg_match("/'duplicateCreditBtn'\\s*=>/", $fa) === 1 && preg_match("/'duplicateCreditBtn'\\s*=>/", $en) === 1
+);
 check('balance adjustments use addBalance', strpos($admin, 'addBalance(') !== false);
 check('balance adjustments use deductBalance', strpos($admin, 'deductBalance(') !== false);
 check(
@@ -173,12 +223,13 @@ check(
 );
 
 echo "\n== confirm payment delivery ==\n";
-$confirmBranch = branch_segment($admin, '} elseif (preg_match(\'/Confirm_pay_(\\w+)/\'', 7000);
+$confirmStart = strpos($admin, '} elseif (preg_match(\'/Confirm_pay_(\\w+)/\'');
+$confirmEnd = $confirmStart === false ? false : strpos($admin, "preg_match('/reject_pay_(\\w+)/'", $confirmStart);
+$confirmBranch = ($confirmStart !== false && $confirmEnd !== false) ? substr($admin, $confirmStart, $confirmEnd - $confirmStart) : '';
 check(
     'DirectPayment is wrapped in try/catch',
-    strpos($confirmBranch, 'try {') !== false
+    strpos($confirmBranch, 'catch (Throwable $directPaymentError)') !== false
     && strpos($confirmBranch, 'DirectPayment($order_id)') !== false
-    && strpos($confirmBranch, 'catch (Throwable $directPaymentError)') !== false
 );
 check(
     'held or failed delivery is gated before the approved message',
@@ -212,6 +263,145 @@ check(
     'Confirm_pay_ refuses refunded and expired rows before delivery',
     strpos($confirmBranch, "['paid', 'reject', 'rejected', 'expire']") !== false
 );
+$confirmLockPos = strpos($confirmBranch, 'receipt_lock_acquire(');
+$confirmGatePos = strpos($confirmBranch, "receipt_paid_gate(\$order_id, false, '')");
+$confirmClaimPos = strpos($confirmBranch, 'claimPaymentPaid($order_id)');
+$confirmDirectPos = strpos($confirmBranch, 'DirectPayment($order_id)');
+$confirmFinallyPos = strpos($confirmBranch, 'finally');
+$confirmReleasePos = strpos($confirmBranch, 'receipt_lock_release(');
+check(
+    'Confirm_pay_ acquires lock before gate before claim before DirectPayment',
+    $confirmLockPos !== false && $confirmGatePos !== false && $confirmClaimPos !== false && $confirmDirectPos !== false
+    && $confirmLockPos < $confirmGatePos && $confirmGatePos < $confirmClaimPos && $confirmClaimPos < $confirmDirectPos
+);
+check(
+    'Confirm_pay_ releases lock inside finally',
+    $confirmFinallyPos !== false && $confirmReleasePos !== false && $confirmFinallyPos < $confirmReleasePos
+    && strpos($confirmBranch, "receipt_lock_acquire('mirza_receipt_gate', 5)") !== false
+    && strpos($confirmBranch, "receipt_lock_release('mirza_receipt_gate')") !== false
+);
+check(
+    'Confirm_pay_ blocked path warns with override and reject buttons',
+    strpos($confirmBranch, 'duplicateOverrideAlert') !== false
+    && strpos($confirmBranch, "receipt_render_duplicate_warning(\$receiptGate['match'])") !== false
+    && strpos($confirmBranch, 'receipt_send_prior_preview($from_id,') !== false
+    && strpos($confirmBranch, '"dup_override_" . $order_id') !== false
+    && strpos($confirmBranch, 'duplicateOverrideBtn') !== false
+    && strpos($confirmBranch, '"reject_pay_" . $order_id') !== false
+);
+$limitedRoleStart = strpos($admin, '$limitedRoleCallbackPrefixes');
+$limitedRoleSegment = '';
+if ($limitedRoleStart !== false) {
+    $limitedRoleEnd = strpos($admin, '];', $limitedRoleStart);
+    $limitedRoleSegment = $limitedRoleEnd === false ? '' : substr($admin, $limitedRoleStart, $limitedRoleEnd - $limitedRoleStart);
+}
+check(
+    'limited role allowlist admits dup_override_ prefix',
+    strpos($limitedRoleSegment, '"dup_override_"') !== false
+);
+$dupOverrideNeedle = "preg_match('/^dup_override_(\\w+)\$/'";
+$dupOverrideStart = strpos($admin, $dupOverrideNeedle);
+$dupOverrideEnd = ($dupOverrideStart !== false && $confirmStart !== false && $confirmStart > $dupOverrideStart) ? $confirmStart : false;
+$dupOverrideBranch = ($dupOverrideStart !== false && $dupOverrideEnd !== false) ? substr($admin, $dupOverrideStart, $dupOverrideEnd - $dupOverrideStart) : '';
+check(
+    'dup_override_ confirm branch is anchored and positioned before Confirm_pay_',
+    $dupOverrideBranch !== '' && $dupOverrideStart < $confirmStart
+    && strpos($dupOverrideBranch, "preg_match('/Confirm_pay_(\\w+)/'") === false
+);
+check(
+    'dup_override_ confirm branch allows administrator or Seller',
+    strpos($dupOverrideBranch, '$adminrulecheck[\'rule\'] == "administrator"') !== false
+    && strpos($dupOverrideBranch, '$adminrulecheck[\'rule\'] == "Seller"') !== false
+);
+$dupGatePos = strpos($dupOverrideBranch, "receipt_paid_gate(\$order_id, true, '')");
+$dupRecordPos = strpos($dupOverrideBranch, "receipt_record_override(\$order_id, (string)\$from_id, '', true)");
+$dupDirectPos = strpos($dupOverrideBranch, "DirectPayment(\$order_id, 'images.jpg', true)");
+$dupLockPos = strpos($dupOverrideBranch, 'receipt_lock_acquire(');
+$dupFinallyPos = strpos($dupOverrideBranch, 'finally');
+$dupReleasePos = strpos($dupOverrideBranch, 'receipt_lock_release(');
+check(
+    'dup_override_ locks, gates with override, records override before authorized DirectPayment',
+    $dupLockPos !== false && $dupGatePos !== false && $dupRecordPos !== false && $dupDirectPos !== false
+    && $dupLockPos < $dupGatePos && $dupGatePos < $dupRecordPos && $dupRecordPos < $dupDirectPos
+    && $dupFinallyPos !== false && $dupReleasePos !== false && $dupFinallyPos < $dupReleasePos
+);
+check(
+    'dup_override_ claims before recording override',
+    strpos($dupOverrideBranch, 'claimPaymentPaid($order_id)') !== false
+    && strpos($dupOverrideBranch, 'claimPaymentPaid($order_id)') < $dupRecordPos
+);
+$dupCreditNeedle = "preg_match('/^dup_override_credit_(\\w+)\$/'";
+$dupCreditStart = strpos($admin, $dupCreditNeedle);
+$dupCreditEnd = ($dupCreditStart !== false && $dupOverrideStart !== false && $dupOverrideStart > $dupCreditStart) ? $dupOverrideStart : false;
+$dupCreditBranch = ($dupCreditStart !== false && $dupCreditEnd !== false) ? substr($admin, $dupCreditStart, $dupCreditEnd - $dupCreditStart) : '';
+check(
+    'dup_override_credit_ branch is positioned before generic dup_override_ and Confirm_pay_',
+    $dupCreditStart !== false && $dupOverrideStart !== false && $confirmStart !== false
+    && $dupCreditStart < $dupOverrideStart && $dupOverrideStart < $confirmStart
+);
+check(
+    'dup_override_credit_ branch is administrator-only without Seller',
+    strpos($dupCreditBranch, '$adminrulecheck[\'rule\'] == "administrator"') !== false
+    && strpos($dupCreditBranch, '"Seller"') === false
+);
+check(
+    'generic dup_override_ branch keeps Seller eligibility',
+    strpos($dupOverrideBranch, '"Seller"') !== false
+);
+check(
+    'dup_override_credit_ continues the manual amount flow with the order-bound override marker',
+    strpos($dupCreditBranch, "\"duplicate_credit_override:\" . \$order_id") !== false
+    && strpos($dupCreditBranch, "\"duplicate_credit_override\"") === false
+    && strpos($dupCreditBranch, "step('addbalancemanual'") !== false
+);
+// Final-review fix 4: non-administrator credit refusal before generic dup_override_.
+$dupCreditRefusalNeedle = "preg_match('/^dup_override_credit_(\\w+)\$/'";
+$dupCreditAdminPosFix4 = strpos($admin, $dupCreditRefusalNeedle);
+$dupCreditRefusalNeedleFull = "preg_match('/^dup_override_credit_(\\w+)\$/'";
+$dupCreditRefusalPosFix4 = strpos($admin, $dupCreditRefusalNeedleFull, $dupCreditAdminPosFix4 === false ? 0 : $dupCreditAdminPosFix4 + 1);
+$dupCreditRefusalBranchFix4 = ($dupCreditRefusalPosFix4 !== false && $dupOverrideStart !== false && $dupOverrideStart > $dupCreditRefusalPosFix4)
+    ? substr($admin, $dupCreditRefusalPosFix4, $dupOverrideStart - $dupCreditRefusalPosFix4) : '';
+check(
+    'dup_override_credit_ non-administrator refusal is explicit before generic dup_override_',
+    $dupCreditRefusalPosFix4 !== false && $dupOverrideStart !== false
+    && $dupCreditRefusalPosFix4 > $dupCreditAdminPosFix4 && $dupCreditRefusalPosFix4 < $dupOverrideStart
+    && strpos($dupCreditRefusalBranchFix4, '$adminrulecheck[\'rule\'] != "administrator"') !== false
+);
+check(
+    'dup_override_credit_ non-administrator refusal alerts reviewedPayment and returns without transactionDeleted',
+    strpos($dupCreditRefusalBranchFix4, "answerCallbackQuery") !== false
+    && strpos($dupCreditRefusalBranchFix4, "['Admin']['Payment']['reviewedPayment']") !== false
+    && strpos($dupCreditRefusalBranchFix4, 'transactionDeleted') === false
+    && strpos($dupCreditRefusalBranchFix4, 'return;') !== false
+);
+// Final-review fix 1 (main): record_override failure after claim holds for review, no delivery.
+$dupRecordFailureSliceFix1 = ($dupRecordPos !== false && $dupDirectPos !== false && $dupDirectPos > $dupRecordPos)
+    ? substr($dupOverrideBranch, $dupRecordPos, $dupDirectPos - $dupRecordPos) : '';
+check(
+    'dup_override_ record failure holds payment for review and alerts without delivery',
+    $dupRecordFailureSliceFix1 !== ''
+    && strpos($dupRecordFailureSliceFix1, 'hold_payment_for_review($order_id,') !== false
+    && strpos($dupRecordFailureSliceFix1, 'duplicateOverrideAlert') !== false
+    && strpos($dupRecordFailureSliceFix1, 'error_log(') !== false
+    && strpos($dupRecordFailureSliceFix1, 'DirectPayment($order_id') === false
+);
+// Final-review fix 5: dup_override_ blocked path warns with preview + override/reject keyboard.
+$dupBlockedSliceFix5 = '';
+$dupBlockedGatePosFix5 = strpos($dupOverrideBranch, "receipt_paid_gate(\$order_id, true, '')");
+$dupBlockedClaimPosFix5 = strpos($dupOverrideBranch, 'claimPaymentPaid($order_id)');
+if ($dupBlockedGatePosFix5 !== false && $dupBlockedClaimPosFix5 !== false && $dupBlockedClaimPosFix5 > $dupBlockedGatePosFix5) {
+    $dupBlockedSliceFix5 = substr($dupOverrideBranch, $dupBlockedGatePosFix5, $dupBlockedClaimPosFix5 - $dupBlockedGatePosFix5);
+}
+check(
+    'dup_override_ blocked path sends warning, prior preview, and override/reject keyboard without claim',
+    $dupBlockedSliceFix5 !== ''
+    && strpos($dupBlockedSliceFix5, "receipt_render_duplicate_warning(\$receiptGate['match'])") !== false
+    && strpos($dupBlockedSliceFix5, 'receipt_send_prior_preview($from_id,') !== false
+    && strpos($dupBlockedSliceFix5, 'duplicateOverrideBtn') !== false
+    && strpos($dupBlockedSliceFix5, '"dup_override_" . $order_id') !== false
+    && strpos($dupBlockedSliceFix5, '"reject_pay_" . $order_id') !== false
+    && strpos($dupBlockedSliceFix5, 'claimPaymentPaid($order_id)') === false
+);
 
 echo "\n== deposit override ==\n";
 check('admin.php handles the override_deposit_ callback', strpos($admin, 'override_deposit_') !== false);
@@ -233,6 +423,13 @@ check(
     'override helper accepts held_limit and non-terminal statuses',
     strpos($recoverableHelper, "=== 'held_limit'") !== false
     && strpos($recoverableHelper, "['unpaid', 'waiting']") !== false
+);
+$recoverableFingerprintPos = strpos($recoverableHelper, 'receipt_row_has_fingerprint');
+$recoverableHeldPos = strpos($recoverableHelper, "=== 'held_limit'");
+check(
+    'override helper rejects receipt-bearing rows before held_limit acceptance',
+    $recoverableFingerprintPos !== false && $recoverableHeldPos !== false
+    && $recoverableFingerprintPos < $recoverableHeldPos
 );
 check(
     'override helper rejects settled and refunded rows',

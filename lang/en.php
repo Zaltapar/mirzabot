@@ -300,7 +300,7 @@ To enable it, the bot owner needs a Telegram Premium subscription, or the bot mu
                         'receiptCooldown' => '❗ You sent a receipt in the last 2 minutes. Please send a new receipt in 2 minutes.',
                         'alreadyConfirmed' => '❗️ Your transaction has been approved by the bot.',
                         'transactionExpired' => '❗The time for this transaction has expired and payment for this transaction is not possible.',
-                        'askReceiptImage' => '🖼 Send your receipt image',
+                        'askReceiptImage' => '🖼 Send your receipt image or text',
                         'askReceiptOrTron' => '📌 Send your deposit image or Tron transaction link.',
                         'restartPurchaseOrPay' => '❌ An error occurred. Please perform the purchase or payment steps again',
                         'onlyOneImage' => '❌  You are only allowed to send one image',
@@ -1490,6 +1490,16 @@ Current group: %s',
                         'reasonRejecting' => 'Send the reason for rejecting the payment',
                         'rejected' => '⭕️ The payment was successfully rejected and a message was sent to the user',
                         'reviewedPayment' => '❌ This payment has already been reviewed by another admin',
+                        'duplicateWarning' => '⚠️ Possible duplicate receipt:
+Prior order: %s
+Prior user: %s
+Prior status: %s
+Match type: %s
+Distance: %s
+Detected at: %s',
+                        'duplicateOverrideBtn' => '✅ Approve despite possible duplicate receipt',
+                        'duplicateOverrideAlert' => '⚠️ This is a possible duplicate receipt. Use the approve-despite-duplicate button to confirm.',
+                        'duplicateCreditBtn' => '✅ Credit manually despite possible duplicate receipt',
                         'reviewReceiptsFirst' => '⚠️ To approve user requests, first review and approve the purchase or subscription renewal receipts. Then approve the wallet top-up receipt. ',
                         'autoConfirmDesc' => '📌 By activating this feature, during the times when you are not online, the bot automatically approves all card-to-card transactions; then after you come online, you review the receipts, and if a fake receipt was sent, you cancel the transaction',
                         'noPending' => '❌ You have no unapproved payments.',

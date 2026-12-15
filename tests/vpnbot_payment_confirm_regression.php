@@ -167,6 +167,62 @@ foreach ($adminCopies as $adminPath) {
         "{$adminPath} no longer marks paid after DirectPaymentbot",
         strpos($confirmBranch, 'update("Payment_report", "payment_Status", "paid"') === false
     );
+    // Task 11: receipt gate under lock before the claim (confirm branch).
+    $lockPos = strpos($confirmBranch, "receipt_lock_acquire('mirza_receipt_gate', 5)");
+    $gatePos = strpos($confirmBranch, "receipt_paid_gate(\$order_id, false, \$ApiToken)");
+    $claimPos2 = strpos($confirmBranch, "UPDATE Payment_report SET payment_Status = 'paid'");
+    $prevPos = strpos($confirmBranch, '$previousPaymentStatus = $Payment_report[\'payment_Status\'];');
+    $finallyPos = strpos($confirmBranch, 'finally');
+    $releasePos = strpos($confirmBranch, "receipt_lock_release('mirza_receipt_gate')");
+    check(
+        "{$adminPath} acquires receipt lock after previous-status capture and before gate and claim",
+        $prevPos !== false && $lockPos !== false && $gatePos !== false && $claimPos2 !== false
+        && $prevPos < $lockPos && $lockPos < $gatePos && $gatePos < $claimPos2
+    );
+    check(
+        "{$adminPath} confirm releases receipt lock in finally",
+        $finallyPos !== false && $releasePos !== false && $finallyPos < $releasePos && strpos($confirmBranch, 'if ($receiptGateLockHeld)') !== false
+    );
+    check(
+        "{$adminPath} confirm blocked path warns, previews prior, and offers override/reject",
+        strpos($confirmBranch, 'receipt_render_duplicate_warning(') !== false
+        && strpos($confirmBranch, 'receipt_send_prior_preview($from_id, $priorRow, $ApiToken, $ApiToken)') !== false
+        && strpos($confirmBranch, '"dup_override_" . $order_id') !== false
+        && strpos($confirmBranch, '"reject_pay_" . $order_id') !== false
+    );
+    // Task 11: dup_override_ branch before Confirm.
+    $dupBranch = segment(
+        $admin,
+        "preg_match('/^dup_override_(\\w+)\$/'",
+        "preg_match('/Confirm_pay_(\\w+)/'"
+    );
+    check("{$adminPath} dup_override_ branch is extractable before Confirm", $dupBranch !== '');
+    check(
+        "{$adminPath} dup_override_ branch contains no Confirm needle",
+        $dupBranch !== '' && strpos($dupBranch, "preg_match('/Confirm_pay_(\\w+)/'") === false
+    );
+    $dupGatePos = strpos($dupBranch, "receipt_paid_gate(\$order_id, true, \$ApiToken)");
+    $dupClaimPos = strpos($dupBranch, "UPDATE Payment_report SET payment_Status = 'paid'");
+    $dupGuardPos = strpos($dupBranch, 'rowCount() !== 1');
+    $dupRecordPos = strpos($dupBranch, "receipt_record_override(\$order_id, (string)\$from_id, \$ApiToken, true)");
+    $dupCreditPos = strpos($dupBranch, 'DirectPaymentbot($order_id)');
+    $dupPrevPos = strpos($dupBranch, '$previousPaymentStatus = $Payment_report[\'payment_Status\'];');
+    $dupFinallyPos = strpos($dupBranch, 'finally');
+    $dupReleasePos = strpos($dupBranch, "receipt_lock_release('mirza_receipt_gate')");
+    check("{$adminPath} dup_override_ gates with override before claim", $dupGatePos !== false && $dupClaimPos !== false && $dupGatePos < $dupClaimPos);
+    check("{$adminPath} dup_override_ captures previous status before claim", $dupPrevPos !== false && $dupClaimPos !== false && $dupPrevPos < $dupClaimPos);
+    check("{$adminPath} dup_override_ records override after guarded claim and before credit", $dupGuardPos !== false && $dupRecordPos !== false && $dupCreditPos !== false && $dupGuardPos < $dupRecordPos && $dupRecordPos < $dupCreditPos);
+    check("{$adminPath} dup_override_ releases lock in finally", $dupFinallyPos !== false && $dupReleasePos !== false && $dupFinallyPos < $dupReleasePos && strpos($dupBranch, "receipt_lock_acquire('mirza_receipt_gate', 5)") !== false);
+    // Final-review fix 1 (vpnbot): record_override failure rolls the claim back before any credit.
+    $dupRecordFailureSlice = ($dupRecordPos !== false && $dupCreditPos !== false && $dupCreditPos > $dupRecordPos)
+        ? substr($dupBranch, $dupRecordPos, $dupCreditPos - $dupRecordPos) : '';
+    check("{$adminPath} dup_override_ record failure rolls back to previous status before credit", $dupRecordFailureSlice !== ''
+        && strpos($dupRecordFailureSlice, "UPDATE Payment_report SET payment_Status = ?") !== false
+        && strpos($dupRecordFailureSlice, '$rollback->execute([$previousPaymentStatus, $order_id, $ApiToken]);') !== false
+        && strpos($dupRecordFailureSlice, "clearSelectCache('Payment_report')") !== false
+        && strpos($dupRecordFailureSlice, "mirzaReportCriticalError('vpnbot_payment'") !== false
+        && strpos($dupRecordFailureSlice, 'DirectPaymentbot($order_id)') === false);
+    check("{$adminPath} dup_override_ is admin-only via file top guard", strpos($admin, '!in_array($from_id, $admin_idsmain)') !== false && strpos($admin, '!in_array($from_id, $admin_ids)') !== false && strpos($admin, '!in_array($from_id, $admin_idsmain)') < strpos($admin, "preg_match('/^dup_override_(\\w+)\$/'"));
 }
 
 echo "\n== vpnbot DirectPaymentbot balance write ==\n";

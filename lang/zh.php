@@ -300,7 +300,7 @@ return [
                         'receiptCooldown' => '❗ 您在过去 2 分钟内已发送收据。请 2 分钟后再发送新收据。',
                         'alreadyConfirmed' => '❗️ 您的交易已由机器人批准。',
                         'transactionExpired' => '❗此交易的时间已过期，无法对此交易进行付款。',
-                        'askReceiptImage' => '🖼 请发送您的收据图片',
+                        'askReceiptImage' => '🖼 请发送您的收据图片或文字',
                         'askReceiptOrTron' => '📌 请发送您的存款图片或 Tron 交易链接。',
                         'restartPurchaseOrPay' => '❌ 发生了错误。请重新执行购买或付款步骤',
                         'onlyOneImage' => '❌  您只能发送一张图片',
@@ -1462,6 +1462,16 @@ n2',
                         'reasonRejecting' => '请发送拒绝该支付的原因',
                         'rejected' => '⭕️ 支付已成功拒绝，并已向用户发送消息',
                         'reviewedPayment' => '❌ 该支付已被其他管理员审核过',
+                        'duplicateWarning' => '⚠️ 可能的重复收据：
+先前订单：%s
+先前用户：%s
+先前状态：%s
+匹配类型：%s
+距离：%s
+检测时间：%s',
+                        'duplicateOverrideBtn' => '✅ 尽管可能是重复收据仍批准',
+                        'duplicateOverrideAlert' => '⚠️ 这可能是重复收据。请使用“尽管可能重复仍批准”按钮确认。',
+                        'duplicateCreditBtn' => '✅ 尽管可能是重复收据仍手动入账',
                         'reviewReceiptsFirst' => '⚠️ 如需批准用户请求，请先审核并批准购买或续费收据。然后批准钱包充值收据。 ',
                         'autoConfirmDesc' => '📌 激活此功能后，在您不在线的时段，机器人会自动批准所有卡对卡交易；待您上线后，您再审核收据，如果发送的是虚假收据，则取消该交易',
                         'noPending' => '❌ 您没有未批准的付款。',
