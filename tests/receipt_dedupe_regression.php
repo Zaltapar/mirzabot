@@ -438,5 +438,31 @@ check('task12 showinfopay flagged escaped metadata', strpos($showSeg12, 'receipt
     && strpos($showSeg12, 'ENT_QUOTES') !== false
     && strpos($showSeg12, 'ENT_SUBSTITUTE') !== false);
 
+// v1.12.2: duplicate warning must lead the admin intake message (not trail it).
+$prependNeedle = '$textsendrasid = $duplicateWarning . "\n\n" . $textsendrasid;';
+$appendNeedle = '$textsendrasid .= "\n" . $duplicateWarning;';
+foreach (['crypto' => $t6CryptoBranch, 'card' => $t6CardBranch] as $labelW => $branchW) {
+    $firstAssignW = strpos($branchW, '$textsendrasid = ');
+    $prependPosW = strpos($branchW, $prependNeedle);
+    $notifyPosW = strpos($branchW, 'foreach ($admin_ids as $notifyAdmin)');
+    check('intake ' . $labelW . ' prepends duplicate warning at start', $prependPosW !== false
+        && strpos($branchW, $appendNeedle) === false
+        && $firstAssignW !== false && $prependPosW > $firstAssignW
+        && $notifyPosW !== false && $prependPosW < $notifyPosW);
+}
+foreach ($vpnIndexPaths7 as $labelW => $pathW) {
+    $srcW = $vpnIndexSources7[$labelW] ?? '';
+    $startW = strpos($srcW, '} elseif ($user[\'step\'] == "getresidcart") {');
+    $endW = $startW === false ? false : strpos($srcW, '} elseif', $startW + 1);
+    $branchW = ($startW !== false && $endW !== false) ? substr($srcW, $startW, $endW - $startW) : '';
+    $firstAssignW = strpos($branchW, '$textsendrasid = ');
+    $prependPosW = strpos($branchW, $prependNeedle);
+    $notifyPosW = strpos($branchW, 'foreach ($admin_ids as $id_admin)');
+    check($labelW . ' prepends duplicate warning at start', $prependPosW !== false
+        && strpos($branchW, $appendNeedle) === false
+        && $firstAssignW !== false && $prependPosW > $firstAssignW
+        && $notifyPosW !== false && $prependPosW < $notifyPosW);
+}
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);

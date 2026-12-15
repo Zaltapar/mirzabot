@@ -6413,7 +6413,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentBalance'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
     }
     if ($duplicateWarning !== '') {
-        $textsendrasid .= "\n" . $duplicateWarning;
+        $textsendrasid = $duplicateWarning . "\n\n" . $textsendrasid;
     }
     foreach ($admin_ids as $notifyAdmin) {
         $notifyAdminRule = select("admin", "*", "id_admin", $notifyAdmin, "select");
@@ -6560,7 +6560,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $textsendrasid .= "\n" . htmlspecialchars(mb_substr((string) $text, 0, 500, 'UTF-8'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
     if ($duplicateWarning !== '') {
-        $textsendrasid .= "\n" . $duplicateWarning;
+        $textsendrasid = $duplicateWarning . "\n\n" . $textsendrasid;
     }
     foreach ($admin_ids as $notifyAdmin) {
         $notifyAdminRule = select("admin", "*", "id_admin", $notifyAdmin, "select");

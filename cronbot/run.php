@@ -12,9 +12,18 @@ date_default_timezone_set('Asia/Tehran');
 
 require_once $cronbotDir . '/jobs.php';
 
-$lockFh = fopen($cronbotDir . '/.run.lock', 'c+');
+$lockPath = $cronbotDir . '/.run.lock';
+// Root and www-data dispatchers share this lock; a root-created 0644 file blocks www-data, so root keeps it world-writable.
+$lockFh = @fopen($lockPath, 'c+');
+if ($lockFh === false && function_exists('posix_geteuid') && posix_geteuid() === 0) {
+    @chmod($lockPath, 0666);
+    $lockFh = @fopen($lockPath, 'c+');
+}
 if ($lockFh === false) {
     exit(1);
+}
+if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+    @chmod($lockPath, 0666);
 }
 if (!flock($lockFh, LOCK_EX | LOCK_NB)) {
     fclose($lockFh);
