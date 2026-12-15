@@ -23,7 +23,7 @@ check('hamming 0', receipt_phash_hamming('0000000000000000', '0000000000000000')
 check('hamming 4', receipt_phash_hamming('0000000000000000', '000000000000000f') === 4);
 check('hamming invalid null', receipt_phash_hamming('xyz', '0000000000000000') === null);
 check('ocr null adapter', receipt_ocr_adapter()->isEnabled() === false && receipt_ocr_adapter()->hashBytes('x') === null);
-check('config defaults', receipt_dedupe_config()['phash_max_distance'] === 8 && receipt_dedupe_config()['ocr_enabled'] === false);
+check('config defaults', receipt_dedupe_config()['phash_max_distance'] === 4 && receipt_dedupe_config()['ocr_enabled'] === false);
 
 // Task 3: fingerprint build (pure — bytes passed in, no network).
 $fp = receipt_build_fingerprint(['type'=>'text','raw_text'=>'کد ۱۲۳ ABC']);

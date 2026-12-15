@@ -29,7 +29,7 @@ function receipt_dedupe_config(): array
         return (int) $value;
     };
 
-    $phashMaxDistance = $intOverride('RECEIPT_PHASH_MAX_DISTANCE', 8);
+    $phashMaxDistance = $intOverride('RECEIPT_PHASH_MAX_DISTANCE', 4);
     $phashMaxDistance = max(0, min(64, $phashMaxDistance));
     $previewLen = max(0, $intOverride('RECEIPT_PREVIEW_LEN', 500));
     $downloadTimeout = max(1, $intOverride('RECEIPT_DOWNLOAD_TIMEOUT', 5));
