@@ -187,8 +187,9 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
 } elseif ($user['step'] == "reject-dec") {
     $Payment_report = select("Payment_report", "*", "id_order", $user['Processing_value_one'], "select");
     update("Payment_report", "dec_not_confirmed", $text, "id_order", $user['Processing_value_one']);
+    $escText = htmlspecialchars((string)$text, ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $text_reject = "❌ کاربر گرامی پرداخت شما به دلیل زیر رد گردید.
-✍️ $text
+✍️ {$escText}
 🛒 کد پیگیری پرداخت: {$user['Processing_value_one']}
                 ";
     sendmessage($from_id, $textbotlang['Admin']['Payment']['rejected'], $keyboardadmin, 'HTML');
@@ -200,7 +201,7 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
 👤آیدی عددی  ادمین تایید کننده : $from_id
 نام کاربری ادمین تایید کننده : @$username
 💰 مبلغ پرداخت : {$Payment_report['price']}
-دلیل رد کردن : $text
+دلیل رد کردن : {$escText}
 👤 ایدی عددی کاربر: {$Payment_report['id_user']}";
     if (strlen($settingmain['Channel_Report']) > 0) {
         telegram('sendmessage', [

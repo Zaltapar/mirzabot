@@ -1322,7 +1322,43 @@ $textonebuy
     savedata("clear", "id_order", $randomString);
 } elseif ($user['step'] == "getresidcart") {
     $userdate = json_decode($user['Processing_value'], true);
-    $PaymentReport = select("Payment_report", '*', "id_order", $userdate['id_order'], "select");
+    $id_order = $userdate['id_order'] ?? '';
+    $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order=? AND id_user=? AND bottype=? LIMIT 1");
+    $stmt->execute([$id_order, $from_id, $ApiToken]);
+    $PaymentReport = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($PaymentReport)) {
+        sendmessage($from_id, $text_bot_var['receipt']['prompt'], $backuser, 'HTML');
+        return;
+    }
+    $paymentStatus = strtolower(trim((string) ($PaymentReport['payment_Status'] ?? '')));
+    if (in_array($paymentStatus, ['paid', 'reject', 'rejected', 'expire'], true)) {
+        sendmessage($from_id, $text_bot_var['receipt']['prompt'], $backuser, 'HTML');
+        return;
+    }
+    $hasInvalidMedia = isset($update['message']['media_group_id']) || !empty($document) || !empty($video) || !empty($contact_id) || isset($update['message']['sticker']);
+    if ($hasInvalidMedia) {
+        sendmessage($from_id, $text_bot_var['receipt']['only_one_image'], $backuser, 'HTML');
+        return;
+    }
+    $isPhoto = !empty($photo);
+    if (!$isPhoto && !receipt_text_guard_accepts((string)$text, receipt_vpnbot_ignored_labels(__DIR__), true)) {
+        sendmessage($from_id, $text_bot_var['receipt']['prompt'], $backuser, 'HTML');
+        return;
+    }
+    $dateacc = date('Y/m/d H:i:s');
+    // Unpaid->waiting stops cronbot/payment_expire.php:18,21 from auto-expiring unreviewed vpnbot receipts older than 24h - accepted, same as main waiting rows (spec section 9 default 4).
+    $claimStatus = $pdo->prepare("UPDATE Payment_report SET payment_Status='waiting', at_updated=? WHERE id_order=? AND id_user=? AND bottype=? AND payment_Status='Unpaid'");
+    $claimStatus->execute([$dateacc, $PaymentReport['id_order'], $from_id, $ApiToken]);
+    clearSelectCache('Payment_report');
+    if ($claimStatus->rowCount() !== 1) {
+        sendmessage($from_id, $text_bot_var['receipt']['prompt'], $backuser, 'HTML');
+        return;
+    }
+    $captureInput = $isPhoto ? ['type' => 'photo', 'file_id' => $photoid, 'file_unique_id' => $photoFileUniqueId, 'bot_token' => $ApiToken] : ['type' => 'text', 'raw_text' => $text];
+    $capture = receipt_capture_and_flag($PaymentReport['id_order'], $captureInput, $ApiToken);
+    $duplicateWarning = $capture['flagged'] ? receipt_render_duplicate_warning($capture['match'], "⚠️ رسید تکراری احتمالی:\nشماره سفارش قبلی: %s\nشناسه کاربر قبلی: %s\nوضعیت قبلی: %s\nنوع تطابق: %s\nفاصله: %s\nزمان تشخیص: %s") : '';
+    $priorRow = $capture['flagged'] ? select("Payment_report", "id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview,bottype", "id_order", $capture['match']['order_id'], "select", ['cache' => false]) : null;
+    $priorRow = is_array($priorRow) ? $priorRow : [];
     $Confirm_pay = json_encode([
         'inline_keyboard' => [
             [
@@ -1332,16 +1368,22 @@ $textonebuy
         ]
     ]);
     $format_price_cart = number_format($PaymentReport['price']);
+    $escCaption = htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $escText = htmlspecialchars(mb_substr((string) $text, 0, 500, 'UTF-8'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $escUsername = htmlspecialchars((string) $username, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $textsendrasid = "
 ⭕️ یک پرداخت جدید انجام شده است .
 افزایش موجودی            
 👤 شناسه کاربر:  <a href = \"tg://user?id=$from_id\">$from_id</a>
 🛒 کد پیگیری پرداخت: {$PaymentReport['id_order']}
-⚜️ نام کاربری: @$username
+⚜️ نام کاربری: @{$escUsername}
 💸 مبلغ پرداختی: $format_price_cart تومان
                 
-توضیحات: $caption $text
+توضیحات: {$escCaption} {$escText}
 ✍️ در صورت درست بودن رسید پرداخت را تایید نمایید.";
+    if ($duplicateWarning !== '') {
+        $textsendrasid .= "\n" . $duplicateWarning;
+    }
     foreach ($admin_ids as $id_admin) {
         if ($photo) {
             telegram('sendphoto', [
@@ -1350,6 +1392,9 @@ $textonebuy
                 'caption' => "🖼 تصویر رسید ارسالی",
                 'parse_mode' => "HTML",
             ]);
+        }
+        if (!empty($capture['flagged'])) {
+            receipt_send_prior_preview($id_admin, $priorRow, $ApiToken, $ApiToken);
         }
         sendmessage($id_admin, $textsendrasid, $Confirm_pay, 'HTML');
         step('home', $id_admin);

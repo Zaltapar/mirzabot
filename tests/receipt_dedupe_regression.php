@@ -254,5 +254,68 @@ foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
     }
 }
 
+// Task 7: vpnbot intake (both copies), reject escaping, text.json receipt strings.
+$vpnIndexPaths7 = [
+    'vpnbot Default index' => __DIR__ . '/../vpnbot/Default/index.php',
+    'vpnbot update index' => __DIR__ . '/../vpnbot/update/index.php',
+];
+$vpnIndexSources7 = [];
+foreach ($vpnIndexPaths7 as $label7 => $path7) {
+    $src7 = file_get_contents($path7);
+    check($label7 . ' readable', is_string($src7) && $src7 !== '');
+    $src7 = is_string($src7) ? $src7 : '';
+    $vpnIndexSources7[$label7] = $src7;
+    $start7 = strpos($src7, '} elseif ($user[\'step\'] == "getresidcart") {');
+    $end7 = $start7 === false ? false : strpos($src7, '} elseif', $start7 + 1);
+    $branch7 = ($start7 !== false && $end7 !== false) ? substr($src7, $start7, $end7 - $start7) : '';
+    check($label7 . ' getresidcart branch extractable', $branch7 !== '');
+    check($label7 . ' text guard with vpnbot ignored labels', strpos($branch7, 'receipt_text_guard_accepts(') !== false && strpos($branch7, 'receipt_vpnbot_ignored_labels(') !== false);
+    check($label7 . ' owner+bottype scoped fetch', strpos($branch7, 'id_order=? AND id_user=? AND bottype=?') !== false);
+    check($label7 . ' media group guard', strpos($branch7, 'media_group_id') !== false);
+    check($label7 . ' atomic Unpaid->waiting claim', strpos($branch7, "payment_Status='waiting'") !== false && strpos($branch7, "payment_Status='Unpaid'") !== false && strpos($branch7, 'rowCount() !== 1') !== false);
+    check($label7 . ' claim expiry comment', strpos($branch7, 'payment_expire') !== false);
+    $guardPos7 = strpos($branch7, 'receipt_text_guard_accepts(');
+    $claimPos7 = strpos($branch7, "payment_Status='waiting'");
+    $capturePos7 = strpos($branch7, 'receipt_capture_and_flag(');
+    $foreachPos7 = strpos($branch7, 'foreach ($admin_ids as $id_admin)');
+    check($label7 . ' guard<claim<capture<notify order', $guardPos7 !== false && $claimPos7 !== false && $capturePos7 !== false && $foreachPos7 !== false && $guardPos7 < $claimPos7 && $claimPos7 < $capturePos7 && $capturePos7 < $foreachPos7);
+    check($label7 . ' no raw caption/text description', strpos($branch7, 'توضیحات: $caption $text') === false && strpos($branch7, 'htmlspecialchars(') !== false);
+    check($label7 . ' escaped caption/text/username', strpos($branch7, 'htmlspecialchars((string) $caption') !== false && strpos($branch7, 'htmlspecialchars(') !== false && strpos($branch7, '(string) $text') !== false && strpos($branch7, 'htmlspecialchars((string) $username') !== false);
+    check($label7 . ' terminal status guard', strpos($branch7, "'paid', 'reject', 'rejected', 'expire'") !== false);
+    check($label7 . ' capture owner scope and photo token', strpos($branch7, '\'bot_token\' => $ApiToken') !== false && strpos($branch7, '\'file_unique_id\' => $photoFileUniqueId') !== false && strpos($branch7, 'receipt_capture_and_flag($PaymentReport[\'id_order\'], $captureInput, $ApiToken)') !== false);
+    check($label7 . ' warning render and prior preview', strpos($branch7, 'receipt_render_duplicate_warning(') !== false && strpos($branch7, 'receipt_send_prior_preview($id_admin, $priorRow, $ApiToken, $ApiToken)') !== false);
+    check($label7 . ' receipt prompts with backuser', strpos($branch7, '$text_bot_var[\'receipt\'][\'prompt\']') !== false && strpos($branch7, '$text_bot_var[\'receipt\'][\'only_one_image\']') !== false && strpos($branch7, '$backuser') !== false);
+}
+check('vpnbot index copies identical', ($vpnIndexSources7['vpnbot Default index'] ?? '') !== '' && ($vpnIndexSources7['vpnbot Default index'] ?? '') === ($vpnIndexSources7['vpnbot update index'] ?? ''));
+foreach ([
+    'vpnbot Default admin' => __DIR__ . '/../vpnbot/Default/admin.php',
+    'vpnbot update admin' => __DIR__ . '/../vpnbot/update/admin.php',
+] as $label7 => $path7) {
+    $src7 = file_get_contents($path7);
+    check($label7 . ' readable', is_string($src7) && $src7 !== '');
+    $src7 = is_string($src7) ? $src7 : '';
+    $start7 = strpos($src7, '} elseif ($user[\'step\'] == "reject-dec") {');
+    $end7 = $start7 === false ? false : strpos($src7, '} elseif', $start7 + 1);
+    $branch7 = ($start7 !== false && $end7 !== false) ? substr($src7, $start7, $end7 - $start7) : '';
+    check($label7 . ' reject-dec branch extractable', $branch7 !== '');
+    check($label7 . ' reject text escaped', strpos($branch7, 'htmlspecialchars((string)$text') !== false && strpos($branch7, '✍️ $text') === false && strpos($branch7, '✍️ {$escText}') !== false && substr_count($branch7, '{$escText}') >= 2);
+    check($label7 . ' dec_not_confirmed raw write preserved', strpos($branch7, 'update("Payment_report", "dec_not_confirmed", $text,') !== false);
+}
+$vpnTextSources7 = [];
+foreach ([
+    'vpnbot Default text.json' => __DIR__ . '/../vpnbot/Default/text.json',
+    'vpnbot update text.json' => __DIR__ . '/../vpnbot/update/text.json',
+] as $label7 => $path7) {
+    $src7 = file_get_contents($path7);
+    check($label7 . ' readable', is_string($src7) && $src7 !== '');
+    $src7 = is_string($src7) ? $src7 : '';
+    $vpnTextSources7[$label7] = $src7;
+    $decoded7 = json_decode($src7, true);
+    $prompt7 = is_array($decoded7) ? ($decoded7['receipt']['prompt'] ?? null) : null;
+    $onlyOne7 = is_array($decoded7) ? ($decoded7['receipt']['only_one_image'] ?? null) : null;
+    check($label7 . ' receipt prompt/only_one_image strings', is_string($prompt7) && trim($prompt7) !== '' && strpos($prompt7, 'متن') !== false && is_string($onlyOne7) && trim($onlyOne7) !== '' && strpos($onlyOne7, 'یک تصویر') !== false);
+}
+check('vpnbot text.json copies identical', ($vpnTextSources7['vpnbot Default text.json'] ?? '') !== '' && ($vpnTextSources7['vpnbot Default text.json'] ?? '') === ($vpnTextSources7['vpnbot update text.json'] ?? ''));
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);
