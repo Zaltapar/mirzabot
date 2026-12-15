@@ -1775,7 +1775,7 @@ $confirmPhoneSrc = between($miniapp, 'function mini_admin_user_confirm_phone', '
 $affiliatesSrc = between($miniapp, 'function mini_admin_user_affiliates_remove', 'function mini_admin_user_location_limit');
 $locationSrc = between($miniapp, 'function mini_admin_user_location_limit', 'function mini_admin_user_hide_panel');
 $hidePanelSrc = between($miniapp, 'function mini_admin_user_hide_panel', 'function mini_admin_user_send_message');
-$sendMsgSrc = between($miniapp, 'function mini_admin_user_send_message', 'function mini_agent_overview');
+$sendMsgSrc = between($miniapp, 'function mini_admin_user_send_message', 'function mini_admin_service_summary');
 $task10HandlerSrcs = [
     'mini_admin_user_block' => $blockSrc,
     'mini_admin_user_verify' => $verifySrc,
@@ -1969,6 +1969,282 @@ check(
     && strpos($sendMsgSrc, 'logApiRequest') === false
     && strpos($sendMsgSrc, "'obj' => ['sent' => true]") !== false
     && strpos($sendMsgSrc, 'mini_idempotency_store($pdo,') > strpos($sendMsgSrc, "sendmessage(\$targetId, \$text, null, 'HTML')")
+);
+
+// --- Task 11: admin services reads + extend/disable ---
+// Extend clones the bot R4 flow (admin.php extendadmin_ :9359, step handlers
+// :9386/:9398 intermediates name_product/price_product=0/Volume/Service_time,
+// confirmserivceadmin- :9432: status allowlist + ManagePanel->extend exact
+// shape + service_other extend_user_by_admin with acting admin id + Status
+// active) under controller amendment (6): PANEL-FIRST — the panel extend call
+// runs BEFORE any local Volume/Service_time/Status/service_other write, and a
+// panel failure returns 502 with no local change. Data-flow evidence for
+// panel-first: panels.php ManagePanel::extend() (panels.php:195) consumes its
+// scalar args $new_limit/$time_day directly (data_limit_new_add/time_new_add
+// arithmetic at :233/:236) and reads the invoice only for the notifctions
+// reset + success mark (its own pre-existing panel-lib behaviour, also in the
+// bot path); it never reads invoice.Volume/Service_time, so no pre-write is
+// required to feed it. Disable clones the single-invoice bot toggle
+// (changestatusadmin_ :10816 prompt guards, confirmaccountdisableadmin_
+// :10853: Change_status panel-first, then invoice.Status derived from the
+// re-read DataUser status) keyed by the frozen `disabled` bool; the queued
+// per-user activeconfig-/disableconfig- branches stay Phase 2 OUT.
+$serviceSummarySrc = between($miniapp, 'function mini_admin_service_summary', 'function mini_admin_service_detail_dto');
+$serviceDetailDtoSrc = between($miniapp, 'function mini_admin_service_detail_dto', 'function mini_admin_services_list');
+$servicesListSrc = between($miniapp, 'function mini_admin_services_list', 'function mini_admin_service_detail');
+$serviceDetailSrc = between($miniapp, 'function mini_admin_service_detail', 'function mini_admin_service_extend');
+$serviceExtendSrc = between($miniapp, 'function mini_admin_service_extend', 'function mini_admin_service_disable');
+$serviceDisableSrc = between($miniapp, 'function mini_admin_service_disable', 'function mini_agent_overview');
+check(
+    'Task11 service DTO builders exist (summary + detail = summary + volume/service_time)',
+    $serviceSummarySrc !== '' && $serviceDetailDtoSrc !== ''
+    && strpos($serviceDetailDtoSrc, 'mini_admin_service_summary($row)') !== false
+    && strpos($serviceDetailDtoSrc, "\$dto['volume'] = (string) (\$row['Volume'] ?? '');") !== false
+    && strpos($serviceDetailDtoSrc, "\$dto['service_time'] = (string) (\$row['Service_time'] ?? '');") !== false
+);
+check(
+    'Task11 AdminServiceSummary frozen DTO maps explicit invoice columns 1:1',
+    strpos($serviceSummarySrc, "'id_invoice' => (string) (\$row['id_invoice'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'username' => (string) (\$row['username'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'id_user' => (string) (\$row['id_user'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'status' => (string) (\$row['Status'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'location' => (string) (\$row['Service_location'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'product' => (string) (\$row['name_product'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'price' => (int) (\$row['price_product'] ?? 0)") !== false
+    && strpos($serviceSummarySrc, "'time_sell' => (string) (\$row['time_sell'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'note' => (string) (\$row['note'] ?? '')") !== false
+);
+foreach (['mini_admin_service_summary' => $serviceSummarySrc, 'mini_admin_service_detail_dto' => $serviceDetailDtoSrc] as $task11BuilderName => $task11BuilderSrc) {
+    check(
+        "Task11 {$task11BuilderName} DTO allow-list: no bottype/panel credential keys, no SELECT * passthrough",
+        $task11BuilderSrc !== ''
+        && strpos($task11BuilderSrc, 'bottype') === false
+        && strpos($task11BuilderSrc, 'url_panel') === false
+        && strpos($task11BuilderSrc, 'password_panel') === false
+        && strpos($task11BuilderSrc, 'bot_token') === false
+        && strpos($task11BuilderSrc, 'webhook_secret') === false
+        && strpos($task11BuilderSrc, 'SELECT *') === false
+    );
+}
+check(
+    'Task11 frozen service DTO columns exist in db/tables/invoice.php',
+    strpos(src($root . '/db/tables/invoice.php'), "'create' => <<<SQL") !== false
+    && strpos(src($root . '/db/tables/invoice.php'), 'id_invoice varchar(200)') !== false
+    && strpos(src($root . '/db/tables/invoice.php'), 'Volume varchar(200)') !== false
+    && strpos(src($root . '/db/tables/invoice.php'), 'Service_time varchar(200)') !== false
+    && strpos(src($root . '/db/tables/service_other.php'), 'id_user varchar(500)') !== false
+    && strpos(src($root . '/db/tables/marzban_panel.php'), 'Methodextend') !== false
+);
+$task11GetHandlers = [
+    'mini_admin_services_list' => $servicesListSrc,
+    'mini_admin_service_detail' => $serviceDetailSrc,
+];
+foreach ($task11GetHandlers as $task11HandlerName => $task11HandlerSrc) {
+    $t11MethodPos = strpos($task11HandlerSrc, "if (\$method !== 'GET')");
+    $t11CtxPos = strpos($task11HandlerSrc, '$ctx = mini_admin_context();');
+    $t11ForbiddenPos = strpos($task11HandlerSrc, 'http_response_code(403)');
+    $t11BlockedPos = strpos($task11HandlerSrc, "\$ctx['user']['User_Status']");
+    $t11LimitPos = strpos($task11HandlerSrc, 'http_response_code(402)');
+    check(
+        "Task11 {$task11HandlerName} method-first GET check with obj precedes mini_admin_context",
+        $task11HandlerSrc !== ''
+        && $t11MethodPos !== false && $t11CtxPos !== false && $t11MethodPos < $t11CtxPos
+        && strpos($task11HandlerSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($task11HandlerSrc, 'if (!$ctx)') !== false
+        && strpos($task11HandlerSrc, "'not_admin'") !== false
+        && strpos($task11HandlerSrc, "'obj' => []") !== false
+        && $t11CtxPos !== false && $t11ForbiddenPos !== false && $t11LimitPos !== false && $t11BlockedPos !== false
+        && $t11CtxPos < $t11ForbiddenPos && $t11ForbiddenPos < $t11LimitPos && $t11BlockedPos < $t11LimitPos
+        && strpos($task11HandlerSrc, "'user blocked'") !== false
+    );
+}
+check(
+    'Task11 dispatch admin_services_list/admin_service_detail registered and absent from MINIAPP_PUBLIC_ACTIONS',
+    strpos($miniapp, "'admin_services_list' => mini_admin_services_list(\$data, \$method)") !== false
+    && strpos($miniapp, "'admin_service_detail' => mini_admin_service_detail(\$data, \$method)") !== false
+    && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false
+);
+check(
+    'Task11 admin_services_list explicit-column SELECT (no *), q LIKE search, status filter, paging clamp 10/50 with total/page/pages + summary builder',
+    strpos($servicesListSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note FROM invoice') !== false
+    && strpos($servicesListSrc, 'SELECT * FROM invoice') === false
+    && strpos($servicesListSrc, 'username LIKE :q_name') !== false
+    && strpos($servicesListSrc, 'note LIKE :q_note') !== false
+    && strpos($servicesListSrc, 'id_invoice LIKE :q_id') !== false
+    && strpos($servicesListSrc, "ESCAPE '!'") !== false
+    && strpos($servicesListSrc, 'Status = :status') !== false
+    && strpos($servicesListSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($servicesListSrc, "'items' => \$items") !== false
+    && strpos($servicesListSrc, "'total' => \$total") !== false
+    && strpos($servicesListSrc, "'page' => \$page") !== false
+    && strpos($servicesListSrc, "'pages' => \$pages") !== false
+    && strpos($servicesListSrc, 'mini_admin_service_summary($row)') !== false
+);
+check(
+    'Task11 admin_service_detail explicit columns incl Volume/Service_time, scalar non-empty id_invoice 422 (varchar token id, not int), 404 not_found, detail DTO builder',
+    strpos($serviceDetailSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+    && strpos($serviceDetailSrc, 'SELECT * FROM invoice') === false
+    && strpos($serviceDetailSrc, "\$idInvoice = trim(mini_scalar_str(\$data, 'id_invoice'));") !== false
+    && strpos($serviceDetailSrc, "if (\$idInvoice === '')") !== false
+    && strpos($serviceDetailSrc, 'http_response_code(422)') !== false
+    && strpos($serviceDetailSrc, "'invalid'") !== false
+    && strpos($serviceDetailSrc, 'http_response_code(404)') !== false
+    && strpos($serviceDetailSrc, "'not_found'") !== false
+    && strpos($serviceDetailSrc, 'mini_admin_service_detail_dto($row)') !== false
+    && strpos($serviceDetailSrc, 'bottype') === false
+);
+$task11PostHandlers = [
+    'mini_admin_service_extend' => [$serviceExtendSrc, 'admin_service_extend'],
+    'mini_admin_service_disable' => [$serviceDisableSrc, 'admin_service_disable'],
+];
+foreach ($task11PostHandlers as $task11HandlerName => [$task11HandlerSrc, $task11Action]) {
+    $t11MethodPos = strpos($task11HandlerSrc, "if (\$method !== 'POST')");
+    $t11CtxPos = strpos($task11HandlerSrc, '$ctx = mini_admin_context();');
+    $t11ForbiddenPos = strpos($task11HandlerSrc, 'http_response_code(403)');
+    $t11BlockedPos = strpos($task11HandlerSrc, "\$ctx['user']['User_Status']");
+    $t11LimitPos = strpos($task11HandlerSrc, 'http_response_code(402)');
+    check(
+        "Task11 {$task11HandlerName} method-first POST check with obj precedes mini_admin_context",
+        $task11HandlerSrc !== ''
+        && $t11MethodPos !== false && $t11CtxPos !== false && $t11MethodPos < $t11CtxPos
+        && strpos($task11HandlerSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($task11HandlerSrc, 'if (!$ctx)') !== false
+        && strpos($task11HandlerSrc, "'not_admin'") !== false
+        && strpos($task11HandlerSrc, "'obj' => []") !== false
+        && $t11CtxPos !== false && $t11ForbiddenPos !== false && $t11LimitPos !== false && $t11BlockedPos !== false
+        && $t11CtxPos < $t11ForbiddenPos && $t11ForbiddenPos < $t11LimitPos && $t11BlockedPos < $t11LimitPos
+        && strpos($task11HandlerSrc, "'user blocked'") !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} M7 empty idempotency key 422 (idempotency-required), claim replays stored response",
+        strpos($task11HandlerSrc, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($task11HandlerSrc, "if (\$idemKey === '')") !== false
+        && strpos($task11HandlerSrc, "'idempotency_key_required'") !== false
+        && strpos($task11HandlerSrc, "mini_idempotency_claim(\$pdo, \$actorId, '{$task11Action}', \$idemKey)") !== false
+        && strpos($task11HandlerSrc, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($task11HandlerSrc, 'echo $idem[\'response\'];') !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} idempotency store only on success path (stores_before_echo, single store), supplemental logApiRequest audit (R10)",
+        substr_count($task11HandlerSrc, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($task11HandlerSrc)
+        && strpos($task11HandlerSrc, "mini_idempotency_store(\$pdo, \$actorId, '{$task11Action}', \$idemKey, \$responseJson)") !== false
+        && strpos($task11HandlerSrc, "logApiRequest(\$headers,") !== false
+        && strpos($task11HandlerSrc, "'{$task11Action}')") !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} dispatch {$task11Action} registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($miniapp, "'{$task11Action}' => {$task11HandlerName}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $task11Action) === false
+    );
+    check(
+        "Task11 {$task11HandlerName} fresh invoice load by id_invoice with 404 not_found on unknown id",
+        strpos($task11HandlerSrc, 'FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+        && strpos($task11HandlerSrc, 'http_response_code(404)') !== false
+        && strpos($task11HandlerSrc, "'not_found'") !== false
+    );
+}
+check(
+    'Task11 bot source pins: extend intermediates, confirm allowlist + ManagePanel->extend exact shape, service_other extend_user_by_admin + Status active',
+    strpos($adminBotSrc, 'update("invoice", "Volume", $prodcut[\'Volume_constraint\'], "id_invoice", $userdate[\'id_invoice\'])') !== false
+    && strpos($adminBotSrc, '$prodcut[\'code_product\'] = "custom_volume";') !== false
+    && strpos($adminBotSrc, "in_array(\$nameloc['Status'], ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'])") !== false
+    && strpos($adminBotSrc, "\$ManagePanel->extend(\$marzban_list_get['Methodextend'], \$prodcut['Volume_constraint'], \$prodcut['Service_time'], \$nameloc['username'], \$prodcut['code_product'], \$marzban_list_get['code_panel'])") !== false
+    && strpos($adminBotSrc, 'INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output, status)') !== false
+    && strpos($adminBotSrc, '$type = "extend_user_by_admin";') !== false
+    && strpos($adminBotSrc, 'update("invoice", "Status", "active", "id_invoice", $id_invoice)') !== false
+);
+check(
+    'Task11 bot source pins: confirmaccountdisableadmin_ Change_status panel-first then DataUser-derived active/disablebyadmin',
+    strpos($adminBotSrc, "\$ManagePanel->Change_status(\$nameloc['username'], \$nameloc['Service_location'])") !== false
+    && strpos($adminBotSrc, 'update("invoice", "Status", "active", "id_invoice", $nameloc[\'id_invoice\'])') !== false
+    && strpos($adminBotSrc, 'update("invoice", "Status", "disablebyadmin", "id_invoice", $nameloc[\'id_invoice\'])') !== false
+);
+$panelsSrc11 = src($root . '/panels.php');
+$panelExtendSrc = between($panelsSrc11, 'function extend(', 'function extra_volume(');
+check(
+    'Task11 panel-first data-flow evidence: ManagePanel::extend consumes scalar $new_limit/$time_day args directly and never reads invoice Volume/Service_time (no DB pre-write required)',
+    $panelExtendSrc !== ''
+    && strpos($panelExtendSrc, 'function extend($Method_extend, $new_limit, $time_day, $username, $code_product, $name_panel') !== false
+    && strpos($panelExtendSrc, '$data_limit_new_add = $new_limit == 0 ? 0 : $data_limit_old + ($new_limit * pow(1024, 3));') !== false
+    && strpos($panelExtendSrc, '$time_new_add = $time_day == 0 ? 0 : $time_old + ($time_day * 86400);') !== false
+    && strpos($panelExtendSrc, "\$invoice['Volume']") === false
+    && strpos($panelExtendSrc, "\$invoice['Service_time']") === false
+);
+$t11ExtendPanelPos = strpos($serviceExtendSrc, "\$ManagePanel->extend(\$panelRow['Methodextend'] ?? '', \$volumeGb, \$days, \$invoiceUsername, 'custom_volume', \$panelRow['code_panel'] ?? '')");
+$t11ExtendUpdatePos = strpos($serviceExtendSrc, 'UPDATE invoice SET name_product = :name_product, price_product = :price_product, Volume = :volume, Service_time = :service_time, Status = :status WHERE id_invoice = :id_invoice');
+$t11ExtendInsertPos = strpos($serviceExtendSrc, 'INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output, status)');
+$t11ExtendFailPos = strpos($serviceExtendSrc, "if (!is_array(\$extend) || (\$extend['status'] ?? false) == false)");
+check(
+    'Task11 extend: scalars volume_gb/days >=0 with both-zero 422, removeby* 404 before R4 allowlist 422, unknown id 404',
+    $serviceExtendSrc !== ''
+    && strpos($serviceExtendSrc, "\$volumeGb = mini_scalar_int(\$data, 'volume_gb', 0);") !== false
+    && strpos($serviceExtendSrc, "\$days = mini_scalar_int(\$data, 'days', 0);") !== false
+    && strpos($serviceExtendSrc, 'if ($volumeGb < 0 || $days < 0)') !== false
+    && strpos($serviceExtendSrc, 'if ($volumeGb === 0 && $days === 0)') !== false
+    && strpos($serviceExtendSrc, "strpos(\$normalizedStatus, 'removeby') === 0") !== false
+    && strpos($serviceExtendSrc, "in_array((string) (\$invoiceRow['Status'] ?? ''), ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true)") !== false
+    && strpos($serviceExtendSrc, '$removedPos') === false
+);
+check(
+    'Task11 extend PANEL-FIRST (amendment 6): ManagePanel->extend exact bot call shape precedes every local invoice/service_other write; failure branch 502 before writes, Throwable caught to 502',
+    $t11ExtendPanelPos !== false && $t11ExtendUpdatePos !== false && $t11ExtendInsertPos !== false && $t11ExtendFailPos !== false
+    && $t11ExtendPanelPos < $t11ExtendUpdatePos && $t11ExtendPanelPos < $t11ExtendInsertPos
+    && $t11ExtendFailPos > $t11ExtendPanelPos && $t11ExtendFailPos < $t11ExtendUpdatePos
+    && strpos($serviceExtendSrc, 'catch (Throwable $e)') !== false
+    && strpos(substr($serviceExtendSrc, $t11ExtendFailPos, $t11ExtendUpdatePos - $t11ExtendFailPos), 'http_response_code(502)') !== false
+);
+check(
+    'Task11 extend success writes: invoice name/price=0/Volume/Service_time absolute set + Status active, service_other extend_user_by_admin paid with acting admin id_user, bustPanelDataCache, frozen {id_invoice,status} obj',
+    strpos($serviceExtendSrc, "':price_product' => '0'") !== false
+    && strpos($serviceExtendSrc, "':status' => 'active'") !== false
+    && strpos($serviceExtendSrc, '$value = $volumeGb . "_" . $days;') !== false
+    && strpos($serviceExtendSrc, "':id_user' => \$actorId") !== false
+    && strpos($serviceExtendSrc, "':type' => 'extend_user_by_admin'") !== false
+    && strpos($serviceExtendSrc, "':price' => '0'") !== false
+    && strpos($serviceExtendSrc, "':status' => 'paid'") !== false
+    && strpos($serviceExtendSrc, "':output' => json_encode(\$extend)") !== false
+    && strpos($serviceExtendSrc, 'bustPanelDataCache($panelName, $invoiceUsername)') !== false
+    && strpos($serviceExtendSrc, "clearSelectCache('invoice')") !== false
+    && strpos($serviceExtendSrc, "'obj' => ['id_invoice' => \$idInvoice, 'status' => 'active']") !== false
+);
+$t11RemovebyPos = strpos($serviceExtendSrc, "strpos(\$normalizedStatus, 'removeby') === 0");
+$t11AllowlistPos = strpos($serviceExtendSrc, "['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true");
+check(
+    'Task11 extend removeby* 404 branch precedes the R4 status allowlist',
+    $t11RemovebyPos !== false && $t11AllowlistPos !== false && $t11RemovebyPos < $t11AllowlistPos
+    && strpos($serviceExtendSrc, 'http_response_code(404)') !== false
+);
+$t11DisableFirstChangePos = strpos($serviceDisableSrc, '$ManagePanel->Change_status($invoiceUsername, $panelName)');
+$t11DisableUpdatePos = strpos($serviceDisableSrc, 'UPDATE invoice SET Status = :status WHERE id_invoice = :id_invoice');
+$t11DisablePreReadPos = strpos($serviceDisableSrc, '$ManagePanel->DataUser($panelName, $invoiceUsername)');
+check(
+    'Task11 disable: disabled bool scalar-presence + FILTER_VALIDATE_BOOLEAN parse (422 on garbage), DataUser pre-read guards on_hold/Unsuccessful before panel-first Change_status, removeby* 404',
+    strpos($serviceDisableSrc, "is_scalar(\$data['disabled'] ?? null)") !== false
+    && strpos($serviceDisableSrc, "filter_var(mini_scalar_str(\$data, 'disabled'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($serviceDisableSrc, 'if ($disabled === null)') !== false
+    && strpos($serviceDisableSrc, "strpos(\$normalizedStatus, 'removeby') === 0") !== false
+    && $t11DisablePreReadPos !== false && $t11DisableFirstChangePos !== false && $t11DisablePreReadPos < $t11DisableFirstChangePos
+    && strpos($serviceDisableSrc, "\$panelStatus === 'on_hold'") !== false
+    && strpos($serviceDisableSrc, "\$panelStatus === 'Unsuccessful'") !== false
+);
+check(
+    'Task11 disable PANEL-FIRST keyed by disabled bool: two distinct Change_status branches (disable/enable), Unsuccessful 502 before local write, status derived from re-read DataUser (active/disablebyadmin), bust+cache clear, frozen {status} obj',
+    $serviceDisableSrc !== ''
+    && strpos($serviceDisableSrc, 'if ($disabled) {') !== false
+    && substr_count($serviceDisableSrc, '$ManagePanel->Change_status($invoiceUsername, $panelName)') === 2
+    && strpos($serviceDisableSrc, "(\$changeOut['status'] ?? '') === 'Unsuccessful'") !== false
+    && $t11DisableFirstChangePos !== false && $t11DisableUpdatePos !== false && $t11DisableFirstChangePos < $t11DisableUpdatePos
+    && strpos($serviceDisableSrc, "\$invoiceStatus = (\$panelStatus === 'active') ? 'active' : 'disablebyadmin';") !== false
+    && strpos($serviceDisableSrc, 'bustPanelDataCache($panelName, $invoiceUsername)') !== false
+    && strpos($serviceDisableSrc, "clearSelectCache('invoice')") !== false
+    && strpos($serviceDisableSrc, "'obj' => ['status' => \$invoiceStatus]") !== false
+    && strpos(substr($serviceDisableSrc, $t11DisableFirstChangePos, $t11DisableUpdatePos - $t11DisableFirstChangePos), 'http_response_code(502)') !== false
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
