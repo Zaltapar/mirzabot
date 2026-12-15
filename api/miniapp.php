@@ -39,7 +39,7 @@ if ($method == "GET") {
         'order_id' => isset($_GET['order_id']) && is_scalar($_GET['order_id']) ? (string) $_GET['order_id'] : '',
         'target_user_id' => isset($_GET['target_user_id']) && is_numeric($_GET['target_user_id']) ? (int) $_GET['target_user_id'] : 0,
         'id_invoice' => isset($_GET['id_invoice']) && is_scalar($_GET['id_invoice']) ? (string) $_GET['id_invoice'] : '',
-        'receipt_id' => isset($_GET['receipt_id']) && is_numeric($_GET['receipt_id']) ? (int) $_GET['receipt_id'] : 0,
+        'receipt_id' => isset($_GET['receipt_id']) && is_scalar($_GET['receipt_id']) ? (string) $_GET['receipt_id'] : '',
         'id_admin' => isset($_GET['id_admin']) && is_numeric($_GET['id_admin']) ? (int) $_GET['id_admin'] : 0,
         'panel_name' => isset($_GET['panel_name']) && is_string($_GET['panel_name']) ? $_GET['panel_name'] : '',
         'gateway_name' => isset($_GET['gateway_name']) && is_string($_GET['gateway_name']) ? $_GET['gateway_name'] : '',
@@ -2486,14 +2486,14 @@ function mini_delete_service(array $data, string $method): void
         return;
     }
     $username = mini_scalar_str($data, 'username');
-    $idInvoice = mini_scalar_int($data, 'id_invoice');
-    if ($idInvoice <= 0) {
+    $idInvoice = trim(mini_scalar_str($data, 'id_invoice'));
+    if ($idInvoice === '') {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
         return;
     }
     $invoice = mini_owns_service((string) $data['user_id'], $username);
-    if (!$invoice || (int) ($invoice['id_invoice'] ?? 0) !== $idInvoice) {
+    if (!$invoice || (string) ($invoice['id_invoice'] ?? '') !== $idInvoice) {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
         return;

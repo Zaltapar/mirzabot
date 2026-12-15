@@ -1017,10 +1017,15 @@ check(
 check(
     'delete_service ownership is token user + mini_owns_service + id_invoice triple pin',
     strpos($deleteServiceSrc, "mini_scalar_str(\$data, 'username')") !== false
-    && strpos($deleteServiceSrc, "mini_scalar_int(\$data, 'id_invoice')") !== false
-    && strpos($deleteServiceSrc, "\$idInvoice <= 0") !== false
+    && strpos($deleteServiceSrc, "trim(mini_scalar_str(\$data, 'id_invoice'))") !== false
+    && strpos($deleteServiceSrc, "mini_scalar_int(\$data, 'id_invoice')") === false
+    && strpos($deleteServiceSrc, "\$idInvoice === ''") !== false
+    && strpos($deleteServiceSrc, "\$idInvoice <= 0") === false
     && strpos($deleteServiceSrc, "mini_owns_service((string) \$data['user_id'], \$username)") !== false
-    && strpos($deleteServiceSrc, "(int) (\$invoice['id_invoice'] ?? 0) !== \$idInvoice") !== false
+    && strpos($deleteServiceSrc, "(string) (\$invoice['id_invoice'] ?? '') !== \$idInvoice") !== false
+    && strpos($deleteServiceSrc, "(int) (\$invoice['id_invoice'] ?? 0) !== \$idInvoice") === false
+    && strpos($deleteServiceSrc, "\$liveStmt->execute([\$idInvoice])") !== false
+    && strpos($deleteServiceSrc, "\$stmt->execute([\$idInvoice, (string) \$data['user_id']])") !== false
 );
 check(
     'delete_service never trusts a client user_id scalar',
@@ -1182,11 +1187,19 @@ check(
     && strpos($deleteServiceFn, 'idempotencyKey?: string') !== false
     && strpos($deleteServiceFn, 'requireUsername') !== false
 );
+$requireInvoiceIdSrc = between($serviceActions, 'function requireInvoiceId', 'export async function toggleService');
 check(
-    'Task5 deleteService coerces idInvoice to positive int before any request',
+    'Task5 deleteService coerces idInvoice to a scalar-string token before any request',
     strpos($deleteServiceFn, 'requireInvoiceId(idInvoice)') !== false
-    && strpos($serviceActions, 'function requireInvoiceId') !== false
-    && strpos($serviceActions, "throw new ApiError('Invalid invoice id.', 0, 'invalid')") !== false
+    && $requireInvoiceIdSrc !== ''
+    && strpos($requireInvoiceIdSrc, "throw new ApiError('Invalid invoice id.', 0, 'invalid')") !== false
+    && strpos($requireInvoiceIdSrc, 'Number(') === false
+    && strpos($requireInvoiceIdSrc, "typeof idInvoice === 'string'") !== false
+    && strpos($requireInvoiceIdSrc, 'idInvoice.trim()') !== false
+    && strpos($requireInvoiceIdSrc, '.length > 200') !== false
+    && strpos($requireInvoiceIdSrc, 'Number.isSafeInteger(idInvoice)') !== false
+    && strpos($requireInvoiceIdSrc, 'idInvoice > 0') !== false
+    && strpos($requireInvoiceIdSrc, 'String(idInvoice)') !== false
 );
 check(
     'Task5 M2 canDelete formula verbatim with allowlist on invoiceStatus || panelStatus',
@@ -1298,13 +1311,18 @@ check(
     && strpos($userInfoSrc, "'is_admin' =>") !== false
     && strpos($userInfoSrc, "'admin_rule' =>") !== false
 );
-$m11IntKeys = ['target_user_id', 'receipt_id', 'id_admin'];
+$m11IntKeys = ['target_user_id', 'id_admin'];
 foreach ($m11IntKeys as $m11Key) {
     check(
         "Task6 M11 GET parser {$m11Key} int guard",
         strpos($getParserSrc, "'{$m11Key}' => isset(\$_GET['{$m11Key}']) && is_numeric(\$_GET['{$m11Key}']) ? (int) \$_GET['{$m11Key}'] : 0") !== false
     );
 }
+check(
+    'Task6 M11 GET parser receipt_id scalar-string guard (like id_invoice)',
+    strpos($getParserSrc, "'receipt_id' => isset(\$_GET['receipt_id']) && is_scalar(\$_GET['receipt_id']) ? (string) \$_GET['receipt_id'] : ''") !== false
+    && strpos($getParserSrc, "'receipt_id' => isset(\$_GET['receipt_id']) && is_numeric(\$_GET['receipt_id']) ? (int) \$_GET['receipt_id'] : 0") === false
+);
 $m11StringKeys = ['panel_name', 'gateway_name', 'lang', 'phone', 'uuid'];
 foreach ($m11StringKeys as $m11Key) {
     check(

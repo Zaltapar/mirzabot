@@ -45,16 +45,20 @@ function requireUsername(username: unknown): string {
 }
 
 function requireInvoiceId(idInvoice: unknown): string {
-  const numeric =
-    typeof idInvoice === 'number'
-      ? idInvoice
-      : typeof idInvoice === 'string'
-        ? Number(idInvoice.trim())
-        : Number.NaN
-  if (!Number.isSafeInteger(numeric) || numeric <= 0) {
-    throw new ApiError('Invalid invoice id.', 0, 'invalid')
+  // id_invoice is a scalar-string token column (32-char hex), not a number:
+  // the string path returns the trimmed token verbatim, bounded to the
+  // column width; only a legacy numeric caller passes a safe integer.
+  if (typeof idInvoice === 'string') {
+    const clean = idInvoice.trim()
+    if (!clean || clean.length > 200) {
+      throw new ApiError('Invalid invoice id.', 0, 'invalid')
+    }
+    return clean
   }
-  return String(numeric)
+  if (typeof idInvoice === 'number' && Number.isSafeInteger(idInvoice) && idInvoice > 0) {
+    return String(idInvoice)
+  }
+  throw new ApiError('Invalid invoice id.', 0, 'invalid')
 }
 
 export async function toggleService(
