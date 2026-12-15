@@ -33,6 +33,8 @@ function telegram($method, $datas = [],$botToken = null)
     $ch = curl_init();
     curl_setopt($ch, CURLOPT_URL, $url);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
     curl_setopt($ch, CURLOPT_POSTFIELDS, $datas);
     $res = curl_exec($ch);
     if (curl_error($ch)) {
@@ -144,7 +146,11 @@ $message_id = $update["message"]["message_id"] ?? $update["callback_query"]["mes
 $photo = $update["message"]["photo"] ?? 0;
 $document = $update["message"]["document"] ?? 0;
 $fileid = $update["message"]["document"]["file_id"] ?? 0;
+$largestPhoto = $photo ? $photo[count($photo)-1] : [];
 $photoid = $photo ? end($photo)["file_id"] : '';
+$photoFileUniqueId = $largestPhoto['file_unique_id'] ?? '';
+$photoWidth  = (int) ($largestPhoto['width'] ?? 0);
+$photoHeight = (int) ($largestPhoto['height'] ?? 0);
 $caption = $update["message"]["caption"] ?? '';
 $video = $update["message"]["video"] ?? 0;
 $videoid = $video ? $video["file_id"] : 0;

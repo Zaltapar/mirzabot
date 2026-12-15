@@ -164,5 +164,35 @@ $previewSrc = $fnSlice('receipt_send_prior_preview', '__no_such_function__');
 check('preview slice uses current token sendphoto', strpos($previewSrc, "telegram('sendphoto'") !== false && strpos($previewSrc, '$currentBotToken') !== false && strpos($previewSrc, '$currentBottypeScope') !== false);
 check('preview normalizes prior bottype', strpos($previewSrc, 'receipt_normalize_bottype_scope(') !== false);
 
+// Task 5: photo metadata in all three botapi parsers + vpnbot bounded timeouts.
+$botapiFiles = [
+    'main botapi' => __DIR__ . '/../botapi.php',
+    'vpnbot Default botapi' => __DIR__ . '/../vpnbot/Default/botapi.php',
+    'vpnbot update botapi' => __DIR__ . '/../vpnbot/update/botapi.php',
+];
+foreach ($botapiFiles as $label => $path) {
+    $botapiSrc = file_get_contents($path);
+    check($label . ' readable', is_string($botapiSrc) && $botapiSrc !== '');
+    $botapiSrc = is_string($botapiSrc) ? $botapiSrc : '';
+    check($label . ' largestPhoto snapshot', strpos($botapiSrc, '$largestPhoto = $photo ? $photo[count($photo)-1] : []') !== false);
+    $largestPos = strpos($botapiSrc, '$largestPhoto');
+    $endPos = strpos($botapiSrc, 'end($photo)');
+    check($label . ' snapshot before end()', $largestPos !== false && $endPos !== false && $largestPos < $endPos);
+    check($label . ' photoFileUniqueId from largest', strpos($botapiSrc, "\$photoFileUniqueId = \$largestPhoto['file_unique_id'] ?? '';") !== false);
+    check($label . ' photoWidth from largest', strpos($botapiSrc, "\$photoWidth  = (int) (\$largestPhoto['width'] ?? 0);") !== false);
+    check($label . ' photoHeight from largest', strpos($botapiSrc, "\$photoHeight = (int) (\$largestPhoto['height'] ?? 0);") !== false);
+}
+$mainSrc = file_get_contents(__DIR__ . '/../botapi.php');
+check('main botapi timeouts unchanged 10/5', is_string($mainSrc) && strpos($mainSrc, 'CURLOPT_TIMEOUT, 10') !== false && strpos($mainSrc, 'CURLOPT_CONNECTTIMEOUT, 5') !== false);
+foreach (['vpnbot Default botapi' => __DIR__ . '/../vpnbot/Default/botapi.php', 'vpnbot update botapi' => __DIR__ . '/../vpnbot/update/botapi.php'] as $label => $path) {
+    $vpnSrc = file_get_contents($path);
+    $vpnSrc = is_string($vpnSrc) ? $vpnSrc : '';
+    $tgStart = strpos($vpnSrc, 'function telegram(');
+    $tgEnd = $tgStart === false ? false : strpos($vpnSrc, 'function sendmessage', $tgStart);
+    $tgSlice = ($tgStart === false || $tgEnd === false) ? '' : substr($vpnSrc, $tgStart, $tgEnd - $tgStart);
+    check($label . ' telegram slice exists', $tgSlice !== '');
+    check($label . ' telegram bounded timeouts', strpos($tgSlice, 'CURLOPT_TIMEOUT, 10') !== false && strpos($tgSlice, 'CURLOPT_CONNECTTIMEOUT, 5') !== false);
+}
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);
