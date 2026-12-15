@@ -5487,6 +5487,379 @@ function mini_admin_service_hard_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * cancel_service DTO: the table has no time column
+ * (db/tables/cancel_service.php), so time is null rather than invented.
+ */
+function mini_admin_remove_request_summary(array $row): array
+{
+    return [
+        'id_invoice' => (string) ($row['id_invoice'] ?? ''),
+        'username' => (string) ($row['username'] ?? ''),
+        'id_user' => (string) ($row['id_user'] ?? ''),
+        'description' => (string) ($row['description'] ?? ''),
+        'status' => (string) ($row['status'] ?? ''),
+        'time' => null,
+    ];
+}
+
+function mini_admin_remove_requests(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM cancel_service WHERE status = 'waiting'");
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT c.username, c.id_user, c.description, c.status, (SELECT i.id_invoice FROM invoice i WHERE i.username = c.username ORDER BY i.time_sell DESC, i.id_invoice DESC LIMIT 1) AS id_invoice FROM cancel_service c WHERE c.status = 'waiting' ORDER BY c.id DESC LIMIT :limit OFFSET :offset");
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_remove_request_summary($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
+/**
+ * admin_remove_request_decide implements R3 bot semantics for the
+ * cancel_service remove-request flow (rejectremoceserviceadmin-,
+ * remoceserviceadmin-, remoceserviceadminmanual- and the
+ * getpricebackremove / descriptionsrequsts steps, admin.php:6346-6494):
+ * the request is keyed by invoice.username resolved server-side from the
+ * scalar-string id_invoice; approve credits either the pro-rata remainder
+ * (bot formulae ported below) or the admin-entered manual amount when the
+ * payload carries amount, and reject only closes the request. Payload
+ * mapping: approve+refund=true without amount = pro-rata approve,
+ * approve+refund=true with amount = manual-amount approve,
+ * approve+refund=false = approve without credit (no bot button; the frozen
+ * refund bool is its switch), amount without refund=true is a 422 conflict,
+ * and reject accepts the optional reason text the bot collects in its
+ * descriptionsrequsts step (absent reason leaves the stored description).
+ * Deviations from the bot, following the money-move pattern: the
+ * waiting->accept transition is a conditional UPDATE claim inside the
+ * transaction, the manual amount is validated before the panel removal
+ * (the bot manual path credits only after amount entry), the payer is
+ * locked and credited with a balance log before the panel removal inside
+ * the transaction (the bot pro-rata path also credits first; the bot writes
+ * Balance directly with no log, and a panel Unsuccessful rollback undoes
+ * the credit), a negative pro-rata remainder clamps to 0, and the invoice
+ * status write is pinned to the addressed id_invoice instead of the bot
+ * by-username update.
+ */
+function mini_admin_remove_request_decide(array $data, string $method): void
+{
+    global $pdo, $headers, $ManagePanel;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_remove_request_decide', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $idInvoice = trim(mini_scalar_str($data, 'id_invoice'));
+    if ($idInvoice === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $decision = trim(mini_scalar_str($data, 'decision'));
+    if (!in_array($decision, ['approve', 'reject'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $refund = false;
+    if ($decision === 'approve' && is_scalar($data['refund'] ?? null)) {
+        $refund = filter_var(mini_scalar_str($data, 'refund'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+        if ($refund === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+    $manualAmountPresent = $decision === 'approve' && array_key_exists('amount', $data) && is_scalar($data['amount'] ?? null) && trim(mini_scalar_str($data, 'amount')) !== '';
+    $refundAmount = 0;
+    if ($manualAmountPresent) {
+        if ($refund !== true) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $manualAmount = normalize_non_negative_amount(mini_scalar_str($data, 'amount'));
+        if ($manualAmount === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $refundAmount = $manualAmount;
+    }
+
+    $stmt = $pdo->prepare('SELECT id_invoice, username, id_user, Status, Service_location, price_product, Service_time FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
+    $stmt->bindValue(':id_invoice', $idInvoice, PDO::PARAM_STR);
+    $stmt->execute();
+    $invoiceRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($invoiceRow)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $invoiceUsername = (string) ($invoiceRow['username'] ?? '');
+    if ($invoiceUsername === '') {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $panelName = (string) ($invoiceRow['Service_location'] ?? '');
+    $payerId = (string) ($invoiceRow['id_user'] ?? '');
+
+    $cancelStmt = $pdo->prepare('SELECT id_user, username, description, status FROM cancel_service WHERE username = :username ORDER BY id DESC LIMIT 1');
+    $cancelStmt->bindValue(':username', $invoiceUsername, PDO::PARAM_STR);
+    $cancelStmt->execute();
+    $cancelRow = $cancelStmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($cancelRow)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (($cancelRow['status'] ?? '') !== 'waiting') {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'already_reviewed', 'obj' => []]);
+        return;
+    }
+
+    if ($decision === 'reject') {
+        $reasonPresent = array_key_exists('reason', $data) && is_scalar($data['reason'] ?? null);
+        $reasonLength = $reasonPresent ? (function_exists('mb_strlen') ? mb_strlen(mini_scalar_str($data, 'reason')) : strlen(mini_scalar_str($data, 'reason'))) : 0;
+        if ($reasonLength > 4096) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $rejectDescription = $reasonPresent ? trim(mini_scalar_str($data, 'reason')) : (string) ($cancelRow['description'] ?? '');
+        $claim = $pdo->prepare("UPDATE cancel_service SET status = 'reject', description = ? WHERE username = ? AND status = 'waiting'");
+        $claim->bindValue(1, $rejectDescription, PDO::PARAM_STR);
+        $claim->bindValue(2, $invoiceUsername, PDO::PARAM_STR);
+        $claim->execute();
+        if ($claim->rowCount() !== 1) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'already_reviewed', 'obj' => []]);
+            return;
+        }
+        clearSelectCache('cancel_service');
+        logApiRequest($headers, ['id_invoice' => $idInvoice, 'username' => $invoiceUsername, 'decision' => 'reject', 'target_user_id' => (string) ($cancelRow['id_user'] ?? ''), 'actor_id' => $actorId], 'admin_remove_request_decide');
+        $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['status' => 'reject', 'refunded' => 0, 'amount' => 0]]);
+        mini_idempotency_store($pdo, $actorId, 'admin_remove_request_decide', $idemKey, $responseJson);
+        echo $responseJson;
+        return;
+    }
+    // approve path begins
+    if ($refund === true && !$manualAmountPresent) {
+        try {
+            $dataUserOut = $ManagePanel->DataUser($panelName, $invoiceUsername);
+        } catch (Throwable $e) {
+            http_response_code(502);
+            echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+            return;
+        }
+        if (!is_array($dataUserOut) || (($dataUserOut['msg'] ?? '') === 'User not found')) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if (($dataUserOut['status'] ?? '') == "Unsuccessful") {
+            http_response_code(502);
+            echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+            return;
+        }
+        if (($dataUserOut['data_limit'] ?? null) == null && ($dataUserOut['expire'] ?? null) == null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $extrasStmt = $pdo->prepare("SELECT SUM(price) FROM service_other WHERE username = :username AND type != 'change_location' AND type != 'extend_user' AND COALESCE(status, '') NOT IN ('unpaid', 'failed') LIMIT 1");
+        $extrasStmt->bindValue(':username', $invoiceUsername, PDO::PARAM_STR);
+        $extrasStmt->execute();
+        $extrasRow = $extrasStmt->fetch(PDO::FETCH_ASSOC);
+        $extrasSum = is_array($extrasRow) ? intval($extrasRow['SUM(price)'] ?? 0) : 0;
+        $invoicePrice = (float) ($invoiceRow['price_product'] ?? 0);
+        $pricelast = 0;
+        if (($dataUserOut['status'] ?? '') == "on_hold") {
+            $pricelast = $invoicePrice;
+        } elseif (($dataUserOut['data_limit'] ?? null) == null) {
+            $serviceTime = (float) ($invoiceRow['Service_time'] ?? 0);
+            if ($serviceTime > 0) {
+                $pricetime = ($invoicePrice / $serviceTime) + intval($extrasSum);
+                $pricelast = (($dataUserOut['expire'] - time()) / 86400) * $pricetime;
+            } else {
+                $pricelast = 0;
+            }
+        } elseif (($dataUserOut['expire'] ?? null) == null) {
+            $dataLimit = isset($dataUserOut['data_limit']) ? (float) $dataUserOut['data_limit'] : 0;
+            if ($dataLimit > 0) {
+                $volumelefts = ($dataLimit - (float) ($dataUserOut['used_traffic'] ?? 0)) / pow(1024, 3);
+                $volumeDivisor = $dataLimit / pow(1024, 3);
+                $volumeleft = $volumeDivisor > 0 ? $volumelefts / $volumeDivisor : 0;
+                $pricelast = round($volumeleft * ($invoicePrice + intval($extrasSum)), 2);
+            } else {
+                $pricelast = 0;
+            }
+        } else {
+            $serviceTime = (float) ($invoiceRow['Service_time'] ?? 0);
+            $dataLimit = isset($dataUserOut['data_limit']) ? (float) $dataUserOut['data_limit'] : 0;
+            $volumeDivisor = $dataLimit / pow(1024, 3);
+            if ($serviceTime > 0 && $volumeDivisor > 0) {
+                $timeleft = (round(($dataUserOut['expire'] - time()) / 86400, 0)) / $serviceTime;
+                $volumelefts = ($dataLimit - (float) ($dataUserOut['used_traffic'] ?? 0)) / pow(1024, 3);
+                $volumeleft = $volumelefts / $volumeDivisor;
+                $pricelast = round($timeleft * $volumeleft * ($invoicePrice + intval($extrasSum)), 2);
+            } else {
+                $pricelast = 0;
+            }
+        }
+        $refundAmount = max(0, intval($pricelast));
+    }
+
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $claim = $pdo->prepare("UPDATE cancel_service SET status = 'accept' WHERE username = ? AND status = 'waiting'");
+        $claim->bindValue(1, $invoiceUsername, PDO::PARAM_STR);
+        $claim->execute();
+        clearSelectCache('cancel_service');
+        if ($claim->rowCount() !== 1) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            clearSelectCache('cancel_service');
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'already_reviewed', 'obj' => []]);
+            return;
+        }
+        if ($refundAmount > 0) {
+            $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
+            $lock->bindValue(1, $payerId, PDO::PARAM_STR);
+            $lock->execute();
+            $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($lockedUser)) {
+                throw new RuntimeException('refund target user not found');
+            }
+            $balanceBefore = intval($lockedUser['Balance'] ?? 0);
+            if ($balanceBefore + $refundAmount > 2147483647) {
+                if ($ownTx && $pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                clearSelectCache('invoice');
+                clearSelectCache('cancel_service');
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            addBalance($payerId, $refundAmount);
+            log_balance_change((string) $payerId, $refundAmount, $balanceBefore, $balanceBefore + $refundAmount, 'refund', 'Remove request approved and refunded by administrator', $actorId, $idInvoice);
+        }
+        $removeResult = $ManagePanel->RemoveUser($panelName, $invoiceUsername);
+        if (is_array($removeResult) && ($removeResult['status'] ?? '') == "Unsuccessful") {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            clearSelectCache('cancel_service');
+            clearSelectCache('invoice');
+            http_response_code(502);
+            echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+            return;
+        }
+        $invoiceClaim = $pdo->prepare("UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ?");
+        $invoiceClaim->bindValue(1, $idInvoice, PDO::PARAM_STR);
+        $invoiceClaim->execute();
+        clearSelectCache('invoice');
+        $invoiceCheck = $pdo->prepare('SELECT id_invoice FROM invoice WHERE id_invoice = ? LIMIT 1');
+        $invoiceCheck->bindValue(1, $idInvoice, PDO::PARAM_STR);
+        $invoiceCheck->execute();
+        if ($invoiceCheck->fetchColumn() === false) {
+            throw new RuntimeException('remove-request invoice not found');
+        }
+        if ($ownTx) {
+            $pdo->commit();
+        }
+    } catch (Throwable $decideError) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        clearSelectCache('invoice');
+        clearSelectCache('cancel_service');
+        error_log('admin_remove_request_decide failed: ' . $decideError->getMessage() . '; invoice=' . $idInvoice);
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'refund_failed', 'obj' => []]);
+        return;
+    }
+
+    bustPanelDataCache($panelName, $invoiceUsername);
+    clearSelectCache('invoice');
+    clearSelectCache('cancel_service');
+    logApiRequest($headers, ['id_invoice' => $idInvoice, 'username' => $invoiceUsername, 'refunded' => $refundAmount, 'target_user_id' => $payerId, 'actor_id' => $actorId], 'admin_remove_request_decide');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['status' => 'accept', 'refunded' => $refundAmount, 'amount' => $refundAmount]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_remove_request_decide', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 function mini_agent_overview(array $data, string $method): void
 {
     global $pdo;
@@ -6308,6 +6681,8 @@ match ($action) {
     'admin_service_remove' => mini_admin_service_remove($data, $method),
     'admin_service_remove_refund' => mini_admin_service_remove_refund($data, $method),
     'admin_service_hard_delete' => mini_admin_service_hard_delete($data, $method),
+    'admin_remove_requests' => mini_admin_remove_requests($data, $method),
+    'admin_remove_request_decide' => mini_admin_remove_request_decide($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

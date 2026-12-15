@@ -2283,7 +2283,7 @@ check(
 // never the bot confirmremovefulls- orphaning DELETE (admin.php:10893).
 $serviceRemoveSrc = between($miniapp, 'function mini_admin_service_remove', 'function mini_admin_service_remove_refund');
 $serviceRemoveRefundSrc = between($miniapp, 'function mini_admin_service_remove_refund', 'function mini_admin_service_hard_delete');
-$serviceHardDeleteSrc = between($miniapp, 'function mini_admin_service_hard_delete', 'function mini_agent_overview');
+$serviceHardDeleteSrc = between($miniapp, 'function mini_admin_service_hard_delete', 'function mini_admin_remove_request_summary');
 $task12PostHandlers = [
     'mini_admin_service_remove' => [$serviceRemoveSrc, 'admin_service_remove'],
     'mini_admin_service_remove_refund' => [$serviceRemoveRefundSrc, 'admin_service_remove_refund'],
@@ -2441,6 +2441,239 @@ check(
     && strpos($serviceHardDeleteSrc, "'obj' => ['deleted' => true]") !== false
     && strpos($serviceHardDeleteSrc, 'addBalance(') === false
     && strpos($serviceHardDeleteSrc, "UPDATE invoice SET Status = 'removebyadmin'") === false
+);
+
+// --- Task 13: admin remove-requests list + decide (R3 bot semantics) ---
+// R3 supersedes the brief's Task 12 claim-reuse wording: cancel_service is
+// keyed by username (resolved server-side from the addressed invoice),
+// approve credits the bot pro-rata remainder or the admin-entered manual
+// amount (never the Task 12 full price_product), and reject only closes the
+// request. Bot sources: rejectremoceserviceadmin- + descriptionsrequsts
+// step, remoceserviceadmin- pro-rata with extras sum, and
+// remoceserviceadminmanual- + getpricebackremove manual-amount step
+// (admin.php:6346-6494 in the current tree).
+$removeRequestSummarySrc = between($miniapp, 'function mini_admin_remove_request_summary', 'function mini_admin_remove_requests');
+$removeRequestsSrc = between($miniapp, 'function mini_admin_remove_requests', 'function mini_admin_remove_request_decide');
+$removeRequestDecideSrc = between($miniapp, 'function mini_admin_remove_request_decide', 'function mini_agent_overview');
+$removeRequestRejectSrc = between($removeRequestDecideSrc, "if (\$decision === 'reject')", '// approve path begins');
+$t13GetMethodPos = strpos($removeRequestsSrc, "if (\$method !== 'GET')");
+$t13GetCtxPos = strpos($removeRequestsSrc, '$ctx = mini_admin_context();');
+$t13GetForbiddenPos = strpos($removeRequestsSrc, 'http_response_code(403)');
+$t13GetBlockedPos = strpos($removeRequestsSrc, "\$ctx['user']['User_Status']");
+$t13GetLimitPos = strpos($removeRequestsSrc, 'http_response_code(402)');
+check(
+    'Task13 mini_admin_remove_requests GET-first gate (method -> 403 not_admin -> 402 fresh-blocked, obj envelopes), dispatch registered, not public',
+    $removeRequestsSrc !== ''
+    && $t13GetMethodPos !== false && $t13GetCtxPos !== false && $t13GetMethodPos < $t13GetCtxPos
+    && strpos($removeRequestsSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+    && strpos($removeRequestsSrc, 'if (!$ctx)') !== false
+    && strpos($removeRequestsSrc, "'not_admin'") !== false
+    && $t13GetCtxPos < $t13GetForbiddenPos && $t13GetForbiddenPos < $t13GetLimitPos && $t13GetBlockedPos !== false && $t13GetBlockedPos < $t13GetLimitPos
+    && strpos($removeRequestsSrc, "'user blocked'") !== false
+    && strpos($miniapp, "'admin_remove_requests' => mini_admin_remove_requests(\$data, \$method)") !== false
+    && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_remove_requests') === false
+);
+check(
+    'Task13 remove-requests list: waiting-only count+select, latest invoice by username correlated subquery, frozen paging envelope via DTO builder',
+    strpos($removeRequestsSrc, "SELECT COUNT(*) FROM cancel_service WHERE status = 'waiting'") !== false
+    && strpos($removeRequestsSrc, '(SELECT i.id_invoice FROM invoice i WHERE i.username = c.username ORDER BY i.time_sell DESC, i.id_invoice DESC LIMIT 1) AS id_invoice') !== false
+    && strpos($removeRequestsSrc, "FROM cancel_service c WHERE c.status = 'waiting' ORDER BY c.id DESC") !== false
+    && strpos($removeRequestsSrc, 'SELECT *') === false
+    && strpos($removeRequestsSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($removeRequestsSrc, 'mini_admin_remove_request_summary($row)') !== false
+    && strpos($removeRequestsSrc, "'items' => \$items") !== false
+    && strpos($removeRequestsSrc, "'total' => \$total") !== false
+    && strpos($removeRequestsSrc, "'page' => \$page") !== false
+    && strpos($removeRequestsSrc, "'pages' => \$pages") !== false
+);
+// cancel_service schema (db/tables/cancel_service.php) has no time column:
+// the DTO exposes time as null instead of inventing a request timestamp.
+check(
+    'Task13 remove-request DTO allow-list (id_invoice, username, id_user, description, status, time null), no secret/banned keys',
+    $removeRequestSummarySrc !== ''
+    && strpos($removeRequestSummarySrc, "'id_invoice' => (string) (\$row['id_invoice'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'username' => (string) (\$row['username'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'id_user' => (string) (\$row['id_user'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'description' => (string) (\$row['description'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'status' => (string) (\$row['status'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'time' => null") !== false
+    && strpos($removeRequestSummarySrc, "'token'") === false
+    && strpos($removeRequestSummarySrc, "'token_expires_at'") === false
+    && strpos($removeRequestSummarySrc, "'password_panel'") === false
+    && strpos($removeRequestSummarySrc, "'url_panel'") === false
+    && strpos($removeRequestSummarySrc, "'bot_token'") === false
+    && strpos($removeRequestSummarySrc, "'webhook_secret'") === false
+    && strpos($removeRequestSummarySrc, "'bottype'") === false
+    && strpos($removeRequestSummarySrc, "'Balance'") === false
+);
+$t13MethodPos = strpos($removeRequestDecideSrc, "if (\$method !== 'POST')");
+$t13CtxPos = strpos($removeRequestDecideSrc, '$ctx = mini_admin_context();');
+$t13ForbiddenPos = strpos($removeRequestDecideSrc, 'http_response_code(403)');
+$t13BlockedPos = strpos($removeRequestDecideSrc, "\$ctx['user']['User_Status']");
+$t13LimitPos = strpos($removeRequestDecideSrc, 'http_response_code(402)');
+check(
+    'Task13 mini_admin_remove_request_decide POST-first gate (method -> 403 not_admin -> 402 fresh-blocked, obj envelopes)',
+    $removeRequestDecideSrc !== ''
+    && $t13MethodPos !== false && $t13CtxPos !== false && $t13MethodPos < $t13CtxPos
+    && strpos($removeRequestDecideSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    && strpos($removeRequestDecideSrc, 'if (!$ctx)') !== false
+    && strpos($removeRequestDecideSrc, "'not_admin'") !== false
+    && $t13CtxPos < $t13ForbiddenPos && $t13ForbiddenPos < $t13LimitPos && $t13BlockedPos !== false && $t13BlockedPos < $t13LimitPos
+    && strpos($removeRequestDecideSrc, "'user blocked'") !== false
+);
+check(
+    'Task13 decide M7 empty idempotency key 422 (idempotency-required, R10), claim replays stored response, dispatch registered, not public',
+    strpos($removeRequestDecideSrc, '$idemKey = mini_idempotency_key($data);') !== false
+    && strpos($removeRequestDecideSrc, "if (\$idemKey === '')") !== false
+    && strpos($removeRequestDecideSrc, "'idempotency_key_required'") !== false
+    && strpos($removeRequestDecideSrc, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_remove_request_decide', \$idemKey)") !== false
+    && strpos($removeRequestDecideSrc, "if (\$idem['state'] === 'replay')") !== false
+    && strpos($removeRequestDecideSrc, 'echo $idem[\'response\'];') !== false
+    && strpos($miniapp, "'admin_remove_request_decide' => mini_admin_remove_request_decide(\$data, \$method)") !== false
+    && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_remove_request_decide') === false
+);
+check(
+    'Task13 decide idempotency store only on success paths (reject+approve stores before their echoes), supplemental logApiRequest audit with actor/target/amount on both branches (R10)',
+    substr_count($removeRequestDecideSrc, 'mini_idempotency_store($pdo,') === 2 && stores_before_echo($removeRequestDecideSrc)
+    && substr_count($removeRequestDecideSrc, "mini_idempotency_store(\$pdo, \$actorId, 'admin_remove_request_decide', \$idemKey, \$responseJson)") === 2
+    && strpos($removeRequestDecideSrc, "logApiRequest(\$headers, ['id_invoice' => \$idInvoice, 'username' => \$invoiceUsername, 'refunded' => \$refundAmount, 'target_user_id' => \$payerId, 'actor_id' => \$actorId], 'admin_remove_request_decide')") !== false
+    && strpos($removeRequestDecideSrc, "logApiRequest(\$headers, ['id_invoice' => \$idInvoice, 'username' => \$invoiceUsername, 'decision' => 'reject', 'target_user_id' => (string) (\$cancelRow['id_user'] ?? ''), 'actor_id' => \$actorId], 'admin_remove_request_decide')") !== false
+);
+$t13IdInvoicePos = strpos($removeRequestDecideSrc, "if (\$idInvoice === '')");
+check(
+    'Task13 decide addressing R3: id_invoice trim(mini_scalar_str) token with empty -> 422 and PARAM_STR pin (never int cast), invoice 404, username resolved server-side, cancel_service by username with waiting guard 409 already_reviewed',
+    strpos($removeRequestDecideSrc, "\$idInvoice = trim(mini_scalar_str(\$data, 'id_invoice'));") !== false
+    && $t13IdInvoicePos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13IdInvoicePos, 220), 'http_response_code(422)') !== false
+    && strpos($removeRequestDecideSrc, "mini_scalar_int(\$data, 'id_invoice'") === false
+    && strpos($removeRequestDecideSrc, 'PDO::PARAM_STR') !== false
+    && strpos($removeRequestDecideSrc, 'FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+    && strpos($removeRequestDecideSrc, 'http_response_code(404)') !== false
+    && strpos($removeRequestDecideSrc, "'not_found'") !== false
+    && strpos($removeRequestDecideSrc, "\$invoiceUsername = (string) (\$invoiceRow['username'] ?? '');") !== false
+    && strpos($removeRequestDecideSrc, 'FROM cancel_service WHERE username = :username ORDER BY id DESC LIMIT 1') !== false
+    && strpos($removeRequestDecideSrc, "bindValue(':username', \$invoiceUsername, PDO::PARAM_STR)") !== false
+    && strpos($removeRequestDecideSrc, "(\$cancelRow['status'] ?? '') !== 'waiting'") !== false
+    && strpos($removeRequestDecideSrc, 'http_response_code(409)') !== false
+    && strpos($removeRequestDecideSrc, "'already_reviewed'") !== false
+);
+$t13DecisionPos = strpos($removeRequestDecideSrc, "if (!in_array(\$decision, ['approve', 'reject'], true))");
+check(
+    'Task13 decide validation: decision allow-list approve/reject else 422; refund bool scalar-presence + FILTER_VALIDATE_BOOLEAN (garbage 422); manual amount present only when scalar non-empty',
+    strpos($removeRequestDecideSrc, "\$decision = trim(mini_scalar_str(\$data, 'decision'));") !== false
+    && $t13DecisionPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13DecisionPos, 300), 'http_response_code(422)') !== false
+    && strpos($removeRequestDecideSrc, "is_scalar(\$data['refund'] ?? null)") !== false
+    && strpos($removeRequestDecideSrc, "filter_var(mini_scalar_str(\$data, 'refund'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($removeRequestDecideSrc, 'if ($refund === null)') !== false
+    && strpos($removeRequestDecideSrc, "\$manualAmountPresent = \$decision === 'approve' && array_key_exists('amount', \$data) && is_scalar(\$data['amount'] ?? null) && trim(mini_scalar_str(\$data, 'amount')) !== '';") !== false
+);
+$t13ManualConflictPos = strpos($removeRequestDecideSrc, 'if ($refund !== true)');
+$t13ManualAmountPos = strpos($removeRequestDecideSrc, "\$manualAmount = normalize_non_negative_amount(mini_scalar_str(\$data, 'amount'));");
+$t13BeginPos = strpos($removeRequestDecideSrc, '$pdo->beginTransaction();');
+check(
+    'Task13 decide payload mapping: amount without refund===true -> 422 conflict; manual amount normalized (null -> 422) validated before beginTransaction/RemoveUser (bot manual credits after entry, miniapp validates first)',
+    $t13ManualConflictPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13ManualConflictPos, 300), 'http_response_code(422)') !== false
+    && $t13ManualAmountPos !== false
+    && strpos($removeRequestDecideSrc, 'if ($manualAmount === null)') !== false
+    && $t13BeginPos !== false && $t13ManualAmountPos < $t13BeginPos
+    && strpos($removeRequestDecideSrc, '$refundAmount = $manualAmount;') !== false
+);
+check(
+    'Task13 bot source pins: reject status+description by username, pro-rata extras/on_hold/time/volume/both formulae, manual step ctype_digit, accept writes, direct Balance credit',
+    strpos($adminBotSrc, 'update("cancel_service", "status", "reject", "username", $user[\'Processing_value\'])') !== false
+    && strpos($adminBotSrc, 'update("cancel_service", "description", $text, "username", $user[\'Processing_value\'])') !== false
+    && strpos($adminBotSrc, "SELECT  SUM(price) FROM service_other WHERE username = :username AND type != 'change_location' AND type != 'extend_user' AND COALESCE(status, '') NOT IN ('unpaid', 'failed') LIMIT 1") !== false
+    && strpos($adminBotSrc, '$pricelast = $invoice[\'price_product\'];') !== false
+    && strpos($adminBotSrc, "\$pricetime = (\$nameloc['price_product'] / \$serviceTime) + intval(\$sumproduct['SUM(price)']);") !== false
+    && strpos($adminBotSrc, "\$pricelast = round(\$volumeleft * (\$nameloc['price_product'] + intval(\$sumproduct['SUM(price)'])), 2);") !== false
+    && strpos($adminBotSrc, "\$pricelast = round(\$timeleft * \$volumeleft * (\$nameloc['price_product'] + intval(\$sumproduct['SUM(price)'])), 2);") !== false
+    && strpos($adminBotSrc, '$user[\'step\'] == "getpricebackremove"') !== false
+    && strpos($adminBotSrc, 'update("cancel_service", "status", "accept", "username", $requestcheck[\'username\'])') !== false
+    && strpos($adminBotSrc, 'update("user", "Balance", $Balance_id_cancel_fee, "id", $nameloc[\'id_user\'])') !== false
+);
+$t13DataUserPos = strpos($removeRequestDecideSrc, '$dataUserOut = $ManagePanel->DataUser($panelName, $invoiceUsername);');
+check(
+    'Task13 pro-rata prechecks: DataUser try -> 502, User not found -> 404, Unsuccessful -> 502, unlimited (data_limit+expire null) -> 422, extras SUM query ported verbatim from bot',
+    $t13DataUserPos !== false
+    && strpos($removeRequestDecideSrc, 'catch (Throwable $e)') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13DataUserPos, 500), 'http_response_code(404)') !== false
+    && strpos($removeRequestDecideSrc, "'User not found'") !== false
+    && strpos(substr($removeRequestDecideSrc, $t13DataUserPos, 900), 'http_response_code(502)') !== false
+    && strpos($removeRequestDecideSrc, '($dataUserOut[\'status\'] ?? \'\') == "Unsuccessful"') !== false
+    && strpos($removeRequestDecideSrc, "(\$dataUserOut['data_limit'] ?? null) == null && (\$dataUserOut['expire'] ?? null) == null") !== false
+    && strpos($removeRequestDecideSrc, "SELECT SUM(price) FROM service_other WHERE username = :username AND type != 'change_location' AND type != 'extend_user' AND COALESCE(status, '') NOT IN ('unpaid', 'failed') LIMIT 1") !== false
+);
+check(
+    'Task13 pro-rata formulae ported: on_hold full price, time-only ((expire-now)/86400)*(price/Service_time+extras), volume-only and both round(...) with intval(extras) placement, negative remainder clamped via max(0,intval(...))',
+    strpos($removeRequestDecideSrc, '($dataUserOut[\'status\'] ?? \'\') == "on_hold"') !== false
+    && strpos($removeRequestDecideSrc, '$pricelast = $invoicePrice;') !== false
+    && strpos($removeRequestDecideSrc, "(\$dataUserOut['data_limit'] ?? null) == null") !== false
+    && strpos($removeRequestDecideSrc, '$pricetime = ($invoicePrice / $serviceTime) + intval($extrasSum);') !== false
+    && strpos($removeRequestDecideSrc, '$pricelast = (($dataUserOut[\'expire\'] - time()) / 86400) * $pricetime;') !== false
+    && strpos($removeRequestDecideSrc, '$pricelast = round($volumeleft * ($invoicePrice + intval($extrasSum)), 2);') !== false
+    && strpos($removeRequestDecideSrc, '$timeleft = (round(($dataUserOut[\'expire\'] - time()) / 86400, 0)) / $serviceTime;') !== false
+    && strpos($removeRequestDecideSrc, '$pricelast = round($timeleft * $volumeleft * ($invoicePrice + intval($extrasSum)), 2);') !== false
+    && strpos($removeRequestDecideSrc, '$refundAmount = max(0, intval($pricelast));') !== false
+);
+$t13BeginTxPos = strpos($removeRequestDecideSrc, '$pdo->beginTransaction();');
+$t13ClaimPos = strpos($removeRequestDecideSrc, "UPDATE cancel_service SET status = 'accept' WHERE username = ? AND status = 'waiting'");
+$t13RemoveUserPos = strpos($removeRequestDecideSrc, '$removeResult = $ManagePanel->RemoveUser($panelName, $invoiceUsername);');
+$t13InvoiceUpdatePos = strpos($removeRequestDecideSrc, "UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ?");
+$t13AddBalancePos = strpos($removeRequestDecideSrc, 'addBalance($payerId, $refundAmount);');
+$t13ClaimRowCountPos = strpos($removeRequestDecideSrc, '$claim->rowCount() !== 1', $t13ClaimPos === false ? 0 : $t13ClaimPos);
+$t13RemoveUnsuccessfulPos = strpos($removeRequestDecideSrc, '($removeResult[\'status\'] ?? \'\') == "Unsuccessful"');
+$t13CatchPos = strpos($removeRequestDecideSrc, 'catch (Throwable $decideError)');
+check(
+    'Task13 approve atomic order: beginTransaction < waiting->accept claim by username < locked credit addBalance (bot pro-rata credits before panel removal; overflow/missing-payer abort before any panel side effect) < RemoveUser < invoice removebyadmin pinned by id_invoice; claim rowCount!==1 rollback+409, RemoveUser Unsuccessful rollback+502 (credit undone), throwable catch rollback+502, commit',
+    $t13BeginTxPos !== false && $t13ClaimPos !== false && $t13RemoveUserPos !== false && $t13InvoiceUpdatePos !== false && $t13AddBalancePos !== false
+    && $t13BeginTxPos < $t13ClaimPos && $t13ClaimPos < $t13AddBalancePos && $t13AddBalancePos < $t13RemoveUserPos && $t13RemoveUserPos < $t13InvoiceUpdatePos
+    && $t13ClaimRowCountPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13ClaimRowCountPos, 500), '$pdo->rollBack();') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13ClaimRowCountPos, 500), 'http_response_code(409)') !== false
+    && $t13RemoveUnsuccessfulPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13RemoveUnsuccessfulPos, 500), '$pdo->rollBack();') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13RemoveUnsuccessfulPos, 500), 'http_response_code(502)') !== false
+    && $t13CatchPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13CatchPos, 700), '$pdo->rollBack();') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13CatchPos, 700), 'http_response_code(502)') !== false
+    && strpos($removeRequestDecideSrc, '$pdo->commit();') !== false
+);
+$t13RefundGuardPos = strpos($removeRequestDecideSrc, 'if ($refundAmount > 0) {');
+$t13CommitPos = strpos($removeRequestDecideSrc, '$pdo->commit();');
+$t13BustPos = strpos($removeRequestDecideSrc, 'bustPanelDataCache($panelName, $invoiceUsername)');
+check(
+    'Task13 approve credit path (bot direct Balance amount via addBalance+log per money rules): locked payer FOR UPDATE + overflow guard, log_balance_change refund with actor+id_invoice ref only when >0, bust cache after commit, frozen {status:accept, refunded, amount}',
+    $t13RefundGuardPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13RefundGuardPos, 900), 'SELECT Balance FROM user WHERE id = ? FOR UPDATE') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13RefundGuardPos, 900), 'if ($balanceBefore + $refundAmount > 2147483647)') !== false
+    && strpos($removeRequestDecideSrc, "log_balance_change((string) \$payerId, \$refundAmount, \$balanceBefore, \$balanceBefore + \$refundAmount, 'refund', 'Remove request approved and refunded by administrator', \$actorId, \$idInvoice)") !== false
+    && $t13CommitPos !== false && $t13BustPos !== false && $t13CommitPos < $t13BustPos
+    && strpos($removeRequestDecideSrc, "'obj' => ['status' => 'accept', 'refunded' => \$refundAmount, 'amount' => \$refundAmount]") !== false
+);
+check(
+    'Task13 reject branch slice: conditional waiting->reject status+description write by username (optional reason, <=4096), rowCount!==1 -> 409, frozen {status:reject, refunded:0, amount:0}, and no RemoveUser/DELETE/addBalance/DataUser/log_balance_change in the slice (service untouched)',
+    $removeRequestRejectSrc !== ''
+    && strpos($removeRequestRejectSrc, "UPDATE cancel_service SET status = 'reject', description = ? WHERE username = ? AND status = 'waiting'") !== false
+    && strpos($removeRequestRejectSrc, "'reject'") !== false
+    && strpos($removeRequestRejectSrc, '$claim->rowCount() !== 1') !== false
+    && strpos(substr($removeRequestRejectSrc, strpos($removeRequestRejectSrc, '$claim->rowCount() !== 1'), 300), 'http_response_code(409)') !== false
+    && strpos($removeRequestRejectSrc, "'obj' => ['status' => 'reject', 'refunded' => 0, 'amount' => 0]") !== false
+    && strpos($removeRequestRejectSrc, "array_key_exists('reason', \$data)") !== false
+    && strpos($removeRequestRejectSrc, '> 4096') !== false
+    && strpos($removeRequestRejectSrc, 'RemoveUser') === false
+    && strpos($removeRequestRejectSrc, 'DELETE') === false
+    && strpos($removeRequestRejectSrc, 'addBalance') === false
+    && strpos($removeRequestRejectSrc, 'DataUser') === false
+    && strpos($removeRequestRejectSrc, 'log_balance_change') === false
+);
+check(
+    'Task13 no Task 12 full-price claim reuse (R3 genuinely different semantics): no normalize(price_product) full-price refund and no refundable-set invoice claim in decide slice',
+    $removeRequestDecideSrc !== ''
+    && strpos($removeRequestDecideSrc, "normalize_non_negative_amount(\$invoiceRow['price_product']") === false
+    && strpos($removeRequestDecideSrc, "UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ? AND Status IN") === false
+    && strpos($removeRequestDecideSrc, "'Service removed and refunded by administrator'") === false
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
