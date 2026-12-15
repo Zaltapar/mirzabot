@@ -2012,7 +2012,7 @@ $serviceDetailDtoSrc = between($miniapp, 'function mini_admin_service_detail_dto
 $servicesListSrc = between($miniapp, 'function mini_admin_services_list', 'function mini_admin_service_detail');
 $serviceDetailSrc = between($miniapp, 'function mini_admin_service_detail', 'function mini_admin_service_extend');
 $serviceExtendSrc = between($miniapp, 'function mini_admin_service_extend', 'function mini_admin_service_disable');
-$serviceDisableSrc = between($miniapp, 'function mini_admin_service_disable', 'function mini_agent_overview');
+$serviceDisableSrc = between($miniapp, 'function mini_admin_service_disable', 'function mini_admin_service_remove');
 check(
     'Task11 service DTO builders exist (summary + detail = summary + volume/service_time)',
     $serviceSummarySrc !== '' && $serviceDetailDtoSrc !== ''
@@ -2268,6 +2268,179 @@ check(
     && strpos($serviceDisableSrc, "clearSelectCache('invoice')") !== false
     && strpos($serviceDisableSrc, "'obj' => ['status' => \$invoiceStatus]") !== false
     && strpos(substr($serviceDisableSrc, $t11DisableFirstChangePos, $t11DisableUpdatePos - $t11DisableFirstChangePos), 'http_response_code(502)') !== false
+);
+
+// --- Task 12: admin service remove family ---
+// Soft remove clones bot removeservice- (admin.php:4655) but per R5 keeps the
+// safer Task-3 M4 gate + refundable-set conditional UPDATE (documented
+// deviation from the bot unconditional write). Remove+refund clones
+// removeserviceandback- (admin.php:4664-4750): DataUser prechecks first,
+// normalize_non_negative_amount(price_product) null -> 422 pre-transaction,
+// atomic claim inside the transaction, RemoveUser Unsuccessful-only rollback,
+// addBalance + log_balance_change 'refund'. The claim adds the main-bot
+// bottype predicate the bot claim lacks (spec §B.4/R5 deviation; bot claim at
+// admin.php:4696 has no bottype). Hard delete is panel-first per spec §B.4,
+// never the bot confirmremovefulls- orphaning DELETE (admin.php:10893).
+$serviceRemoveSrc = between($miniapp, 'function mini_admin_service_remove', 'function mini_admin_service_remove_refund');
+$serviceRemoveRefundSrc = between($miniapp, 'function mini_admin_service_remove_refund', 'function mini_admin_service_hard_delete');
+$serviceHardDeleteSrc = between($miniapp, 'function mini_admin_service_hard_delete', 'function mini_agent_overview');
+$task12PostHandlers = [
+    'mini_admin_service_remove' => [$serviceRemoveSrc, 'admin_service_remove'],
+    'mini_admin_service_remove_refund' => [$serviceRemoveRefundSrc, 'admin_service_remove_refund'],
+    'mini_admin_service_hard_delete' => [$serviceHardDeleteSrc, 'admin_service_hard_delete'],
+];
+foreach ($task12PostHandlers as $t12HandlerName => [$t12HandlerSrc, $t12Action]) {
+    $t12MethodPos = strpos($t12HandlerSrc, "if (\$method !== 'POST')");
+    $t12CtxPos = strpos($t12HandlerSrc, '$ctx = mini_admin_context();');
+    $t12ForbiddenPos = strpos($t12HandlerSrc, 'http_response_code(403)');
+    $t12BlockedPos = strpos($t12HandlerSrc, "\$ctx['user']['User_Status']");
+    $t12LimitPos = strpos($t12HandlerSrc, 'http_response_code(402)');
+    check(
+        "Task12 {$t12HandlerName} method-first POST check with obj precedes mini_admin_context",
+        $t12HandlerSrc !== ''
+        && $t12MethodPos !== false && $t12CtxPos !== false && $t12MethodPos < $t12CtxPos
+        && strpos($t12HandlerSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    );
+    check(
+        "Task12 {$t12HandlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($t12HandlerSrc, 'if (!$ctx)') !== false
+        && strpos($t12HandlerSrc, "'not_admin'") !== false
+        && strpos($t12HandlerSrc, "'obj' => []") !== false
+        && $t12CtxPos !== false && $t12ForbiddenPos !== false && $t12LimitPos !== false && $t12BlockedPos !== false
+        && $t12CtxPos < $t12ForbiddenPos && $t12ForbiddenPos < $t12LimitPos && $t12BlockedPos < $t12LimitPos
+        && strpos($t12HandlerSrc, "'user blocked'") !== false
+    );
+    check(
+        "Task12 {$t12HandlerName} M7 empty idempotency key 422 (idempotency-required), claim replays stored response",
+        strpos($t12HandlerSrc, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($t12HandlerSrc, "if (\$idemKey === '')") !== false
+        && strpos($t12HandlerSrc, "'idempotency_key_required'") !== false
+        && strpos($t12HandlerSrc, "mini_idempotency_claim(\$pdo, \$actorId, '{$t12Action}', \$idemKey)") !== false
+        && strpos($t12HandlerSrc, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($t12HandlerSrc, 'echo $idem[\'response\'];') !== false
+    );
+    check(
+        "Task12 {$t12HandlerName} idempotency store only on success path (stores_before_echo, single store), supplemental logApiRequest audit (R10)",
+        substr_count($t12HandlerSrc, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($t12HandlerSrc)
+        && strpos($t12HandlerSrc, "mini_idempotency_store(\$pdo, \$actorId, '{$t12Action}', \$idemKey, \$responseJson)") !== false
+        && strpos($t12HandlerSrc, "logApiRequest(\$headers,") !== false
+        && strpos($t12HandlerSrc, "'{$t12Action}')") !== false
+    );
+    check(
+        "Task12 {$t12HandlerName} dispatch {$t12Action} registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($miniapp, "'{$t12Action}' => {$t12HandlerName}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $t12Action) === false
+    );
+    check(
+        "Task12 {$t12HandlerName} id_invoice is trim(mini_scalar_str) token with '' -> 422 invalid and PARAM_STR pin (never int cast)",
+        strpos($t12HandlerSrc, "\$idInvoice = trim(mini_scalar_str(\$data, 'id_invoice'));") !== false
+        && strpos($t12HandlerSrc, "if (\$idInvoice === '')") !== false
+        && strpos(substr($t12HandlerSrc, strpos($t12HandlerSrc, "if (\$idInvoice === '')"), 220), 'http_response_code(422)') !== false
+        && strpos($t12HandlerSrc, "mini_scalar_int(\$data, 'id_invoice'") === false
+        && strpos($t12HandlerSrc, 'PDO::PARAM_STR') !== false
+        && strpos($t12HandlerSrc, 'FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+        && strpos($t12HandlerSrc, 'http_response_code(404)') !== false
+        && strpos($t12HandlerSrc, "'not_found'") !== false
+    );
+}
+$t12M4Success = "\$removedPanel = is_array(\$res) && !empty(\$res['status']) && \$res['status'] !== 'Unsuccessful' && \$res['status'] !== false;";
+$t12M4NotFound = "stripos((string) (\$res['msg'] ?? ''), 'not found') !== false";
+$t12M4Status404 = "stripos((string) (\$res['msg'] ?? ''), '404') !== false";
+$t12RefundableSet = "['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin']";
+check(
+    'Task12 soft remove: M4 predicate (success/not-found/404) gates panel RemoveUser before conditional refundable-set UPDATE, rowCount!==1 -> 409, no addBalance/log_balance_change, frozen {status:removebyadmin}',
+    $serviceRemoveSrc !== ''
+    && strpos($serviceRemoveSrc, '$ManagePanel->RemoveUser($panelName, $invoiceUsername)') !== false
+    && strpos($serviceRemoveSrc, $t12M4Success) !== false
+    && strpos($serviceRemoveSrc, $t12M4NotFound) !== false
+    && strpos($serviceRemoveSrc, $t12M4Status404) !== false
+    && strpos($serviceRemoveSrc, "UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ? AND Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin')") !== false
+    && strpos($serviceRemoveSrc, '$claim->rowCount() !== 1') !== false
+    && strpos($serviceRemoveSrc, 'addBalance(') === false
+    && strpos($serviceRemoveSrc, 'log_balance_change(') === false
+    && strpos($serviceRemoveSrc, "'obj' => ['status' => 'removebyadmin']") !== false
+);
+$t12SoftRemovePos = strpos($serviceRemoveSrc, '$ManagePanel->RemoveUser($panelName, $invoiceUsername)');
+$t12SoftUpdatePos = strpos($serviceRemoveSrc, "UPDATE invoice SET Status = 'removebyadmin'");
+$t12SoftRowCountPos = strpos($serviceRemoveSrc, '$claim->rowCount() !== 1');
+check(
+    'Task12 soft remove panel-first order: RemoveUser < conditional UPDATE, 502 panel_failed between them keeps row, 409 after rowCount check',
+    $t12SoftRemovePos !== false && $t12SoftUpdatePos !== false && $t12SoftRowCountPos !== false
+    && $t12SoftRemovePos < $t12SoftUpdatePos && $t12SoftUpdatePos < $t12SoftRowCountPos
+    && strpos(substr($serviceRemoveSrc, $t12SoftRemovePos, $t12SoftUpdatePos - $t12SoftRemovePos), 'http_response_code(502)') !== false
+    && strpos(substr($serviceRemoveSrc, $t12SoftRemovePos, $t12SoftUpdatePos - $t12SoftRemovePos), "'panel_failed'") !== false
+    && strpos(substr($serviceRemoveSrc, $t12SoftRowCountPos, 400), 'http_response_code(409)') !== false
+);
+$t12RefundBeginPos = strpos($serviceRemoveRefundSrc, '$pdo->beginTransaction();');
+$t12RefundClaimPos = strpos($serviceRemoveRefundSrc, "UPDATE invoice SET Status = 'removebyadmin'");
+$t12RefundRemovePos = strpos($serviceRemoveRefundSrc, '$removeResult = $ManagePanel->RemoveUser($panelName, $invoiceUsername)');
+$t12RefundAddBalancePos = strpos($serviceRemoveRefundSrc, 'addBalance($payerId, $refundAmount);');
+$t12RefundDataUserPos = strpos($serviceRemoveRefundSrc, '$dataUserOut = $ManagePanel->DataUser($panelName, $invoiceUsername)');
+$t12RefundAmountPos = strpos($serviceRemoveRefundSrc, "normalize_non_negative_amount(\$invoiceRow['price_product'] ?? null)");
+check(
+    'Task12 remove+refund RF4 order: beginTransaction < claim UPDATE < RemoveUser < addBalance; bottype-scoped claim (R5 deviation from bot claim)',
+    $serviceRemoveRefundSrc !== ''
+    && $t12RefundBeginPos !== false && $t12RefundClaimPos !== false && $t12RefundRemovePos !== false && $t12RefundAddBalancePos !== false
+    && $t12RefundBeginPos < $t12RefundClaimPos && $t12RefundClaimPos < $t12RefundRemovePos && $t12RefundRemovePos < $t12RefundAddBalancePos
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundClaimPos, 500), "AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($serviceRemoveRefundSrc, "Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin')") !== false
+);
+check(
+    'Task12 remove+refund prechecks pre-transaction: normalized refundable set, DataUser User-not-found -> 404 and Unsuccessful -> 502 before beginTransaction, normalize_non_negative_amount null -> 422 pre-transaction',
+    strpos($serviceRemoveRefundSrc, "\$refundableInvoiceStatuses = {$t12RefundableSet};") !== false
+    && strpos($serviceRemoveRefundSrc, "\$invoiceStatus = strtolower(trim((string) (\$invoiceRow['Status'] ?? '')));") !== false
+    && strpos($serviceRemoveRefundSrc, '!in_array($invoiceStatus, $refundableInvoiceStatuses, true)') !== false
+    && $t12RefundDataUserPos !== false && $t12RefundBeginPos !== false && $t12RefundDataUserPos < $t12RefundBeginPos
+    && strpos($serviceRemoveRefundSrc, "\$dataUserOut['msg'] ?? ''") !== false
+    && strpos($serviceRemoveRefundSrc, "'User not found'") !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundDataUserPos, 700), 'http_response_code(404)') !== false
+    && strpos($serviceRemoveRefundSrc, '($dataUserOut[\'status\'] ?? \'\') == "Unsuccessful"') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundDataUserPos, 1200), 'http_response_code(502)') !== false
+    && $t12RefundAmountPos !== false && $t12RefundAmountPos < $t12RefundBeginPos
+    && strpos($serviceRemoveRefundSrc, 'if ($refundAmount === null)') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundAmountPos, 300), 'http_response_code(422)') !== false
+);
+$t12RefundClaimRowCountPos = strpos($serviceRemoveRefundSrc, '$claim->rowCount() !== 1');
+$t12RefundRemoveUnsuccessfulPos = strpos($serviceRemoveRefundSrc, '($removeResult[\'status\'] ?? \'\') == "Unsuccessful"');
+$t12RefundCatchPos = strpos($serviceRemoveRefundSrc, 'catch (Throwable $refundError)');
+check(
+    'Task12 remove+refund claim rowCount!==1 -> rollback + 409; RemoveUser Unsuccessful -> rollBack before 502 return; throwable catch -> rollBack + 502; commit on success',
+    $t12RefundClaimRowCountPos !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundClaimRowCountPos, 500), '$pdo->rollBack();') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundClaimRowCountPos, 500), 'http_response_code(409)') !== false
+    && $t12RefundRemoveUnsuccessfulPos !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundRemoveUnsuccessfulPos, 500), '$pdo->rollBack();') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundRemoveUnsuccessfulPos, 500), 'http_response_code(502)') !== false
+    && $t12RefundCatchPos !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundCatchPos, 700), '$pdo->rollBack();') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundCatchPos, 700), 'http_response_code(502)') !== false
+    && strpos($serviceRemoveRefundSrc, '$pdo->commit();') !== false
+);
+check(
+    'Task12 remove+refund credit path: locked payer FOR UPDATE + overflow guard, addBalance then log_balance_change refund with actor+id_invoice ref, frozen {status,refunded}',
+    strpos($serviceRemoveRefundSrc, 'SELECT Balance FROM user WHERE id = ? FOR UPDATE') !== false
+    && strpos($serviceRemoveRefundSrc, 'if ($balanceBefore + $refundAmount > 2147483647)') !== false
+    && strpos($serviceRemoveRefundSrc, "log_balance_change((string) \$payerId, \$refundAmount, \$balanceBefore, \$balanceBefore + \$refundAmount, 'refund', 'Service removed and refunded by administrator', \$actorId, \$idInvoice)") !== false
+    && strpos($serviceRemoveRefundSrc, "'obj' => ['status' => 'removebyadmin', 'refunded' => \$refundAmount]") !== false
+    && strpos($serviceRemoveRefundSrc, "'refunded' => \$refundAmount") !== false
+    && strpos($serviceRemoveRefundSrc, "'actor_id' => \$actorId") !== false
+);
+$t12HardRemovePos = strpos($serviceHardDeleteSrc, '$ManagePanel->RemoveUser($panelName, $invoiceUsername)');
+$t12HardDeletePos = strpos($serviceHardDeleteSrc, 'DELETE FROM invoice WHERE id_invoice = ?');
+check(
+    'Task12 hard delete panel-first (never bot orphaning variant): unconditional RemoveUser + M4 before DELETE FROM invoice WHERE id_invoice = ?, 502 row kept between, rowCount!==1 -> 409, bust cache, frozen {deleted:true}',
+    $serviceHardDeleteSrc !== ''
+    && $t12HardRemovePos !== false && $t12HardDeletePos !== false && $t12HardRemovePos < $t12HardDeletePos
+    && strpos($serviceHardDeleteSrc, $t12M4Success) !== false
+    && strpos($serviceHardDeleteSrc, $t12M4NotFound) !== false
+    && strpos($serviceHardDeleteSrc, $t12M4Status404) !== false
+    && strpos(substr($serviceHardDeleteSrc, $t12HardRemovePos, $t12HardDeletePos - $t12HardRemovePos), 'http_response_code(502)') !== false
+    && strpos(substr($serviceHardDeleteSrc, $t12HardRemovePos, $t12HardDeletePos - $t12HardRemovePos), "'panel_failed'") !== false
+    && strpos($serviceHardDeleteSrc, '$stmt->rowCount() !== 1') !== false
+    && strpos($serviceHardDeleteSrc, 'bustPanelDataCache($panelName, $invoiceUsername)') !== false
+    && strpos($serviceHardDeleteSrc, "'obj' => ['deleted' => true]") !== false
+    && strpos($serviceHardDeleteSrc, 'addBalance(') === false
+    && strpos($serviceHardDeleteSrc, "UPDATE invoice SET Status = 'removebyadmin'") === false
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
