@@ -70,6 +70,126 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     step("home", $from_id);
     $setting['pricetime'] = $text;
     update("botsaz", "setting", json_encode($setting), "bot_token", $ApiToken);
+} elseif (preg_match('/^dup_override_(\w+)$/', $datain, $dataget)) {
+    $order_id = $dataget[1];
+    $Confirm_pay = json_encode([
+        'inline_keyboard' => [
+            [],
+            [
+                ['text' => "✅ تایید شده", 'callback_data' => "confirmpaid"],
+            ]
+        ]
+    ]);
+    $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? AND bottype = ?");
+    $stmt->execute([$order_id, $ApiToken]);
+    $Payment_report = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($Payment_report == false) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => "تراکنش حذف شده است",
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    if (in_array(strtolower(trim((string) ($Payment_report['payment_Status'] ?? ''))), ['paid', 'reject', 'rejected', 'expire'], true)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    $format_price_cart = number_format($Payment_report['price']);
+    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
+    $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
+    try {
+        $receiptGate = receipt_paid_gate($order_id, true, $ApiToken);
+        if (!($receiptGate['allowed'] ?? false)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => "⚠️ این رسید، تکراری احتمالی است؛ برای تأیید از دکمه تأیید با وجود تکراری استفاده کنید.",
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            return;
+        }
+        $previousPaymentStatus = $Payment_report['payment_Status'];
+        $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid'
+        WHERE id_order = ?
+          AND bottype = ?
+          AND payment_Status NOT IN ('paid', 'reject', 'rejected', 'expire')");
+        $claim->execute([$order_id, $ApiToken]);
+        clearSelectCache('Payment_report');
+        if ($claim->rowCount() !== 1) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            $textconfrom = "✅. پرداخت توسط ادمین دیگری تایید شده
+👤 شناسه کاربر: <code>{$Balance_id['id']}</code>
+🛒 کد پیگیری پرداخت: {$Payment_report['id_order']}
+⚜️ نام کاربری: @{$Balance_id['username']}
+    💸 مبلغ پرداختی: $format_price_cart تومان
+";
+            Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+            return;
+        }
+        if (!receipt_record_override($order_id, (string)$from_id, $ApiToken, true)) {
+            error_log('vpnbot-duplicate-override record_override failed order=' . $order_id . ' admin=' . $from_id . '; payment claimed but not delivered');
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => "⚠️ این رسید، تکراری احتمالی است؛ برای تأیید از دکمه تأیید با وجود تکراری استفاده کنید.",
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            return;
+        }
+        $directPaymentResult = DirectPaymentbot($order_id);
+        if (!is_array($directPaymentResult) || empty($directPaymentResult['ok'])) {
+            $rollback = $pdo->prepare("UPDATE Payment_report SET payment_Status = ?
+            WHERE id_order = ?
+              AND bottype = ?
+              AND payment_Status = 'paid'");
+            $rollback->execute([$previousPaymentStatus, $order_id, $ApiToken]);
+            clearSelectCache('Payment_report');
+            mirzaReportCriticalError('vpnbot_payment', 'order=' . $order_id . ' credit failed; rolled back to ' . $previousPaymentStatus);
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => "❌ واریز موجودی انجام نشد. پرداخت به حالت قبل بازگشت؛ لطفاً دوباره تلاش کنید.",
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            return;
+        }
+        $Payment_report['price'] = number_format($Payment_report['price']);
+        $text_report = "📣 نماینده رسیبد پرداخت کارت به کارت را تایید کرد.
+
+اطلاعات :
+👤آیدی عددی  ادمین تایید کننده : $from_id
+💰 مبلغ پرداخت : {$Payment_report['price']}
+👤 ایدی عددی کاربر : <code>{$Payment_report['id_user']}</code>
+👤 نام کاربری کاربر : @{$Balance_id['username']}
+        کد پیگیری پرداحت : $order_id";
+        if (strlen($settingmain['Channel_Report']) > 0) {
+            telegram('sendmessage', [
+                'chat_id' => $settingmain['Channel_Report'],
+                'message_thread_id' => $paymentreports,
+                'text' => $text_report,
+                'parse_mode' => "HTML"
+            ]);
+        }
+        update("user", "Processing_value_one", "none", "id", $Balance_id['id']);
+        update("user", "Processing_value_tow", "none", "id", $Balance_id['id']);
+        update("user", "Processing_value_four", "none", "id", $Balance_id['id']);
+    } finally {
+        if ($receiptGateLockHeld) {
+            receipt_lock_release('mirza_receipt_gate');
+        }
+    }
 } elseif (preg_match('/Confirm_pay_(\w+)/', $datain, $dataget)) {
     $order_id = $dataget[1];
     $Confirm_pay = json_encode([
@@ -95,6 +215,43 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     $format_price_cart = number_format($Payment_report['price']);
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
     $previousPaymentStatus = $Payment_report['payment_Status'];
+    $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
+    try {
+        $receiptGate = receipt_paid_gate($order_id, false, $ApiToken);
+        if (!($receiptGate['allowed'] ?? false)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => "⚠️ این رسید، تکراری احتمالی است؛ برای تأیید از دکمه تأیید با وجود تکراری استفاده کنید.",
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            if (!is_array($receiptGate['match'] ?? null)) {
+                $receiptGate['match'] = [];
+            }
+            $duplicatePriorOrderId = $receiptGate['match']['order_id'] ?? '';
+            $priorRow = [];
+            if (is_string($duplicatePriorOrderId) && $duplicatePriorOrderId !== '') {
+                $priorStmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? AND bottype = ?");
+                $priorStmt->execute([$duplicatePriorOrderId, $ApiToken]);
+                $priorFetched = $priorStmt->fetch(PDO::FETCH_ASSOC);
+                if (is_array($priorFetched)) {
+                    $priorRow = $priorFetched;
+                }
+            }
+            receipt_send_prior_preview($from_id, $priorRow, $ApiToken, $ApiToken);
+            $duplicateKeyboard = json_encode([
+                'inline_keyboard' => [
+                    [
+                        ['text' => "✅ تأیید با وجود رسید تکراری احتمالی", 'callback_data' => "dup_override_" . $order_id],
+                    ],
+                    [
+                        ['text' => '❌', 'callback_data' => "reject_pay_" . $order_id],
+                    ]
+                ]
+            ]);
+            sendmessage($from_id, receipt_render_duplicate_warning($receiptGate['match'], "⚠️ رسید تکراری احتمالی:\nشماره سفارش قبلی: %s\nشناسه کاربر قبلی: %s\nوضعیت قبلی: %s\nنوع تطابق: %s\nفاصله: %s\nزمان تشخیص: %s"), $duplicateKeyboard, 'HTML');
+            return;
+        }
     $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid'
         WHERE id_order = ?
           AND bottype = ?
@@ -154,6 +311,11 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     update("user", "Processing_value_one", "none", "id", $Balance_id['id']);
     update("user", "Processing_value_tow", "none", "id", $Balance_id['id']);
     update("user", "Processing_value_four", "none", "id", $Balance_id['id']);
+    } finally {
+        if ($receiptGateLockHeld) {
+            receipt_lock_release('mirza_receipt_gate');
+        }
+    }
 } elseif (preg_match('/reject_pay_(\w+)/', $datain, $datagetr)) {
     $id_order = $datagetr[1];
     $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? AND bottype = ?");

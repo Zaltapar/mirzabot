@@ -371,5 +371,24 @@ check('task10 cron blocked path logs and skips row', $cronBlockedSlice10 !== ''
     && strpos($cronSrc10, 'if ($skipRow)') !== false
     && strpos(substr($cronSrc10, strpos($cronSrc10, 'if ($skipRow)'), 80), 'continue;') !== false);
 
+// Task 11: vpnbot admin dup_override_ in both copies.
+foreach ([
+    'vpnbot Default admin' => __DIR__ . '/../vpnbot/Default/admin.php',
+    'vpnbot update admin' => __DIR__ . '/../vpnbot/update/admin.php',
+] as $label11 => $path11) {
+    $src11 = file_get_contents($path11);
+    check($label11 . ' readable', is_string($src11) && $src11 !== '');
+    $src11 = is_string($src11) ? $src11 : '';
+    check($label11 . ' contains dup_override_', strpos($src11, 'dup_override_') !== false);
+    $dupPos11 = strpos($src11, "preg_match('/^dup_override_(\\w+)\$/'");
+    $confPos11 = strpos($src11, "preg_match('/Confirm_pay_(\\w+)/'");
+    check($label11 . ' dup_override_ branch before Confirm_pay_', $dupPos11 !== false && $confPos11 !== false && $dupPos11 < $confPos11);
+    $dupBranch11 = ($dupPos11 !== false && $confPos11 !== false && $confPos11 > $dupPos11) ? substr($src11, $dupPos11, $confPos11 - $dupPos11) : '';
+    check($label11 . ' dup_override_ gate override true and record before credit', $dupBranch11 !== ''
+        && strpos($dupBranch11, "receipt_paid_gate(\$order_id, true, \$ApiToken)") !== false
+        && strpos($dupBranch11, "receipt_record_override(\$order_id, (string)\$from_id, \$ApiToken, true)") !== false
+        && strpos($dupBranch11, "receipt_record_override(\$order_id, (string)\$from_id, \$ApiToken, true)") < strpos($dupBranch11, 'DirectPaymentbot($order_id)'));
+}
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);
