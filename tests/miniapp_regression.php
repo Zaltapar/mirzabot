@@ -3195,5 +3195,98 @@ foreach (['admin.title', 'admin.subtitle', 'admin.notAdminTitle', 'admin.notAdmi
     check("Task17 i18n defines {$t17Key} in every shipped dictionary", substr_count($i18n17, "'{$t17Key}'") >= 2);
 }
 
+// --- Task 18: admin section components (Phase 1 domains) ---
+$adminOverview18 = src($root . '/app-src/src/components/admin/admin-overview.tsx');
+$adminUsers18 = src($root . '/app-src/src/components/admin/admin-users.tsx');
+$adminUserDetail18 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+$adminServices18 = src($root . '/app-src/src/components/admin/admin-services.tsx');
+$adminServiceDetail18 = src($root . '/app-src/src/components/admin/admin-service-detail.tsx');
+$adminReceipts18 = src($root . '/app-src/src/components/admin/admin-receipts.tsx');
+$adminRemoveRequests18 = src($root . '/app-src/src/components/admin/admin-remove-requests.tsx');
+$adminScreen18 = src($root . '/app-src/src/screens/admin.tsx');
+$i18n18 = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['admin-overview.tsx' => $adminOverview18, 'admin-users.tsx' => $adminUsers18, 'admin-user-detail.tsx' => $adminUserDetail18, 'admin-services.tsx' => $adminServices18, 'admin-service-detail.tsx' => $adminServiceDetail18, 'admin-receipts.tsx' => $adminReceipts18, 'admin-remove-requests.tsx' => $adminRemoveRequests18] as $t18File => $t18Src) {
+    check("Task18 component {$t18File} exists", $t18Src !== '');
+}
+check('Task18 admin-overview uses useAdminStats with pending_receipts card linking to Payments tab',
+    strpos($adminOverview18, 'useAdminStats') !== false
+    && strpos($adminOverview18, 'pending_receipts') !== false
+    && strpos($adminOverview18, 'onOpenPayments') !== false
+    && strpos($adminOverview18, 'export function AdminOverview') !== false
+);
+check('Task18 admin-users searches q/phone/uuid via useAdminUsers, pages handle pages === 0, opens detail sheet',
+    strpos($adminUsers18, 'useAdminUsers') !== false
+    && strpos($adminUsers18, 'phone') !== false
+    && strpos($adminUsers18, 'uuid') !== false
+    && strpos($adminUsers18, 'pages === 0') !== false
+    && strpos($adminUsers18, 'AdminUserDetailSheet') !== false
+    && strpos($adminUsers18, 'export function AdminUsers') !== false
+);
+foreach (['adminUserBalanceAdjust', 'adminBalanceManualCredit', 'adminUserBlock', 'adminUserVerify', 'adminUserConfirmPhone', 'adminUserAffiliatesRemove', 'adminUserLocationLimit', 'adminUserHidePanel', 'adminUserSendMessage'] as $t18UserFn) {
+    check("Task18 admin-user-detail imports {$t18UserFn}", strpos($adminUserDetail18, $t18UserFn) !== false);
+}
+check('Task18 admin-user-detail gates ops behind ConfirmSheet, displays hide_panel null without a boolean toggle, collects panel_name',
+    strpos($adminUserDetail18, 'ConfirmSheet') !== false
+    && strpos($adminUserDetail18, 'hide_panel ??') !== false
+    && strpos($adminUserDetail18, '!!detail.data.hide_panel') === false
+    && strpos($adminUserDetail18, 'Boolean(detail.data.hide_panel)') === false
+    && strpos($adminUserDetail18, 'admin-hide-panel-name') !== false
+    && strpos($adminUserDetail18, 'export function AdminUserDetailSheet') !== false
+);
+check('Task18 admin-user-detail passes positional placeholders plus the stored attempt key to balance adjust',
+    strpos($adminUserDetail18, 'adminUserBalanceAdjust(v.targetUserId, v.direction, v.amount, v.reason, keys.attemptKey(') !== false
+);
+foreach (['adminServiceExtend', 'adminServiceDisable', 'adminServiceRemove', 'adminServiceRemoveRefund', 'adminServiceHardDelete'] as $t18SvcFn) {
+    check("Task18 admin-service-detail imports {$t18SvcFn}", strpos($adminServiceDetail18, $t18SvcFn) !== false);
+}
+check('Task18 admin-service-detail destructive ops use ConfirmSheet destructive with refund amount from detail price',
+    substr_count($adminServiceDetail18, 'destructive') >= 3
+    && strpos($adminServiceDetail18, 'admin.removeRefundDesc') !== false
+    && strpos($adminServiceDetail18, 'detail.data.price') !== false
+    && strpos($adminServiceDetail18, 'export function AdminServiceDetailSheet') !== false
+);
+check('Task18 admin-services searches via useAdminServices, handles pages === 0, mounts remove-requests sub-section',
+    strpos($adminServices18, 'useAdminServices') !== false
+    && strpos($adminServices18, 'pages === 0') !== false
+    && strpos($adminServices18, 'AdminRemoveRequestsSection') !== false
+    && strpos($adminServices18, 'export function AdminServices') !== false
+);
+check('Task18 admin-receipts uses confirm/reject/override mutations with positional reject reason plus attempt key',
+    strpos($adminReceipts18, 'adminReceiptConfirm') !== false
+    && strpos($adminReceipts18, 'adminReceiptReject(v.receiptId, v.reason, keys.attemptKey(') !== false
+    && strpos($adminReceipts18, 'adminReceiptOverride') !== false
+    && strpos($adminReceipts18, 'ConfirmSheet') !== false
+    && strpos($adminReceipts18, 'pages === 0') !== false
+    && strpos($adminReceipts18, 'export function AdminReceipts') !== false
+);
+check('Task18 admin-remove-requests decides via adminRemoveRequestDecide with options placeholder plus attempt key and refund-amount copy',
+    strpos($adminRemoveRequests18, 'adminRemoveRequestDecide(v.idInvoice, v.decision, v.options, keys.attemptKey(') !== false
+    && strpos($adminRemoveRequests18, 'ConfirmSheet') !== false
+    && strpos($adminRemoveRequests18, 'admin.decideDescApproveRefund') !== false
+    && strpos($adminRemoveRequests18, 'pages === 0') !== false
+    && strpos($adminRemoveRequests18, 'export function AdminRemoveRequestsSection') !== false
+);
+foreach (['user-detail' => $adminUserDetail18, 'service-detail' => $adminServiceDetail18, 'receipts' => $adminReceipts18, 'remove-requests' => $adminRemoveRequests18] as $t18Name => $t18Src) {
+    check("Task18 {$t18Name} stores one attempt key via persistentIdempotencyKey (never newIdempotencyKey in components) and invalidates admin + userInfo",
+        strpos($t18Src, 'persistentIdempotencyKey(') !== false
+        && strpos($t18Src, 'clearIdempotencyKey(') !== false
+        && strpos($t18Src, 'beginAttempt(') !== false
+        && strpos($t18Src, 'attemptKey(') !== false
+        && strpos($t18Src, 'newIdempotencyKey') === false
+        && strpos($t18Src, "queryKey: ['admin']") !== false
+        && strpos($t18Src, 'queryKeys.userInfo') !== false
+    );
+}
+check('Task18 admin.tsx mounts the four real sections per tab with overview pending-receipts link to payments',
+    strpos($adminScreen18, '<AdminOverview') !== false
+    && strpos($adminScreen18, '<AdminUsers') !== false
+    && strpos($adminScreen18, '<AdminServices') !== false
+    && strpos($adminScreen18, '<AdminReceipts') !== false
+    && strpos($adminScreen18, "onOpenPayments={() => setTab('payments')}") !== false
+);
+foreach (['admin.revenue', 'admin.servicesActive', 'admin.pendingReceipts', 'admin.searchUsers', 'admin.searchPhone', 'admin.searchUuid', 'admin.usersEmpty', 'admin.usersEmptyDesc', 'admin.userTitle', 'admin.affiliatesCount', 'admin.locationLimit', 'admin.hidePanel', 'admin.panelName', 'admin.hideAction', 'admin.showAction', 'admin.balanceAdjust', 'admin.directionAdd', 'admin.directionDeduct', 'admin.directionZero', 'admin.amount', 'admin.reason', 'admin.reasonOptional', 'admin.manualCredit', 'admin.blockUser', 'admin.unblockUser', 'admin.verifyUser', 'admin.unverifyUser', 'admin.confirmPhone', 'admin.removeAffiliates', 'admin.sendMessage', 'admin.messageText', 'admin.messagePlaceholder', 'admin.operationDone', 'admin.balanceAdjustDesc', 'admin.manualCreditDesc', 'admin.blockDesc', 'admin.unblockDesc', 'admin.verifyDesc', 'admin.unverifyDesc', 'admin.confirmPhoneDesc', 'admin.removeAffiliatesDesc', 'admin.hidePanelDesc', 'admin.serviceExtend', 'admin.days', 'admin.extendInvalid', 'admin.disableService', 'admin.enableService', 'admin.disableDesc', 'admin.enableDesc', 'admin.removeService', 'admin.removeDesc', 'admin.removeRefund', 'admin.removeRefundDesc', 'admin.hardDelete', 'admin.hardDeleteDesc', 'admin.serviceTitle', 'admin.searchServices', 'admin.statusFilter', 'admin.servicesEmpty', 'admin.servicesEmptyDesc', 'admin.removeRequests', 'admin.removeRequestsEmpty', 'admin.removeRequestsEmptyDesc', 'admin.decide', 'admin.decideApprove', 'admin.decideReject', 'admin.refundWithCredit', 'admin.manualRefundAmount', 'admin.decideDescApproveRefund', 'admin.decideDescApprove', 'admin.decideDescApproveRefundGeneric', 'admin.decideDescReject', 'admin.receiptsEmpty', 'admin.receiptsEmptyDesc', 'admin.confirmReceipt', 'admin.rejectReceipt', 'admin.overrideReceipt', 'admin.confirmReceiptDesc', 'admin.rejectReceiptDesc', 'admin.overrideReceiptDesc', 'admin.reasonRequired', 'admin.panelNameRequired', 'admin.userPayments', 'admin.balanceLog', 'admin.paymentsEmpty', 'admin.balanceLogEmpty', 'admin.soldAt', 'admin.location'] as $t18Key) {
+    check("Task18 i18n defines {$t18Key} in every shipped dictionary", substr_count($i18n18, "'{$t18Key}'") >= 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

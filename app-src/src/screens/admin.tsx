@@ -8,6 +8,10 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 
+import { AdminOverview } from '../components/admin/admin-overview'
+import { AdminReceipts } from '../components/admin/admin-receipts'
+import { AdminServices } from '../components/admin/admin-services'
+import { AdminUsers } from '../components/admin/admin-users'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { EmptyState, ErrorState, ListSkeleton } from '../components/ui/state'
@@ -94,13 +98,13 @@ export function AdminScreen() {
 
           <div role="tabpanel" className="mt-3">
             {tab === 'overview' ? (
-              <EmptyState icon={LayoutDashboard} title={t('admin.tabOverview')} />
+              <AdminOverview onOpenPayments={() => setTab('payments')} />
             ) : tab === 'users' ? (
-              <EmptyState icon={Users} title={t('admin.tabUsers')} />
+              <AdminUsers />
             ) : tab === 'orders' ? (
-              <EmptyState icon={Package} title={t('admin.tabOrders')} />
+              <AdminServices />
             ) : tab === 'payments' ? (
-              <EmptyState icon={Wallet} title={t('admin.tabPayments')} />
+              <AdminReceipts />
             ) : null}
           </div>
         </>
