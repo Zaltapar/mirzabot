@@ -1582,7 +1582,7 @@ check(
 // --- Task 9: admin balance adjust (add/deduct/zero) + manual credit (M7 money ops) ---
 $adminBotSrc = src($root . '/admin.php');
 $balanceAdjustSrc = between($miniapp, 'function mini_admin_user_balance_adjust', 'function mini_admin_balance_manual_credit');
-$manualCreditSrc = between($miniapp, 'function mini_admin_balance_manual_credit', 'function mini_agent_overview');
+$manualCreditSrc = between($miniapp, 'function mini_admin_balance_manual_credit', 'function mini_admin_user_block');
 check('Task9 mini_admin_user_balance_adjust handler exists', $balanceAdjustSrc !== '');
 check('Task9 mini_admin_balance_manual_credit handler exists', $manualCreditSrc !== '');
 $task9HandlerSrcs = [
@@ -1756,6 +1756,219 @@ check(
     && strpos($manualDeductFnSrc, "'code' => 'not_enough'") !== false
     && strpos($manualDeductFnSrc, "'low balance by admin'") !== false
     && strpos($manualDeductFnSrc, "log_balance_change(\$targetId, -\$amount, \$before, \$after, 'manual', \$reason, \$actorId, \$randomString)") !== false
+);
+
+// --- Task 10: admin user ops (block/verify/confirm-phone/affiliates/location-limit/hide-panel/send-message) ---
+// Per-action writes clone the bot branches recorded in inventory §I.2-§I.6:
+// block acceptblock_/unbanuserr_ (admin.php:4482,4537-4538), verify verify_/
+// unverify- (4504,4509: user.verify '1'/'0' — NOT number; the plan Step 1
+// parenthetical conflated verify with confirmnumber_), confirm-phone
+// confirmnumber_ (4544: number='confrim number by admin' verbatim sic),
+// affiliates bulk removeaffiliateuser- (4650-4654), location-limit
+// getlimitchangenewbyuser (10618: user.limitchangeloc), hide-panel
+// getuserhide/getuserhideforremove (9034-9036,9061-9067: marzban_panel.
+// hide_user JSON list, panel_name required per inventory amendment (1)),
+// send-message sendmessageuser_ (1725-1781: direct DM, no DB row).
+$blockSrc = between($miniapp, 'function mini_admin_user_block', 'function mini_admin_user_verify');
+$verifySrc = between($miniapp, 'function mini_admin_user_verify', 'function mini_admin_user_confirm_phone');
+$confirmPhoneSrc = between($miniapp, 'function mini_admin_user_confirm_phone', 'function mini_admin_user_affiliates_remove');
+$affiliatesSrc = between($miniapp, 'function mini_admin_user_affiliates_remove', 'function mini_admin_user_location_limit');
+$locationSrc = between($miniapp, 'function mini_admin_user_location_limit', 'function mini_admin_user_hide_panel');
+$hidePanelSrc = between($miniapp, 'function mini_admin_user_hide_panel', 'function mini_admin_user_send_message');
+$sendMsgSrc = between($miniapp, 'function mini_admin_user_send_message', 'function mini_agent_overview');
+$task10HandlerSrcs = [
+    'mini_admin_user_block' => $blockSrc,
+    'mini_admin_user_verify' => $verifySrc,
+    'mini_admin_user_confirm_phone' => $confirmPhoneSrc,
+    'mini_admin_user_affiliates_remove' => $affiliatesSrc,
+    'mini_admin_user_location_limit' => $locationSrc,
+    'mini_admin_user_hide_panel' => $hidePanelSrc,
+    'mini_admin_user_send_message' => $sendMsgSrc,
+];
+$task10Actions = [
+    'mini_admin_user_block' => 'admin_user_block',
+    'mini_admin_user_verify' => 'admin_user_verify',
+    'mini_admin_user_confirm_phone' => 'admin_user_confirm_phone',
+    'mini_admin_user_affiliates_remove' => 'admin_user_affiliates_remove',
+    'mini_admin_user_location_limit' => 'admin_user_location_limit',
+    'mini_admin_user_hide_panel' => 'admin_user_hide_panel',
+    'mini_admin_user_send_message' => 'admin_user_send_message',
+];
+$task10WriteNeedles = [
+    'mini_admin_user_block' => ['UPDATE user SET User_Status'],
+    'mini_admin_user_verify' => ['UPDATE user SET verify'],
+    'mini_admin_user_confirm_phone' => ['UPDATE user SET number'],
+    'mini_admin_user_affiliates_remove' => ['UPDATE user SET affiliatescount'],
+    'mini_admin_user_location_limit' => ['UPDATE user SET limitchangeloc'],
+    'mini_admin_user_hide_panel' => ['UPDATE marzban_panel SET hide_user'],
+    'mini_admin_user_send_message' => ["sendmessage(\$targetId, \$text, null, 'HTML')"],
+];
+foreach ($task10HandlerSrcs as $handlerName => $handlerSrc) {
+    $task10Action = $task10Actions[$handlerName];
+    check("Task10 {$handlerName} handler exists", $handlerSrc !== '');
+    $t10MethodPos = strpos($handlerSrc, "if (\$method !== 'POST')");
+    $t10CtxPos = strpos($handlerSrc, '$ctx = mini_admin_context();');
+    $t10ForbiddenPos = strpos($handlerSrc, 'http_response_code(403)');
+    $t10BlockedPos = strpos($handlerSrc, "\$ctx['user']['User_Status']");
+    $t10LimitPos = strpos($handlerSrc, 'http_response_code(402)');
+    check(
+        "Task10 {$handlerName} method-first POST check with obj precedes mini_admin_context",
+        $handlerSrc !== ''
+        && $t10MethodPos !== false && $t10CtxPos !== false && $t10MethodPos < $t10CtxPos
+        && strpos($handlerSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    );
+    check(
+        "Task10 {$handlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($handlerSrc, 'if (!$ctx)') !== false
+        && strpos($handlerSrc, "'not_admin'") !== false
+        && strpos($handlerSrc, "'obj' => []") !== false
+        && $t10CtxPos !== false && $t10ForbiddenPos !== false && $t10LimitPos !== false && $t10BlockedPos !== false
+        && $t10CtxPos < $t10ForbiddenPos && $t10ForbiddenPos < $t10LimitPos && $t10BlockedPos < $t10LimitPos
+        && strpos($handlerSrc, "'user blocked'") !== false
+    );
+    check(
+        "Task10 {$handlerName} M7 empty idempotency key 422s before any write, claim replays stored response (uniform, all seven)",
+        strpos($handlerSrc, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($handlerSrc, "if (\$idemKey === '')") !== false
+        && strpos($handlerSrc, "'idempotency_key_required'") !== false
+        && strpos($handlerSrc, "mini_idempotency_claim(\$pdo, \$actorId, '{$task10Action}', \$idemKey)") !== false
+        && strpos($handlerSrc, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($handlerSrc, 'echo $idem[\'response\'];') !== false
+    );
+    $t10Key422Pos = strpos($handlerSrc, "'idempotency_key_required'");
+    $t10FirstWritePos = false;
+    foreach ($task10WriteNeedles[$handlerName] as $t10WriteNeedle) {
+        $t10WriteAt = strpos($handlerSrc, $t10WriteNeedle);
+        if ($t10WriteAt !== false) {
+            $t10FirstWritePos = $t10FirstWritePos === false ? $t10WriteAt : min($t10FirstWritePos, $t10WriteAt);
+        }
+    }
+    check(
+        "Task10 {$handlerName} empty-key 422 precedes first write call",
+        $t10Key422Pos !== false && $t10FirstWritePos !== false && $t10Key422Pos < $t10FirstWritePos
+    );
+    check(
+        "Task10 {$handlerName} idempotency store only on success path (stores_before_echo, single store)",
+        substr_count($handlerSrc, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($handlerSrc)
+        && strpos($handlerSrc, "mini_idempotency_store(\$pdo, \$actorId, '{$task10Action}', \$idemKey, \$responseJson)") !== false
+    );
+    check(
+        "Task10 {$handlerName} positive target_user_id (422 invalid), fresh existence 404 not_found",
+        strpos($handlerSrc, "\$targetUserId = mini_scalar_int(\$data, 'target_user_id', 0);") !== false
+        && strpos($handlerSrc, 'if ($targetUserId <= 0)') !== false
+        && strpos($handlerSrc, 'http_response_code(422)') !== false
+        && strpos($handlerSrc, "'invalid'") !== false
+        && strpos($handlerSrc, 'http_response_code(404)') !== false
+        && strpos($handlerSrc, "'not_found'") !== false
+    );
+    check(
+        "Task10 {$handlerName} dispatch {$task10Action} registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($miniapp, "'{$task10Action}' => {$handlerName}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $task10Action) === false
+    );
+}
+check(
+    'Task10 bot source pins: acceptblock_ block, unbanuserr_ Active + single-space description_blocking, verify_/unverify- 1/0, confirmnumber_ sentinel',
+    strpos($adminBotSrc, 'update("user", "User_Status", "block", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "User_Status", "Active", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "description_blocking", " ", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "verify", "1", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "verify", "0", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "number", "confrim number by admin", "id", $iduser)') !== false
+);
+check(
+    'Task10 bot source pins: removeaffiliateuser- bulk writes, limitchangeloc write, getuserhide hide_user append, sendmessageuser_ direct sendmessage',
+    strpos($adminBotSrc, 'update("user", "affiliatescount", "0", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "affiliates", "0", "affiliates", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "limitchangeloc", $text, "id", $userdate[\'id_user\'])') !== false
+    && strpos($adminBotSrc, 'update("marzban_panel", "hide_user", $hideuserid, "name_panel", $user[\'Processing_value\'])') !== false
+    && strpos($adminBotSrc, "sendmessage(\$userdata['iduser'], \$textsendadmin, null, 'HTML')") !== false
+);
+$userTableSrc10 = src($root . '/db/tables/user.php');
+check(
+    'Task10 user columns verified in db/tables/user.php (User_Status, verify, number, affiliates, affiliatescount, limitchangeloc, description_blocking)',
+    strpos($userTableSrc10, 'User_Status') !== false
+    && strpos($userTableSrc10, 'verify') !== false
+    && strpos($userTableSrc10, 'description_blocking') !== false
+    && strpos($userTableSrc10, 'limitchangeloc') !== false
+    && strpos($userTableSrc10, 'affiliatescount') !== false
+    && strpos(src($root . '/db/tables/marzban_panel.php'), 'hide_user') !== false
+);
+check(
+    'Task10 block: scalar-presence + FILTER_VALIDATE_BOOLEAN parse, block/Active values, unblock resets description_blocking to single space, prepared UPDATEs, rowCount race guard, clearSelectCache user, {user_status} obj',
+    strpos($blockSrc, "is_scalar(\$data['block'] ?? null)") !== false
+    && strpos($blockSrc, "filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($blockSrc, 'if ($block === null)') !== false
+    && strpos($blockSrc, "\$userStatus = \$block ? 'block' : 'Active';") !== false
+    && strpos($blockSrc, "UPDATE user SET User_Status = :user_status WHERE id = :target_user_id") !== false
+    && strpos($blockSrc, "UPDATE user SET User_Status = :user_status, description_blocking = ' ' WHERE id = :target_user_id") !== false
+    && strpos($blockSrc, 'if ($stmt->rowCount() !== 1)') !== false
+    && strpos($blockSrc, "clearSelectCache('user')") !== false
+    && strpos($blockSrc, "'obj' => ['user_status' => \$userStatus]") !== false
+    && between($miniapp, 'acceptblock_', 'function mini_admin_user_block') !== ''
+);
+check(
+    'Task10 verify: writes user.verify 1/0 only (never number), returns frozen {number} as the unchanged current number',
+    strpos($verifySrc, "is_scalar(\$data['verified'] ?? null)") !== false
+    && strpos($verifySrc, "filter_var(mini_scalar_str(\$data, 'verified'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($verifySrc, 'if ($verified === null)') !== false
+    && strpos($verifySrc, "\$verifyValue = \$verified ? '1' : '0';") !== false
+    && strpos($verifySrc, "UPDATE user SET verify = :verify WHERE id = :target_user_id") !== false
+    && strpos($verifySrc, 'SET number') === false
+    && strpos($verifySrc, "'obj' => ['number' => \$number]") !== false
+    && strpos($verifySrc, "clearSelectCache('user')") !== false
+);
+check(
+    'Task10 confirm-phone: writes verbatim sentinel number=confrim number by admin via prepared UPDATE, returns {number} sentinel',
+    strpos($confirmPhoneSrc, "\$confirmedNumber = 'confrim number by admin';") !== false
+    && strpos($confirmPhoneSrc, "UPDATE user SET number = :number WHERE id = :target_user_id") !== false
+    && strpos($confirmPhoneSrc, "'obj' => ['number' => \$confirmedNumber]") !== false
+    && strpos($confirmPhoneSrc, "clearSelectCache('user')") !== false
+);
+check(
+    'Task10 affiliates-remove: bulk semantics only (count=0 by id, detach by affiliates=id), no single-detach decrement, supplemental audit without payload, {affiliatescount:0}',
+    strpos($affiliatesSrc, "UPDATE user SET affiliatescount = '0' WHERE id = :target_user_id") !== false
+    && strpos($affiliatesSrc, "UPDATE user SET affiliates = '0' WHERE affiliates = :target_user_id") !== false
+    && strpos($affiliatesSrc, 'affiliatescount - 1') === false
+    && strpos($affiliatesSrc, '$pdo->beginTransaction();') !== false
+    && strpos($affiliatesSrc, '$pdo->commit();') !== false
+    && strpos($affiliatesSrc, "logApiRequest(\$headers, ['target_user_id' => \$targetId, 'actor_id' => \$actorId], 'admin_user_affiliates_remove')") !== false
+    && strpos($affiliatesSrc, "'obj' => ['affiliatescount' => 0]") !== false
+    && strpos($affiliatesSrc, "clearSelectCache('user')") !== false
+);
+check(
+    'Task10 location-limit: presence-checked limit>=0 (422 invalid), writes user.limitchangeloc verbatim, {limit} obj',
+    strpos($locationSrc, "is_scalar(\$data['limit'] ?? null)") !== false
+    && strpos($locationSrc, "\$limit = mini_scalar_int(\$data, 'limit', 0);") !== false
+    && strpos($locationSrc, 'if ($limit < 0)') !== false
+    && strpos($locationSrc, "UPDATE user SET limitchangeloc = :limit WHERE id = :target_user_id") !== false
+    && strpos($locationSrc, "'obj' => ['limit' => \$limit]") !== false
+    && strpos($locationSrc, "clearSelectCache('user')") !== false
+);
+check(
+    'Task10 hide-panel: panel_name required (422 when empty), marzban_panel.hide_user JSON dedupe-append/remove, prepared UPDATE by name_panel, {hidden} obj, cache clear marzban_panel',
+    strpos($hidePanelSrc, "\$panelName = trim(mini_scalar_str(\$data, 'panel_name'));") !== false
+    && strpos($hidePanelSrc, "if (\$panelName === '')") !== false
+    && strpos($hidePanelSrc, 'SELECT name_panel, hide_user FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1') !== false
+    && strpos($hidePanelSrc, "filter_var(mini_scalar_str(\$data, 'hidden'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($hidePanelSrc, 'if ($hidden === null)') !== false
+    && strpos($hidePanelSrc, 'in_array($targetIdStr, $hiddenListNormalized, true)') !== false
+    && strpos($hidePanelSrc, 'if ($hiddenListNormalized !== $originalList)') !== false
+    && strpos($hidePanelSrc, "UPDATE marzban_panel SET hide_user = :hide_user WHERE name_panel = :panel_name") !== false
+    && strpos($hidePanelSrc, "'obj' => ['hidden' => \$hidden]") !== false
+    && strpos($hidePanelSrc, "clearSelectCache('marzban_panel')") !== false
+);
+check(
+    'Task10 send-message: text<=4096 (422 over/empty), bot sendmessage helper call, 502 send_failed without store on failure, body never logged (no logApiRequest in handler), {sent:true}',
+    strpos($sendMsgSrc, "\$text = mini_scalar_str(\$data, 'text');") !== false
+    && strpos($sendMsgSrc, '4096') !== false
+    && strpos($sendMsgSrc, "if (\$textLength > 4096)") !== false
+    && strpos($sendMsgSrc, "sendmessage(\$targetId, \$text, null, 'HTML')") !== false
+    && strpos($sendMsgSrc, "'send_failed'") !== false
+    && strpos($sendMsgSrc, 'http_response_code(502)') !== false
+    && strpos($sendMsgSrc, 'logApiRequest') === false
+    && strpos($sendMsgSrc, "'obj' => ['sent' => true]") !== false
+    && strpos($sendMsgSrc, 'mini_idempotency_store($pdo,') > strpos($sendMsgSrc, "sendmessage(\$targetId, \$text, null, 'HTML')")
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";

@@ -4063,6 +4063,668 @@ function mini_admin_balance_manual_credit(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * admin_user_block clones the bot block/unblock writes: acceptblock_
+ * (admin.php:4482) writes User_Status='block'; unbanuserr_ (admin.php:4537-4538)
+ * writes User_Status='Active' and resets description_blocking to a single
+ * space. The bot prompt guards (already blocked / already Active) are
+ * wizard-entry feedback, so this JSON handler performs the idempotent set
+ * instead; the block-description wizard step has no frozen payload and is
+ * not written here.
+ */
+function mini_admin_user_block(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_block', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!is_scalar($data['block'] ?? null)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $block = filter_var(mini_scalar_str($data, 'block'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    if ($block === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $userStatus = $block ? 'block' : 'Active';
+    if ($block) {
+        $stmt = $pdo->prepare('UPDATE user SET User_Status = :user_status WHERE id = :target_user_id');
+    } else {
+        $stmt = $pdo->prepare("UPDATE user SET User_Status = :user_status, description_blocking = ' ' WHERE id = :target_user_id");
+    }
+    $stmt->bindValue(':user_status', $userStatus, PDO::PARAM_STR);
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        // Race guard: no CLIENT_FOUND_ROWS is configured, so rowCount 0 with a
+        // live row means the value was already set; only a vanished row is 404.
+        $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        if ($checkStmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+    }
+    clearSelectCache('user');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['user_status' => $userStatus]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_block', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_user_verify clones verify_ (admin.php:4504, writes user.verify='1')
+ * and unverify- (admin.php:4509, writes user.verify='0'). The frozen obj is
+ * {number}: it returns the target's current number unchanged, because the
+ * bot verify branches never touch the number column (the confirmed-by-admin
+ * number sentinel belongs to confirmnumber_, see below).
+ */
+function mini_admin_user_verify(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_verify', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!is_scalar($data['verified'] ?? null)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $verified = filter_var(mini_scalar_str($data, 'verified'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    if ($verified === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id, number FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    $targetRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($targetRow)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $number = (string) ($targetRow['number'] ?? '');
+
+    $verifyValue = $verified ? '1' : '0';
+    $stmt = $pdo->prepare('UPDATE user SET verify = :verify WHERE id = :target_user_id');
+    $stmt->bindValue(':verify', $verifyValue, PDO::PARAM_STR);
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        // Race guard: rowCount 0 with a live row means the flag was already
+        // set; only a vanished row is a 404.
+        $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        if ($checkStmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+    }
+    clearSelectCache('user');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['number' => $number]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_verify', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_user_confirm_phone clones confirmnumber_ (admin.php:4544), which
+ * writes the accepted-phone sentinel to user.number verbatim (sic,
+ * 'confrim number by admin'; mini_user_info displays it as the
+ * confirmed-by-admin label). roll_Status is a separate display field and is
+ * not written, matching the bot branch.
+ */
+function mini_admin_user_confirm_phone(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_confirm_phone', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $confirmedNumber = 'confrim number by admin';
+    $stmt = $pdo->prepare('UPDATE user SET number = :number WHERE id = :target_user_id');
+    $stmt->bindValue(':number', $confirmedNumber, PDO::PARAM_STR);
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        if ($checkStmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+    }
+    clearSelectCache('user');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['number' => $confirmedNumber]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_confirm_phone', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_user_affiliates_remove clones the bulk branch removeaffiliateuser-
+ * (admin.php:4650-4654): the target is the referrer; its affiliatescount is
+ * reset to '0' and every referred user is detached (affiliates='0'). The
+ * single-detach removeaffiliate- branch has no frozen endpoint and is not
+ * implemented here. This bulk detach is irreversible (the original referrer
+ * ids are lost), so it carries the supplemental audit entry of the
+ * destructive set — target and actor identifiers only.
+ */
+function mini_admin_user_affiliates_remove(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_affiliates_remove', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    // The two writes are one bulk detach: keep them atomic so a failure
+    // between them cannot leave the count reset with referrals attached.
+    $pdo->beginTransaction();
+    $stmt = $pdo->prepare("UPDATE user SET affiliatescount = '0' WHERE id = :target_user_id");
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        if ($checkStmt->fetchColumn() === false) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+    }
+    // Bulk detach: zero changed rows here is legitimate (no referrals).
+    $stmt = $pdo->prepare("UPDATE user SET affiliates = '0' WHERE affiliates = :target_user_id");
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    $pdo->commit();
+    clearSelectCache('user');
+    logApiRequest($headers, ['target_user_id' => $targetId, 'actor_id' => $actorId], 'admin_user_affiliates_remove');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['affiliatescount' => 0]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_affiliates_remove', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_user_location_limit clones the per-user set branch
+ * changeloclimitbyuser_ -> getlimitchangenewbyuser (admin.php:10602-10619):
+ * the submitted digits overwrite user.limitchangeloc directly — the column is
+ * the used-count counter the user bot enforces against setting.limitnumber,
+ * so the frozen limit is written verbatim (no increment, no clamp here).
+ */
+function mini_admin_user_location_limit(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_location_limit', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!is_scalar($data['limit'] ?? null)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $limit = mini_scalar_int($data, 'limit', 0);
+    if ($limit < 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('UPDATE user SET limitchangeloc = :limit WHERE id = :target_user_id');
+    $stmt->bindValue(':limit', (string) $limit, PDO::PARAM_STR);
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        if ($checkStmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+    }
+    clearSelectCache('user');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['limit' => $limit]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_location_limit', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_user_hide_panel clones getuserhide (admin.php:9022-9037, appends the
+ * user id to the panel's marzban_panel.hide_user JSON list) and
+ * getuserhideforremove (admin.php:9041-9068, removes it). The storage is
+ * panel-scoped, so panel_name is required alongside the frozen scalars
+ * (inventory amendment (1)); entries are compared as strings, appends are
+ * deduped, and both directions are idempotent sets.
+ */
+function mini_admin_user_hide_panel(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_hide_panel', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!is_scalar($data['hidden'] ?? null)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $hidden = filter_var(mini_scalar_str($data, 'hidden'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    if ($hidden === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $panelName = trim(mini_scalar_str($data, 'panel_name'));
+    if ($panelName === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+    $targetIdStr = $targetId;
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, hide_user FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    $panelRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($panelRow)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $storedHideUser = $panelRow['hide_user'] ?? null;
+    $decodedList = [];
+    if (is_string($storedHideUser) && $storedHideUser !== '') {
+        $decoded = json_decode($storedHideUser, true);
+        if (is_array($decoded)) {
+            $decodedList = $decoded;
+        }
+    }
+    $hiddenListNormalized = [];
+    foreach ($decodedList as $hiddenEntry) {
+        if (is_scalar($hiddenEntry)) {
+            $hiddenListNormalized[] = (string) $hiddenEntry;
+        }
+    }
+    $originalList = $hiddenListNormalized;
+    if ($hidden) {
+        if (!in_array($targetIdStr, $hiddenListNormalized, true)) {
+            $hiddenListNormalized[] = $targetIdStr;
+        }
+    } else {
+        $hiddenListNormalized = array_values(array_filter($hiddenListNormalized, static function ($entry) use ($targetIdStr) {
+            return $entry !== $targetIdStr;
+        }));
+    }
+
+    // Skip the write when the effective list is unchanged (idempotent
+    // re-hide / re-unhide); the panel row was already existence-checked.
+    if ($hiddenListNormalized !== $originalList) {
+        $stmt = $pdo->prepare('UPDATE marzban_panel SET hide_user = :hide_user WHERE name_panel = :panel_name');
+        $stmt->bindValue(':hide_user', json_encode($hiddenListNormalized), PDO::PARAM_STR);
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        if ($stmt->rowCount() !== 1) {
+            $checkStmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+            $checkStmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+            $checkStmt->execute();
+            if ($checkStmt->fetchColumn() === false) {
+                http_response_code(404);
+                echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+                return;
+            }
+        }
+        clearSelectCache('marzban_panel');
+    }
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['hidden' => $hidden]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_hide_panel', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_user_send_message adapts the sendmessageuser_ wizard
+ * (admin.php:1725-1781) to a single JSON call: the bot resolves the target
+ * from step state and DMs it directly with no DB row written; here the
+ * target is validated up front (404 when unknown) and the text is delivered
+ * through the same sendmessage helper. The photo and reply-button variants
+ * have no frozen payload and stay bot-only; the message body is never passed
+ * to any audit logging.
+ */
+function mini_admin_user_send_message(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_send_message', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $text = mini_scalar_str($data, 'text');
+    $textLength = function_exists('mb_strlen') ? mb_strlen($text) : strlen($text);
+    if (trim($text) === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if ($textLength > 4096) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $sendResult = sendmessage($targetId, $text, null, 'HTML');
+    if (!is_array($sendResult) || !($sendResult['ok'] ?? false)) {
+        // Nothing is stored on send failure, so the same key may retry.
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'send_failed', 'obj' => []]);
+        return;
+    }
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['sent' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_send_message', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 function mini_agent_overview(array $data, string $method): void
 {
     global $pdo;
@@ -4870,6 +5532,13 @@ match ($action) {
     'admin_user_balance_log' => mini_admin_user_balance_log($data, $method),
     'admin_user_balance_adjust' => mini_admin_user_balance_adjust($data, $method),
     'admin_balance_manual_credit' => mini_admin_balance_manual_credit($data, $method),
+    'admin_user_block' => mini_admin_user_block($data, $method),
+    'admin_user_verify' => mini_admin_user_verify($data, $method),
+    'admin_user_confirm_phone' => mini_admin_user_confirm_phone($data, $method),
+    'admin_user_affiliates_remove' => mini_admin_user_affiliates_remove($data, $method),
+    'admin_user_location_limit' => mini_admin_user_location_limit($data, $method),
+    'admin_user_hide_panel' => mini_admin_user_hide_panel($data, $method),
+    'admin_user_send_message' => mini_admin_user_send_message($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
