@@ -1161,5 +1161,90 @@ check(
     strpos($panelSettings, 'array_merge($miniappFeatureDefaults, $miniappFeaturesStored)') !== false
 );
 
+// --- Task 5: frontend delete flow (M2 + deleteService + i18n) ---
+// R7 supersedes the brief's literal newIdempotencyKey()/closure-regeneration
+// wording: deleteService takes an optional key param and defaults to the
+// persistent helper (idempotency.ts, which creates keys via newIdempotencyKey()
+// on first use). Same intent (username:id_invoice) reuses one key across
+// sheet retries; the server stores only on success, so reuse after a
+// 502/409/422 is the intended M7 retry.
+$serviceActions = src($root . '/app-src/src/lib/service-actions.ts');
+$serviceDetail = src($root . '/app-src/src/screens/service-detail.tsx');
+$i18n = src($root . '/app-src/src/lib/i18n.tsx');
+$deleteServiceFn = between($serviceActions, 'export async function deleteService', 'export async function reportServiceIssue');
+check('Task5 deleteService export exists beside deleteExpiredService', $deleteServiceFn !== '' && strpos($serviceActions, 'export async function deleteExpiredService') !== false);
+check(
+    'Task5 deleteService posts delete_service with id_invoice + idempotency_key via persistent helper (R7 optional key)',
+    strpos($deleteServiceFn, "'delete_service'") !== false
+    && strpos($deleteServiceFn, 'idempotency_key') !== false
+    && strpos($deleteServiceFn, 'id_invoice') !== false
+    && strpos($deleteServiceFn, 'persistentIdempotencyKey(') !== false
+    && strpos($deleteServiceFn, 'idempotencyKey?: string') !== false
+    && strpos($deleteServiceFn, 'requireUsername') !== false
+);
+check(
+    'Task5 deleteService coerces idInvoice to positive int before any request',
+    strpos($deleteServiceFn, 'requireInvoiceId(idInvoice)') !== false
+    && strpos($serviceActions, 'function requireInvoiceId') !== false
+    && strpos($serviceActions, "throw new ApiError('Invalid invoice id.', 0, 'invalid')") !== false
+);
+check(
+    'Task5 M2 canDelete formula verbatim with allowlist on invoiceStatus || panelStatus',
+    strpos($serviceDetail, '(features.data?.delete_service === true && allowlist(invoiceStatus || panelStatus)) ||') !== false
+    && strpos($serviceDetail, '(features.data?.delete_expired !== false && (invoice ? invoiceAllowsDelete : panelAllowsDelete))') !== false
+);
+check(
+    'Task5 M2 allowlist mirrors M1 (everything except unpaid/removebyuser/removebyadmin, empty allowed)',
+    strpos($serviceDetail, "'unpaid'") !== false
+    && strpos($serviceDetail, "'removebyuser'") !== false
+    && strpos($serviceDetail, "'removebyadmin'") !== false
+    && strpos($serviceDetail, 'allowlist') !== false
+);
+check(
+    'Task5 invoiceAllowsDelete/panelAllowsDelete definitions unchanged',
+    strpos($serviceDetail, "const invoiceAllowsDelete = invoiceStatus === 'end_of_time' || invoiceStatus === 'end_of_volume'") !== false
+    && strpos($serviceDetail, "const panelAllowsDelete = ['expired', 'end_of_time', 'end_of_volume', 'limited'].includes(") !== false
+);
+check(
+    'Task5 new-flag path uses deleteService pinned to invoice.id_invoice ?? data.id_invoice',
+    strpos($serviceDetail, 'deleteService(username, invoice?.id_invoice ?? data?.id_invoice)') !== false
+);
+check(
+    'Task5 expired-only path keeps deleteExpiredService',
+    strpos($serviceDetail, 'deleteExpiredService(username)') !== false
+);
+$removeServiceSrc = between($serviceDetail, 'const removeService', 'const report = useMutation');
+check(
+    'Task5 new-flag mutation mirrors remove success and keeps sheet open on error (no setDeleteOpen in onError)',
+    $removeServiceSrc !== ''
+    && strpos($removeServiceSrc, "toast.success(t('service.deleteSuccess'))") !== false
+    && strpos($removeServiceSrc, 'clearCachedSubscription(username)') !== false
+    && strpos($removeServiceSrc, "invalidateQueries({ queryKey: ['invoices'] })") !== false
+    && strpos($removeServiceSrc, "navigate('/services'") !== false
+    && strpos($removeServiceSrc, 'onError: showError') !== false
+    && strpos($removeServiceSrc, 'setDeleteOpen(false)') === false
+);
+check(
+    'Task5 ConfirmSheet active copy variant uses destructive delete_confirm_active keys',
+    strpos($serviceDetail, "t('service.deleteTitleActive')") !== false
+    && strpos($serviceDetail, "t('service.deleteWarningActive')") !== false
+    && strpos($serviceDetail, "t('service.deleteConfirmActive')") !== false
+    && strpos($serviceDetail, "t('service.deleteTitle')") !== false
+);
+check(
+    'Task5 i18n active delete keys present in every existing dictionary (fa+en)',
+    substr_count($i18n, "'service.deleteTitleActive'") >= 2
+    && substr_count($i18n, "'service.deleteWarningActive'") >= 2
+    && substr_count($i18n, "'service.deleteConfirmActive'") >= 2
+);
+check(
+    'Task5 i18n en active warning states permanent/lost/no-refund/history and confirm label',
+    strpos($i18n, 'permanently deleted') !== false
+    && strpos($i18n, 'Remaining days are lost') !== false
+    && strpos($i18n, 'No refund is issued') !== false
+    && strpos($i18n, 'order history') !== false
+    && strpos($i18n, "'Delete permanently'") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

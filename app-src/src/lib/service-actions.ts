@@ -1,4 +1,5 @@
 import { ApiError, action, type ActionOptions, type ActionParams } from './api'
+import { persistentIdempotencyKey } from './idempotency'
 import type {
   ChangeLinkResult,
   DeleteExpiredResult,
@@ -43,6 +44,19 @@ function requireUsername(username: unknown): string {
   return clean
 }
 
+function requireInvoiceId(idInvoice: unknown): string {
+  const numeric =
+    typeof idInvoice === 'number'
+      ? idInvoice
+      : typeof idInvoice === 'string'
+        ? Number(idInvoice.trim())
+        : Number.NaN
+  if (!Number.isSafeInteger(numeric) || numeric <= 0) {
+    throw new ApiError('Invalid invoice id.', 0, 'invalid')
+  }
+  return String(numeric)
+}
+
 export async function toggleService(
   username: unknown,
   active: boolean,
@@ -84,6 +98,32 @@ export async function deleteExpiredService(username: unknown): Promise<DeleteExp
   const response = await action<DeleteExpiredResult>(
     'delete_expired',
     { username: clean },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/**
+ * Permanently deletes an owned service behind the delete_service flag. The
+ * key is optional (R7): a caller retrying the same attempt passes its stored
+ * key, otherwise the persistent helper reuses one key per username:id_invoice
+ * intent. The server stores only a success, so reusing the key after a
+ * 502/409/422 failure is safe; a different row is a different intent.
+ */
+export async function deleteService(
+  username: unknown,
+  idInvoice: unknown,
+  idempotencyKey?: string,
+): Promise<DeleteExpiredResult> {
+  const clean = requireUsername(username)
+  const invoiceId = requireInvoiceId(idInvoice)
+  const key =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim()
+      ? idempotencyKey.trim()
+      : persistentIdempotencyKey('service-delete', `${clean}:${invoiceId}`)
+  const response = await action<DeleteExpiredResult>(
+    'delete_service',
+    { username: clean, id_invoice: invoiceId, idempotency_key: key },
     { method: 'POST' },
   )
   return response.obj

@@ -47,6 +47,7 @@ import { queryKeys, useExtraOptions, useFeatureStatus, useInvoices, useInvoicesI
 import { useSession } from '../lib/session'
 import {
   deleteExpiredService,
+  deleteService,
   editServiceNote,
   guardReportText,
   guardUsername,
@@ -197,8 +198,18 @@ export function ServiceDetailScreen() {
   const panelAllowsDelete = ['expired', 'end_of_time', 'end_of_volume', 'limited'].includes(
     normalizedStatus,
   )
+  // M1 mirror: every status except unpaid/removeby* is deletable (empty allowed).
+  const allowlist = (status: string) => {
+    const normalized = status.trim().toLowerCase()
+    return normalized !== 'unpaid' && normalized !== 'removebyuser' && normalized !== 'removebyadmin'
+  }
   const canDelete =
-    features.data?.delete_expired !== false && (invoice ? invoiceAllowsDelete : panelAllowsDelete)
+    (features.data?.delete_service === true && allowlist(invoiceStatus || panelStatus)) ||
+    (features.data?.delete_expired !== false && (invoice ? invoiceAllowsDelete : panelAllowsDelete))
+  const useDeleteService =
+    features.data?.delete_service === true && allowlist(invoiceStatus || panelStatus)
+  const expiredAllowsDelete = invoice ? invoiceAllowsDelete : panelAllowsDelete
+  const useActiveDeleteCopy = useDeleteService && !expiredAllowsDelete
 
   // null means "no authoritative note right now" (invoice row gone and no local
   // edit): the last known value is kept so it does not look lost. An empty note
@@ -286,6 +297,21 @@ export function ServiceDetailScreen() {
       setDeleteOpen(false)
       showError(error)
     },
+  })
+
+  // New-flag path: on error the sheet stays open so the same attempt (same
+  // persistent idempotency intent inside deleteService) can be retried.
+  const removeService = useMutation({
+    mutationFn: () => deleteService(username, invoice?.id_invoice ?? data?.id_invoice),
+    onSuccess: () => {
+      haptic.notification('success')
+      toast.success(t('service.deleteSuccess'))
+      clearCachedSubscription(username)
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
+      navigate('/services', { replace: true })
+    },
+    onError: showError,
   })
 
   const report = useMutation({
@@ -814,12 +840,16 @@ export function ServiceDetailScreen() {
 
       {deleteOpen ? (
         <ConfirmSheet
-          title={t('service.deleteTitle')}
-          description={t('service.deleteWarning')}
-          confirmLabel={t('service.deleteConfirm')}
-          pending={remove.isPending}
+          title={useActiveDeleteCopy ? t('service.deleteTitleActive') : t('service.deleteTitle')}
+          description={
+            useActiveDeleteCopy ? t('service.deleteWarningActive') : t('service.deleteWarning')
+          }
+          confirmLabel={
+            useActiveDeleteCopy ? t('service.deleteConfirmActive') : t('service.deleteConfirm')
+          }
+          pending={useDeleteService ? removeService.isPending : remove.isPending}
           destructive
-          onConfirm={() => remove.mutate()}
+          onConfirm={() => (useDeleteService ? removeService.mutate() : remove.mutate())}
           onClose={() => setDeleteOpen(false)}
         />
       ) : null}

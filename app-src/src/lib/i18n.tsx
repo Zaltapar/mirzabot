@@ -474,6 +474,10 @@ const fa = {
   'service.deleteTitle': 'حذف سرویس؟',
   'service.deleteWarning': 'این سرویس برای همیشه حذف می‌شود و قابل بازگشت نیست.',
   'service.deleteConfirm': 'بله، حذف کن',
+  'service.deleteTitleActive': 'حذف دائمی این سرویس؟',
+  'service.deleteWarningActive':
+    'این سرویس برای همیشه حذف می‌شود و قابل بازگشت نیست. روزهای باقی‌مانده از دست می‌روند، مبلغی بازپرداخت نمی‌شود و این سرویس از تاریخچه سفارش‌های شما ناپدید می‌شود.',
+  'service.deleteConfirmActive': 'حذف دائمی',
   'service.deleteSuccess': 'سرویس حذف شد',
   'service.report': 'گزارش مشکل',
   'service.reportTitle': 'گزارش مشکل',
@@ -1101,6 +1105,10 @@ const en: Record<TranslationKey, string> = {
   'service.deleteTitle': 'Delete this service?',
   'service.deleteWarning': 'This service is removed permanently. This cannot be undone.',
   'service.deleteConfirm': 'Yes, delete it',
+  'service.deleteTitleActive': 'Permanently delete this subscription?',
+  'service.deleteWarningActive':
+    'This subscription will be permanently deleted. Remaining days are lost. No refund is issued. It will disappear from your order history.',
+  'service.deleteConfirmActive': 'Delete permanently',
   'service.deleteSuccess': 'Service deleted',
   'service.report': 'Report an issue',
   'service.reportTitle': 'Report an issue',
