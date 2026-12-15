@@ -2967,5 +2967,155 @@ check(
     && strpos($adminBotSrc, "\$deliveredOk = (\$directPaymentResult['ok'] ?? false) && \$reconciledState !== 'held_limit';") !== false
 );
 
+// --- Task 15: frontend admin DTO types + read hooks (source-shape mirrors) ---
+$types15 = src($root . '/app-src/src/lib/types.ts');
+$queries15 = src($root . '/app-src/src/lib/queries.ts');
+$t15UserInfoSrc = between($types15, 'export interface UserInfo', 'export interface Country');
+check('Task15 UserInfo adds is_admin?: boolean and admin_rule?: string | null beside is_agent',
+    strpos($t15UserInfoSrc, 'is_agent?: boolean') !== false
+    && strpos($t15UserInfoSrc, 'is_admin?: boolean') !== false
+    && strpos($t15UserInfoSrc, 'admin_rule?: string | null') !== false
+);
+foreach (['AdminStatsOverview', 'AdminUserSummary', 'AdminUserDetail', 'AdminUserPaymentsPage', 'AdminBalanceLogPage', 'AdminBalanceLogItem', 'AdminServiceSummary', 'AdminServiceDetail', 'AdminReceiptSummary', 'AdminRemoveRequestSummary', 'AdminRemoveRequestDecideResult'] as $t15Dto) {
+    check("Task15 types.ts defines {$t15Dto}", strpos($types15, "interface {$t15Dto}") !== false || strpos($types15, "type {$t15Dto} =") !== false || strpos($types15, "type {$t15Dto}=") !== false);
+}
+check('Task15 types.ts defines AdminPage<T> envelope', strpos($types15, 'interface AdminPage<T>') !== false);
+$t15PageSrc = between($types15, 'interface AdminPage<T>', 'interface AdminStatsOverview');
+check('Task15 AdminPage fields items/total/page/pages as numbers (pages can be 0 on empty)',
+    strpos($t15PageSrc, 'items: T[]') !== false
+    && strpos($t15PageSrc, 'total: number') !== false
+    && strpos($t15PageSrc, 'page: number') !== false
+    && strpos($t15PageSrc, 'pages: number') !== false
+);
+$t15StatsSrc = between($types15, 'interface AdminStatsOverview', 'interface AdminUserSummary');
+check('Task15 AdminStatsOverview frozen int fields mirror mini_admin_stats_overview obj',
+    strpos($t15StatsSrc, 'users: number') !== false
+    && strpos($t15StatsSrc, 'orders: number') !== false
+    && strpos($t15StatsSrc, 'revenue: number') !== false
+    && strpos($t15StatsSrc, 'pending_receipts: number') !== false
+    && strpos($t15StatsSrc, 'services_active: number') !== false
+);
+$t15UserSummarySrc = between($types15, 'interface AdminUserSummary', 'interface AdminUserDetail');
+check('Task15 AdminUserSummary field-for-field from mini_admin_user_summary (id string, balance/register number)',
+    strpos($t15UserSummarySrc, 'id: string') !== false
+    && strpos($t15UserSummarySrc, 'username: string') !== false
+    && strpos($t15UserSummarySrc, 'balance: number') !== false
+    && strpos($t15UserSummarySrc, 'agent: string') !== false
+    && strpos($t15UserSummarySrc, 'user_status: string') !== false
+    && strpos($t15UserSummarySrc, 'phone: string') !== false
+    && strpos($t15UserSummarySrc, 'register: number') !== false
+    && strpos($t15UserSummarySrc, 'token') === false
+);
+$t15UserDetailSrc = between($types15, 'interface AdminUserDetail', 'interface AdminReceiptSummary');
+check('Task15 AdminUserDetail extends summary + affiliatescount/limitchangeloc numbers, hide_panel is null NOT boolean',
+    strpos($t15UserDetailSrc, 'extends AdminUserSummary') !== false
+    && strpos($t15UserDetailSrc, 'affiliatescount: number') !== false
+    && strpos($t15UserDetailSrc, 'limitchangeloc: number') !== false
+    && strpos($t15UserDetailSrc, 'hide_panel: null') !== false
+    && strpos($t15UserDetailSrc, 'hide_panel: boolean') === false
+);
+$t15ReceiptSrc = between($types15, 'interface AdminReceiptSummary', 'interface AdminBalanceLogItem');
+check('Task15 AdminReceiptSummary from mini_admin_receipt_summary (id_order/id_invoice strings never number, id_invoice string|null)',
+    strpos($t15ReceiptSrc, 'id_order: string') !== false
+    && strpos($t15ReceiptSrc, 'id_user: string') !== false
+    && strpos($t15ReceiptSrc, 'price: number') !== false
+    && strpos($t15ReceiptSrc, 'status: string') !== false
+    && strpos($t15ReceiptSrc, 'method: string') !== false
+    && strpos($t15ReceiptSrc, 'time: string') !== false
+    && strpos($t15ReceiptSrc, 'id_invoice: string | null') !== false
+    && strpos($t15ReceiptSrc, 'id_invoice: number') === false
+    && strpos($t15ReceiptSrc, 'id_order: number') === false
+);
+$t15BalanceItemSrc = between($types15, 'interface AdminBalanceLogItem', 'type AdminUserPaymentsPage');
+check('Task15 AdminBalanceLogItem from mini_admin_balance_log_item (reason/ref_id string|null)',
+    strpos($t15BalanceItemSrc, 'time: string') !== false
+    && strpos($t15BalanceItemSrc, 'amount: number') !== false
+    && strpos($t15BalanceItemSrc, 'before: number') !== false
+    && strpos($t15BalanceItemSrc, 'after: number') !== false
+    && strpos($t15BalanceItemSrc, 'source: string') !== false
+    && strpos($t15BalanceItemSrc, 'reason: string | null') !== false
+    && strpos($t15BalanceItemSrc, 'actor_id: string') !== false
+    && strpos($t15BalanceItemSrc, 'ref_id: string | null') !== false
+);
+check('Task15 AdminUserPaymentsPage/AdminBalanceLogPage aliases over AdminPage',
+    strpos($types15, 'type AdminUserPaymentsPage = AdminPage<AdminReceiptSummary>') !== false
+    && strpos($types15, 'type AdminBalanceLogPage = AdminPage<AdminBalanceLogItem>') !== false
+);
+$t15ServiceSummarySrc = between($types15, 'interface AdminServiceSummary', 'interface AdminServiceDetail');
+check('Task15 AdminServiceSummary from mini_admin_service_summary (id_invoice/id_user strings, price number, no bottype)',
+    strpos($t15ServiceSummarySrc, 'id_invoice: string') !== false
+    && strpos($t15ServiceSummarySrc, 'username: string') !== false
+    && strpos($t15ServiceSummarySrc, 'id_user: string') !== false
+    && strpos($t15ServiceSummarySrc, 'status: string') !== false
+    && strpos($t15ServiceSummarySrc, 'location: string') !== false
+    && strpos($t15ServiceSummarySrc, 'product: string') !== false
+    && strpos($t15ServiceSummarySrc, 'price: number') !== false
+    && strpos($t15ServiceSummarySrc, 'time_sell: string') !== false
+    && strpos($t15ServiceSummarySrc, 'note: string') !== false
+    && strpos($t15ServiceSummarySrc, 'bottype') === false
+    && strpos($t15ServiceSummarySrc, 'id_invoice: number') === false
+);
+$t15ServiceDetailSrc = between($types15, 'interface AdminServiceDetail', 'interface AdminRemoveRequestSummary');
+check('Task15 AdminServiceDetail extends summary + volume/service_time strings',
+    strpos($t15ServiceDetailSrc, 'extends AdminServiceSummary') !== false
+    && strpos($t15ServiceDetailSrc, 'volume: string') !== false
+    && strpos($t15ServiceDetailSrc, 'service_time: string') !== false
+);
+$t15RemoveReqSrc = between($types15, 'interface AdminRemoveRequestSummary', 'interface AdminRemoveRequestDecideResult');
+check('Task15 AdminRemoveRequestSummary from mini_admin_remove_request_summary (id_invoice string, time is null)',
+    strpos($t15RemoveReqSrc, 'id_invoice: string') !== false
+    && strpos($t15RemoveReqSrc, 'username: string') !== false
+    && strpos($t15RemoveReqSrc, 'id_user: string') !== false
+    && strpos($t15RemoveReqSrc, 'description: string') !== false
+    && strpos($t15RemoveReqSrc, 'status: string') !== false
+    && strpos($t15RemoveReqSrc, 'time: null') !== false
+);
+check('Task15 AdminRemoveRequestDecideResult carries status + refunded/amount numbers (decide response, reason is an optional call input not a DTO field)',
+    strpos($types15, 'interface AdminRemoveRequestDecideResult') !== false
+    && strpos($types15, 'refunded: number') !== false
+    && strpos($types15, 'amount: number') !== false
+);
+$t15AdminTypesSrc = between($types15, '// Administrator console', 'interface AdminStatsOverview');
+$t15AdminTypesAllSrc = substr($types15, strpos($types15, '// Administrator console'));
+check('Task15 admin DTO section carries no secret fields (no token/password_panel/url_panel/bot_token/webhook_secret)',
+    strpos($types15, '// Administrator console') !== false && $t15AdminTypesAllSrc !== ''
+    && strpos($t15AdminTypesAllSrc, 'password_panel') === false
+    && strpos($t15AdminTypesAllSrc, 'url_panel') === false
+    && strpos($t15AdminTypesAllSrc, 'bot_token') === false
+    && strpos($t15AdminTypesAllSrc, 'webhook_secret') === false
+);
+foreach (['useAdminStats', 'useAdminUsers', 'useAdminUserDetail', 'useAdminUserPayments', 'useAdminUserBalanceLog', 'useAdminServices', 'useAdminServiceDetail', 'useAdminReceipts', 'useAdminRemoveRequests'] as $t15Hook) {
+    check("Task15 queries.ts defines {$t15Hook}", strpos($queries15, "function {$t15Hook}(") !== false);
+}
+$t15AdminQueriesSrc = substr($queries15, strpos($queries15, '// Administrator console'));
+foreach (['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_services_list', 'admin_service_detail', 'admin_receipts_list', 'admin_remove_requests'] as $t15ActionName) {
+    check("Task15 queries.ts admin hook calls {$t15ActionName} via action()", strpos($t15AdminQueriesSrc, "'{$t15ActionName}'") !== false);
+}
+check('Task15 admin query keys live under [\'admin\', ...]',
+    strpos($queries15, "['admin', 'stats']") !== false
+    && strpos($queries15, "['admin', 'users'") !== false
+    && strpos($queries15, "['admin', 'user'") !== false
+    && strpos($queries15, "['admin', 'services'") !== false
+    && strpos($queries15, "['admin', 'service'") !== false
+    && strpos($queries15, "['admin', 'receipts'") !== false
+    && strpos($queries15, "['admin', 'remove-requests'") !== false
+);
+check('Task15 admin read hooks are GET via action() with M11 param names and no mutations',
+    substr_count($t15AdminQueriesSrc, "{ method: 'GET' }") >= 9
+    && strpos($t15AdminQueriesSrc, 'target_user_id:') !== false
+    && strpos($t15AdminQueriesSrc, 'id_invoice:') !== false
+    && strpos($t15AdminQueriesSrc, "'POST'") === false
+    && strpos($t15AdminQueriesSrc, 'useMutation') === false
+    && strpos($t15AdminQueriesSrc, 'admin_user_balance_adjust') === false
+    && strpos($t15AdminQueriesSrc, 'admin_receipt_confirm') === false
+);
+check('Task15 useAdminUsers params include q/page/limit/phone/uuid/targetUserId and useAdminServices q/status/page/limit',
+    strpos($t15AdminQueriesSrc, 'phone?: string') !== false
+    && strpos($t15AdminQueriesSrc, 'uuid?: string') !== false
+    && strpos($t15AdminQueriesSrc, 'targetUserId?: string') !== false
+    && strpos($t15AdminQueriesSrc, 'status?: string') !== false
+    && strpos($t15AdminQueriesSrc, 'target_user_id: targetUserId') !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
