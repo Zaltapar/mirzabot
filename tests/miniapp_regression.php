@@ -1463,7 +1463,7 @@ $task8HandlerSrcs = [
     'mini_admin_users_list' => between($miniapp, 'function mini_admin_users_list', 'function mini_admin_user_detail'),
     'mini_admin_user_detail' => between($miniapp, 'function mini_admin_user_detail', 'function mini_admin_user_payments'),
     'mini_admin_user_payments' => between($miniapp, 'function mini_admin_user_payments', 'function mini_admin_user_balance_log'),
-    'mini_admin_user_balance_log' => between($miniapp, 'function mini_admin_user_balance_log', 'function mini_agent_overview'),
+    'mini_admin_user_balance_log' => between($miniapp, 'function mini_admin_user_balance_log', 'function mini_admin_user_balance_adjust'),
 ];
 foreach ($task8HandlerSrcs as $handlerName => $handlerSrc) {
     $t8MethodPos = strpos($handlerSrc, "if (\$method !== 'GET')");
@@ -1577,6 +1577,185 @@ foreach ($task8Dispatch as $task8Action => $task8Fn) {
 check(
     'Task8 four admin user actions absent from MINIAPP_PUBLIC_ACTIONS (no admin_ in public list)',
     $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_users_list') === false
+);
+
+// --- Task 9: admin balance adjust (add/deduct/zero) + manual credit (M7 money ops) ---
+$adminBotSrc = src($root . '/admin.php');
+$balanceAdjustSrc = between($miniapp, 'function mini_admin_user_balance_adjust', 'function mini_admin_balance_manual_credit');
+$manualCreditSrc = between($miniapp, 'function mini_admin_balance_manual_credit', 'function mini_agent_overview');
+check('Task9 mini_admin_user_balance_adjust handler exists', $balanceAdjustSrc !== '');
+check('Task9 mini_admin_balance_manual_credit handler exists', $manualCreditSrc !== '');
+$task9HandlerSrcs = [
+    'mini_admin_user_balance_adjust' => $balanceAdjustSrc,
+    'mini_admin_balance_manual_credit' => $manualCreditSrc,
+];
+$task9Actions = [
+    'mini_admin_user_balance_adjust' => 'admin_user_balance_adjust',
+    'mini_admin_balance_manual_credit' => 'admin_balance_manual_credit',
+];
+foreach ($task9HandlerSrcs as $handlerName => $handlerSrc) {
+    $task9Action = $task9Actions[$handlerName];
+    $t9MethodPos = strpos($handlerSrc, "if (\$method !== 'POST')");
+    $t9CtxPos = strpos($handlerSrc, '$ctx = mini_admin_context();');
+    $t9ForbiddenPos = strpos($handlerSrc, 'http_response_code(403)');
+    $t9BlockedPos = strpos($handlerSrc, "\$ctx['user']['User_Status']");
+    $t9LimitPos = strpos($handlerSrc, 'http_response_code(402)');
+    check(
+        "Task9 {$handlerName} method-first POST check with obj precedes mini_admin_context",
+        $handlerSrc !== ''
+        && $t9MethodPos !== false && $t9CtxPos !== false && $t9MethodPos < $t9CtxPos
+        && strpos($handlerSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    );
+    check(
+        "Task9 {$handlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($handlerSrc, 'if (!$ctx)') !== false
+        && strpos($handlerSrc, "'not_admin'") !== false
+        && strpos($handlerSrc, "'obj' => []") !== false
+        && $t9CtxPos !== false && $t9ForbiddenPos !== false && $t9LimitPos !== false && $t9BlockedPos !== false
+        && $t9CtxPos < $t9ForbiddenPos && $t9ForbiddenPos < $t9LimitPos && $t9BlockedPos < $t9LimitPos
+        && strpos($handlerSrc, "'user blocked'") !== false
+    );
+    check(
+        "Task9 {$handlerName} M7 empty idempotency key 422s before any balance write, claim replays stored response",
+        strpos($handlerSrc, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($handlerSrc, "if (\$idemKey === '')") !== false
+        && strpos($handlerSrc, "'idempotency_key_required'") !== false
+        && strpos($handlerSrc, "mini_idempotency_claim(\$pdo, \$actorId, '{$task9Action}', \$idemKey)") !== false
+        && strpos($handlerSrc, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($handlerSrc, 'echo $idem[\'response\'];') !== false
+    );
+    $t9Key422Pos = strpos($handlerSrc, "'idempotency_key_required'");
+    $t9FirstWritePos = false;
+    foreach (['admin_manual_balance_add(', 'admin_manual_balance_deduct(', 'addBalance($targetId, $amount)'] as $t9WriteNeedle) {
+        $t9WriteAt = strpos($handlerSrc, $t9WriteNeedle);
+        if ($t9WriteAt !== false) {
+            $t9FirstWritePos = $t9FirstWritePos === false ? $t9WriteAt : min($t9FirstWritePos, $t9WriteAt);
+        }
+    }
+    check(
+        "Task9 {$handlerName} empty-key 422 precedes first balance write call",
+        $t9Key422Pos !== false && $t9FirstWritePos !== false && $t9Key422Pos < $t9FirstWritePos
+    );
+    check(
+        "Task9 {$handlerName} idempotency store only on success path (stores_before_echo, single store)",
+        substr_count($handlerSrc, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($handlerSrc)
+        && strpos($handlerSrc, "mini_idempotency_store(\$pdo, \$actorId, '{$task9Action}', \$idemKey, \$responseJson)") !== false
+    );
+    check(
+        "Task9 {$handlerName} positive target_user_id (422 invalid), fresh existence 404 not_found, supplemental logApiRequest audit with actor and delta only",
+        strpos($handlerSrc, "\$targetUserId = mini_scalar_int(\$data, 'target_user_id', 0);") !== false
+        && strpos($handlerSrc, 'if ($targetUserId <= 0)') !== false
+        && strpos($handlerSrc, 'http_response_code(422)') !== false
+        && strpos($handlerSrc, "'invalid'") !== false
+        && strpos($handlerSrc, 'SELECT id, Balance FROM user WHERE id = :target_user_id LIMIT 1') !== false
+        && strpos($handlerSrc, 'http_response_code(404)') !== false
+        && strpos($handlerSrc, "'not_found'") !== false
+        && strpos($handlerSrc, "logApiRequest(\$headers, ['target_user_id' => \$targetId, 'delta' =>") !== false
+        && strpos($handlerSrc, "'actor_id' => \$actorId") !== false
+    );
+    check(
+        "Task9 dispatch {$task9Action} registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($miniapp, "'{$task9Action}' => {$handlerName}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $task9Action) === false
+    );
+}
+check(
+    'Task9 admin_user_balance_adjust validates direction allow-list and amount>0 for add/deduct (422 invalid), naming settlement comment recorded',
+    strpos($balanceAdjustSrc, "\$direction = trim(mini_scalar_str(\$data, 'direction'));") !== false
+    && strpos($balanceAdjustSrc, "in_array(\$direction, ['add', 'deduct', 'zero'], true)") !== false
+    && strpos($balanceAdjustSrc, "\$amount = mini_scalar_int(\$data, 'amount', 0);") !== false
+    && strpos($balanceAdjustSrc, "if (\$direction !== 'zero' && \$amount <= 0)") !== false
+    && between($miniapp, 'admin_user_balance_adjust = bot add/withdraw branch', 'function mini_admin_user_balance_adjust') !== ''
+);
+$balanceAddBranchSrc = between($balanceAdjustSrc, "if (\$direction === 'add')", "elseif (\$direction === 'deduct')");
+check(
+    'Task9 adjust add branch: reason present uses locked admin_manual_balance_add, absent uses addBalance + log_balance_change',
+    $balanceAddBranchSrc !== ''
+    && strpos($balanceAddBranchSrc, "if (\$reason !== '')") !== false
+    && strpos($balanceAddBranchSrc, 'admin_manual_balance_add($targetId, $amount, $reason, $actorId)') !== false
+    && strpos($balanceAddBranchSrc, 'addBalance($targetId, $amount);') !== false
+    && strpos($balanceAddBranchSrc, "log_balance_change(\$targetId, \$amount, \$before, \$after, 'manual', \$reason, \$actorId, '')") !== false
+);
+$balanceDeductBranchSrc = between($balanceAdjustSrc, "elseif (\$direction === 'deduct')", '} else {');
+check(
+    'Task9 adjust deduct branch calls admin_manual_balance_deduct and never addBalance (no negative addBalance withdraw)',
+    $balanceDeductBranchSrc !== ''
+    && strpos($balanceDeductBranchSrc, 'admin_manual_balance_deduct($targetId, $amount, $reason, $actorId)') !== false
+    && strpos($balanceDeductBranchSrc, 'addBalance(') === false
+    && strpos($balanceDeductBranchSrc, "\$result['ok']") !== false
+);
+$addBalanceFnSrc = between($functions, 'function addBalance', 'function admin_manual_balance_add');
+check(
+    'Task9 addBalance in function.php remains positive-only (amount<=0 no-op) untouched by withdraw',
+    $addBalanceFnSrc !== ''
+    && strpos($addBalanceFnSrc, 'if ($amount <= 0)') !== false
+    && strpos($addBalanceFnSrc, 'Balance = Balance + ?') !== false
+);
+check(
+    'Task9 adjust helper failure (not_enough/overflow) fails closed to 422 invalid via failureCode',
+    strpos($balanceAdjustSrc, '$failureCode') !== false
+    && strpos($balanceAdjustSrc, "if (\$failureCode !== '')") !== false
+    && strpos($balanceAdjustSrc, "'result' => \$failureCode") !== false
+);
+check(
+    'Task9 adjust zero path computes delta from fresh balance, defaults reason zeroed by admin, deducts exact balance through deduct path (adding back only a negative fresh balance)',
+    strpos($balanceAdjustSrc, 'direction \'zero\' deducts the exact fresh balance') !== false
+    && strpos($balanceAdjustSrc, '$delta = -$before;') !== false
+    && strpos($balanceAdjustSrc, "\$zeroReason = \$reason !== '' ? \$reason : 'zeroed by admin';") !== false
+    && strpos($balanceAdjustSrc, 'if ($before === 0)') !== false
+    && strpos($balanceAdjustSrc, 'admin_manual_balance_deduct($targetId, $before, $zeroReason, $actorId)') !== false
+    && strpos($balanceAdjustSrc, 'admin_manual_balance_add($targetId, -$before, $zeroReason, $actorId)') !== false
+    && strpos($balanceAdjustSrc, 'log_balance_change(') !== false
+);
+check(
+    'Task9 adjust success obj is {balance} only, stored before echo',
+    strpos($balanceAdjustSrc, "'obj' => ['balance' => \$after]") !== false
+);
+check(
+    'Task9 admin_balance_manual_credit requires amount>0 and non-empty reason (422 invalid) before the helper call, mandatory-reason comment recorded',
+    between($miniapp, 'admin_balance_manual_credit = manual credit with mandatory reason', 'function mini_admin_balance_manual_credit') !== ''
+    && strpos($manualCreditSrc, "\$amount = mini_scalar_int(\$data, 'amount', 0);") !== false
+    && strpos($manualCreditSrc, 'if ($amount <= 0)') !== false
+    && strpos($manualCreditSrc, "\$reason = trim(mini_scalar_str(\$data, 'reason'));") !== false
+    && strpos($manualCreditSrc, "if (\$reason === '')") !== false
+    && strpos($manualCreditSrc, "'invalid'") !== false
+    && strpos($manualCreditSrc, "if (\$reason === '')") < strpos($manualCreditSrc, 'admin_manual_balance_add(')
+);
+check(
+    'Task9 manual credit calls admin_manual_balance_add only (no direct addBalance, no payment-claim helper) and returns {balance, ref} from helper result',
+    strpos($manualCreditSrc, 'admin_manual_balance_add($targetId, $amount, $reason, $actorId)') !== false
+    && strpos($manualCreditSrc, 'addBalance(') === false
+    && strpos($manualCreditSrc, 'admin_manual_payment_credit(') === false
+    && strpos($manualCreditSrc, "\$ref = (string) (\$result['ref'] ?? '');") !== false
+    && strpos($manualCreditSrc, "'obj' => ['balance' => \$balance, 'ref' => \$ref]") !== false
+);
+$manualAddFnSrc = between($functions, 'function admin_manual_balance_add', 'function admin_manual_balance_deduct');
+$manualDeductFnSrc = between($functions, 'function admin_manual_balance_deduct', 'function admin_order_price');
+check(
+    'Task9/R2 shared helpers live once in function.php (admin_manual_balance_add/deduct moved, admin.php call sites intact, no duplicate definitions)',
+    substr_count($functions, 'function admin_manual_balance_add(') === 1
+    && substr_count($functions, 'function admin_manual_balance_deduct(') === 1
+    && strpos($adminBotSrc, 'function admin_manual_balance_add(') === false
+    && strpos($adminBotSrc, 'function admin_manual_balance_deduct(') === false
+    && strpos($adminBotSrc, 'admin_manual_balance_add($targetId, $amount, $reason, (string) $from_id)') !== false
+    && strpos($adminBotSrc, 'admin_manual_balance_deduct($targetId, $amount, $reason, (string) $from_id)') !== false
+    && strpos($miniapp, "require_once __DIR__ . '/../function.php';") !== false
+);
+check(
+    'Task9/R2 moved admin_manual_balance_add keeps overflow guard, Payment_report insert and manual BalanceLog write',
+    $manualAddFnSrc !== ''
+    && strpos($manualAddFnSrc, '$before + $amount > 2147483647') !== false
+    && strpos($manualAddFnSrc, "'add balance by admin'") !== false
+    && strpos($manualAddFnSrc, 'addBalance($targetId, $amount)') !== false
+    && strpos($manualAddFnSrc, "log_balance_change(\$targetId, \$amount, \$before, \$after, 'manual', \$reason, \$actorId, \$randomString)") !== false
+);
+check(
+    'Task9/R2 moved admin_manual_balance_deduct keeps deductBalance gate, not_enough rollback and manual BalanceLog write',
+    $manualDeductFnSrc !== ''
+    && strpos($manualDeductFnSrc, 'deductBalance($lockedUser, $amount)') !== false
+    && strpos($manualDeductFnSrc, "'code' => 'not_enough'") !== false
+    && strpos($manualDeductFnSrc, "'low balance by admin'") !== false
+    && strpos($manualDeductFnSrc, "log_balance_change(\$targetId, -\$amount, \$before, \$after, 'manual', \$reason, \$actorId, \$randomString)") !== false
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";

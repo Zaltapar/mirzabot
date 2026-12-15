@@ -3827,6 +3827,242 @@ function mini_admin_user_balance_log(array $data, string $method): void
     ]);
 }
 
+/**
+ * admin_user_balance_adjust = bot add/withdraw branch (addbalanceuser_/
+ * lowbalanceuser_ via manual_balance_reason add|deduct): with a reason the
+ * locked admin_manual_balance_add helper runs, without one addBalance +
+ * log_balance_change directly; deduct always uses
+ * admin_manual_balance_deduct (never a negative addBalance — addBalance is
+ * positive-only). admin_balance_manual_credit below is the separate
+ * mandatory-reason manual credit; the two endpoints do not overlap beyond
+ * sharing the locked add helper when a reason is supplied here.
+ */
+function mini_admin_user_balance_adjust(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_balance_adjust', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $direction = trim(mini_scalar_str($data, 'direction'));
+    if (!in_array($direction, ['add', 'deduct', 'zero'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $amount = mini_scalar_int($data, 'amount', 0);
+    if ($direction !== 'zero' && $amount <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $reason = trim(mini_scalar_str($data, 'reason'));
+    if (function_exists('mb_substr')) {
+        $reason = mb_substr($reason, 0, 255);
+    } else {
+        $reason = substr($reason, 0, 255);
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id, Balance FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    $targetRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($targetRow)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $before = (int) ($targetRow['Balance'] ?? 0);
+
+    $delta = 0;
+    $after = $before;
+    $failureCode = '';
+    if ($direction === 'add') {
+        $delta = $amount;
+        if ($reason !== '') {
+            $result = admin_manual_balance_add($targetId, $amount, $reason, $actorId);
+            if (!($result['ok'] ?? false)) {
+                $failureCode = (string) ($result['code'] ?? 'error');
+            } else {
+                $after = (int) ($result['after'] ?? ($before + $amount));
+            }
+        } else {
+            if ($before + $amount > 2147483647) {
+                $failureCode = 'overflow';
+            } else {
+                addBalance($targetId, $amount);
+                $after = $before + $amount;
+                log_balance_change($targetId, $amount, $before, $after, 'manual', $reason, $actorId, '');
+            }
+        }
+    } elseif ($direction === 'deduct') {
+        $delta = -$amount;
+        $result = admin_manual_balance_deduct($targetId, $amount, $reason, $actorId);
+        if (!($result['ok'] ?? false)) {
+            $failureCode = (string) ($result['code'] ?? 'error');
+        } else {
+            $after = (int) ($result['after'] ?? ($before - $amount));
+        }
+    } else {
+        // direction 'zero' deducts the exact fresh balance through the deduct
+        // path so a BalanceLog row is written (the bot zerobalance- shortcut
+        // writes Balance=0 directly with no log — deliberate deviation); a
+        // negative fresh balance is added back to exactly zero instead.
+        $delta = -$before;
+        $zeroReason = $reason !== '' ? $reason : 'zeroed by admin';
+        if ($before === 0) {
+            $after = 0;
+        } elseif ($before > 0) {
+            $result = admin_manual_balance_deduct($targetId, $before, $zeroReason, $actorId);
+            if (!($result['ok'] ?? false)) {
+                $failureCode = (string) ($result['code'] ?? 'error');
+            } else {
+                $after = (int) ($result['after'] ?? 0);
+            }
+        } else {
+            $result = admin_manual_balance_add($targetId, -$before, $zeroReason, $actorId);
+            if (!($result['ok'] ?? false)) {
+                $failureCode = (string) ($result['code'] ?? 'error');
+            } else {
+                $after = (int) ($result['after'] ?? 0);
+            }
+        }
+    }
+    if ($failureCode !== '') {
+        logApiRequest($headers, ['target_user_id' => $targetId, 'delta' => $delta, 'actor_id' => $actorId, 'result' => $failureCode], 'admin_user_balance_adjust');
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    logApiRequest($headers, ['target_user_id' => $targetId, 'delta' => $delta, 'actor_id' => $actorId], 'admin_user_balance_adjust');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['balance' => $after]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_balance_adjust', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_balance_manual_credit = manual credit with mandatory reason: inserts
+ * its own 'add balance by admin' Payment_report row via
+ * admin_manual_balance_add and returns its ref. No receipt id is taken, so
+ * this never claims a pre-existing Payment_report (that payment-claim manual
+ * credit flow is a different bot branch and not this endpoint).
+ */
+function mini_admin_balance_manual_credit(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_balance_manual_credit', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $amount = mini_scalar_int($data, 'amount', 0);
+    if ($amount <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $reason = trim(mini_scalar_str($data, 'reason'));
+    if ($reason === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (function_exists('mb_substr')) {
+        $reason = mb_substr($reason, 0, 255);
+    } else {
+        $reason = substr($reason, 0, 255);
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id, Balance FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $result = admin_manual_balance_add($targetId, $amount, $reason, $actorId);
+    if (!($result['ok'] ?? false)) {
+        $failureCode = (string) ($result['code'] ?? 'error');
+        logApiRequest($headers, ['target_user_id' => $targetId, 'delta' => $amount, 'actor_id' => $actorId, 'result' => $failureCode], 'admin_balance_manual_credit');
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $balance = (int) ($result['after'] ?? 0);
+    $ref = (string) ($result['ref'] ?? '');
+    logApiRequest($headers, ['target_user_id' => $targetId, 'delta' => $amount, 'actor_id' => $actorId], 'admin_balance_manual_credit');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['balance' => $balance, 'ref' => $ref]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_balance_manual_credit', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 function mini_agent_overview(array $data, string $method): void
 {
     global $pdo;
@@ -4632,6 +4868,8 @@ match ($action) {
     'admin_user_detail' => mini_admin_user_detail($data, $method),
     'admin_user_payments' => mini_admin_user_payments($data, $method),
     'admin_user_balance_log' => mini_admin_user_balance_log($data, $method),
+    'admin_user_balance_adjust' => mini_admin_user_balance_adjust($data, $method),
+    'admin_balance_manual_credit' => mini_admin_balance_manual_credit($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

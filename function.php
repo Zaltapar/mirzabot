@@ -2143,6 +2143,98 @@ function addBalance($userId, $amount)
     $stmt->execute([$amount, $userId]);
     clearSelectCache('user');
 }
+
+/**
+ * Apply a direct administrator balance credit inside a locked transaction.
+ * Shared single copy (moved from admin.php per R2): the bot manual-balance
+ * flow and the miniapp admin balance endpoints both call this helper.
+ */
+function admin_manual_balance_add(string $targetId, int $amount, string $reason, string $actorId): array
+{
+    global $pdo;
+
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
+        $lock->execute([$targetId]);
+        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedUser)) {
+            throw new RuntimeException('manual balance target user not found');
+        }
+        $before = intval($lockedUser['Balance'] ?? 0);
+        if ($before + $amount > 2147483647) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'code' => 'overflow'];
+        }
+        $randomString = bin2hex(random_bytes(5));
+        $dateacc = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
+        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice,reconciled) VALUES (?,?,?,?,?,?,?,?)");
+        $stmt->execute([$targetId, $randomString, $dateacc, $amount, 'paid', 'add balance by admin', null, 'manual']);
+        addBalance($targetId, $amount);
+        $after = $before + $amount;
+        log_balance_change($targetId, $amount, $before, $after, 'manual', $reason, $actorId, $randomString);
+        if ($ownTx) {
+            $pdo->commit();
+        }
+        return ['ok' => true, 'code' => 'ok', 'after' => $after, 'ref' => $randomString];
+    } catch (Throwable $e) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('manual balance add failed: ' . $e->getMessage() . '; user=' . $targetId);
+        return ['ok' => false, 'code' => 'error'];
+    }
+}
+
+/**
+ * Apply a direct administrator balance deduction inside a locked transaction.
+ * Shared single copy (moved from admin.php per R2).
+ */
+function admin_manual_balance_deduct(string $targetId, int $amount, string $reason, string $actorId): array
+{
+    global $pdo;
+
+    $ownTx = !$pdo->inTransaction();
+    try {
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        $lock = $pdo->prepare("SELECT * FROM user WHERE id = ? FOR UPDATE");
+        $lock->execute([$targetId]);
+        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedUser)) {
+            throw new RuntimeException('manual balance deduction target user not found');
+        }
+        $before = intval($lockedUser['Balance'] ?? 0);
+        if (!deductBalance($lockedUser, $amount)) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'code' => 'not_enough'];
+        }
+        $after = $before - $amount;
+        $randomString = bin2hex(random_bytes(5));
+        $dateacc = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y/m/d H:i:s');
+        $stmt = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,payment_Status,Payment_Method,id_invoice,reconciled) VALUES (?,?,?,?,?,?,?,?)");
+        $stmt->execute([$targetId, $randomString, $dateacc, $amount, 'paid', 'low balance by admin', null, 'manual']);
+        log_balance_change($targetId, -$amount, $before, $after, 'manual', $reason, $actorId, $randomString);
+        if ($ownTx) {
+            $pdo->commit();
+        }
+        return ['ok' => true, 'code' => 'ok', 'after' => $after, 'ref' => $randomString];
+    } catch (Throwable $e) {
+        if ($ownTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('manual balance deduction failed: ' . $e->getMessage() . '; user=' . $targetId);
+        return ['ok' => false, 'code' => 'error'];
+    }
+}
 function admin_order_price(array $owner, array $product): int
 {
     $price = floatval($product['price_product']);
