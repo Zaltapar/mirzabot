@@ -300,7 +300,7 @@ return [
                         'receiptCooldown' => '❗ 您在过去 2 分钟内已发送收据。请 2 分钟后再发送新收据。',
                         'alreadyConfirmed' => '❗️ 您的交易已由机器人批准。',
                         'transactionExpired' => '❗此交易的时间已过期，无法对此交易进行付款。',
-                        'askReceiptImage' => '🖼 请发送您的收据图片',
+                        'askReceiptImage' => '🖼 请发送您的收据图片或文字',
                         'askReceiptOrTron' => '📌 请发送您的存款图片或 Tron 交易链接。',
                         'restartPurchaseOrPay' => '❌ 发生了错误。请重新执行购买或付款步骤',
                         'onlyOneImage' => '❌  您只能发送一张图片',

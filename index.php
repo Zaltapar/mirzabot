@@ -6299,9 +6299,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     step('getresidcurrency', $from_id);
     update("user", "Processing_value", $dataget[1], "id", $from_id);
 } elseif ($user['step'] == "getresidcurrency") {
-    $hasReceipt = !empty($photo) || trim((string) $text) !== '';
-    if (!$hasReceipt) {
-        sendmessage($from_id, $textbotlang['users']['Balance']['askReceiptOrTron'], $backuser, 'HTML');
+    $hasInvalidMedia = isset($update['message']['media_group_id']) || !empty($document) || !empty($video) || !empty($contact_id) || isset($update['message']['sticker']);
+    if ($hasInvalidMedia) {
+        sendmessage($from_id, $textbotlang['users']['Balance']['onlyOneImage'], $backuser, 'HTML');
+        return;
+    }
+    if (!$photo && !receipt_text_guard_accepts((string)$text, receipt_main_ignored_labels(), true)) {
+        sendmessage($from_id, $textbotlang['users']['Balance']['askReceiptImage'], $backuser, 'HTML');
         return;
     }
     $format_balance = number_format($user['Balance'], 0);
@@ -6329,6 +6333,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         return;
     }
+    $captureInput = $photo ? ['type' => 'photo', 'file_id' => $photoid, 'file_unique_id' => $photoFileUniqueId, 'bot_token' => $APIKEY] : ['type' => 'text', 'raw_text' => $text];
+    $capture = receipt_capture_and_flag($PaymentReport['id_order'], $captureInput, '');
+    $duplicateWarning = $capture['flagged'] ? receipt_render_duplicate_warning($capture['match']) : '';
+    $priorRow = $capture['flagged'] ? select("Payment_report", "id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview,bottype", "id_order", $capture['match']['order_id'], "select", ['cache' => false]) : null;
+    $priorRow = is_array($priorRow) ? $priorRow : [];
     $Paymentusercount = select("Payment_report", "*", "id_user", $PaymentReport['id_user'], "count");
     $Confirm_pay = json_encode([
         'inline_keyboard' => [
@@ -6403,6 +6412,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
 
         $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentBalance'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $Paymentusercount, $format_price_cart, htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
     }
+    if ($duplicateWarning !== '') {
+        $textsendrasid .= "\n" . $duplicateWarning;
+    }
     foreach ($admin_ids as $notifyAdmin) {
         $notifyAdminRule = select("admin", "*", "id_admin", $notifyAdmin, "select");
         if (($notifyAdminRule['rule'] ?? '') == "support")
@@ -6415,6 +6427,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 'parse_mode' => "HTML",
             ]);
         }
+        if (!empty($capture['flagged'])) {
+            receipt_send_prior_preview($notifyAdmin, $priorRow, $APIKEY, '');
+        }
         sendmessage($notifyAdmin, $textsendrasid, $Confirm_pay, 'HTML');
     }
     if ($get_invoice) {
@@ -6424,11 +6439,16 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     update("Payment_report", "dec_not_confirmed", "$text $caption", "id_order", $PaymentReport['id_order']);
 } elseif ($user['step'] == "cart_to_cart_user") {
-    $format_balance = number_format($user['Balance'], 0);
-    if (!$photo or isset($update['message']['media_group_id'])) {
-        sendmessage($from_id, $textbotlang['users']['Balance']['onlyOneImage'], null, 'HTML');
+    $hasInvalidMedia = isset($update['message']['media_group_id']) || !empty($document) || !empty($video) || !empty($contact_id) || isset($update['message']['sticker']);
+    if ($hasInvalidMedia) {
+        sendmessage($from_id, $textbotlang['users']['Balance']['onlyOneImage'], $backuser, 'HTML');
         return;
     }
+    if (!$photo && !receipt_text_guard_accepts((string)$text, receipt_main_ignored_labels(), true)) {
+        sendmessage($from_id, $textbotlang['users']['Balance']['askReceiptImage'], $backuser, 'HTML');
+        return;
+    }
+    $format_balance = number_format($user['Balance'], 0);
     step('home', $from_id);
     $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? AND id_user = ? LIMIT 1");
     $stmt->execute([$user['Processing_value'], $from_id]);
@@ -6453,6 +6473,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         return;
     }
+    $captureInput = $photo ? ['type' => 'photo', 'file_id' => $photoid, 'file_unique_id' => $photoFileUniqueId, 'bot_token' => $APIKEY] : ['type' => 'text', 'raw_text' => $text];
+    $capture = receipt_capture_and_flag($PaymentReport['id_order'], $captureInput, '');
+    $duplicateWarning = $capture['flagged'] ? receipt_render_duplicate_warning($capture['match']) : '';
+    $priorRow = $capture['flagged'] ? select("Payment_report", "id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview,bottype", "id_order", $capture['match']['order_id'], "select", ['cache' => false]) : null;
+    $priorRow = is_array($priorRow) ? $priorRow : [];
     $Confirm_pay = json_encode([
         'inline_keyboard' => [
             [
@@ -6531,16 +6556,27 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $textsendrasid = sprintf($textbotlang['Admin']['reportgroup']['newPaymentBalance2'], $first_name, $from_id, $from_id, $format_balance, $PaymentReport['id_order'], $username, $format_price_cart);
         sendmessage($from_id, $textbotlang['users']['Balance']['sendReceipt'], $keyboard, 'HTML');
     }
+    if (!$photo) {
+        $textsendrasid .= "\n" . htmlspecialchars(mb_substr((string) $text, 0, 500, 'UTF-8'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+    if ($duplicateWarning !== '') {
+        $textsendrasid .= "\n" . $duplicateWarning;
+    }
     foreach ($admin_ids as $notifyAdmin) {
         $notifyAdminRule = select("admin", "*", "id_admin", $notifyAdmin, "select");
         if (($notifyAdminRule['rule'] ?? '') == "support")
             continue;
-        telegram('sendphoto', [
-            'chat_id' => $notifyAdmin,
-            'photo' => $photoid,
-            'caption' => htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-            'parse_mode' => "HTML",
-        ]);
+        if ($photo) {
+            telegram('sendphoto', [
+                'chat_id' => $notifyAdmin,
+                'photo' => $photoid,
+                'caption' => htmlspecialchars((string) $caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                'parse_mode' => "HTML",
+            ]);
+        }
+        if (!empty($capture['flagged'])) {
+            receipt_send_prior_preview($notifyAdmin, $priorRow, $APIKEY, '');
+        }
         sendmessage($notifyAdmin, $textsendrasid, $Confirm_pay, 'HTML');
     }
 } elseif ($datain == "Discount") {

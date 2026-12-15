@@ -467,15 +467,33 @@ check(
     'receipt claims use the terminal-status guarded atomic update',
     substr_count($indexSource, $receiptClaimSql) >= 2
 );
-$receiptValidation = '$hasReceipt = !empty($photo) || trim((string) $text) !== \'\';';
-$getResidValidationPos = strpos($getResidBranch, $receiptValidation);
+$getResidGuardPos = strpos($getResidBranch, 'receipt_text_guard_accepts(');
+$getResidStepPos = strpos($getResidBranch, "step('home'");
 $getResidClaimPos = strpos($getResidBranch, $receiptClaimSql);
 $getResidNotifyPos = strpos($getResidBranch, 'foreach ($admin_ids as $notifyAdmin)');
+$getResidDecPos = strpos($getResidBranch, 'dec_not_confirmed');
 check(
-    'getresidcurrency requires a photo or non-empty text before claiming',
-    $getResidValidationPos !== false
+    'getresidcurrency text guard runs before clearing step, claiming, and dec_not_confirmed',
+    $getResidGuardPos !== false
+    && strpos($getResidBranch, 'receipt_text_guard_accepts((string)$text, receipt_main_ignored_labels(), true)') !== false
+    && $getResidStepPos !== false
     && $getResidClaimPos !== false
-    && $getResidValidationPos < $getResidClaimPos
+    && $getResidDecPos !== false
+    && $getResidGuardPos < $getResidStepPos
+    && $getResidStepPos < $getResidClaimPos
+    && $getResidClaimPos < $getResidDecPos
+);
+check(
+    'getresidcurrency supersedes the old hasReceipt validation',
+    strpos($getResidBranch, '$hasReceipt = !empty($photo) || trim((string) $text) !== \'\';') === false
+);
+check(
+    'getresidcurrency rejects invalid media with onlyOneImage and back keyboard',
+    strpos($getResidBranch, '$textbotlang[\'users\'][\'Balance\'][\'onlyOneImage\'], $backuser') !== false
+);
+check(
+    'getresidcurrency rejects invalid text with askReceiptImage and back keyboard',
+    strpos($getResidBranch, '$textbotlang[\'users\'][\'Balance\'][\'askReceiptImage\'], $backuser') !== false
 );
 check(
     'getresidcurrency claims the receipt before notifying admins',
@@ -503,9 +521,63 @@ check(
     strpos($cartClaimBlock, 'rowCount() !== 1') !== false
     && strpos($cartClaimBlock, 'return;') !== false
 );
+$cartGuardPos = strpos($cartToCartBranch, 'receipt_text_guard_accepts(');
+$cartStepPos = strpos($cartToCartBranch, "step('home'");
 check(
-    'cart_to_cart_user keeps the one-receipt-image guard',
-    strpos($cartToCartBranch, 'if (!$photo or isset($update[\'message\'][\'media_group_id\']))') !== false
+    'cart_to_cart_user text guard runs before clearing step and uses main ignored labels',
+    $cartGuardPos !== false
+    && strpos($cartToCartBranch, 'receipt_text_guard_accepts((string)$text, receipt_main_ignored_labels(), true)') !== false
+    && $cartStepPos !== false
+    && $cartGuardPos < $cartStepPos
+);
+check(
+    'cart_to_cart_user supersedes the old photo-only guard',
+    strpos($cartToCartBranch, 'if (!$photo or isset($update[\'message\'][\'media_group_id\']))') === false
+);
+check(
+    'cart_to_cart_user rejects invalid media with onlyOneImage and back keyboard',
+    strpos($cartToCartBranch, '$textbotlang[\'users\'][\'Balance\'][\'onlyOneImage\'], $backuser') !== false
+);
+check(
+    'cart_to_cart_user rejects invalid text with askReceiptImage and back keyboard',
+    strpos($cartToCartBranch, '$textbotlang[\'users\'][\'Balance\'][\'askReceiptImage\'], $backuser') !== false
+);
+$getResidCapturePos = strpos($getResidBranch, 'receipt_capture_and_flag(');
+$getResidRowCountPos = strpos($getResidBranch, 'rowCount() !== 1');
+$cartCapturePos = strpos($cartToCartBranch, 'receipt_capture_and_flag(');
+$cartRowCountPos = strpos($cartToCartBranch, 'rowCount() !== 1');
+$getResidLostClaimSlice = ($getResidRowCountPos !== false && $getResidCapturePos !== false && $getResidCapturePos > $getResidRowCountPos)
+    ? substr($getResidBranch, $getResidRowCountPos, $getResidCapturePos - $getResidRowCountPos)
+    : '';
+$cartLostClaimSlice = ($cartRowCountPos !== false && $cartCapturePos !== false && $cartCapturePos > $cartRowCountPos)
+    ? substr($cartToCartBranch, $cartRowCountPos, $cartCapturePos - $cartRowCountPos)
+    : '';
+check(
+    'both receipt branches capture and flag after the lost-claim block and before notifying',
+    $getResidCapturePos !== false
+    && $cartCapturePos !== false
+    && strpos($getResidLostClaimSlice, 'return;') !== false
+    && strpos($cartLostClaimSlice, 'return;') !== false
+    && $getResidNotifyPos !== false
+    && $cartNotifyPos !== false
+    && $getResidCapturePos < $getResidNotifyPos
+    && $cartCapturePos < $cartNotifyPos
+);
+check(
+    'both receipt branches render the duplicate warning and send the prior preview',
+    strpos($getResidBranch, 'receipt_render_duplicate_warning(') !== false
+    && strpos($getResidBranch, 'receipt_send_prior_preview(') !== false
+    && strpos($cartToCartBranch, 'receipt_render_duplicate_warning(') !== false
+    && strpos($cartToCartBranch, 'receipt_send_prior_preview(') !== false
+);
+$cartPhotoGuardPos = strpos($cartToCartBranch, 'if ($photo)');
+$cartSendPhotoPos = strpos($cartToCartBranch, "telegram('sendphoto'");
+check(
+    'cart_to_cart_user guards sendphoto with if ($photo)',
+    $cartPhotoGuardPos !== false
+    && $cartSendPhotoPos !== false
+    && $cartPhotoGuardPos < $cartSendPhotoPos
+    && ($cartSendPhotoPos - $cartPhotoGuardPos) < 300
 );
 
 echo "\n== bottype filtering in payment reconcile ==\n";

@@ -194,5 +194,65 @@ foreach (['vpnbot Default botapi' => __DIR__ . '/../vpnbot/Default/botapi.php', 
     check($label . ' telegram bounded timeouts', strpos($tgSlice, 'CURLOPT_TIMEOUT, 10') !== false && strpos($tgSlice, 'CURLOPT_CONNECTTIMEOUT, 5') !== false);
 }
 
+// Task 6: main intake handlers (static source shape in index.php).
+$indexSrcTask6 = file_get_contents(__DIR__ . '/../index.php');
+check('task6 index readable', is_string($indexSrcTask6) && $indexSrcTask6 !== '');
+$indexSrcTask6 = is_string($indexSrcTask6) ? $indexSrcTask6 : '';
+$t6CryptoMarker = '} elseif ($user[\'step\'] == "getresidcurrency") {';
+$t6CardMarker = '} elseif ($user[\'step\'] == "cart_to_cart_user") {';
+$t6NextMarker = '} elseif ($datain == "Discount") {';
+$t6CryptoStart = strpos($indexSrcTask6, $t6CryptoMarker);
+$t6CardStart = strpos($indexSrcTask6, $t6CardMarker);
+$t6NextStart = strpos($indexSrcTask6, $t6NextMarker);
+$t6CryptoBranch = ($t6CryptoStart !== false && $t6CardStart !== false && $t6CardStart > $t6CryptoStart)
+    ? substr($indexSrcTask6, $t6CryptoStart, $t6CardStart - $t6CryptoStart)
+    : '';
+$t6CardBranch = ($t6CardStart !== false && $t6NextStart !== false && $t6NextStart > $t6CardStart)
+    ? substr($indexSrcTask6, $t6CardStart, $t6NextStart - $t6CardStart)
+    : '';
+check('task6 crypto branch extractable', $t6CryptoBranch !== '');
+check('task6 card branch extractable', $t6CardBranch !== '');
+$t6GuardNeedle = 'receipt_text_guard_accepts((string)$text, receipt_main_ignored_labels(), true)';
+check('task6 crypto guard before step home and claim', strpos($t6CryptoBranch, $t6GuardNeedle) !== false
+    && strpos($t6CryptoBranch, $t6GuardNeedle) < strpos($t6CryptoBranch, "step('home'")
+    && strpos($t6CryptoBranch, "step('home'") < strpos($t6CryptoBranch, "payment_Status='waiting'"));
+check('task6 crypto dec_not_confirmed preserved after capture', strpos($t6CryptoBranch, 'dec_not_confirmed') !== false
+    && strpos($t6CryptoBranch, 'receipt_capture_and_flag(') < strpos($t6CryptoBranch, 'dec_not_confirmed'));
+check('task6 card guard before step home', strpos($t6CardBranch, $t6GuardNeedle) !== false
+    && strpos($t6CardBranch, $t6GuardNeedle) < strpos($t6CardBranch, "step('home'"));
+check('task6 card invalid media uses onlyOneImage with backuser', strpos($t6CardBranch, '$textbotlang[\'users\'][\'Balance\'][\'onlyOneImage\'], $backuser') !== false);
+check('task6 card invalid text uses askReceiptImage with backuser', strpos($t6CardBranch, '$textbotlang[\'users\'][\'Balance\'][\'askReceiptImage\'], $backuser') !== false);
+check('task6 both capture after rowCount and before notify', strpos($t6CryptoBranch, 'rowCount() !== 1') < strpos($t6CryptoBranch, 'receipt_capture_and_flag(')
+    && strpos($t6CryptoBranch, 'receipt_capture_and_flag(') < strpos($t6CryptoBranch, 'foreach ($admin_ids as $notifyAdmin)')
+    && strpos($t6CardBranch, 'rowCount() !== 1') < strpos($t6CardBranch, 'receipt_capture_and_flag(')
+    && strpos($t6CardBranch, 'receipt_capture_and_flag(') < strpos($t6CardBranch, 'foreach ($admin_ids as $notifyAdmin)'));
+check('task6 both render warning and prior preview', strpos($t6CryptoBranch, 'receipt_render_duplicate_warning(') !== false
+    && strpos($t6CryptoBranch, 'receipt_send_prior_preview(') !== false
+    && strpos($t6CardBranch, 'receipt_render_duplicate_warning(') !== false
+    && strpos($t6CardBranch, 'receipt_send_prior_preview(') !== false);
+$t6CardPhotoGuardPos = strpos($t6CardBranch, 'if ($photo)');
+$t6CardSendPhotoPos = strpos($t6CardBranch, "telegram('sendphoto'");
+check('task6 card sendphoto guarded by if ($photo)', $t6CardPhotoGuardPos !== false && $t6CardSendPhotoPos !== false
+    && $t6CardPhotoGuardPos < $t6CardSendPhotoPos && ($t6CardSendPhotoPos - $t6CardPhotoGuardPos) < 300);
+
+// Task 6: askReceiptImage wording is photo-or-text in all four lang files.
+$t6OldAskReceiptImage = [
+    'fa' => '🖼 تصویر رسید خود را ارسال نمایید',
+    'en' => '🖼 Send your receipt image',
+    'ru' => '🖼 Отправьте изображение вашей квитанции',
+    'zh' => '🖼 请发送您的收据图片',
+];
+foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
+    $langArr6 = require __DIR__ . '/../lang/' . $langCode . '.php';
+    $ask6 = is_array($langArr6) ? ($langArr6['users']['Balance']['askReceiptImage'] ?? null) : null;
+    check('lang ' . $langCode . ' askReceiptImage differs from old photo-only string', is_string($ask6) && trim($ask6) !== '' && $ask6 !== $t6OldAskReceiptImage[$langCode]);
+    if ($langCode === 'en') {
+        check('lang en askReceiptImage contains or text', is_string($ask6) && strpos($ask6, 'or text') !== false);
+    }
+    if ($langCode === 'fa') {
+        check('lang fa askReceiptImage contains text wording token', is_string($ask6) && strpos($ask6, 'متن') !== false);
+    }
+}
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);
