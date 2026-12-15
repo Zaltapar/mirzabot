@@ -162,6 +162,52 @@ check(
     'croncard gates the auto-confirm channel report on a delivered payment',
     strpos($croncard, "if (\$deliveredOk && strlen(\$setting['Channel_Report']) > 0)") !== false
 );
+// Task 10: cron auto-confirm must never auto-pay duplicate-flagged receipts.
+$cronLockPos = strpos($croncard, "receipt_lock_acquire('mirza_receipt_gate', 5)");
+$cronGatePos = strpos($croncard, "receipt_paid_gate(\$Payment_report['id_order'], false, '')");
+$cronUpdatePos = strpos($croncard, "SET payment_Status = 'paid', dec_not_confirmed");
+$cronDirectPos = strpos($croncard, "DirectPayment(\$Payment_report['id_order']");
+$cronFinallyPos = strpos($croncard, 'finally', $cronDirectPos === false ? 0 : $cronDirectPos);
+$cronReleasePos = strpos($croncard, "receipt_lock_release('mirza_receipt_gate')");
+$cronSkipPos = strpos($croncard, 'if ($skipRow)');
+$cronCashbackPos = strpos($croncard, '$pricecashback = select(');
+check(
+    'croncard acquires the receipt gate lock before the paid gate',
+    $cronLockPos !== false && $cronGatePos !== false && $cronLockPos < $cronGatePos
+);
+check(
+    'croncard orders lock < gate < paid UPDATE < DirectPayment',
+    $cronLockPos !== false && $cronGatePos !== false && $cronUpdatePos !== false && $cronDirectPos !== false
+    && $cronLockPos < $cronGatePos && $cronGatePos < $cronUpdatePos && $cronUpdatePos < $cronDirectPos
+);
+check(
+    'croncard paid UPDATE is guarded by receipt_duplicate_of_order_id IS NULL',
+    strpos($croncard, 'receipt_duplicate_of_order_id IS NULL') !== false
+    && $cronUpdatePos !== false
+    && strpos(substr($croncard, $cronUpdatePos, 400), 'receipt_duplicate_of_order_id IS NULL') !== false
+);
+check(
+    'croncard runs DirectPayment inside the lock and releases in finally',
+    $cronDirectPos !== false && $cronFinallyPos !== false && $cronReleasePos !== false
+    && $cronDirectPos < $cronFinallyPos && $cronFinallyPos < $cronReleasePos
+    && strpos($croncard, 'if ($receiptGateLockHeld)') !== false
+);
+$cronBlockedSlice = ($cronGatePos !== false && $cronUpdatePos !== false && $cronUpdatePos > $cronGatePos)
+    ? substr($croncard, $cronGatePos, $cronUpdatePos - $cronGatePos)
+    : '';
+check(
+    'croncard blocked duplicate path logs croncard context and skips the row',
+    $cronBlockedSlice !== ''
+    && strpos($cronBlockedSlice, "mirzaReportCriticalError(") !== false
+    && strpos($cronBlockedSlice, "'croncard'") !== false
+    && strpos($cronBlockedSlice, 'duplicate receipt skipped') !== false
+    && strpos($cronBlockedSlice, '$skipRow = true') !== false
+);
+check(
+    'croncard continues past cashback and report when the row is skipped',
+    $cronSkipPos !== false && $cronCashbackPos !== false && $cronSkipPos < $cronCashbackPos
+    && strpos(substr($croncard, $cronSkipPos, 80), 'continue;') !== false
+);
 
 echo "\n== payment reconcile top-ups ==\n";
 $reconcile = src('cronbot/payment_reconcile.php');

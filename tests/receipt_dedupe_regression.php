@@ -347,5 +347,29 @@ check('task8 credit_topup allowDuplicateOverride signature', strpos($fnSrc8, 'fu
 check('task8 DirectPayment duplicateOverrideAuthorized signature', strpos($fnSrc8, "function DirectPayment(\$order_id, \$image = 'images.jpg', bool \$duplicateOverrideAuthorized = false)") !== false);
 check('task8 DirectPayment forwards override to credit_topup', strpos($fnSrc8, "credit_topup(\$Payment_report['id_order'], false, \$duplicateOverrideAuthorized)") !== false);
 
+// Task 10: croncard auto-confirm ordering (gate before claim before DirectPayment, lock release in finally).
+$cronSrc10 = file_get_contents(__DIR__ . '/../cronbot/croncard.php');
+check('task10 croncard readable', is_string($cronSrc10) && $cronSrc10 !== '');
+$cronSrc10 = is_string($cronSrc10) ? $cronSrc10 : '';
+$cronLockPos10 = strpos($cronSrc10, "receipt_lock_acquire('mirza_receipt_gate', 5)");
+$cronGatePos10 = strpos($cronSrc10, "receipt_paid_gate(\$Payment_report['id_order'], false, '')");
+$cronUpdatePos10 = strpos($cronSrc10, "SET payment_Status = 'paid', dec_not_confirmed");
+$cronDirectPos10 = strpos($cronSrc10, "DirectPayment(\$Payment_report['id_order']");
+$cronFinallyPos10 = $cronDirectPos10 === false ? false : strpos($cronSrc10, 'finally', $cronDirectPos10);
+$cronReleasePos10 = strpos($cronSrc10, "receipt_lock_release('mirza_receipt_gate')");
+check('task10 cron lock<gate<paid UPDATE<DirectPayment order', $cronLockPos10 !== false && $cronGatePos10 !== false && $cronUpdatePos10 !== false && $cronDirectPos10 !== false
+    && $cronLockPos10 < $cronGatePos10 && $cronGatePos10 < $cronUpdatePos10 && $cronUpdatePos10 < $cronDirectPos10);
+check('task10 cron paid UPDATE guarded IS NULL', $cronUpdatePos10 !== false && strpos(substr($cronSrc10, $cronUpdatePos10, 400), 'receipt_duplicate_of_order_id IS NULL') !== false);
+check('task10 cron DirectPayment inside lock, release in finally', $cronDirectPos10 !== false && $cronFinallyPos10 !== false && $cronReleasePos10 !== false
+    && $cronDirectPos10 < $cronFinallyPos10 && $cronFinallyPos10 < $cronReleasePos10
+    && strpos($cronSrc10, 'if ($receiptGateLockHeld)') !== false);
+$cronBlockedSlice10 = ($cronGatePos10 !== false && $cronUpdatePos10 !== false && $cronUpdatePos10 > $cronGatePos10) ? substr($cronSrc10, $cronGatePos10, $cronUpdatePos10 - $cronGatePos10) : '';
+check('task10 cron blocked path logs and skips row', $cronBlockedSlice10 !== ''
+    && strpos($cronBlockedSlice10, "'croncard'") !== false
+    && strpos($cronBlockedSlice10, 'duplicate receipt skipped') !== false
+    && strpos($cronBlockedSlice10, '$skipRow = true') !== false
+    && strpos($cronSrc10, 'if ($skipRow)') !== false
+    && strpos(substr($cronSrc10, strpos($cronSrc10, 'if ($skipRow)'), 80), 'continue;') !== false);
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);

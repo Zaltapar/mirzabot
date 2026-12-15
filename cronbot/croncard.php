@@ -81,17 +81,39 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
             continue;
         }
     }
-    $stmtPaid = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', dec_not_confirmed = ? WHERE id_order = ? AND payment_Status = 'waiting'");
-    $stmtPaid->execute([$textbotlang['common']['labels']['autoConfirmedByBot'], $Payment_report['id_order']]);
-    clearSelectCache('Payment_report');
-    if ($stmtPaid->rowCount() === 0)
-        continue;
+    $skipRow = false;
+    $directPaymentResult = null;
+    $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
     try {
-        $directPaymentResult = DirectPayment($Payment_report['id_order'], "../images.jpg");
-    } catch (Throwable $directPaymentError) {
-        mirzaReportPaymentFailure('croncard', $Payment_report['id_order'], $directPaymentError);
-        continue;
+        $receiptGate = receipt_paid_gate($Payment_report['id_order'], false, '');
+        if (!($receiptGate['allowed'] ?? false)) {
+            mirzaReportCriticalError(
+                'croncard',
+                'order=' . $Payment_report['id_order'] . ' duplicate receipt skipped: auto-confirm blocked by receipt_paid_gate'
+            );
+            $skipRow = true;
+        } else {
+            $stmtPaid = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', dec_not_confirmed = ? WHERE id_order = ? AND payment_Status = 'waiting' AND receipt_duplicate_of_order_id IS NULL");
+            $stmtPaid->execute([$textbotlang['common']['labels']['autoConfirmedByBot'], $Payment_report['id_order']]);
+            clearSelectCache('Payment_report');
+            if ($stmtPaid->rowCount() === 0) {
+                $skipRow = true;
+            } else {
+                try {
+                    $directPaymentResult = DirectPayment($Payment_report['id_order'], "../images.jpg");
+                } catch (Throwable $directPaymentError) {
+                    mirzaReportPaymentFailure('croncard', $Payment_report['id_order'], $directPaymentError);
+                    $skipRow = true;
+                }
+            }
+        }
+    } finally {
+        if ($receiptGateLockHeld) {
+            receipt_lock_release('mirza_receipt_gate');
+        }
     }
+    if ($skipRow)
+        continue;
     $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackcart", "select")['ValuePay'];
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
     $reconciledRow = select("Payment_report", "reconciled", "id_order", $Payment_report['id_order'], "select", ['cache' => false]);
