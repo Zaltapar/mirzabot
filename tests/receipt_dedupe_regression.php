@@ -390,5 +390,42 @@ foreach ([
         && strpos($dupBranch11, "receipt_record_override(\$order_id, (string)\$from_id, \$ApiToken, true)") < strpos($dupBranch11, 'DirectPaymentbot($order_id)'));
 }
 
+// Task 12: API privacy projection + pending/showinfopay_ duplicate markers (static).
+$apiSrc12 = file_get_contents(__DIR__ . '/../api/payment.php');
+check('task12 api payment readable', is_string($apiSrc12) && $apiSrc12 !== '');
+$apiSrc12 = is_string($apiSrc12) ? $apiSrc12 : '';
+$payFn12Start = strpos($apiSrc12, 'function pay_payment');
+$payFn12End = $payFn12Start === false ? false : strpos($apiSrc12, 'match ($action)', $payFn12Start);
+$payFn12 = ($payFn12Start !== false && $payFn12End !== false && $payFn12End > $payFn12Start)
+    ? substr($apiSrc12, $payFn12Start, $payFn12End - $payFn12Start) : '';
+check('task12 pay_payment body extractable', $payFn12 !== '');
+check('task12 pay_payment no select star', strpos($payFn12, 'select("Payment_report", "*"') === false && strpos($payFn12, 'SELECT * FROM Payment_report') === false);
+check('task12 pay_payment safe column projection', preg_match('/SELECT\s+id_order\s*,\s*id_user\s*,\s*time\s*,\s*price\s*,\s*payment_Status\s*,\s*Payment_Method\s*,\s*purpose\s+FROM\s+Payment_report\s+WHERE\s+id_order\s*=\s*\?/i', $payFn12) === 1);
+check('task12 pay_payment no receipt_ or dec_not_confirmed', strpos($payFn12, 'receipt_') === false && strpos($payFn12, 'dec_not_confirmed') === false);
+check('task12 pay_payment prepared fetch assoc', strpos($payFn12, '$pdo->prepare') !== false && strpos($payFn12, 'fetch(PDO::FETCH_ASSOC)') !== false);
+$adminSrc12 = file_get_contents(__DIR__ . '/../admin.php');
+check('task12 admin readable', is_string($adminSrc12) && $adminSrc12 !== '');
+$adminSrc12 = is_string($adminSrc12) ? $adminSrc12 : '';
+$pendingStart12 = strpos($adminSrc12, "\$text == \$textbotlang['keyboard']['pendingReceipts']");
+$pendingEnd12 = $pendingStart12 === false ? false : strpos($adminSrc12, 'elseif ($datain == "removeresid")', $pendingStart12);
+$pendingSeg12 = ($pendingStart12 !== false && $pendingEnd12 !== false) ? substr($adminSrc12, $pendingStart12, $pendingEnd12 - $pendingStart12) : '';
+check('task12 pending segment extractable', $pendingSeg12 !== '');
+check('task12 pending flagged marker', strpos($pendingSeg12, 'receipt_row_is_flagged(') !== false && strpos($pendingSeg12, '⚠️ ') !== false);
+check('task12 pending buttons preserved', strpos($pendingSeg12, 'Confirm_pay_') !== false && strpos($pendingSeg12, 'reject_pay_') !== false && strpos($pendingSeg12, 'showinfopay_') !== false);
+$showStart12 = strpos($adminSrc12, "preg_match('/showinfopay_(\\w+)/'");
+$showEnd12 = $showStart12 === false ? false : strpos($adminSrc12, "\$text == \$textbotlang['keyboard']['setInbound']", $showStart12);
+$showSeg12 = ($showStart12 !== false && $showEnd12 !== false) ? substr($adminSrc12, $showStart12, $showEnd12 - $showStart12) : '';
+check('task12 showinfopay segment extractable', $showSeg12 !== '');
+check('task12 showinfopay flagged escaped metadata', strpos($showSeg12, 'receipt_row_is_flagged(') !== false
+    && strpos($showSeg12, 'receipt_duplicate_match_type') !== false
+    && strpos($showSeg12, 'receipt_duplicate_distance') !== false
+    && strpos($showSeg12, 'receipt_duplicate_of_order_id') !== false
+    && strpos($showSeg12, 'receipt_duplicate_detected_at') !== false
+    && strpos($showSeg12, 'receipt_duplicate_override_by') !== false
+    && strpos($showSeg12, 'receipt_duplicate_override_at') !== false
+    && strpos($showSeg12, 'htmlspecialchars(') !== false
+    && strpos($showSeg12, 'ENT_QUOTES') !== false
+    && strpos($showSeg12, 'ENT_SUBSTITUTE') !== false);
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);

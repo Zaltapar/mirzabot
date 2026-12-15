@@ -9281,7 +9281,7 @@ elseif ($text == $textbotlang['keyboard']['hidePanelForUser'] && $adminrulecheck
     }
     foreach ($list_payment as $payment) {
         $list_payment['inline_keyboard'][] = [
-            ['text' => $payment['id_user'], 'callback_data' => "checkpay"]
+            ['text' => receipt_row_is_flagged($payment) ? '⚠️ ' . $payment['id_user'] : $payment['id_user'], 'callback_data' => "checkpay"]
         ];
         $list_payment['inline_keyboard'][] = [
             ['text' => "✅", 'callback_data' => "Confirm_pay_{$payment['id_order']}"],
@@ -9317,6 +9317,18 @@ elseif ($text == $textbotlang['keyboard']['hidePanelForUser'] && $adminrulecheck
         return;
     }
     $text_order = sprintf($textbotlang['Admin']['Payment']['detailRow2'], $paymentUser['id_order'], $paymentUser['id_user'], $paymentUser['price'], $paymentUser['payment_Status'], $paymentUser['Payment_Method'], $paymentUser['time']);
+    if (receipt_row_is_flagged($paymentUser)) {
+        $text_order .= "\nDuplicate match: " . htmlspecialchars((string) ($paymentUser['receipt_duplicate_match_type'] ?? ''), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        $text_order .= "\nDistance: " . htmlspecialchars((string) ($paymentUser['receipt_duplicate_distance'] ?? ''), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        $text_order .= "\nPrior order: " . htmlspecialchars((string) ($paymentUser['receipt_duplicate_of_order_id'] ?? ''), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        $text_order .= "\nDetected at: " . htmlspecialchars((string) ($paymentUser['receipt_duplicate_detected_at'] ?? ''), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        if (trim((string) ($paymentUser['receipt_duplicate_override_by'] ?? '')) !== '') {
+            $text_order .= "\nOverride by: " . htmlspecialchars((string) $paymentUser['receipt_duplicate_override_by'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        }
+        if (trim((string) ($paymentUser['receipt_duplicate_override_at'] ?? '')) !== '') {
+            $text_order .= "\nOverride at: " . htmlspecialchars((string) $paymentUser['receipt_duplicate_override_at'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+        }
+    }
     sendmessage($from_id, $text_order, null, 'HTML');
 } elseif ($text == $textbotlang['keyboard']['setInbound']) {
     sendmessage($from_id, $textbotlang['Admin']['managepanel']['askConfigUsername'], $backadmin, 'HTML');

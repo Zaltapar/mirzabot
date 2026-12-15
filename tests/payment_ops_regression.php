@@ -374,6 +374,72 @@ check(
     strpos($api, "'set_agent_limits' => usr_set_agent_limits") !== false
 );
 
+echo "\n== API payment privacy projection (Task 12) ==\n";
+$paymentApi = src('api/payment.php');
+$payPaymentBody = functionBody($paymentApi, 'pay_payment');
+check('api pay_payment is defined', $payPaymentBody !== '');
+check(
+    'api pay_payment does not select Payment_report star',
+    strpos($payPaymentBody, 'select("Payment_report", "*"') === false
+    && strpos($payPaymentBody, "select('Payment_report', '*')") === false
+    && strpos($payPaymentBody, 'SELECT * FROM Payment_report') === false
+);
+check(
+    'api pay_payment projects exact safe columns',
+    preg_match('/SELECT\s+id_order\s*,\s*id_user\s*,\s*time\s*,\s*price\s*,\s*payment_Status\s*,\s*Payment_Method\s*,\s*purpose\s+FROM\s+Payment_report\s+WHERE\s+id_order\s*=\s*\?/i', $payPaymentBody) === 1,
+    'payPaymentBody=' . substr($payPaymentBody, 0, 400)
+);
+check('api pay_payment body has no receipt_ column', strpos($payPaymentBody, 'receipt_') === false);
+check('api pay_payment body has no dec_not_confirmed', strpos($payPaymentBody, 'dec_not_confirmed') === false);
+check(
+    'api pay_payment fetches assoc via prepared statement',
+    strpos($payPaymentBody, 'fetch(PDO::FETCH_ASSOC)') !== false
+    && strpos($payPaymentBody, '$pdo->prepare') !== false
+);
+check(
+    'api pay_payment keeps not-found and success responses',
+    strpos($payPaymentBody, 'payment not found') !== false
+    && strpos($payPaymentBody, 'Successful') !== false
+);
+$pendingSegment12 = segment(
+    $admin,
+    "\$text == \$textbotlang['keyboard']['pendingReceipts']",
+    'elseif ($datain == "removeresid")',
+    4000
+);
+check('admin pending list segment is extractable', $pendingSegment12 !== '');
+check('admin pending list marks flagged rows', strpos($pendingSegment12, 'receipt_row_is_flagged(') !== false);
+check('admin pending list prefixes flagged button with warning marker', strpos($pendingSegment12, '⚠️ ') !== false);
+check(
+    'admin pending list keeps confirm reject showinfo buttons',
+    strpos($pendingSegment12, 'Confirm_pay_') !== false
+    && strpos($pendingSegment12, 'reject_pay_') !== false
+    && strpos($pendingSegment12, 'showinfopay_') !== false
+);
+$showinfoSegment12 = segment(
+    $admin,
+    "preg_match('/showinfopay_(\\w+)/'",
+    "\$text == \$textbotlang['keyboard']['setInbound']",
+    4000
+);
+check('admin showinfopay segment is extractable', $showinfoSegment12 !== '');
+check('admin showinfopay checks flagged row', strpos($showinfoSegment12, 'receipt_row_is_flagged(') !== false);
+check(
+    'admin showinfopay shows duplicate match metadata escaped',
+    strpos($showinfoSegment12, 'receipt_duplicate_match_type') !== false
+    && strpos($showinfoSegment12, 'receipt_duplicate_distance') !== false
+    && strpos($showinfoSegment12, 'receipt_duplicate_of_order_id') !== false
+    && strpos($showinfoSegment12, 'receipt_duplicate_detected_at') !== false
+    && strpos($showinfoSegment12, 'htmlspecialchars(') !== false
+    && strpos($showinfoSegment12, 'ENT_QUOTES') !== false
+    && strpos($showinfoSegment12, 'ENT_SUBSTITUTE') !== false
+);
+check(
+    'admin showinfopay shows override metadata when present',
+    strpos($showinfoSegment12, 'receipt_duplicate_override_by') !== false
+    && strpos($showinfoSegment12, 'receipt_duplicate_override_at') !== false
+);
+
 echo "\n== panel user balance ==\n";
 $panelUser = src('panel/user.php');
 check('panel normalizes balance changes', strpos($panelUser, 'normalize_amount_input') !== false);
