@@ -3117,5 +3117,33 @@ check('Task15 useAdminUsers params include q/page/limit/phone/uuid/targetUserId 
     && strpos($t15AdminQueriesSrc, 'target_user_id: targetUserId') !== false
 );
 
+// --- Task 16: admin-actions.ts mutations (source-shape mirrors) ---
+$adminActions16 = src($root . '/app-src/src/lib/admin-actions.ts');
+check('Task16 admin-actions.ts exists', $adminActions16 !== '');
+foreach (['adminUserBalanceAdjust', 'adminBalanceManualCredit', 'adminUserBlock', 'adminUserVerify', 'adminUserConfirmPhone', 'adminUserAffiliatesRemove', 'adminUserLocationLimit', 'adminUserHidePanel', 'adminUserSendMessage', 'adminServiceExtend', 'adminServiceDisable', 'adminServiceRemove', 'adminServiceRemoveRefund', 'adminServiceHardDelete', 'adminRemoveRequestDecide', 'adminReceiptConfirm', 'adminReceiptReject', 'adminReceiptOverride'] as $t16Fn) {
+    check("Task16 admin-actions.ts defines {$t16Fn}", strpos($adminActions16, "export async function {$t16Fn}(") !== false);
+}
+foreach (['admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_request_decide', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override'] as $t16Action) {
+    check("Task16 admin-actions.ts dispatch literal {$t16Action} present exactly once", substr_count($adminActions16, "'{$t16Action}'") === 1);
+}
+check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never calls crypto.randomUUID directly',
+    strpos($adminActions16, "import { newIdempotencyKey } from './buying'") !== false
+    && strpos($adminActions16, 'crypto.randomUUID') === false
+);
+check('Task16 admin-actions.ts sends idempotency_key in every mutation body and returns response.obj',
+    substr_count($adminActions16, 'idempotency_key:') === 18
+    && substr_count($adminActions16, 'return response.obj') === 18
+);
+check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
+    strpos($adminActions16, 'panel_name') !== false
+    && strpos($adminActions16, 'AdminRemoveRequestDecideResult') !== false
+    && strpos($adminActions16, "from './types'") !== false
+);
+check('Task16 admin-actions.ts keeps id_invoice/receipt_id as string tokens (never numeric-cast) with safe-int guards',
+    strpos($adminActions16, 'id_invoice: invoiceId') !== false
+    && strpos($adminActions16, 'receipt_id: receiptId') !== false
+    && strpos($adminActions16, 'Number.isSafeInteger') !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
