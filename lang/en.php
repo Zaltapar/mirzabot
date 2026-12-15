@@ -1499,6 +1499,7 @@ Distance: %s
 Detected at: %s',
                         'duplicateOverrideBtn' => '✅ Approve despite possible duplicate receipt',
                         'duplicateOverrideAlert' => '⚠️ This is a possible duplicate receipt. Use the approve-despite-duplicate button to confirm.',
+                        'duplicateCreditBtn' => '✅ Credit manually despite possible duplicate receipt',
                         'reviewReceiptsFirst' => '⚠️ To approve user requests, first review and approve the purchase or subscription renewal receipts. Then approve the wallet top-up receipt. ',
                         'autoConfirmDesc' => '📌 By activating this feature, during the times when you are not online, the bot automatically approves all card-to-card transactions; then after you come online, you review the receipts, and if a fake receipt was sent, you cancel the transaction',
                         'noPending' => '❌ You have no unapproved payments.',

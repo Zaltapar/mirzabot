@@ -327,7 +327,7 @@ $dupPos8 = strpos($adminSrc8, "preg_match('/^dup_override_(\\w+)\$/'");
 $confirmPos8 = strpos($adminSrc8, "preg_match('/Confirm_pay_(\\w+)/'");
 $creditPos8 = strpos($adminSrc8, "preg_match('/^dup_override_credit_(\\w+)\$/'");
 check('task8 dup_override_ branch before Confirm_pay_', $dupPos8 !== false && $confirmPos8 !== false && $dupPos8 < $confirmPos8);
-check('task8 dup_override_credit_ before generic dup_override_ when present', $creditPos8 === false || ($creditPos8 !== false && $dupPos8 !== false && $creditPos8 < $dupPos8));
+check('task9 dup_override_credit_ exists before generic dup_override_ before Confirm_pay_', $creditPos8 !== false && $dupPos8 !== false && $confirmPos8 !== false && $creditPos8 < $dupPos8 && $dupPos8 < $confirmPos8);
 $dupBranch8 = ($dupPos8 !== false && $confirmPos8 !== false && $confirmPos8 > $dupPos8) ? substr($adminSrc8, $dupPos8, $confirmPos8 - $dupPos8) : '';
 check('task8 dup_override_ branch has no Confirm needle', $dupBranch8 !== '' && strpos($dupBranch8, "preg_match('/Confirm_pay_(\\w+)/'") === false);
 check('task8 dup_override_ branch records override before DirectPayment true', strpos($dupBranch8, "receipt_record_override(\$order_id, (string)\$from_id, '', true)") !== false && strpos($dupBranch8, "DirectPayment(\$order_id, 'images.jpg', true)") !== false && strpos($dupBranch8, "receipt_record_override(\$order_id, (string)\$from_id, '', true)") < strpos($dupBranch8, "DirectPayment(\$order_id, 'images.jpg', true)"));
@@ -337,6 +337,8 @@ foreach (['fa', 'en', 'ru', 'zh'] as $langCode8) {
     $alert8 = is_array($langArr8) ? ($langArr8['Admin']['Payment']['duplicateOverrideAlert'] ?? null) : null;
     check('lang ' . $langCode8 . ' duplicateOverrideBtn', is_string($btn8) && trim($btn8) !== '');
     check('lang ' . $langCode8 . ' duplicateOverrideAlert', is_string($alert8) && trim($alert8) !== '');
+    $creditBtn8 = is_array($langArr8) ? ($langArr8['Admin']['Payment']['duplicateCreditBtn'] ?? null) : null;
+    check('lang ' . $langCode8 . ' duplicateCreditBtn', is_string($creditBtn8) && trim($creditBtn8) !== '');
 }
 $fnSrc8 = file_get_contents(__DIR__ . '/../function.php');
 check('task8 function readable', is_string($fnSrc8) && $fnSrc8 !== '');

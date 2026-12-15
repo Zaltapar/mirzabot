@@ -248,6 +248,26 @@ check(
     && $lockPos !== false
     && strpos($credit, 'maxwalletbalance') > $lockPos
 );
+$creditDupGatePos = strpos($credit, 'receipt_paid_gate(');
+if ($creditDupGatePos === false) {
+    $creditDupGatePos = strpos($credit, 'receipt_row_is_flagged(');
+}
+$creditClaimPos = strpos($credit, "reconciled='delivered'");
+check(
+    'credit_topup duplicate defense runs before its claim UPDATE',
+    strpos($credit, '$allowDuplicateOverride') !== false
+    && strpos($credit, "'code' => 'duplicate'") !== false
+    && $creditDupGatePos !== false && $creditClaimPos !== false && $creditDupGatePos < $creditClaimPos
+);
+check(
+    'credit_topup requires recorded override_by and override_at when overriding',
+    strpos($credit, 'receipt_duplicate_override_by') !== false
+    && strpos($credit, 'receipt_duplicate_override_at') !== false
+);
+check(
+    'credit_topup never records the override itself',
+    strpos($credit, 'receipt_record_override(') === false
+);
 
 echo "\n== claimPaymentPaid ==\n";
 $claim = $bodies['claimPaymentPaid'];
@@ -440,6 +460,10 @@ $mismatchPos = strpos($direct, 'amount_mismatch');
 check('DirectPayment checks delivered state before mismatch', $deliveredPos !== false && $mismatchPos !== false && $deliveredPos < $mismatchPos);
 check('DirectPayment returns delivered status', strpos($direct, "'code' => 'delivered'") !== false);
 check('DirectPayment no longer credits top-ups directly', strpos($direct, 'addBalance($Payment_report[\'id_user\']') === false);
+check(
+    'DirectPayment forwards duplicateOverrideAuthorized to credit_topup',
+    strpos($direct, 'credit_topup($Payment_report[\'id_order\'], false, $duplicateOverrideAuthorized)') !== false
+);
 
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);
