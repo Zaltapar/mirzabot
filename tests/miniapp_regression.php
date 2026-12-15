@@ -1246,5 +1246,80 @@ check(
     && strpos($i18n, "'Delete permanently'") !== false
 );
 
+// --- Task 6: admin foundation — mini_admin_context, user_info flags, M11 GET parser ---
+$adminCtxSrc = between($miniapp, 'function mini_admin_context', 'function mini_agent_overview');
+$userInfoSrc = between($miniapp, 'function mini_user_info', 'function mini_countries');
+$getParserSrc = between($miniapp, 'if ($method == "GET")', '} elseif ($method == "POST")');
+$publicActionsSrc = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$dispatchSrc = between($miniapp, 'match ($action) {', '};');
+check('Task6 mini_admin_context exists beside agent context (before mini_agent_overview)', $adminCtxSrc !== '');
+check(
+    'Task6 mini_admin_context fresh-reads token-owner user row cache=>false keyed by $userId from $usercheck id',
+    strpos($adminCtxSrc, "is_scalar(\$usercheck['id'] ?? null) ? (string) \$usercheck['id'] : ''") !== false
+    && strpos($adminCtxSrc, "if (\$userId === '')") !== false
+    && strpos($adminCtxSrc, "select('user', '*', 'id', \$userId, 'select', ['cache' => false])") !== false
+    && strpos($adminCtxSrc, "if (!is_array(\$user))") !== false
+);
+check(
+    'Task6 mini_admin_context fresh-reads admin row by id_admin cache=>false',
+    strpos($adminCtxSrc, "select('admin', '*', 'id_admin', \$userId, 'select', ['cache' => false])") !== false
+);
+check(
+    'Task6 mini_admin_context administrator-only gate (string)rule !== administrator -> null',
+    strpos($adminCtxSrc, "if (!is_array(\$admin) || (string) (\$admin['rule'] ?? '') !== 'administrator')") !== false
+    && strpos($adminCtxSrc, 'return null;') !== false
+);
+$adminUserPos = strpos($adminCtxSrc, "select('user'");
+$adminSelectPos = strpos($adminCtxSrc, "select('admin'");
+$adminRulePos = strpos($adminCtxSrc, "(string) (\$admin['rule'] ?? '') !== 'administrator'");
+check(
+    'Task6 mini_admin_context order fresh user read -> fresh admin read -> rule gate',
+    $adminUserPos !== false && $adminSelectPos !== false && $adminRulePos !== false
+    && $adminUserPos < $adminSelectPos && $adminSelectPos < $adminRulePos
+);
+check(
+    'Task6 mini_admin_context returns user+admin and never assigns $usercheck',
+    strpos($adminCtxSrc, "return ['user' => \$user, 'admin' => \$admin];") !== false
+    && preg_match('/\$usercheck\s*(?:\[[^\]]+\]\s*)?=(?!=)/', $adminCtxSrc) === 0
+);
+check(
+    'Task6 mini_user_info own fresh admin select by token user id cache=>false inside slice',
+    $userInfoSrc !== ''
+    && strpos($userInfoSrc, "select('admin', '*', 'id_admin', (string) \$user_info['id'], 'select', ['cache' => false])") !== false
+);
+check(
+    'Task6 mini_user_info does not call mini_admin_context',
+    $userInfoSrc !== '' && strpos($userInfoSrc, 'mini_admin_context(') === false
+);
+check(
+    'Task6 mini_user_info emits is_admin/admin_rule from own admin row (administrator only, null when no row)',
+    strpos($userInfoSrc, "\$isAdmin = is_array(\$adminRow) && (string) (\$adminRow['rule'] ?? '') === 'administrator';") !== false
+    && strpos($userInfoSrc, "\$adminRule = is_array(\$adminRow) ? (string) (\$adminRow['rule'] ?? '') : null;") !== false
+    && strpos($userInfoSrc, "'is_admin' =>") !== false
+    && strpos($userInfoSrc, "'admin_rule' =>") !== false
+);
+$m11IntKeys = ['target_user_id', 'id_invoice', 'receipt_id', 'id_admin'];
+foreach ($m11IntKeys as $m11Key) {
+    check(
+        "Task6 M11 GET parser {$m11Key} int guard",
+        strpos($getParserSrc, "'{$m11Key}' => isset(\$_GET['{$m11Key}']) && is_numeric(\$_GET['{$m11Key}']) ? (int) \$_GET['{$m11Key}'] : 0") !== false
+    );
+}
+$m11StringKeys = ['panel_name', 'gateway_name', 'lang', 'phone', 'uuid'];
+foreach ($m11StringKeys as $m11Key) {
+    check(
+        "Task6 M11 GET parser {$m11Key} string guard",
+        strpos($getParserSrc, "'{$m11Key}' => isset(\$_GET['{$m11Key}']) && is_string(\$_GET['{$m11Key}']) ? \$_GET['{$m11Key}'] : ''") !== false
+    );
+}
+check(
+    'Task6 MINIAPP_PUBLIC_ACTIONS contains no admin_ substring',
+    $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false
+);
+check(
+    'Task6 dispatch match contains no admin_ registration yet (foundation only, no dispatch in this task)',
+    $dispatchSrc !== '' && strpos($dispatchSrc, 'admin_') === false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

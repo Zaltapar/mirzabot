@@ -36,7 +36,16 @@ if ($method == "GET") {
         'time_days' => isset($_GET['time_days']) && is_string($_GET['time_days']) ? $_GET['time_days'] : 0,
         'period' => isset($_GET['period']) && is_string($_GET['period']) ? $_GET['period'] : '',
         'status' => isset($_GET['status']) && is_string($_GET['status']) ? $_GET['status'] : '',
-        'order_id' => isset($_GET['order_id']) && is_scalar($_GET['order_id']) ? (string) $_GET['order_id'] : ''
+        'order_id' => isset($_GET['order_id']) && is_scalar($_GET['order_id']) ? (string) $_GET['order_id'] : '',
+        'target_user_id' => isset($_GET['target_user_id']) && is_numeric($_GET['target_user_id']) ? (int) $_GET['target_user_id'] : 0,
+        'id_invoice' => isset($_GET['id_invoice']) && is_numeric($_GET['id_invoice']) ? (int) $_GET['id_invoice'] : 0,
+        'receipt_id' => isset($_GET['receipt_id']) && is_numeric($_GET['receipt_id']) ? (int) $_GET['receipt_id'] : 0,
+        'id_admin' => isset($_GET['id_admin']) && is_numeric($_GET['id_admin']) ? (int) $_GET['id_admin'] : 0,
+        'panel_name' => isset($_GET['panel_name']) && is_string($_GET['panel_name']) ? $_GET['panel_name'] : '',
+        'gateway_name' => isset($_GET['gateway_name']) && is_string($_GET['gateway_name']) ? $_GET['gateway_name'] : '',
+        'lang' => isset($_GET['lang']) && is_string($_GET['lang']) ? $_GET['lang'] : '',
+        'phone' => isset($_GET['phone']) && is_string($_GET['phone']) ? $_GET['phone'] : '',
+        'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : ''
     );
 } elseif ($method == "POST") {
     $data = json_decode(file_get_contents("php://input"), true);
@@ -482,6 +491,9 @@ function mini_user_info(array $data, string $method): void
             'n2' => $textbotlang['common']['roles']['advancedAgent'],
         ][$user_info['agent']];
         $userjoin = jdate('Y/m/d', $user_info['register']);
+        $adminRow = select('admin', '*', 'id_admin', (string) $user_info['id'], 'select', ['cache' => false]);
+        $isAdmin = is_array($adminRow) && (string) ($adminRow['rule'] ?? '') === 'administrator';
+        $adminRule = is_array($adminRow) ? (string) ($adminRow['rule'] ?? '') : null;
         echo json_encode([
             'status' => true,
             'msg' => "Successful",
@@ -494,6 +506,8 @@ function mini_user_info(array $data, string $method): void
                 'group_type' => $groupuser,
                 'agent' => $user_info['agent'],
                 'is_agent' => in_array((string) $user_info['agent'], ['n', 'n2'], true),
+                'is_admin' => $isAdmin,
+                'admin_rule' => $adminRule,
                 'time_join' => $userjoin,
                 'affiliatescount' => $user_info['affiliatescount']
 
@@ -3418,6 +3432,28 @@ function mini_agent_context(): ?array
         'user' => $user,
         'botsaz' => is_array($botsaz) ? $botsaz : null,
     ];
+}
+
+/**
+ * Administrator context for admin_* handlers.
+ *
+ * Clones the agent fresh-read pattern: the token owner's user row and admin
+ * row are re-read without the select cache so role/block changes apply
+ * immediately. Only rule === 'administrator' passes in v1; the global
+ * $usercheck row is never mutated, callers use the returned fresh user row.
+ */
+function mini_admin_context(): ?array   // null = not an administrator
+{
+    global $pdo, $usercheck;
+    $userId = is_scalar($usercheck['id'] ?? null) ? (string) $usercheck['id'] : '';
+    if ($userId === '') return null;              // token owner only (clone agent fresh-read)
+    $user = select('user', '*', 'id', $userId, 'select', ['cache' => false]);
+    if (!is_array($user)) return null;
+    $admin = select('admin', '*', 'id_admin', $userId, 'select', ['cache' => false]);
+    if (!is_array($admin) || (string) ($admin['rule'] ?? '') !== 'administrator') {
+        return null;                              // fresh read: role changes apply now
+    }
+    return ['user' => $user, 'admin' => $admin];
 }
 
 function mini_agent_overview(array $data, string $method): void
