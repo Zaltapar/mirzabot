@@ -741,6 +741,37 @@ async function run() {
       )
       await snap(ds, 'delete-service-en')
     })
+
+    await step('active detail: delete_service posts verbatim digit-prefix hex id_invoice', async () => {
+      // gamma carries a digit-prefix 32-hex token; a numeric-coercing guard
+      // would truncate or reject it where the letter-first alpha token passes.
+      await ds.locator('a[href*="/services/gamma"]').first().waitFor()
+      await ds.locator('a[href*="/services/gamma"]').first().click()
+      await ds.getByRole('heading', { name: 'Service details' }).waitFor()
+      await ds.getByRole('button', { name: 'Delete expired service' }).click()
+      await ds.getByRole('button', { name: 'Delete permanently' }).click()
+      await ds.waitForURL('**/services')
+      await ds.locator('a[href*="/services/gamma"]').waitFor({ state: 'detached' })
+      assert.deepEqual(state.deleteServiceMismatches, [], 'delete_service mock handler recorded mismatches')
+      const sent = state.deleteServiceRequests.find((request) => request.username === 'gamma')
+      assert.ok(sent, 'delete_service was not called for gamma')
+      assert.equal(sent.id_invoice, INVOICES.gamma.id_invoice, 'id_invoice must arrive verbatim (digit-prefix hex)')
+      assert.ok(
+        typeof sent.idempotency_key === 'string' && sent.idempotency_key.trim(),
+        'delete_service must send a non-empty idempotency_key',
+      )
+      // Both-flags coverage: the en context above exercised delete_expired,
+      // this fresh context exercised delete_service (alpha + gamma).
+      assert.ok(
+        state.requests.some((request) => request.action === 'delete_expired'),
+        'delete_expired request not recorded',
+      )
+      assert.ok(
+        state.requests.some((request) => request.action === 'delete_service'),
+        'delete_service request not recorded',
+      )
+      await snap(ds, 'delete-service-gamma-en')
+    })
     await dsContext.close()
 
     // ------------------------------------------------------------------
