@@ -1382,7 +1382,7 @@ $textonebuy
 توضیحات: {$escCaption} {$escText}
 ✍️ در صورت درست بودن رسید پرداخت را تایید نمایید.";
     if ($duplicateWarning !== '') {
-        $textsendrasid .= "\n" . $duplicateWarning;
+        $textsendrasid = $duplicateWarning . "\n\n" . $textsendrasid;
     }
     foreach ($admin_ids as $id_admin) {
         if ($photo) {
