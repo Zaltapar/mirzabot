@@ -3306,5 +3306,54 @@ check('Task18R1 receipt confirm branches on delivered === true; hold keeps sheet
     && strpos($adminReceipts18, "t('checkout.cardHeldDesc')") !== false
 );
 
+// --- Task 19: admin entry points on home/account (is_admin strictly gated) ---
+$home19 = src($root . '/app-src/src/screens/home.tsx');
+$account19 = src($root . '/app-src/src/screens/account.tsx');
+$adminEntry19 = src($root . '/app-src/src/components/admin/admin-entry.tsx');
+$bottomNav19 = src($root . '/app-src/src/components/layout/bottom-nav.tsx');
+$i18n19 = src($root . '/app-src/src/lib/i18n.tsx');
+check('Task19 admin-entry.tsx exists, exports AdminEntry mirroring AgentEntry className prop, and carries data-testid="admin-entry"',
+    $adminEntry19 !== ''
+    && strpos($adminEntry19, 'export function AdminEntry({ className }: { className?: string })') !== false
+    && strpos($adminEntry19, 'data-testid="admin-entry"') !== false
+);
+check('Task19 admin-entry.tsx links to="/admin" with admin.entry/admin.entryHint copy',
+    strpos($adminEntry19, 'to="/admin"') !== false
+    && strpos($adminEntry19, "t('admin.entry')") !== false
+    && strpos($adminEntry19, "t('admin.entryHint')") !== false
+);
+check('Task19 admin-entry.tsx fires no admin queries (presentational only: no queries import, no useAdmin hook, no admin_* action)',
+    strpos($adminEntry19, 'lib/queries') === false
+    && strpos($adminEntry19, 'useAdmin') === false
+    && strpos($adminEntry19, 'admin_') === false
+    && strpos($adminEntry19, 'useQuery') === false
+);
+check('Task19 home.tsx gates AdminEntry on userInfo.data?.is_admin === true after the AgentEntry JSX, never on admin_rule',
+    strpos($home19, "userInfo.data?.is_admin === true ? <AdminEntry") !== false
+    && strpos($home19, '<AgentEntry') !== false
+    && strpos($home19, '<AdminEntry') !== false
+    && strpos($home19, '<AgentEntry') < strpos($home19, '<AdminEntry')
+    && strpos($home19, 'from \'../components/admin/admin-entry\'') !== false
+    && strpos($home19, 'admin_rule') === false
+);
+check('Task19 account.tsx gates AdminEntry on userInfo.data?.is_admin === true inside data-testid="account-section-admin" wrapper beside the agent section, never on admin_rule',
+    strpos($account19, 'userInfo.data?.is_admin === true') !== false
+    && strpos($account19, 'data-testid="account-section-admin"') !== false
+    && strpos($account19, '<AdminEntry />') !== false
+    && strpos($account19, 'userInfo.data?.is_admin === true') < strpos($account19, '<AdminEntry')
+    && strpos($account19, 'data-testid="account-section-agent"') < strpos($account19, 'data-testid="account-section-admin"')
+    && strpos($account19, 'from \'../components/admin/admin-entry\'') !== false
+    && strpos($account19, 'admin_rule') === false
+);
+check('Task19 bottom nav is unchanged: no /admin entry added to bottom-nav.tsx',
+    strpos($bottomNav19, '/admin') === false
+    && strpos($bottomNav19, 'admin.entry') === false
+    && strpos($bottomNav19, "to: '/account'") !== false
+);
+foreach (['admin.entry', 'admin.entryHint'] as $t19Key) {
+    // fa+en are the dictionaries this codebase ships (Lang='fa'|'en'); Task 17/18 precedent.
+    check("Task19 i18n defines {$t19Key} in every shipped dictionary", substr_count($i18n19, "'{$t19Key}'") >= 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
