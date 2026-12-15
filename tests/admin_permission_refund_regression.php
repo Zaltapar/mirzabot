@@ -13,6 +13,8 @@
 
 $root = dirname(__DIR__);
 $admin = file_get_contents($root . '/admin.php');
+$functions = file_get_contents($root . '/function.php');
+$functions = $functions === false ? '' : $functions;
 $keyboard = file_get_contents($root . '/keyboard.php');
 $admin = $admin === false ? '' : $admin;
 $keyboard = $keyboard === false ? '' : $keyboard;
@@ -199,9 +201,10 @@ check(
 
 echo "\n== agent-bot Payment_report rows are excluded from main-bot admin flows ==\n";
 check(
-    'main-bot payment helper exists and checks bottype',
-    strpos($admin, 'function admin_payment_is_main_bot(array $payment): bool') !== false
-    && strpos($admin, "trim((string) (\$payment['bottype'] ?? '')) === ''") !== false
+    'main-bot payment helper exists (R2 single copy in function.php, absent from admin.php) and checks bottype',
+    substr_count($functions, 'function admin_payment_is_main_bot(array $payment): bool') === 1
+    && strpos($admin, 'function admin_payment_is_main_bot(') === false
+    && strpos($functions, "trim((string) (\$payment['bottype'] ?? '')) === ''") !== false
 );
 check(
     'override recoverability rejects agent-bot rows',
@@ -232,8 +235,8 @@ check(
     strpos(segment_after($admin, '$sqlsum = "SELECT SUM(price) AS sumpay', 400), "payment_Status = 'paid' AND (bottype IS NULL OR bottype = '')") !== false
 );
 check(
-    'manual payment credit claim filters agent-bot rows',
-    strpos(segment_after($admin, 'function admin_manual_payment_credit', 2500), "AND (bottype IS NULL OR bottype = '')") !== false
+    'manual payment credit claim filters agent-bot rows (R2 single copy in function.php)',
+    strpos(segment_after($functions, 'function admin_manual_payment_credit', 2500), "AND (bottype IS NULL OR bottype = '')") !== false
 );
 check(
     'held-order refund claim filters agent-bot rows',

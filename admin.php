@@ -46,14 +46,6 @@ function admin_deposit_is_manual_method($method): bool
 }
 
 /**
- * Main-bot admin flows must not act on rows owned by an agent sales bot.
- */
-function admin_payment_is_main_bot(array $payment): bool
-{
-    return trim((string) ($payment['bottype'] ?? '')) === '';
-}
-
-/**
  * Only held-limit or non-terminal payments may use the wallet override. Manual
  * balance-report rows and settled/refunded payments must never be credited again.
  */
@@ -168,84 +160,6 @@ function admin_payment_review_keyboard(array $payment, ?string $role = null): ?s
     $rows[] = [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $userId]];
     $rows[] = [['text' => $textbotlang['Admin']['manageUser']['viewPaymentUser'], 'callback_data' => "viewpaymentuser_" . $userId]];
     return json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE);
-}
-
-/**
- * Credit a manually reviewed payment with a mandatory administrator reason.
- * The caller owns the mirza_receipt_gate lock across the duplicate gate,
- * claim, and credit; this function never acquires the lock itself.
- */
-function admin_manual_payment_credit(string $paymentId, int $amount, string $reason, string $actorId, bool $allowDuplicateOverride = false): array
-{
-    global $pdo;
-
-    $ownTx = !$pdo->inTransaction();
-    try {
-        if ($ownTx) {
-            $pdo->beginTransaction();
-        }
-        $receiptGate = receipt_paid_gate($paymentId, $allowDuplicateOverride, '');
-        if (!($receiptGate['allowed'] ?? false)) {
-            if ($ownTx && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            return ['ok' => false, 'code' => 'duplicate'];
-        }
-        $receiptFlagged = ($receiptGate['flagged'] ?? false) === true;
-        $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status='paid', reconciled='manual'
-            WHERE id_order = ?
-              AND (bottype IS NULL OR bottype = '')
-              AND (reconciled IS NULL OR reconciled = '' OR reconciled = 'held_limit')
-              AND payment_Status NOT IN ('paid', 'reject', 'rejected', 'expire')
-              AND (refunded_at IS NULL OR refunded_at = '')");
-        $claim->execute([$paymentId]);
-        clearSelectCache('Payment_report');
-        if ($claim->rowCount() !== 1) {
-            if ($ownTx && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            return ['ok' => false, 'code' => 'already'];
-        }
-        if ($allowDuplicateOverride && $receiptFlagged) {
-            if (!receipt_record_override($paymentId, $actorId, '', true)) {
-                if ($ownTx && $pdo->inTransaction()) {
-                    $pdo->rollBack();
-                }
-                return ['ok' => false, 'code' => 'duplicate'];
-            }
-        }
-        $payment = select("Payment_report", "*", "id_order", $paymentId, "select", ['cache' => false]);
-        if (!is_array($payment)) {
-            throw new RuntimeException('manual credit payment disappeared');
-        }
-        $userId = (string) $payment['id_user'];
-        $lock = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
-        $lock->execute([$userId]);
-        $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($lockedUser)) {
-            throw new RuntimeException('manual credit target user not found');
-        }
-        $before = intval($lockedUser['Balance'] ?? 0);
-        if ($before + $amount > 2147483647) {
-            if ($ownTx && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            return ['ok' => false, 'code' => 'overflow'];
-        }
-        addBalance($userId, $amount);
-        $after = $before + $amount;
-        log_balance_change($userId, $amount, $before, $after, 'manual', $reason, $actorId, $paymentId);
-        if ($ownTx) {
-            $pdo->commit();
-        }
-        return ['ok' => true, 'code' => 'ok', 'after' => $after, 'user_id' => $userId];
-    } catch (Throwable $e) {
-        if ($ownTx && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        error_log('manual deposit credit failed: ' . $e->getMessage() . '; payment=' . $paymentId);
-        return ['ok' => false, 'code' => 'error'];
-    }
 }
 
 /**

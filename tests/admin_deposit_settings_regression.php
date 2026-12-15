@@ -104,7 +104,7 @@ $manualAddBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbala
 $manualDeductBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceuser"', 1800);
 $manualAddHelper = branch_segment($sharedFunctions, 'function admin_manual_balance_add', 3500);
 $manualDeductHelper = branch_segment($sharedFunctions, 'function admin_manual_balance_deduct', 3500);
-$manualCreditHelper = branch_segment($admin, 'function admin_manual_payment_credit', 6000);
+$manualCreditHelper = branch_segment($sharedFunctions, 'function admin_manual_payment_credit', 6000);
 check(
     'manual payment credit asks for a mandatory reason before applying',
     strpos($manualCreditBranch, "manualReasonPrompt") !== false

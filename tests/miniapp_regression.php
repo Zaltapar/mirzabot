@@ -2454,7 +2454,7 @@ check(
 // (admin.php:6346-6494 in the current tree).
 $removeRequestSummarySrc = between($miniapp, 'function mini_admin_remove_request_summary', 'function mini_admin_remove_requests');
 $removeRequestsSrc = between($miniapp, 'function mini_admin_remove_requests', 'function mini_admin_remove_request_decide');
-$removeRequestDecideSrc = between($miniapp, 'function mini_admin_remove_request_decide', 'function mini_agent_overview');
+$removeRequestDecideSrc = between($miniapp, 'function mini_admin_remove_request_decide', 'function mini_admin_receipts_list');
 $removeRequestRejectSrc = between($removeRequestDecideSrc, "if (\$decision === 'reject')", '// approve path begins');
 $t13GetMethodPos = strpos($removeRequestsSrc, "if (\$method !== 'GET')");
 $t13GetCtxPos = strpos($removeRequestsSrc, '$ctx = mini_admin_context();');
@@ -2674,6 +2674,297 @@ check(
     && strpos($removeRequestDecideSrc, "normalize_non_negative_amount(\$invoiceRow['price_product']") === false
     && strpos($removeRequestDecideSrc, "UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ? AND Status IN") === false
     && strpos($removeRequestDecideSrc, "'Service removed and refunded by administrator'") === false
+);
+
+// --- Task 14: admin receipts list/confirm/reject/override (root clone) ---
+// Amendment 7: override is the DEPOSIT variant only, frozen
+// {receipt_id, amount>0} -> manual balance credit to the payer via
+// admin_manual_balance_add with override_deposit semantics (reason /
+// manual_override BalanceLog / actor); the deliver-duplicate variant
+// (dup_override_ DirectPayment) is Phase 2 deferred and not implemented.
+$receiptSummarySrc = between($miniapp, 'function mini_admin_receipt_summary', 'function mini_admin_balance_log_item');
+$receiptsListSrc = between($miniapp, 'function mini_admin_receipts_list', 'function mini_admin_receipt_confirm');
+$receiptConfirmSrc = between($miniapp, 'function mini_admin_receipt_confirm', 'function mini_admin_receipt_reject');
+$receiptRejectSrc = between($miniapp, 'function mini_admin_receipt_reject', 'function mini_admin_receipt_override');
+$receiptOverrideSrc = between($miniapp, 'function mini_admin_receipt_override', 'function mini_agent_overview');
+$t14MethodPos = strpos($receiptsListSrc, "if (\$method !== 'GET')");
+$t14CtxPos = strpos($receiptsListSrc, '$ctx = mini_admin_context();');
+$t14ForbiddenPos = strpos($receiptsListSrc, 'http_response_code(403)');
+$t14BlockedPos = strpos($receiptsListSrc, "\$ctx['user']['User_Status']");
+$t14LimitPos = strpos($receiptsListSrc, 'http_response_code(402)');
+check(
+    'Task14 mini_admin_receipts_list GET-first gate (method -> 403 not_admin -> 402 fresh-blocked, obj envelopes), dispatch registered, not public',
+    $receiptsListSrc !== ''
+    && $t14MethodPos !== false && $t14MethodPos < $t14CtxPos
+    && strpos($receiptsListSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+    && strpos($receiptsListSrc, 'if (!$ctx)') !== false
+    && strpos($receiptsListSrc, "'not_admin'") !== false
+    && $t14CtxPos < $t14ForbiddenPos && $t14ForbiddenPos < $t14LimitPos && $t14BlockedPos !== false && $t14BlockedPos < $t14LimitPos
+    && strpos($receiptsListSrc, "'user blocked'") !== false
+    && strpos($miniapp, "'admin_receipts_list' => mini_admin_receipts_list(\$data, \$method)") !== false
+    && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_receipts_list') === false
+);
+check(
+    'Task14 receipts list: waiting cart-to-cart main-bot predicate (bot pending list), optional receipt_id scalar-string filter PARAM_STR, paging via DTO builder, explicit columns (no SELECT *)',
+    strpos($receiptsListSrc, "Payment_Method = 'cart to cart' AND payment_Status = 'waiting' AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($receiptsListSrc, "\$receiptIdFilter = trim(mini_scalar_str(\$data, 'receipt_id'));") !== false
+    && strpos($receiptsListSrc, "mini_scalar_int(\$data, 'receipt_id'") === false
+    && strpos($receiptsListSrc, "AND id_order = :receipt_id") !== false
+    && strpos($receiptsListSrc, "bindValue(':receipt_id', \$receiptIdFilter, PDO::PARAM_STR)") !== false
+    && strpos($receiptsListSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($receiptsListSrc, 'mini_admin_receipt_summary($row)') !== false
+    && strpos($receiptsListSrc, 'SELECT *') === false
+    && strpos($receiptsListSrc, "'items' => \$items") !== false
+    && strpos($receiptsListSrc, "'total' => \$total") !== false
+    && strpos($receiptsListSrc, "'pages' => \$pages") !== false
+);
+check(
+    'Task14 AdminReceiptSummary DTO allow-list (id_order, id_user, price, status, method, time, id_invoice), no banned keys',
+    $receiptSummarySrc !== ''
+    && strpos($receiptSummarySrc, "'id_order' => (string) (\$row['id_order'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'id_user' => (string) (\$row['id_user'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'price' => (int) (\$row['price'] ?? 0)") !== false
+    && strpos($receiptSummarySrc, "'status' => (string) (\$row['payment_Status'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'method' => (string) (\$row['Payment_Method'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'time' => (string) (\$row['time'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'id_invoice' =>") !== false
+    && strpos($receiptSummarySrc, "'token'") === false
+    && strpos($receiptSummarySrc, "'token_expires_at'") === false
+    && strpos($receiptSummarySrc, "'password_panel'") === false
+    && strpos($receiptSummarySrc, "'url_panel'") === false
+    && strpos($receiptSummarySrc, "'bot_token'") === false
+    && strpos($receiptSummarySrc, "'webhook_secret'") === false
+    && strpos($receiptSummarySrc, "'bottype'") === false
+);
+foreach ([
+    ['mini_admin_receipt_confirm', 'admin_receipt_confirm', $receiptConfirmSrc],
+    ['mini_admin_receipt_reject', 'admin_receipt_reject', $receiptRejectSrc],
+    ['mini_admin_receipt_override', 'admin_receipt_override', $receiptOverrideSrc],
+] as [$t14Handler, $t14Action, $t14Src]) {
+    $t14M = strpos($t14Src, "if (\$method !== 'POST')");
+    $t14C = strpos($t14Src, '$ctx = mini_admin_context();');
+    $t14F = strpos($t14Src, 'http_response_code(403)');
+    $t14B = strpos($t14Src, "(\$ctx['user']['User_Status'] ?? '') == 'block'");
+    $t14L = strpos($t14Src, 'http_response_code(402)');
+    check(
+        "Task14 {$t14Handler} POST-first gate (method -> 403 not_admin -> 402 fresh-blocked, obj envelopes)",
+        $t14Src !== ''
+        && $t14M !== false && $t14C !== false && $t14M < $t14C
+        && strpos($t14Src, "'Method invalid; must be POST', 'obj' => []") !== false
+        && strpos($t14Src, 'if (!$ctx)') !== false
+        && strpos($t14Src, "'not_admin'") !== false
+        && $t14F !== false && $t14L !== false && $t14C < $t14F && $t14F < $t14L && $t14B !== false && $t14B < $t14L
+        && strpos($t14Src, "'user blocked'") !== false
+    );
+    check(
+        "Task14 {$t14Handler} M7 empty idempotency key 422 (idempotency-required, R10), claim replays stored response, dispatch registered, not public",
+        strpos($t14Src, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($t14Src, "if (\$idemKey === '')") !== false
+        && strpos($t14Src, "'idempotency_key_required'") !== false
+        && strpos($t14Src, "mini_idempotency_claim(\$pdo, \$actorId, '{$t14Action}', \$idemKey)") !== false
+        && strpos($t14Src, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($t14Src, 'echo $idem[\'response\'];') !== false
+        && strpos($miniapp, "'{$t14Action}' => {$t14Handler}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $t14Action) === false
+    );
+    check(
+        "Task14 {$t14Handler} idempotency store only on success envelope (single store before echo; 502-hold/409/422 paths store nothing), supplemental logApiRequest audit with actor/target/amount (R10)",
+        substr_count($t14Src, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($t14Src)
+        && strpos($t14Src, "mini_idempotency_store(\$pdo, \$actorId, '{$t14Action}', \$idemKey, \$responseJson)") !== false
+        && strpos($t14Src, "logApiRequest(\$headers,") !== false
+        && strpos($t14Src, "'{$t14Action}')") !== false
+        && strpos($t14Src, "'actor_id' => \$actorId") !== false
+        && strpos($t14Src, "'receipt_id' => \$receiptId") !== false
+    );
+    $t14AddrPos = strpos($t14Src, "if (\$receiptId === '')");
+    check(
+        "Task14 {$t14Handler} addressing: receipt_id trim(mini_scalar_str) 32-hex token, '' -> 422 invalid, never mini_scalar_int cast, fresh load cache=>false by id_order, absent -> 404 not_found",
+        strpos($t14Src, "\$receiptId = trim(mini_scalar_str(\$data, 'receipt_id'));") !== false
+        && $t14AddrPos !== false
+        && strpos(substr($t14Src, $t14AddrPos, 260), 'http_response_code(422)') !== false
+        && strpos($t14Src, "mini_scalar_int(\$data, 'receipt_id'") === false
+        && strpos($t14Src, 'select("Payment_report", "*", "id_order", $receiptId, "select", [\'cache\' => false])') !== false
+        && strpos($t14Src, 'http_response_code(404)') !== false
+        && strpos($t14Src, "'not_found'") !== false
+    );
+    $t14MainBotPos = strpos($t14Src, 'if (!admin_payment_is_main_bot($payment))');
+    $t14LockPos = strpos($t14Src, "receipt_lock_acquire('mirza_receipt_gate', 5)");
+    check(
+        "Task14 {$t14Handler} main-bot predicate admin_payment_is_main_bot present and fails -> 422 invalid before the receipt lock",
+        $t14MainBotPos !== false
+        && strpos(substr($t14Src, $t14MainBotPos, 320), 'http_response_code(422)') !== false
+        && strpos(substr($t14Src, $t14MainBotPos, 320), "'invalid'") !== false
+        && ($t14LockPos === false || $t14MainBotPos < $t14LockPos)
+    );
+}
+$t14LockPos = strpos($receiptConfirmSrc, "receipt_lock_acquire('mirza_receipt_gate', 5)");
+$t14GatePos = strpos($receiptConfirmSrc, "receipt_paid_gate(\$receiptId, false, '')");
+$t14ClaimPos = strpos($receiptConfirmSrc, 'claimPaymentPaid($receiptId)');
+$t14DirectPos = strpos($receiptConfirmSrc, 'DirectPayment($receiptId)');
+check(
+    'Task14 confirm root-clone order: lock mirza_receipt_gate(5) < receipt_paid_gate(false) < claimPaymentPaid < DirectPayment',
+    $t14LockPos !== false && $t14GatePos !== false && $t14ClaimPos !== false && $t14DirectPos !== false
+    && $t14LockPos < $t14GatePos && $t14GatePos < $t14ClaimPos && $t14ClaimPos < $t14DirectPos
+);
+check(
+    'Task14 confirm pending-order + terminal guards (bot Confirm_pay_): paymentOrder reviewReceiptsFirst open-linked-payment block and paid/reject/rejected/expire-or-refunded abort before the lock',
+    strpos($receiptConfirmSrc, 'paymentOrder($receiptId)') !== false
+    && strpos($receiptConfirmSrc, "p.payment_Status NOT IN ('paid', 'Unpaid', 'expire', 'reject')") !== false
+    && strpos($receiptConfirmSrc, "['paid', 'reject', 'rejected', 'expire']") !== false
+    && strpos($receiptConfirmSrc, "trim((string) (\$payment['refunded_at'] ?? '')) !== ''") !== false
+    && strpos($receiptConfirmSrc, "paymentOrder(\$receiptId)") < strpos($receiptConfirmSrc, "receipt_lock_acquire('mirza_receipt_gate', 5)")
+);
+$t14GateBlockSrc = between($receiptConfirmSrc, "receipt_paid_gate(\$receiptId, false, '')", 'claimPaymentPaid($receiptId)');
+check(
+    'Task14 confirm duplicate-gate-blocked (allowed===false) -> 422 duplicate with return before any claim/DirectPayment calls',
+    $t14GateBlockSrc !== ''
+    && strpos($t14GateBlockSrc, "if (!(\$receiptGate['allowed'] ?? false))") !== false
+    && strpos($t14GateBlockSrc, 'http_response_code(422)') !== false
+    && strpos($t14GateBlockSrc, "'duplicate'") !== false
+    && strpos($t14GateBlockSrc, 'return;') !== false
+    && strpos($t14GateBlockSrc, 'claimPaymentPaid(') === false
+    && strpos($t14GateBlockSrc, 'DirectPayment(') === false
+);
+$t14ClaimFalsePos = strpos($receiptConfirmSrc, 'if (!claimPaymentPaid($receiptId))');
+check(
+    'Task14 confirm claim false -> 409 (already claimed/held; retry with same key re-enters, no second credit); lock released in finally only when held (bot proceed-anyway, no invented lock 409)',
+    $t14ClaimFalsePos !== false
+    && strpos(substr($receiptConfirmSrc, $t14ClaimFalsePos, 340), 'http_response_code(409)') !== false
+    && strpos($receiptConfirmSrc, '} finally {') !== false
+    && strpos($receiptConfirmSrc, "if (\$receiptGateLockHeld) {") !== false
+    && strpos($receiptConfirmSrc, "receipt_lock_release('mirza_receipt_gate')") !== false
+    && strpos($receiptConfirmSrc, 'http_response_code(409)') !== false
+);
+$t14DirectCatchPos = strpos($receiptConfirmSrc, 'catch (Throwable $directPaymentError)');
+check(
+    'Task14 confirm DirectPayment try/catch: exception -> hold_payment_for_review (unless refunded) + 502, stores nothing',
+    $t14DirectCatchPos !== false && $t14DirectCatchPos > $t14DirectPos
+    && strpos(substr($receiptConfirmSrc, $t14DirectCatchPos, 700), 'mirzaPaymentWasRefunded($receiptId)') !== false
+    && strpos(substr($receiptConfirmSrc, $t14DirectCatchPos, 700), 'hold_payment_for_review($receiptId,') !== false
+    && strpos(substr($receiptConfirmSrc, $t14DirectCatchPos, 700), 'http_response_code(502)') !== false
+);
+$t14DeliveredPos = strpos($receiptConfirmSrc, '$deliveredOk =');
+$t14CashbackPos = strpos($receiptConfirmSrc, 'if ($deliveredOk && $pricecashback != "0"');
+$t14CashbackAddPos = strpos($receiptConfirmSrc, 'addBalance($payerId, $cashbackResult);');
+check(
+    'Task14 confirm deliveredOk (result.ok && fresh reconciled!==held_limit), hold-for-review on undelivered + 502 no-store, cashback addBalance only inside deliveredOk branch (PaySetting chashbackcart, not refunded)',
+    $t14DeliveredPos !== false
+    && strpos($receiptConfirmSrc, "select(\"Payment_report\", \"reconciled\", \"id_order\", \$receiptId, \"select\", ['cache' => false])") !== false
+    && strpos($receiptConfirmSrc, "\$reconciledState !== 'held_limit'") !== false
+    && strpos($receiptConfirmSrc, 'hold_payment_for_review($receiptId,') !== false
+    && $t14CashbackPos !== false && $t14CashbackAddPos !== false && $t14DeliveredPos < $t14CashbackPos && $t14CashbackPos < $t14CashbackAddPos
+    && strpos($receiptConfirmSrc, "select(\"PaySetting\", \"ValuePay\", \"NamePay\", \"chashbackcart\"") !== false
+    && strpos($receiptConfirmSrc, '!mirzaPaymentWasRefunded($receiptId)') !== false
+);
+check(
+    'Task14 confirm post-success (delivered only): redundant payment_Status=paid write pinned id_order, user Processing_value_one/tow/four=none, frozen {delivered:true}',
+    strpos($receiptConfirmSrc, "UPDATE Payment_report SET payment_Status = 'paid' WHERE id_order = ?") !== false
+    && strpos($receiptConfirmSrc, "Processing_value_one = 'none'") !== false
+    && strpos($receiptConfirmSrc, "Processing_value_tow = 'none'") !== false
+    && strpos($receiptConfirmSrc, "Processing_value_four = 'none'") !== false
+    && strpos($receiptConfirmSrc, "'obj' => ['delivered' => true]") !== false
+    && strpos($receiptConfirmSrc, 'DirectPayment($receiptId,') === false
+);
+check(
+    'Task14 reject: bot dec_not_confirmed write in same request, conditional UPDATE pinned id_order + waiting status, rowCount!==1 -> 409, frozen {status:reject}, no DirectPayment/admin_manual_balance_add in slice',
+    strpos($receiptRejectSrc, "UPDATE Payment_report SET payment_Status = 'reject', dec_not_confirmed = ? WHERE id_order = :receipt_id AND payment_Status = 'waiting' AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($receiptRejectSrc, '$claim->rowCount() !== 1') !== false
+    && strpos(substr($receiptRejectSrc, strpos($receiptRejectSrc, '$claim->rowCount() !== 1'), 340), 'http_response_code(409)') !== false
+    && strpos($receiptRejectSrc, "'obj' => ['status' => 'reject']") !== false
+    && strpos($receiptRejectSrc, 'DirectPayment(') === false
+    && strpos($receiptRejectSrc, 'admin_manual_balance_add(') === false
+    && strpos($receiptRejectSrc, 'claimPaymentPaid(') === false
+);
+check(
+    'Task14 reject reason handling (bot reject-dec): optional reason scalar trimmed, absent reason writes empty dec, bot source pins status/dec writes',
+    strpos($receiptRejectSrc, "\$reason = trim(mini_scalar_str(\$data, 'reason'));") !== false
+    && strpos($adminBotSrc, 'update("Payment_report", "payment_Status", "reject", "id_order", $id_order)') !== false
+    && strpos($adminBotSrc, 'update("Payment_report", "dec_not_confirmed", $text, "id_order", $user[\'Processing_value_one\'])') !== false
+);
+$t14OvGatePos = strpos($receiptOverrideSrc, "receipt_paid_gate(\$receiptId, true, '')");
+$t14OvClaimPos = strpos($receiptOverrideSrc, "UPDATE Payment_report SET payment_Status = 'paid', reconciled = 'manual'");
+$t14OvCreditPos = strpos($receiptOverrideSrc, 'admin_manual_balance_add($payerId, $amount, $reason, $actorId)');
+check(
+    'Task14 override (amendment 7 DEPOSIT only): receipt_paid_gate with override authorized (true second arg) < guarded claim < admin_manual_balance_add(payer, amount, reason, actor) manual credit; no DirectPayment deliver variant',
+    $t14OvGatePos !== false && $t14OvClaimPos !== false && $t14OvCreditPos !== false
+    && $t14OvGatePos < $t14OvClaimPos && $t14OvClaimPos < $t14OvCreditPos
+    && strpos($receiptOverrideSrc, 'DirectPayment(') === false
+    && strpos($receiptOverrideSrc, 'credit_topup(') === false
+);
+$t14OvAmountPos = strpos($receiptOverrideSrc, 'if ($amount <= 0)');
+$t14OvReasonPos = strpos($receiptOverrideSrc, "if (\$reason === '')");
+check(
+    'Task14 override validation: amount>0 (422) and reason required (422, <=255 clamp) before lock/credit; bot override_deposit_reason required+255 pin',
+    $t14OvAmountPos !== false && strpos(substr($receiptOverrideSrc, $t14OvAmountPos, 300), 'http_response_code(422)') !== false
+    && $t14OvReasonPos !== false && strpos(substr($receiptOverrideSrc, $t14OvReasonPos, 300), 'http_response_code(422)') !== false
+    && strpos($receiptOverrideSrc, 'mb_substr($reason, 0, 255)') !== false
+    && strpos($adminBotSrc, "'override_deposit_reason'") !== false
+);
+check(
+    'Task14 override deposit guards (bot override_deposit recoverable+topup, inlined): manual-method, fingerprint, flagged/receipt_type, refunded/terminal/reconciled, purpose!==topup -> 422 before lock',
+    strpos($receiptOverrideSrc, "'add balance by admin'") !== false
+    && strpos($receiptOverrideSrc, 'receipt_row_has_fingerprint($payment)') !== false
+    && strpos($receiptOverrideSrc, 'receipt_row_is_flagged($payment)') !== false
+    && strpos($receiptOverrideSrc, "['delivered', 'manual', 'refunded', 'orphan']") !== false
+    && strpos($receiptOverrideSrc, "\$purpose !== 'topup'") !== false
+    && strpos($receiptOverrideSrc, "in_array(\$status, ['reject', 'rejected', 'expire'], true)") !== false
+);
+$t14OvRecordPos = strpos($receiptOverrideSrc, 'receipt_record_override($receiptId, $actorId, \'\', true)');
+check(
+    'Task14 override duplicate flag recorded only on authorized path: receipt_record_override after guarded claim rowCount success, gate-blocked -> 422 duplicate before claim',
+    $t14OvRecordPos !== false && $t14OvClaimPos !== false && $t14OvRecordPos > $t14OvClaimPos
+    && strpos($receiptOverrideSrc, "if (!(\$receiptGate['allowed'] ?? false))") !== false
+    && strpos($receiptOverrideSrc, "'duplicate'") !== false
+    && strpos($receiptOverrideSrc, '$claim->rowCount() !== 1') !== false
+);
+check(
+    'Task14 override deposit log semantics (bot rewrite): BalanceLog by helper ref -> source=manual_override, actor_id, reason, ref_id=receipt_id (0-amount manual_override fallback), frozen {delivered:true}',
+    strpos($receiptOverrideSrc, "SELECT id FROM BalanceLog WHERE ref_id = ? ORDER BY id DESC LIMIT 1") !== false
+    && strpos($receiptOverrideSrc, "UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ?, ref_id = ? WHERE id = ?") !== false
+    && strpos($receiptOverrideSrc, "'manual_override'") !== false
+    && strpos($receiptOverrideSrc, "'obj' => ['delivered' => true]") !== false
+    && strpos($adminBotSrc, "UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ? WHERE id = ?") !== false
+);
+$t14OvFailPos = strpos($receiptOverrideSrc, "if (!(\$overrideResult['ok'] ?? false))");
+check(
+    'Task14 override credit failure: tx rollback (claim undone) + hold_payment_for_review unless refunded + 502, stores nothing; lock released in finally when held',
+    $t14OvFailPos !== false
+    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 900), '$pdo->rollBack();') !== false
+    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 1200), 'hold_payment_for_review($receiptId,') !== false
+    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 1200), 'http_response_code(502)') !== false
+    && strpos($receiptOverrideSrc, '} finally {') !== false
+    && strpos($receiptOverrideSrc, "receipt_lock_release('mirza_receipt_gate')") !== false
+);
+$t14MovedMainBotSrc = between($functions, 'function admin_payment_is_main_bot', 'function admin_manual_payment_credit');
+$t14MovedCreditSrc = between($functions, 'function admin_manual_payment_credit', 'function admin_order_price');
+check(
+    'Task14/R2 single-copy extraction: admin_payment_is_main_bot + admin_manual_payment_credit defined once in function.php, definitions absent from admin.php, bot call sites intact',
+    substr_count($functions, 'function admin_payment_is_main_bot(') === 1
+    && substr_count($functions, 'function admin_manual_payment_credit(') === 1
+    && strpos($adminBotSrc, 'function admin_payment_is_main_bot(') === false
+    && strpos($adminBotSrc, 'function admin_manual_payment_credit(') === false
+    && strpos($adminBotSrc, 'admin_manual_payment_credit($paymentId, $amount, $logReason, (string) $from_id, $allowDup)') !== false
+    && strpos($adminBotSrc, 'admin_payment_is_main_bot($Payment_report)') !== false
+    && $t14MovedMainBotSrc !== '' && strpos($t14MovedMainBotSrc, "trim((string) (\$payment['bottype'] ?? '')) === ''") !== false
+);
+check(
+    'Task14/R2 moved admin_manual_payment_credit keeps gate->claim->record->lock/overflow/addBalance/log manual semantics verbatim',
+    $t14MovedCreditSrc !== ''
+    && strpos($t14MovedCreditSrc, 'receipt_paid_gate($paymentId, $allowDuplicateOverride, \'\')') !== false
+    && strpos($t14MovedCreditSrc, "SET payment_Status='paid', reconciled='manual'") !== false
+    && strpos($t14MovedCreditSrc, "AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($t14MovedCreditSrc, "receipt_record_override(\$paymentId, \$actorId, '', true)") !== false
+    && strpos($t14MovedCreditSrc, "log_balance_change(\$userId, \$amount, \$before, \$after, 'manual', \$reason, \$actorId, \$paymentId)") !== false
+    && strpos($t14MovedCreditSrc, '$before + $amount > 2147483647') !== false
+);
+check(
+    'Task14 bot source pins (root clone): Confirm_pay_ lock/gate/claim/DirectPayment/deliveredOk/cashback/post-success writes present in admin.php',
+    strpos($adminBotSrc, "preg_match('/Confirm_pay_(\\w+)/'") !== false
+    && strpos($adminBotSrc, "receipt_lock_acquire('mirza_receipt_gate', 5)") !== false
+    && strpos($adminBotSrc, "receipt_paid_gate(\$order_id, false, '')") !== false
+    && strpos($adminBotSrc, 'claimPaymentPaid($order_id)') !== false
+    && strpos($adminBotSrc, 'DirectPayment($order_id)') !== false
+    && strpos($adminBotSrc, "\$deliveredOk = (\$directPaymentResult['ok'] ?? false) && \$reconciledState !== 'held_limit';") !== false
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
