@@ -922,7 +922,11 @@ function receipt_lock_acquire(string $name = 'mirza_receipt_gate', int $timeoutS
         $stmt->bindValue(1, $name, \PDO::PARAM_STR);
         $stmt->bindValue(2, max(0, $timeoutSeconds), \PDO::PARAM_INT);
         $stmt->execute();
-        return (int) $stmt->fetchColumn() === 1;
+        $acquired = (int) $stmt->fetchColumn() === 1;
+        if (!$acquired) {
+            error_log('[receipt_dedupe] lock stage=acquire name=' . $name . ' failed: lock not acquired (timeout)');
+        }
+        return $acquired;
     } catch (\Throwable $e) {
         error_log('[receipt_dedupe] lock stage=acquire name=' . $name . ' failed: ' . get_class($e));
         return false;
@@ -1185,6 +1189,10 @@ function receipt_render_duplicate_warning(array $match, ?string $template = null
         $offset = $pos + 2;
     }
     $rendered .= substr($resolvedTemplate, $offset);
+
+    if (isset($match['text_preview']) && is_scalar($match['text_preview']) && (string) $match['text_preview'] !== '') {
+        $rendered .= "\n" . htmlspecialchars((string) $match['text_preview'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
 
     return $rendered;
 }

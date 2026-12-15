@@ -195,9 +195,10 @@ check(
     && strpos($manualReasonBranch, 'dup_override_credit_') !== false
 );
 check(
-    'amount step copies duplicate_credit_override into context and clears the marker',
+    'amount step copies order-bound duplicate_credit_override into context and clears the marker',
     strpos($manualCreditBranch, "'manual_duplicate_override' =>") !== false
-    && strpos($manualCreditBranch, "'duplicate_credit_override'") !== false
+    && strpos($manualCreditBranch, "'duplicate_credit_override:' . (\$id_order ?? '')") !== false
+    && strpos($manualCreditBranch, "'duplicate_credit_override'") === false
     && strpos($manualCreditBranch, 'update("user", "Processing_value_one", "none"') !== false
 );
 $addBalanceManualBranch = branch_segment($admin, '} elseif (preg_match(\'/addbalamceuser_(\\w+)/\'', 4000);
@@ -348,9 +349,58 @@ check(
     strpos($dupOverrideBranch, '"Seller"') !== false
 );
 check(
-    'dup_override_credit_ continues the manual amount flow with the override marker',
-    strpos($dupCreditBranch, "\"duplicate_credit_override\"") !== false
+    'dup_override_credit_ continues the manual amount flow with the order-bound override marker',
+    strpos($dupCreditBranch, "\"duplicate_credit_override:\" . \$order_id") !== false
+    && strpos($dupCreditBranch, "\"duplicate_credit_override\"") === false
     && strpos($dupCreditBranch, "step('addbalancemanual'") !== false
+);
+// Final-review fix 4: non-administrator credit refusal before generic dup_override_.
+$dupCreditRefusalNeedle = "preg_match('/^dup_override_credit_(\\w+)\$/'";
+$dupCreditAdminPosFix4 = strpos($admin, $dupCreditRefusalNeedle);
+$dupCreditRefusalNeedleFull = "preg_match('/^dup_override_credit_(\\w+)\$/'";
+$dupCreditRefusalPosFix4 = strpos($admin, $dupCreditRefusalNeedleFull, $dupCreditAdminPosFix4 === false ? 0 : $dupCreditAdminPosFix4 + 1);
+$dupCreditRefusalBranchFix4 = ($dupCreditRefusalPosFix4 !== false && $dupOverrideStart !== false && $dupOverrideStart > $dupCreditRefusalPosFix4)
+    ? substr($admin, $dupCreditRefusalPosFix4, $dupOverrideStart - $dupCreditRefusalPosFix4) : '';
+check(
+    'dup_override_credit_ non-administrator refusal is explicit before generic dup_override_',
+    $dupCreditRefusalPosFix4 !== false && $dupOverrideStart !== false
+    && $dupCreditRefusalPosFix4 > $dupCreditAdminPosFix4 && $dupCreditRefusalPosFix4 < $dupOverrideStart
+    && strpos($dupCreditRefusalBranchFix4, '$adminrulecheck[\'rule\'] != "administrator"') !== false
+);
+check(
+    'dup_override_credit_ non-administrator refusal alerts reviewedPayment and returns without transactionDeleted',
+    strpos($dupCreditRefusalBranchFix4, "answerCallbackQuery") !== false
+    && strpos($dupCreditRefusalBranchFix4, "['Admin']['Payment']['reviewedPayment']") !== false
+    && strpos($dupCreditRefusalBranchFix4, 'transactionDeleted') === false
+    && strpos($dupCreditRefusalBranchFix4, 'return;') !== false
+);
+// Final-review fix 1 (main): record_override failure after claim holds for review, no delivery.
+$dupRecordFailureSliceFix1 = ($dupRecordPos !== false && $dupDirectPos !== false && $dupDirectPos > $dupRecordPos)
+    ? substr($dupOverrideBranch, $dupRecordPos, $dupDirectPos - $dupRecordPos) : '';
+check(
+    'dup_override_ record failure holds payment for review and alerts without delivery',
+    $dupRecordFailureSliceFix1 !== ''
+    && strpos($dupRecordFailureSliceFix1, 'hold_payment_for_review($order_id,') !== false
+    && strpos($dupRecordFailureSliceFix1, 'duplicateOverrideAlert') !== false
+    && strpos($dupRecordFailureSliceFix1, 'error_log(') !== false
+    && strpos($dupRecordFailureSliceFix1, 'DirectPayment($order_id') === false
+);
+// Final-review fix 5: dup_override_ blocked path warns with preview + override/reject keyboard.
+$dupBlockedSliceFix5 = '';
+$dupBlockedGatePosFix5 = strpos($dupOverrideBranch, "receipt_paid_gate(\$order_id, true, '')");
+$dupBlockedClaimPosFix5 = strpos($dupOverrideBranch, 'claimPaymentPaid($order_id)');
+if ($dupBlockedGatePosFix5 !== false && $dupBlockedClaimPosFix5 !== false && $dupBlockedClaimPosFix5 > $dupBlockedGatePosFix5) {
+    $dupBlockedSliceFix5 = substr($dupOverrideBranch, $dupBlockedGatePosFix5, $dupBlockedClaimPosFix5 - $dupBlockedGatePosFix5);
+}
+check(
+    'dup_override_ blocked path sends warning, prior preview, and override/reject keyboard without claim',
+    $dupBlockedSliceFix5 !== ''
+    && strpos($dupBlockedSliceFix5, "receipt_render_duplicate_warning(\$receiptGate['match'])") !== false
+    && strpos($dupBlockedSliceFix5, 'receipt_send_prior_preview($from_id,') !== false
+    && strpos($dupBlockedSliceFix5, 'duplicateOverrideBtn') !== false
+    && strpos($dupBlockedSliceFix5, '"dup_override_" . $order_id') !== false
+    && strpos($dupBlockedSliceFix5, '"reject_pay_" . $order_id') !== false
+    && strpos($dupBlockedSliceFix5, 'claimPaymentPaid($order_id)') === false
 );
 
 echo "\n== deposit override ==\n";

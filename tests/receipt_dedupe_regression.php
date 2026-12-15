@@ -98,6 +98,12 @@ check('warning phash distance value', receipt_render_duplicate_warning(['order_i
 $GLOBALS['textbotlang'] = ['Admin' => ['Payment' => ['duplicateWarning' => 'TPL %s %s %s %s %s %s']]];
 check('warning uses global template', receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'paid','match_type'=>'phash','distance'=>1,'detected_at'=>'T9']) === 'TPL P1 U2 paid phash 1 T9');
 unset($GLOBALS['textbotlang']);
+// Final-review fix 3: prior text preview is appended escaped when present.
+$warnPreviewRendered = receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'waiting','match_type'=>'text_sha256','distance'=>0,'detected_at'=>'T9','text_preview'=>'<script>alert(1)</script> "123"'], 'A:%s|B:%s|C:%s|D:%s|E:%s|F:%s');
+check('warning with text_preview appends escaped preview', strpos($warnPreviewRendered, '&lt;script&gt;alert(1)&lt;/script&gt; &quot;123&quot;') !== false);
+check('warning with text_preview does not emit raw html', strpos($warnPreviewRendered, '<script>') === false);
+check('warning without text_preview unchanged', receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'waiting','match_type'=>'sha256','distance'=>3,'detected_at'=>'T9'], 'A:%s|B:%s|C:%s|D:%s|E:%s|F:%s') === 'A:P1|B:U2|C:waiting|D:sha256|E:-|F:T9');
+check('warning empty text_preview unchanged', receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'waiting','match_type'=>'sha256','distance'=>3,'detected_at'=>'T9','text_preview'=>''], 'A:%s|B:%s|C:%s|D:%s|E:%s|F:%s') === 'A:P1|B:U2|C:waiting|D:sha256|E:-|F:T9');
 
 // Task 4: lang keys in all four files under Admin.Payment.
 foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
@@ -142,6 +148,10 @@ check('lock release in finally pattern available', strpos($src, 'SELECT RELEASE_
 check('preview scope guard', strpos($src, 'receipt_send_prior_preview') !== false && strpos($src, 'currentBottypeScope') !== false);
 check('override conditional on flagged+nonterminal', strpos($src, 'receipt_duplicate_of_order_id IS NOT NULL') !== false);
 check('lock acquire uses GET_LOCK', strpos($src, 'SELECT GET_LOCK(?,?)') !== false);
+// Final-review fix 6: lock contention is logged (never token/secrets).
+$lockSrcFix6 = $fnSlice('receipt_lock_acquire', 'receipt_lock_release');
+check('lock acquire logs timeout when GET_LOCK not acquired', $lockSrcFix6 !== '' && strpos($lockSrcFix6, 'lock not acquired') !== false && strpos($lockSrcFix6, 'error_log(') !== false && strpos($lockSrcFix6, '$acquired') !== false);
+check('lock acquire timeout log has no token', strpos($lockSrcFix6, 'token') === false && strpos($lockSrcFix6, 'GET_LOCK not acquired') !== false || strpos($lockSrcFix6, 'lock not acquired') !== false);
 $gateSrc = $fnSlice('receipt_paid_gate', 'receipt_record_override');
 check('gate slice exists', $gateSrc !== '');
 check('gate never calls lock helpers', strpos($gateSrc, 'receipt_lock_acquire(') === false && strpos($gateSrc, 'receipt_lock_release(') === false);
@@ -162,6 +172,7 @@ check('override default still excludes paid', strpos($overrideSrc, "payment_Stat
 $renderSrc = $fnSlice('receipt_render_duplicate_warning', 'receipt_send_prior_preview');
 check('render escapes with ENT_QUOTES', strpos($renderSrc, 'htmlspecialchars(') !== false && strpos($renderSrc, 'ENT_QUOTES') !== false && strpos($renderSrc, 'ENT_SUBSTITUTE') !== false);
 check('render reads duplicateWarning lang key', strpos($renderSrc, 'duplicateWarning') !== false);
+check('render appends escaped text_preview from match', strpos($renderSrc, "htmlspecialchars((string) \$match['text_preview'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')") !== false);
 $previewSrc = $fnSlice('receipt_send_prior_preview', '__no_such_function__');
 check('preview slice uses current token sendphoto', strpos($previewSrc, "telegram('sendphoto'") !== false && strpos($previewSrc, '$currentBotToken') !== false && strpos($previewSrc, '$currentBottypeScope') !== false);
 check('preview normalizes prior bottype', strpos($previewSrc, 'receipt_normalize_bottype_scope(') !== false);

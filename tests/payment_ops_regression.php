@@ -208,6 +208,20 @@ check(
     $cronSkipPos !== false && $cronCashbackPos !== false && $cronSkipPos < $cronCashbackPos
     && strpos(substr($croncard, $cronSkipPos, 80), 'continue;') !== false
 );
+// Final-review fix 7: outer catch around per-row gate/claim logs, skips row, finally releases.
+$cronOuterCatchPos = strpos($croncard, 'catch (Throwable $receiptGateError)');
+$cronOuterCatchSlice = '';
+if ($cronOuterCatchPos !== false && $cronFinallyPos !== false && $cronFinallyPos > $cronOuterCatchPos) {
+    $cronOuterCatchSlice = substr($croncard, $cronOuterCatchPos, $cronFinallyPos - $cronOuterCatchPos);
+}
+check(
+    'croncard outer catch logs croncard critical error, skips row, and finally still releases the lock',
+    $cronOuterCatchPos !== false && $cronOuterCatchSlice !== ''
+    && strpos($cronOuterCatchSlice, "mirzaReportCriticalError(") !== false
+    && strpos($cronOuterCatchSlice, "'croncard'") !== false
+    && strpos($cronOuterCatchSlice, '$skipRow = true') !== false
+    && $cronFinallyPos !== false && $cronReleasePos !== false && $cronFinallyPos < $cronReleasePos
+);
 
 echo "\n== payment reconcile top-ups ==\n";
 $reconcile = src('cronbot/payment_reconcile.php');

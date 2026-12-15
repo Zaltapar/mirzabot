@@ -107,6 +107,12 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
                 }
             }
         }
+    } catch (Throwable $receiptGateError) {
+        mirzaReportCriticalError(
+            'croncard',
+            'order=' . $Payment_report['id_order'] . ' auto-confirm failed: ' . $receiptGateError->getMessage()
+        );
+        $skipRow = true;
     } finally {
         if ($receiptGateLockHeld) {
             receipt_lock_release('mirza_receipt_gate');

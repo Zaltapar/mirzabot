@@ -140,6 +140,13 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
         }
         if (!receipt_record_override($order_id, (string)$from_id, $ApiToken, true)) {
             error_log('vpnbot-duplicate-override record_override failed order=' . $order_id . ' admin=' . $from_id . '; payment claimed but not delivered');
+            $rollback = $pdo->prepare("UPDATE Payment_report SET payment_Status = ?
+            WHERE id_order = ?
+              AND bottype = ?
+              AND payment_Status = 'paid'");
+            $rollback->execute([$previousPaymentStatus, $order_id, $ApiToken]);
+            clearSelectCache('Payment_report');
+            mirzaReportCriticalError('vpnbot_payment', 'order=' . $order_id . ' duplicate override record failed; rolled back to ' . $previousPaymentStatus);
             telegram('answerCallbackQuery', array(
                 'callback_query_id' => $callback_query_id,
                 'text' => "⚠️ این رسید، تکراری احتمالی است؛ برای تأیید از دکمه تأیید با وجود تکراری استفاده کنید.",
