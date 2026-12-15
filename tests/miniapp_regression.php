@@ -3145,5 +3145,55 @@ check('Task16 admin-actions.ts keeps id_invoice/receipt_id as string tokens (nev
     && strpos($adminActions16, 'Number.isSafeInteger') !== false
 );
 
+// --- Task 17: /admin route + gated admin screen shell (agent-pattern gating) ---
+$adminScreen17 = src($root . '/app-src/src/screens/admin.tsx');
+$app17 = src($root . '/app-src/src/app.tsx');
+$i18n17 = src($root . '/app-src/src/lib/i18n.tsx');
+check('Task17 admin.tsx exists and exports named AdminScreen', $adminScreen17 !== '' && strpos($adminScreen17, 'export function AdminScreen(') !== false);
+check('Task17 admin.tsx gates on is_admin === true (never truthy-only) with ShieldAlert not-admin state',
+    strpos($adminScreen17, 'userInfo.data?.is_admin === true') !== false
+    && strpos($adminScreen17, 'ShieldAlert') !== false
+    && strpos($adminScreen17, "t('admin.notAdminTitle')") !== false
+    && strpos($adminScreen17, "t('admin.notAdminDesc')") !== false
+);
+check('Task17 admin.tsx gating branches mirror agent.tsx (SessionNotice/ListSkeleton/ErrorState+retry/EmptyState)',
+    strpos($adminScreen17, 'SessionNotice') !== false
+    && strpos($adminScreen17, 'userInfo.isPending') !== false
+    && strpos($adminScreen17, 'ListSkeleton') !== false
+    && strpos($adminScreen17, 'userInfo.isError') !== false
+    && strpos($adminScreen17, 'ErrorState') !== false
+    && strpos($adminScreen17, 'userInfo.refetch()') !== false
+    && strpos($adminScreen17, 'EmptyState') !== false
+);
+// Non-admin must be evaluated before any tab/section UI renders.
+$t17GatePos = strpos($adminScreen17, '!isAdmin');
+$t17TablistPos = strpos($adminScreen17, 'role="tablist"');
+check('Task17 not-admin branch precedes tablist so direct navigation never renders admin sections or their data',
+    $t17GatePos !== false && $t17TablistPos !== false && $t17GatePos < $t17TablistPos
+);
+check('Task17 admin.tsx tabs are overview|users|orders|payments with admin.* label keys and per-tab mount points',
+    strpos($adminScreen17, "type AdminTab = 'overview' | 'users' | 'orders' | 'payments'") !== false
+    && strpos($adminScreen17, "'admin.tabOverview'") !== false
+    && strpos($adminScreen17, "'admin.tabUsers'") !== false
+    && strpos($adminScreen17, "'admin.tabOrders'") !== false
+    && strpos($adminScreen17, "'admin.tabPayments'") !== false
+    && strpos($adminScreen17, "tab === 'overview'") !== false
+    && strpos($adminScreen17, "tab === 'users'") !== false
+    && strpos($adminScreen17, "tab === 'orders'") !== false
+    && strpos($adminScreen17, "tab === 'payments'") !== false
+    && strpos($adminScreen17, "t('admin.title')") !== false
+    && strpos($adminScreen17, "t('admin.subtitle')") !== false
+);
+check('Task17 app.tsx lazy-loads screens/admin as AdminScreen beside agent and registers path="admin"',
+    strpos($app17, "import('./screens/admin')") !== false
+    && strpos($app17, 'module.AdminScreen') !== false
+    && strpos($app17, 'path="admin"') !== false
+    && strpos($app17, '<AdminScreen />') !== false
+);
+foreach (['admin.title', 'admin.subtitle', 'admin.notAdminTitle', 'admin.notAdminDesc', 'admin.tabOverview', 'admin.tabUsers', 'admin.tabOrders', 'admin.tabPayments'] as $t17Key) {
+    // fa+en are the dictionaries this codebase ships (Lang='fa'|'en'); Task 5 set the >=2 precedent.
+    check("Task17 i18n defines {$t17Key} in every shipped dictionary", substr_count($i18n17, "'{$t17Key}'") >= 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
