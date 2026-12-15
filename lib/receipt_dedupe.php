@@ -371,3 +371,511 @@ function receipt_row_is_flagged(array $row): bool
         && is_scalar($row['receipt_duplicate_of_order_id'])
         && trim((string) $row['receipt_duplicate_of_order_id']) !== '';
 }
+
+/*
+ * Task 3: fingerprint build/download, persist, lookup, flag.
+ * All functions fail open: they catch Throwable, log order id / stage /
+ * short class name only (never raw image or text), and never throw.
+ */
+
+/**
+ * Bounded Telegram photo download: POST getFile for the file_path, then
+ * fetch the file bytes with a stream-context timeout. Bytes pass through
+ * a short-lived temp file deleted in finally; nothing is retained.
+ * The file_path and bot token are never logged.
+ */
+function receipt_download_photo_bytes(string $fileId, string $botToken, int $timeoutSeconds = 5): ?string
+{
+    $fileId = trim($fileId);
+    $botToken = trim($botToken);
+    $timeout = max(1, $timeoutSeconds);
+
+    if ($fileId === '' || $botToken === '') {
+        error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: empty file_id or token');
+        return null;
+    }
+
+    $ch = null;
+    $tempPath = null;
+    $inputStream = null;
+    $outputStream = null;
+
+    try {
+        $ch = curl_init('https://api.telegram.org/bot' . $botToken . '/getFile');
+        if ($ch === false) {
+            error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: curl init');
+            return null;
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => http_build_query(['file_id' => $fileId]),
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => $timeout,
+            CURLOPT_TIMEOUT => $timeout,
+        ]);
+
+        $raw = curl_exec($ch);
+        if (!is_string($raw) || $raw === '') {
+            error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: empty response');
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded) || empty($decoded['ok'])
+            || !isset($decoded['result']['file_path']) || !is_string($decoded['result']['file_path'])
+            || $decoded['result']['file_path'] === '') {
+            error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: bad response');
+            return null;
+        }
+
+        $fileUrl = 'https://api.telegram.org/file/bot' . $botToken . '/' . $decoded['result']['file_path'];
+        $context = stream_context_create([
+            'http' => [
+                'method' => 'GET',
+                'timeout' => $timeout,
+                'ignore_errors' => false,
+                'follow_location' => 0,
+            ],
+        ]);
+
+        $tempPath = @tempnam(sys_get_temp_dir(), 'mirza_receipt_');
+        if (is_string($tempPath) && $tempPath !== '') {
+            $inputStream = @fopen($fileUrl, 'rb', false, $context);
+            if (!is_resource($inputStream)) {
+                error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: cannot open file stream');
+                return null;
+            }
+            $outputStream = @fopen($tempPath, 'wb');
+            if (!is_resource($outputStream)) {
+                error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: cannot open temp file');
+                return null;
+            }
+            $copied = stream_copy_to_stream($inputStream, $outputStream);
+            if ($copied === false || $copied === 0) {
+                error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: stream copy failed');
+                return null;
+            }
+            fclose($outputStream);
+            $outputStream = null;
+            fclose($inputStream);
+            $inputStream = null;
+
+            $bytes = @file_get_contents($tempPath);
+            if (!is_string($bytes) || $bytes === '') {
+                error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: empty file bytes');
+                return null;
+            }
+            return $bytes;
+        }
+
+        $bytes = @file_get_contents($fileUrl, false, $context);
+        if (!is_string($bytes) || $bytes === '') {
+            error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: empty file bytes');
+            return null;
+        }
+        return $bytes;
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: ' . get_class($e));
+        return null;
+    } finally {
+        if (is_resource($outputStream)) {
+            fclose($outputStream);
+        }
+        if (is_resource($inputStream)) {
+            fclose($inputStream);
+        }
+        if ($ch instanceof \CurlHandle) {
+            curl_close($ch);
+        }
+        if (is_string($tempPath) && $tempPath !== '' && is_file($tempPath)) {
+            @unlink($tempPath);
+        }
+    }
+}
+
+/**
+ * Build the receipt_* fingerprint column map from handler input.
+ * Input keys (optional): type ('photo'|'text'), file_id,
+ * file_unique_id, photo_bytes, raw_text, bot_token.
+ * Status: 'ok' = text_hash (text) or sha256+phash (photo);
+ * 'partial' = any exact key captured but not ok; else 'failed'.
+ */
+function receipt_build_fingerprint(array $input): array
+{
+    $config = receipt_dedupe_config();
+    $fp = [
+        'receipt_type' => null,
+        'receipt_fp_status' => 'failed',
+        'receipt_file_unique_id' => null,
+        'receipt_file_id' => null,
+        'receipt_sha256' => null,
+        'receipt_phash' => null,
+        'receipt_phash_algo' => null,
+        'receipt_phash_version' => null,
+        'receipt_text_hash' => null,
+        'receipt_text_preview' => null,
+        'receipt_ocr_hash' => null,
+    ];
+
+    try {
+        $asNullableString = static function ($value): ?string {
+            if (!is_string($value) && !is_numeric($value)) {
+                return null;
+            }
+            $text = trim((string) $value);
+            return $text === '' ? null : $text;
+        };
+
+        $type = isset($input['type']) && is_string($input['type']) ? strtolower(trim($input['type'])) : '';
+        if ($type !== 'photo' && $type !== 'text') {
+            if (isset($input['raw_text']) && is_string($input['raw_text']) && trim($input['raw_text']) !== '') {
+                $type = 'text';
+            } elseif (isset($input['photo_bytes']) || isset($input['file_id']) || isset($input['file_unique_id'])) {
+                $type = 'photo';
+            }
+        }
+
+        $fp['receipt_type'] = ($type === 'photo' || $type === 'text') ? $type : null;
+        $fp['receipt_file_unique_id'] = $asNullableString($input['file_unique_id'] ?? null);
+        $fp['receipt_file_id'] = $asNullableString($input['file_id'] ?? null);
+
+        if ($type === 'text') {
+            $rawText = isset($input['raw_text']) && is_string($input['raw_text']) ? $input['raw_text'] : '';
+            $textFp = receipt_text_fingerprint($rawText);
+            $fp['receipt_text_hash'] = $textFp['text_hash'];
+            $fp['receipt_text_preview'] = $textFp['text_preview'];
+        } elseif ($type === 'photo') {
+            $bytes = null;
+            if (isset($input['photo_bytes']) && is_string($input['photo_bytes']) && $input['photo_bytes'] !== '') {
+                $bytes = $input['photo_bytes'];
+            } elseif ($fp['receipt_file_id'] !== null
+                && isset($input['bot_token']) && is_string($input['bot_token']) && trim($input['bot_token']) !== '') {
+                $bytes = receipt_download_photo_bytes(
+                    $fp['receipt_file_id'],
+                    trim($input['bot_token']),
+                    (int) $config['download_timeout']
+                );
+            }
+
+            if (is_string($bytes) && $bytes !== '') {
+                $fp['receipt_sha256'] = hash('sha256', $bytes);
+                $phash = receipt_visual_hash_adapter()->hashBytes($bytes);
+                if (is_string($phash) && receipt_phash_is_valid($phash)) {
+                    $fp['receipt_phash'] = $phash;
+                    $fp['receipt_phash_algo'] = $config['phash_algo'];
+                    $fp['receipt_phash_version'] = $config['phash_version'];
+                }
+            }
+        }
+
+        $isOk = ($type === 'text' && $fp['receipt_text_hash'] !== null)
+            || ($type === 'photo' && $fp['receipt_sha256'] !== null && $fp['receipt_phash'] !== null);
+        $hasAny = $fp['receipt_file_unique_id'] !== null || $fp['receipt_file_id'] !== null
+            || $fp['receipt_sha256'] !== null || $fp['receipt_text_hash'] !== null || $fp['receipt_phash'] !== null;
+        $fp['receipt_fp_status'] = $isOk ? 'ok' : ($hasAny ? 'partial' : 'failed');
+        $fp['receipt_ocr_hash'] = null;
+        return $fp;
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] build stage=build failed: ' . get_class($e));
+        $hasAny = $fp['receipt_file_unique_id'] !== null || $fp['receipt_file_id'] !== null
+            || $fp['receipt_sha256'] !== null || $fp['receipt_text_hash'] !== null || $fp['receipt_phash'] !== null;
+        $fp['receipt_fp_status'] = $hasAny ? 'partial' : 'failed';
+        $fp['receipt_ocr_hash'] = null;
+        return $fp;
+    }
+}
+
+/**
+ * Persist the fingerprint columns on the Payment_report row.
+ * rowCount 0 (no row / unchanged values) still counts as success.
+ */
+function receipt_persist_fingerprint(string $orderId, array $fingerprint): bool
+{
+    global $pdo;
+
+    if (trim($orderId) === '') {
+        error_log('[receipt_dedupe] persist stage=persist order_id= failed: empty order id');
+        return false;
+    }
+    if (!$pdo instanceof \PDO) {
+        error_log('[receipt_dedupe] persist stage=persist order_id=' . $orderId . ' failed: pdo unavailable');
+        return false;
+    }
+
+    try {
+        $value = static function (array $row, string $key): ?string {
+            if (!isset($row[$key]) || !is_scalar($row[$key])) {
+                return null;
+            }
+            $text = (string) $row[$key];
+            return $text === '' ? null : $text;
+        };
+
+        $stmt = $pdo->prepare(
+            'UPDATE Payment_report SET receipt_type=?, receipt_fp_status=?, receipt_file_unique_id=?, '
+            . 'receipt_file_id=?, receipt_sha256=?, receipt_phash=?, receipt_phash_algo=?, '
+            . 'receipt_phash_version=?, receipt_text_hash=?, receipt_text_preview=?, receipt_ocr_hash=? '
+            . 'WHERE id_order=?'
+        );
+        $values = [
+            $value($fingerprint, 'receipt_type'),
+            $value($fingerprint, 'receipt_fp_status'),
+            $value($fingerprint, 'receipt_file_unique_id'),
+            $value($fingerprint, 'receipt_file_id'),
+            $value($fingerprint, 'receipt_sha256'),
+            $value($fingerprint, 'receipt_phash'),
+            $value($fingerprint, 'receipt_phash_algo'),
+            $value($fingerprint, 'receipt_phash_version'),
+            $value($fingerprint, 'receipt_text_hash'),
+            $value($fingerprint, 'receipt_text_preview'),
+            $value($fingerprint, 'receipt_ocr_hash'),
+            $orderId,
+        ];
+        foreach ($values as $index => $param) {
+            $stmt->bindValue($index + 1, $param, $param === null ? \PDO::PARAM_NULL : \PDO::PARAM_STR);
+        }
+        $stmt->execute();
+
+        if (function_exists('clearSelectCache')) {
+            clearSelectCache('Payment_report');
+        }
+        return true;
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] persist stage=persist order_id=' . $orderId . ' failed: ' . get_class($e));
+        return false;
+    }
+}
+
+/**
+ * Find a prior duplicate over paid+waiting rows, excluding $excludeOrderId.
+ * Priority: file_unique_id > sha256 > text_sha256 > file_id (owner-bot
+ * scoped) > phash (distance <= config threshold).
+ * Returns the frozen match shape, or null on miss / DB error (fail-open).
+ */
+function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, string $ownerBottype = ''): ?array
+{
+    global $pdo;
+
+    $config = receipt_dedupe_config();
+
+    if (!$pdo instanceof \PDO) {
+        error_log('[receipt_dedupe] find stage=find order_id=' . $excludeOrderId . ' failed: pdo unavailable');
+        return null;
+    }
+
+    try {
+        $nonEmpty = static function (array $row, string $key): ?string {
+            if (!isset($row[$key]) || !is_scalar($row[$key])) {
+                return null;
+            }
+            $text = trim((string) $row[$key]);
+            return $text === '' ? null : $text;
+        };
+
+        $matchFromRow = static function (array $row, string $matchType, int $distance, $fileId, $textPreview): array {
+            return [
+                'order_id' => isset($row['id_order']) && is_scalar($row['id_order']) ? (string) $row['id_order'] : null,
+                'id_user' => isset($row['id_user']) && is_scalar($row['id_user']) ? (string) $row['id_user'] : null,
+                'status' => isset($row['payment_Status']) && is_scalar($row['payment_Status']) ? (string) $row['payment_Status'] : null,
+                'receipt_type' => isset($row['receipt_type']) && is_scalar($row['receipt_type']) && (string) $row['receipt_type'] !== '' ? (string) $row['receipt_type'] : null,
+                'match_type' => $matchType,
+                'distance' => $distance,
+                'file_id' => is_scalar($fileId) && (string) $fileId !== '' ? (string) $fileId : null,
+                'text_preview' => is_scalar($textPreview) && (string) $textPreview !== '' ? (string) $textPreview : null,
+                'detected_at' => null,
+            ];
+        };
+
+        $exactSpecs = [
+            ['receipt_file_unique_id', 'file_unique_id'],
+            ['receipt_sha256', 'sha256'],
+            ['receipt_text_hash', 'text_sha256'],
+        ];
+        foreach ($exactSpecs as [$column, $matchType]) {
+            $value = $nonEmpty($fingerprint, $column);
+            if ($value === null) {
+                continue;
+            }
+            $stmt = $pdo->prepare("SELECT id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND {$column} IS NOT NULL AND {$column}=? LIMIT 1");
+            $stmt->execute([$excludeOrderId, $value]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (is_array($row)) {
+                return $matchFromRow($row, $matchType, 0, $row['receipt_file_id'] ?? null, $row['receipt_text_preview'] ?? null);
+            }
+        }
+
+        $fileIdValue = $nonEmpty($fingerprint, 'receipt_file_id');
+        $owner = trim($ownerBottype);
+        if ($fileIdValue !== null) {
+            $ownerSql = '(bottype IS NULL OR bottype=\'\')';
+            $params = [$excludeOrderId, $fileIdValue];
+            if ($owner !== '') {
+                $ownerSql = 'bottype=?';
+                $params[] = $owner;
+            }
+            $stmt = $pdo->prepare("SELECT id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_file_id IS NOT NULL AND receipt_file_id=? AND {$ownerSql} LIMIT 1");
+            $stmt->execute($params);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (is_array($row)) {
+                return $matchFromRow($row, 'file_id', 0, $row['receipt_file_id'] ?? null, $row['receipt_text_preview'] ?? null);
+            }
+        }
+
+        $incomingPhash = isset($fingerprint['receipt_phash']) && is_string($fingerprint['receipt_phash'])
+            ? $fingerprint['receipt_phash'] : null;
+        if ($incomingPhash === null || !receipt_phash_is_valid($incomingPhash)) {
+            return null;
+        }
+        $incomingAlgo = $nonEmpty($fingerprint, 'receipt_phash_algo');
+        $incomingVersion = $nonEmpty($fingerprint, 'receipt_phash_version');
+        if (($incomingAlgo !== null && $incomingAlgo !== $config['phash_algo'])
+            || ($incomingVersion !== null && $incomingVersion !== $config['phash_version'])) {
+            return null;
+        }
+
+        $candidateSelectSql = "SELECT id_order,id_user,payment_Status,receipt_type,receipt_phash,receipt_phash_algo,receipt_phash_version,bottype FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_phash IS NOT NULL AND receipt_phash_algo=? AND receipt_phash_version=?";
+        $stmt = $pdo->prepare($candidateSelectSql);
+        $stmt->execute([$excludeOrderId, $config['phash_algo'], $config['phash_version']]);
+
+        $bestRow = null;
+        $bestDistance = null;
+        while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
+            $candidatePhash = isset($row['receipt_phash']) && is_string($row['receipt_phash']) ? $row['receipt_phash'] : null;
+            if ($candidatePhash === null || !receipt_phash_is_valid($candidatePhash)) {
+                continue;
+            }
+            $distance = receipt_phash_hamming($incomingPhash, $candidatePhash);
+            if ($distance === null || $distance > (int) $config['phash_max_distance']) {
+                continue;
+            }
+            if ($bestDistance === null || $distance < $bestDistance) {
+                $bestDistance = $distance;
+                $bestRow = $row;
+            }
+        }
+
+        if (!is_array($bestRow) || $bestDistance === null) {
+            return null;
+        }
+
+        $followStmt = $pdo->prepare('SELECT receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order=? LIMIT 1');
+        $followStmt->execute([(string) $bestRow['id_order']]);
+        $followRow = $followStmt->fetch(\PDO::FETCH_ASSOC);
+        $followRow = is_array($followRow) ? $followRow : [];
+
+        return $matchFromRow(
+            $bestRow,
+            'phash',
+            (int) $bestDistance,
+            $followRow['receipt_file_id'] ?? null,
+            $followRow['receipt_text_preview'] ?? null
+        );
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] find stage=find order_id=' . $excludeOrderId . ' failed: ' . get_class($e));
+        return null;
+    }
+}
+
+/**
+ * Persist duplicate metadata on the row. Uses the match detected_at when
+ * already set, otherwise stamps date('Y/m/d H:i:s') (existing row-date style).
+ */
+function receipt_flag_duplicate(string $orderId, array $match): bool
+{
+    global $pdo;
+
+    if (trim($orderId) === '') {
+        error_log('[receipt_dedupe] flag stage=flag order_id= failed: empty order id');
+        return false;
+    }
+    if (!isset($match['order_id']) || !is_scalar($match['order_id']) || trim((string) $match['order_id']) === '') {
+        error_log('[receipt_dedupe] flag stage=flag order_id=' . $orderId . ' failed: empty match order id');
+        return false;
+    }
+    if (!$pdo instanceof \PDO) {
+        error_log('[receipt_dedupe] flag stage=flag order_id=' . $orderId . ' failed: pdo unavailable');
+        return false;
+    }
+
+    try {
+        $detectedAt = isset($match['detected_at']) && is_string($match['detected_at']) && trim($match['detected_at']) !== ''
+            ? trim($match['detected_at'])
+            : date('Y/m/d H:i:s');
+        $matchType = isset($match['match_type']) && is_scalar($match['match_type']) && trim((string) $match['match_type']) !== ''
+            ? trim((string) $match['match_type'])
+            : null;
+        $distance = isset($match['distance']) && is_numeric($match['distance']) ? (int) $match['distance'] : 0;
+
+        $stmt = $pdo->prepare(
+            'UPDATE Payment_report SET receipt_duplicate_of_order_id=?, receipt_duplicate_match_type=?, '
+            . 'receipt_duplicate_distance=?, receipt_duplicate_detected_at=? WHERE id_order=?'
+        );
+        $stmt->bindValue(1, trim((string) $match['order_id']), \PDO::PARAM_STR);
+        $stmt->bindValue(2, $matchType, $matchType === null ? \PDO::PARAM_NULL : \PDO::PARAM_STR);
+        $stmt->bindValue(3, $distance, \PDO::PARAM_INT);
+        $stmt->bindValue(4, $detectedAt, \PDO::PARAM_STR);
+        $stmt->bindValue(5, $orderId, \PDO::PARAM_STR);
+        $stmt->execute();
+
+        if (function_exists('clearSelectCache')) {
+            clearSelectCache('Payment_report');
+        }
+        return true;
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] flag stage=flag order_id=' . $orderId . ' failed: ' . get_class($e));
+        return false;
+    }
+}
+
+/**
+ * Build -> persist -> find (exclude self) -> flag when matched.
+ * On exception returns the best-effort fingerprint, match=null, flagged=false.
+ */
+function receipt_capture_and_flag(string $orderId, array $input, string $ownerBottype = ''): array
+{
+    $fingerprint = [
+        'receipt_type' => null,
+        'receipt_fp_status' => 'failed',
+        'receipt_file_unique_id' => null,
+        'receipt_file_id' => null,
+        'receipt_sha256' => null,
+        'receipt_phash' => null,
+        'receipt_phash_algo' => null,
+        'receipt_phash_version' => null,
+        'receipt_text_hash' => null,
+        'receipt_text_preview' => null,
+        'receipt_ocr_hash' => null,
+    ];
+
+    try {
+        $fingerprint = receipt_build_fingerprint($input);
+        receipt_persist_fingerprint($orderId, $fingerprint);
+        $match = receipt_find_duplicate($fingerprint, $orderId, $ownerBottype);
+
+        $flagged = false;
+        if (is_array($match)) {
+            if (!isset($match['detected_at']) || !is_string($match['detected_at']) || trim($match['detected_at']) === '') {
+                $match['detected_at'] = date('Y/m/d H:i:s');
+            }
+            $flagged = receipt_flag_duplicate($orderId, $match);
+            if (!$flagged) {
+                $match['detected_at'] = null;
+            }
+        }
+
+        return ['fingerprint' => $fingerprint, 'match' => $match, 'flagged' => $flagged];
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] capture stage=capture order_id=' . $orderId . ' failed: ' . get_class($e));
+        $hasAny = false;
+        foreach (['receipt_file_unique_id', 'receipt_file_id', 'receipt_sha256', 'receipt_text_hash', 'receipt_phash'] as $key) {
+            if (isset($fingerprint[$key]) && is_scalar($fingerprint[$key]) && trim((string) $fingerprint[$key]) !== '') {
+                $hasAny = true;
+                break;
+            }
+        }
+        $fingerprint['receipt_fp_status'] = $hasAny ? 'partial' : 'failed';
+        $fingerprint['receipt_ocr_hash'] = null;
+        return ['fingerprint' => $fingerprint, 'match' => null, 'flagged' => false];
+    }
+}

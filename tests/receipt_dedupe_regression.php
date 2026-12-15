@@ -25,5 +25,64 @@ check('hamming invalid null', receipt_phash_hamming('xyz', '0000000000000000') =
 check('ocr null adapter', receipt_ocr_adapter()->isEnabled() === false && receipt_ocr_adapter()->hashBytes('x') === null);
 check('config defaults', receipt_dedupe_config()['phash_max_distance'] === 8 && receipt_dedupe_config()['ocr_enabled'] === false);
 
+// Task 3: fingerprint build (pure — bytes passed in, no network).
+$fp = receipt_build_fingerprint(['type'=>'text','raw_text'=>'کد ۱۲۳ ABC']);
+check('text fp', $fp['receipt_type']==='text' && $fp['receipt_text_hash']===hash('sha256','کد 123 abc') && $fp['receipt_fp_status']==='ok' && $fp['receipt_ocr_hash']===null);
+$fp = receipt_build_fingerprint(['type'=>'photo','file_id'=>'F1','file_unique_id'=>'U1','photo_bytes'=>"\xFF\xD8\xFF\xE0bad"]);
+check('photo partial without phash', $fp['receipt_sha256']===hash('sha256',"\xFF\xD8\xFF\xE0bad") && $fp['receipt_phash']===null && $fp['receipt_fp_status']==='partial');
+$fp = receipt_build_fingerprint(['type'=>'photo','file_id'=>'F1','file_unique_id'=>'U1']);
+check('photo ids-only partial', $fp['receipt_fp_status']==='partial' && $fp['receipt_sha256']===null); // no download attempted without bytes/token
+$fp = receipt_build_fingerprint(['type'=>'text','raw_text'=>'   ']);
+check('empty text failed', $fp['receipt_text_hash']===null && $fp['receipt_fp_status']==='failed');
+
+// Task 3: static source-shape checks for download/persist/lookup/flag/capture.
+$libSrc = file_get_contents(__DIR__ . '/../lib/receipt_dedupe.php');
+check('lib source readable', is_string($libSrc) && $libSrc !== '');
+$libSrc = is_string($libSrc) ? $libSrc : '';
+$fnSlice = static function (string $name, string $nextName) use ($libSrc): string {
+    $start = strpos($libSrc, 'function ' . $name);
+    if ($start === false) {
+        return '';
+    }
+    $end = strpos($libSrc, 'function ' . $nextName, $start);
+    return $end === false ? substr($libSrc, $start) : substr($libSrc, $start, $end - $start);
+};
+$downloadSrc = $fnSlice('receipt_download_photo_bytes', 'receipt_build_fingerprint');
+check('download helper exists', $downloadSrc !== '');
+check('download bounded timeouts', strpos($downloadSrc, 'CURLOPT_TIMEOUT') !== false && strpos($downloadSrc, 'CURLOPT_CONNECTTIMEOUT') !== false && strpos($downloadSrc, "'timeout'") !== false);
+check('download temp cleanup in finally', strpos($downloadSrc, 'finally') !== false && strpos($downloadSrc, 'unlink') !== false);
+
+$persistSrc = $fnSlice('receipt_persist_fingerprint', 'receipt_find_duplicate');
+check('persist updates Payment_report', strpos($persistSrc, 'UPDATE Payment_report') !== false);
+check('persist clears select cache', strpos($persistSrc, "clearSelectCache('Payment_report')") !== false);
+
+$findSrc = $fnSlice('receipt_find_duplicate', 'receipt_flag_duplicate');
+check('find exists', $findSrc !== '');
+check('find filters paid+waiting', strpos($findSrc, "payment_Status IN ('paid','waiting')") !== false);
+check('find excludes self', strpos($findSrc, 'id_order<>?') !== false);
+check('find exact priority order', strpos($findSrc, 'receipt_file_unique_id') < strpos($findSrc, 'receipt_sha256') && strpos($findSrc, 'receipt_sha256') < strpos($findSrc, 'receipt_text_hash'));
+check('find file_id owner bottype condition', strpos($findSrc, 'bottype IS NULL') !== false && strpos($findSrc, 'bottype=?') !== false && strpos($findSrc, '$bottype') === false);
+check('find exact limit 1', strpos($findSrc, 'LIMIT 1') !== false);
+check('find phash filters algo/version', strpos($findSrc, 'receipt_phash_algo=?') !== false && strpos($findSrc, 'receipt_phash_version=?') !== false);
+$validPos = strpos($findSrc, 'receipt_phash_is_valid');
+$hammingPos = strpos($findSrc, 'receipt_phash_hamming');
+check('find validates hex16 before distance', $validPos !== false && $hammingPos !== false && $validPos < $hammingPos);
+$candidateSelect = '';
+if (preg_match('/\$candidateSelectSql\s*=\s*"([^"]+)"/', $findSrc, $m) === 1) {
+    $candidateSelect = $m[1];
+}
+check('find candidate select is narrow', $candidateSelect !== '' && strpos($candidateSelect, 'receipt_phash') !== false && strpos($candidateSelect, 'receipt_phash_algo') !== false && strpos($candidateSelect, 'receipt_text_preview') === false && strpos($candidateSelect, 'dec_not_confirmed') === false);
+check('find winner follow-up fetch', strpos($findSrc, 'SELECT receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order=?') !== false);
+
+$flagSrc = $fnSlice('receipt_flag_duplicate', 'receipt_capture_and_flag');
+check('flag updates duplicate metadata', strpos($flagSrc, 'receipt_duplicate_of_order_id') !== false && strpos($flagSrc, 'receipt_duplicate_detected_at') !== false);
+check('flag clears select cache', strpos($flagSrc, "clearSelectCache('Payment_report')") !== false);
+
+$captureSrc = $fnSlice('receipt_capture_and_flag', '__no_such_function__');
+check('capture sequence build-persist-find-flag', $captureSrc !== ''
+    && strpos($captureSrc, 'receipt_build_fingerprint(') < strpos($captureSrc, 'receipt_persist_fingerprint(')
+    && strpos($captureSrc, 'receipt_persist_fingerprint(') < strpos($captureSrc, 'receipt_find_duplicate(')
+    && strpos($captureSrc, 'receipt_find_duplicate(') < strpos($captureSrc, 'receipt_flag_duplicate('));
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);

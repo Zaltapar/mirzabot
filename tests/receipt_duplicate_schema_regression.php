@@ -128,5 +128,11 @@ foreach (preg_split('/\R/', $indexes) as $line) {
 }
 check('no receipt index carries the unique (true) flag', !$receiptIndexUnique);
 
+echo "\n== lib/receipt_dedupe.php (Task 3) ==\n";
+$libDedupe = src('lib/receipt_dedupe.php');
+check('lib/receipt_dedupe.php is readable', $libDedupe !== '');
+check('lib never references dec_not_confirmed', strpos($libDedupe, 'dec_not_confirmed') === false);
+check('lib introduces no UNIQUE constraint', preg_match('/\bUNIQUE\b/i', $libDedupe) === 0);
+
 echo "\n" . ($failures === 0 ? 'PASS' : 'FAIL') . " ({$passed} passed, {$failures} failed)\n";
 exit($failures === 0 ? 0 : 1);
