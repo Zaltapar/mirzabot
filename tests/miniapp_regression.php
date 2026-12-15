@@ -958,5 +958,162 @@ check('InvoiceSummary id_invoice', strpos(between($types, 'interface InvoiceSumm
 check('ServiceDetail id_invoice', strpos(between($types, 'interface ServiceDetail', 'export interface FeatureStatus'), 'id_invoice: string') !== false);
 check('FeatureStatus delete_service', strpos(between($types, 'interface FeatureStatus', 'export interface ChannelCheck'), 'delete_service: boolean') !== false);
 
+// --- Task 3: delete_service backend action ---
+// Per-driver M4 note: Ibsng/WGDashboard failure msgs are panel passthroughs
+// ($UsernameData['msg'] / ['error'] ?? ['body']) so they proceed only if that
+// passthrough text contains 'not found'/'404' (including accidentally, as a
+// substring of another word) — recorded here; the predicate in
+// mini_delete_service, not driver intent, is what is pinned. Manualsale
+// remove() has no failure branch (always 'successful').
+$deleteServiceSrc = between($miniapp, 'function mini_delete_service', 'function mini_change_link');
+$deleteServicePublicSrc = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$dsMethodPos = strpos($deleteServiceSrc, 'if ($method !== "POST")');
+$dsIdemKeyPos = strpos($deleteServiceSrc, 'mini_idempotency_key($data)');
+$dsEmptyKeyPos = strpos($deleteServiceSrc, "\$idemKey === ''");
+$dsEmptyKeyCodePos = strpos($deleteServiceSrc, 'http_response_code(422)');
+$dsClaimPos = strpos($deleteServiceSrc, 'mini_idempotency_claim($pdo,');
+$dsFlagPos = strpos($deleteServiceSrc, "\$features['delete_service']");
+$dsOwnsPos = strpos($deleteServiceSrc, 'mini_owns_service(');
+$dsUnpaidPos = strpos($deleteServiceSrc, "\$norm === 'unpaid'");
+$dsLivePos = strpos($deleteServiceSrc, 'SELECT id_invoice FROM invoice WHERE id_invoice = ?');
+$dsRemovePos = strpos($deleteServiceSrc, '$ManagePanel->RemoveUser(');
+$ds502Pos = strpos($deleteServiceSrc, 'http_response_code(502)');
+$dsDeletePos = strpos($deleteServiceSrc, 'DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?');
+$dsBustPos = strpos($deleteServiceSrc, 'bustPanelDataCache($panelName, $username)');
+$dsStorePos = strpos($deleteServiceSrc, 'mini_idempotency_store($pdo,');
+check('delete_service handler exists beside mini_delete_expired', $deleteServiceSrc !== '');
+check('delete_service dispatch registered', strpos($miniapp, "'delete_service' => mini_delete_service(\$data, \$method)") !== false);
+check('delete_service absent from MINIAPP_PUBLIC_ACTIONS', $deleteServicePublicSrc !== '' && strpos($deleteServicePublicSrc, 'delete_service') === false);
+check('delete_service method-first POST check', $dsMethodPos !== false && $dsIdemKeyPos !== false && $dsMethodPos < $dsIdemKeyPos);
+check(
+    'delete_service empty idempotency key is 422 before claim',
+    $dsEmptyKeyPos !== false && $dsEmptyKeyCodePos !== false && $dsClaimPos !== false
+    && $dsEmptyKeyPos < $dsEmptyKeyCodePos && $dsEmptyKeyCodePos < $dsClaimPos
+);
+check(
+    'delete_service claims idempotency before panel work and replays stored response',
+    strpos($deleteServiceSrc, "mini_idempotency_claim(\$pdo, (string) \$data['user_id'], 'delete_service', \$idemKey)") !== false
+    && strpos($deleteServiceSrc, "'state'] === 'replay'") !== false
+    && strpos($deleteServiceSrc, "\$idem['response']") !== false
+    && $dsClaimPos !== false && $dsRemovePos !== false && $dsClaimPos < $dsRemovePos
+);
+check(
+    'delete_service stores idempotency only on success before final echo',
+    substr_count($deleteServiceSrc, 'mini_idempotency_store($pdo,') === 1
+    && stores_before_echo($deleteServiceSrc)
+    && $dsDeletePos !== false && $dsStorePos !== false && $dsDeletePos < $dsStorePos
+);
+check(
+    'delete_service flag enforcement is 403 feature_disabled with Task 1 defaults merge',
+    strpos($deleteServiceSrc, "\$setting['miniapp_features']") !== false
+    && strpos($deleteServiceSrc, "'delete_service' => false") !== false
+    && strpos($deleteServiceSrc, 'array_merge($defaults, $features)') !== false
+    && strpos($deleteServiceSrc, "(\$features['delete_service'] ?? false) !== true") !== false
+    && strpos($deleteServiceSrc, "'feature_disabled'") !== false
+    && strpos($deleteServiceSrc, 'http_response_code(403)') !== false
+    && $dsClaimPos !== false && $dsFlagPos !== false && $dsOwnsPos !== false
+    && $dsClaimPos < $dsFlagPos && $dsFlagPos < $dsOwnsPos
+);
+check(
+    'delete_service ownership is token user + mini_owns_service + id_invoice triple pin',
+    strpos($deleteServiceSrc, "mini_scalar_str(\$data, 'username')") !== false
+    && strpos($deleteServiceSrc, "mini_scalar_int(\$data, 'id_invoice')") !== false
+    && strpos($deleteServiceSrc, "\$idInvoice <= 0") !== false
+    && strpos($deleteServiceSrc, "mini_owns_service((string) \$data['user_id'], \$username)") !== false
+    && strpos($deleteServiceSrc, "(int) (\$invoice['id_invoice'] ?? 0) !== \$idInvoice") !== false
+);
+check(
+    'delete_service never trusts a client user_id scalar',
+    strpos($deleteServiceSrc, "mini_scalar_int(\$data, 'user_id')") === false
+    && strpos($deleteServiceSrc, "mini_scalar_str(\$data, 'user_id')") === false
+    && strpos($deleteServiceSrc, "\$_GET['user_id']") === false
+    && strpos($deleteServiceSrc, "\$_POST") === false
+);
+check(
+    'delete_service M1 normalized status rejects only unpaid (422) plus removeby* unreachable',
+    strpos($deleteServiceSrc, "strtolower(trim((string) (\$invoice['Status'] ?? '')))") !== false
+    && strpos($deleteServiceSrc, "\$norm === 'unpaid'") !== false
+    && substr_count($deleteServiceSrc, "\$norm === '") === 1
+    && strpos($deleteServiceSrc, "'removebyuser'") !== false
+    && strpos($deleteServiceSrc, "'removebyadmin'") !== false
+    && strpos($deleteServiceSrc, 'in_array($norm,') !== false
+    && strpos($deleteServiceSrc, "'end_of_time'") === false
+    && strpos($deleteServiceSrc, "'active'") === false
+    && $dsUnpaidPos !== false && $dsRemovePos !== false && $dsUnpaidPos < $dsRemovePos
+);
+check(
+    'delete_service A2 cheap live-row check exists before panel step with no FK branch',
+    $dsLivePos !== false && $dsRemovePos !== false && $dsLivePos < $dsRemovePos
+    && strpos($deleteServiceSrc, 'FOREIGN KEY') === false
+);
+check(
+    'delete_service M5 RemoveUser unconditional before DELETE with no type skip',
+    $dsRemovePos !== false && $dsDeletePos !== false && $dsRemovePos < $dsDeletePos
+    && strpos($deleteServiceSrc, 'Manualsale') === false
+);
+check(
+    'delete_service M4 proceed predicate is success OR not-found OR 404 in msg',
+    strpos($deleteServiceSrc, "!empty(\$res['status'])") !== false
+    && strpos($deleteServiceSrc, "\$res['status'] !== 'Unsuccessful'") !== false
+    && strpos($deleteServiceSrc, "\$res['status'] !== false") !== false
+    && strpos($deleteServiceSrc, "stripos((string) (\$res['msg'] ?? ''), 'not found') !== false") !== false
+    && strpos($deleteServiceSrc, "stripos((string) (\$res['msg'] ?? ''), '404') !== false") !== false
+    && strpos($deleteServiceSrc, '!$removedPanel && !$notFoundOnPanel && !$status404OnPanel') !== false
+);
+check(
+    'delete_service panel failure is 502 panel_removed false with no DELETE before it',
+    $dsRemovePos !== false && $ds502Pos !== false && $dsDeletePos !== false
+    && $dsRemovePos < $ds502Pos && $ds502Pos < $dsDeletePos
+    && strpos($deleteServiceSrc, "'panel_removed' => false") !== false
+);
+check(
+    'delete_service conditional DELETE pinned to id_invoice + token id_user with rowCount 409',
+    strpos($deleteServiceSrc, 'DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?') !== false
+    && strpos($deleteServiceSrc, "\$stmt->rowCount() !== 1") !== false
+    && strpos($deleteServiceSrc, 'http_response_code(409)') !== false
+);
+check(
+    'delete_service busts panel cache after delete before idempotency store',
+    $dsDeletePos !== false && $dsBustPos !== false && $dsStorePos !== false
+    && $dsDeletePos < $dsBustPos && $dsBustPos < $dsStorePos
+);
+check(
+    'delete_service success envelope carries panel_removed',
+    strpos($deleteServiceSrc, "'status' => true") !== false
+    && strpos($deleteServiceSrc, "'Successful'") !== false
+    && strpos($deleteServiceSrc, "'panel_removed' => \$removedPanel") !== false
+);
+$driverMsgShapes = [
+    'Hiddify' => 'user not found on panel',
+    'Ibsng' => "['msg']",
+    'Manualsale' => '',
+    'Marzban' => "'msg' => \$UsernameData['status']",
+    'Marzneshin' => "'error code : '",
+    'Mikrotik' => 'user not found on panel',
+    'MirzaAgent' => "'msg' => \$UsernameData['status']",
+    'Nexora' => "'error code : '",
+    'Rebeca' => "'error code : '",
+    'WGDashboard' => "['body']",
+    'WGMate' => "'error code : '",
+    'XuiSingle' => "'msg' => \$UsernameData['status']",
+];
+foreach ($driverMsgShapes as $driverName => $driverMsgShape) {
+    $driverSrc = src($root . '/panels/Drivers/' . $driverName . '.php');
+    $driverRemoveSrc = extractFunction($driverSrc, 'remove');
+    $driverHasSuccess = strpos($driverRemoveSrc, "'status' => 'successful'") !== false;
+    if ($driverMsgShape === '') {
+        $driverShapeOk = $driverHasSuccess && strpos($driverRemoveSrc, "'Unsuccessful'") === false;
+    } else {
+        $driverShapeOk = $driverHasSuccess && strpos($driverRemoveSrc, $driverMsgShape) !== false;
+    }
+    check('delete_service driver ' . $driverName . ' remove() success + not-found/404 msg shape', $driverRemoveSrc !== '' && $driverShapeOk);
+}
+$marzbanRemoveSrc = extractFunction(src($root . '/panels/Drivers/Marzban.php'), 'remove');
+check(
+    'delete_service Marzban remove() numeric HTTP status as msg covers 404',
+    strpos($marzbanRemoveSrc, "\$UsernameData['status'] != 200") !== false
+    && strpos($marzbanRemoveSrc, "'msg' => \$UsernameData['status']") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

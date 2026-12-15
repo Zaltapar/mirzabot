@@ -2431,6 +2431,102 @@ function mini_delete_expired(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => ['panel_removed' => $removedPanel]]);
 }
 
+function mini_delete_service(array $data, string $method): void
+{
+    global $pdo, $ManagePanel, $setting;
+    if ($method !== "POST") {
+        echo json_encode(['status' => false, 'msg' => "Method invalid; must be POST", 'obj' => []]);
+        return;
+    }
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, (string) $data['user_id'], 'delete_service', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+    $features = json_decode((string) ($setting['miniapp_features'] ?? ''), true);
+    if (!is_array($features)) {
+        $features = [];
+    }
+    $defaults = [
+        'toggle_service' => true,
+        'edit_note' => true,
+        'report_issue' => true,
+        'delete_expired' => true,
+        'change_link' => true,
+        'ticket_status' => true,
+        'channel_check' => true,
+        'usertest' => true,
+        'delete_service' => false,
+    ];
+    $features = array_merge($defaults, $features);
+    if (($features['delete_service'] ?? false) !== true) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
+        return;
+    }
+    $username = mini_scalar_str($data, 'username');
+    $idInvoice = mini_scalar_int($data, 'id_invoice');
+    if ($idInvoice <= 0) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    $invoice = mini_owns_service((string) $data['user_id'], $username);
+    if (!$invoice || (int) ($invoice['id_invoice'] ?? 0) !== $idInvoice) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    $norm = strtolower(trim((string) ($invoice['Status'] ?? '')));
+    if (in_array($norm, ['removebyuser', 'removebyadmin'], true)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    if ($norm === 'unpaid') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'Unpaid service cannot be deleted', 'obj' => []]);
+        return;
+    }
+    $liveStmt = $pdo->prepare("SELECT id_invoice FROM invoice WHERE id_invoice = ? LIMIT 1");
+    $liveStmt->execute([$idInvoice]);
+    if ($liveStmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    $panelName = (string) $invoice['Service_location'];
+    $res = $ManagePanel->RemoveUser($panelName, $username);
+    $removedPanel = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
+    $notFoundOnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), 'not found') !== false;
+    $status404OnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), '404') !== false;
+    if (!$removedPanel && !$notFoundOnPanel && !$status404OnPanel) {
+        // Keep the local record so the user can retry; do not claim success.
+        http_response_code(502);
+        $panelMsg = is_array($res) ? (string) ($res['msg'] ?? '') : '';
+        echo json_encode(['status' => false, 'msg' => $panelMsg !== '' ? $panelMsg : 'Panel removal failed', 'obj' => ['panel_removed' => false]]);
+        return;
+    }
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
+    $stmt->execute([$idInvoice, (string) $data['user_id']]);
+    if ($stmt->rowCount() !== 1) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'Service changed; try again', 'obj' => []]);
+        return;
+    }
+    bustPanelDataCache($panelName, $username);
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['panel_removed' => $removedPanel]]);
+    mini_idempotency_store($pdo, (string) $data['user_id'], 'delete_service', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 function mini_change_link(array $data, string $method): void
 {
     global $ManagePanel, $domainhosts;
@@ -4103,6 +4199,7 @@ match ($action) {
     'edit_note' => mini_edit_note($data, $method),
     'report_issue' => mini_report_issue($data, $method),
     'delete_expired' => mini_delete_expired($data, $method),
+    'delete_service' => mini_delete_service($data, $method),
     'change_link' => mini_change_link($data, $method),
     'feature_status' => mini_feature_status($data, $method),
     'ticket_status' => mini_ticket_status($data, $method),
