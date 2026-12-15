@@ -136,7 +136,16 @@ export function AdminReceipts() {
   const confirmReceipt = useMutation({
     mutationFn: (v: { serial: number; intent: string; receiptId: string }) =>
       adminReceiptConfirm(v.receiptId, keys.attemptKey('receipt-confirm', v.serial, v.intent)),
-    onSuccess: (_data, v) => finishSuccess('receipt-confirm', v.serial, v.intent),
+    onSuccess: (data, v) => {
+      if (data?.delivered === true) {
+        finishSuccess('receipt-confirm', v.serial, v.intent)
+      } else {
+        // Held/not-delivered: keep the sheet and its stored attempt key so
+        // the same attempt can be retried, mirroring the 502-hold path.
+        haptic.notification('error')
+        toast.error(t('checkout.cardHeldDesc'))
+      }
+    },
     onError: showError,
   })
 

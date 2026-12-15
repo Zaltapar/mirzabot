@@ -185,8 +185,12 @@ export function AdminServiceDetailSheet({
   })
 
   const invoiceId = idInvoice ?? ''
-  const parsedVolume = parseIntegerInput(extendVolume)
-  const parsedDays = parseIntegerInput(extendDays)
+  // Either-field contract: an empty field counts as 0 (the backend accepts
+  // volume_gb/days each >= 0 and rejects only both-zero), while non-empty
+  // garbage text stays invalid via the strict parser.
+  const parsedVolume =
+    extendVolume.trim() === '' ? 0 : parseIntegerInput(extendVolume)
+  const parsedDays = extendDays.trim() === '' ? 0 : parseIntegerInput(extendDays)
   const extendValid =
     parsedVolume !== null &&
     parsedDays !== null &&

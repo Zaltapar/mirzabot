@@ -3288,5 +3288,23 @@ foreach (['admin.revenue', 'admin.servicesActive', 'admin.pendingReceipts', 'adm
     check("Task18 i18n defines {$t18Key} in every shipped dictionary", substr_count($i18n18, "'{$t18Key}'") >= 2);
 }
 
+// --- Task 18 fix round 1: scoped decide validity, extend either-field, decide destructive, receipts delivered branch ---
+check('Task18R1 decide amountValid scoped to approve+refund only, strict parse preserved',
+    strpos($adminRemoveRequests18, "!(decision === 'approve' && refund)") !== false
+    && strpos($adminRemoveRequests18, 'parseIntegerInput(amountInput)') !== false
+);
+check('Task18R1 decide ConfirmSheet destructive on both poles (approve also removes the service)',
+    strpos($adminRemoveRequests18, "destructive={confirm.decision === 'reject' || (confirm.decision === 'approve')}") !== false
+);
+check('Task18R1 extend either-field: empty counts as 0, garbage text still invalid, at least one > 0',
+    strpos($adminServiceDetail18, "extendVolume.trim() === '' ? 0 : parseIntegerInput(extendVolume)") !== false
+    && strpos($adminServiceDetail18, "extendDays.trim() === '' ? 0 : parseIntegerInput(extendDays)") !== false
+    && strpos($adminServiceDetail18, 'parsedVolume > 0 || parsedDays > 0') !== false
+);
+check('Task18R1 receipt confirm branches on delivered === true; hold keeps sheet+key with existing held copy',
+    strpos($adminReceipts18, 'data?.delivered === true') !== false
+    && strpos($adminReceipts18, "t('checkout.cardHeldDesc')") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -129,11 +129,16 @@ export function AdminRemoveRequestsSection() {
   }
 
   // Strict integer parse (not parseAmount): non-numeric text must block
-  // submit instead of silently becoming a 0-Toman manual refund.
+  // submit instead of silently becoming a 0-Toman manual refund. Validity
+  // is scoped to when the manual amount is actually used (approve +
+  // refund, like the balance-adjust zero precedent): typed garbage left
+  // in the state must not trap the sheet after switching to Reject or
+  // unchecking refund, where the amount is irrelevant.
   const trimmedAmount = amountInput.trim()
   const parsedManualAmount = trimmedAmount ? parseIntegerInput(amountInput) : undefined
   const manualAmount = parsedManualAmount ?? undefined
   const amountValid =
+    !(decision === 'approve' && refund) ||
     trimmedAmount === '' ||
     (parsedManualAmount !== null && parsedManualAmount !== undefined && parsedManualAmount >= 0)
 
@@ -340,7 +345,7 @@ export function AdminRemoveRequestsSection() {
           description={confirmDescription(confirm)}
           confirmLabel={t('common.confirm')}
           pending={decide.isPending}
-          destructive={confirm.decision === 'reject'}
+          destructive={confirm.decision === 'reject' || (confirm.decision === 'approve')}
           onConfirm={() => {
             const options: AdminRemoveRequestDecideOptions =
               confirm.decision === 'reject'
