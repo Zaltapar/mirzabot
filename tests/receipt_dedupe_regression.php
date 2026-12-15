@@ -84,5 +84,85 @@ check('capture sequence build-persist-find-flag', $captureSrc !== ''
     && strpos($captureSrc, 'receipt_persist_fingerprint(') < strpos($captureSrc, 'receipt_find_duplicate(')
     && strpos($captureSrc, 'receipt_find_duplicate(') < strpos($captureSrc, 'receipt_flag_duplicate('));
 
+// Task 4: normalize bottype scope (no DB).
+check('normalize scope null main', receipt_normalize_bottype_scope(null) === '');
+check('normalize scope blank main', receipt_normalize_bottype_scope('  ') === '');
+check('normalize scope token trimmed', receipt_normalize_bottype_scope(' TOK ') === 'TOK');
+
+// Task 4: warning rendering (brief cases + ordering/escaping, no DB).
+check('warning escapes html', strpos(receipt_render_duplicate_warning(['order_id'=>'<b>1</b>','id_user'=>'2','status'=>'paid','match_type'=>'phash','distance'=>3,'detected_at'=>'2026/01/01 00:00:00']), '<b>1</b>') === false);
+check('warning shows distance for phash', strpos(receipt_render_duplicate_warning(['order_id'=>'A','id_user'=>'2','status'=>'paid','match_type'=>'phash','distance'=>3,'detected_at'=>'x']), '3') !== false);
+check('warning escapes quotes', strpos(receipt_render_duplicate_warning(['order_id'=>'"><script>','id_user'=>'2','status'=>'paid','match_type'=>'phash','distance'=>3,'detected_at'=>'x']), '<script>') === false && strpos(receipt_render_duplicate_warning(['order_id'=>'"><script>','id_user'=>'2','status'=>'paid','match_type'=>'phash','distance'=>3,'detected_at'=>'x']), '&quot;') !== false);
+check('warning placeholder order and non-phash dash', receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'waiting','match_type'=>'sha256','distance'=>3,'detected_at'=>'T9'], 'A:%s|B:%s|C:%s|D:%s|E:%s|F:%s') === 'A:P1|B:U2|C:waiting|D:sha256|E:-|F:T9');
+check('warning phash distance value', receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'paid','match_type'=>'phash','distance'=>7,'detected_at'=>'T9'], 'A:%s|B:%s|C:%s|D:%s|E:%s') === 'A:P1|B:U2|C:paid|D:phash|E:7');
+$GLOBALS['textbotlang'] = ['Admin' => ['Payment' => ['duplicateWarning' => 'TPL %s %s %s %s %s %s']]];
+check('warning uses global template', receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'paid','match_type'=>'phash','distance'=>1,'detected_at'=>'T9']) === 'TPL P1 U2 paid phash 1 T9');
+unset($GLOBALS['textbotlang']);
+
+// Task 4: lang keys in all four files under Admin.Payment.
+foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
+    $langArr = require __DIR__ . '/../lang/' . $langCode . '.php';
+    $langTpl = is_array($langArr) ? ($langArr['Admin']['Payment']['duplicateWarning'] ?? null) : null;
+    check('lang ' . $langCode . ' duplicateWarning', is_string($langTpl) && substr_count($langTpl, '%s') === 6);
+}
+
+// Task 4: lock helpers + gate fail open with no DB connection in this script.
+check('lock acquire fail-open without pdo', receipt_lock_acquire() === false);
+$lockReleaseResult = receipt_lock_release();
+check('lock release without pdo no-op', $lockReleaseResult === null);
+$gateNoDb = receipt_paid_gate('ORDER-NO-DB');
+check('gate fail-open without pdo', $gateNoDb['allowed'] === true && $gateNoDb['code'] === 'error' && $gateNoDb['match'] === null && $gateNoDb['flagged'] === false);
+
+// Task 4: prior preview scope guard (stub telegram records calls, no network).
+$GLOBALS['receipt_test_telegram_calls'] = [];
+if (!function_exists('telegram')) {
+    function telegram($method, $datas = [], $token = null, $allowEmojiFallback = true)
+    {
+        $GLOBALS['receipt_test_telegram_calls'][] = ['method' => $method, 'datas' => $datas, 'token' => $token];
+        return ['ok' => true];
+    }
+}
+check('preview same main scope sends', receipt_send_prior_preview('99', ['receipt_file_id' => 'FID1', 'bottype' => ''], 'CURRENT_TOKEN', '') === true
+    && count($GLOBALS['receipt_test_telegram_calls']) === 1
+    && $GLOBALS['receipt_test_telegram_calls'][0]['method'] === 'sendphoto'
+    && $GLOBALS['receipt_test_telegram_calls'][0]['token'] === 'CURRENT_TOKEN'
+    && $GLOBALS['receipt_test_telegram_calls'][0]['datas'] === ['chat_id' => '99', 'photo' => 'FID1']);
+check('preview cross-scope blocked', receipt_send_prior_preview('99', ['receipt_file_id' => 'FID1', 'bottype' => 'TOK2'], 'CURRENT_TOKEN', '') === false
+    && count($GLOBALS['receipt_test_telegram_calls']) === 1);
+check('preview empty file blocked', receipt_send_prior_preview('99', ['receipt_file_id' => '  ', 'bottype' => ''], 'CURRENT_TOKEN', '') === false
+    && count($GLOBALS['receipt_test_telegram_calls']) === 1);
+check('preview vpnbot scope sends', receipt_send_prior_preview('99', ['receipt_file_id' => 'FID2', 'bottype' => 'TOK2'], 'TOK2', 'TOK2') === true
+    && $GLOBALS['receipt_test_telegram_calls'][1]['token'] === 'TOK2'
+    && $GLOBALS['receipt_test_telegram_calls'][1]['datas']['photo'] === 'FID2');
+
+// Task 4: static contract checks (brief cases + gate/override source shape).
+$src = file_get_contents(__DIR__.'/../lib/receipt_dedupe.php');
+check('gate never acquires lock', strpos($src, 'function receipt_paid_gate') !== false && substr_count($src, 'receipt_lock_acquire(') === 1); // definition only
+check('lock release in finally pattern available', strpos($src, 'SELECT RELEASE_LOCK(?)') !== false);
+check('preview scope guard', strpos($src, 'receipt_send_prior_preview') !== false && strpos($src, 'currentBottypeScope') !== false);
+check('override conditional on flagged+nonterminal', strpos($src, 'receipt_duplicate_of_order_id IS NOT NULL') !== false);
+check('lock acquire uses GET_LOCK', strpos($src, 'SELECT GET_LOCK(?,?)') !== false);
+$gateSrc = $fnSlice('receipt_paid_gate', 'receipt_record_override');
+check('gate slice exists', $gateSrc !== '');
+check('gate never calls lock helpers', strpos($gateSrc, 'receipt_lock_acquire(') === false && strpos($gateSrc, 'receipt_lock_release(') === false);
+check('gate fresh load cache false', strpos($gateSrc, "'cache' => false") !== false);
+check('gate order fingerprint-flagged-find-flag', strpos($gateSrc, 'receipt_row_has_fingerprint(') < strpos($gateSrc, 'receipt_row_is_flagged(')
+    && strpos($gateSrc, 'receipt_row_is_flagged(') < strpos($gateSrc, 'receipt_find_duplicate(')
+    && strpos($gateSrc, 'receipt_find_duplicate(') < strpos($gateSrc, 'receipt_flag_duplicate('));
+check('gate derives scope from row', strpos($gateSrc, 'receipt_normalize_bottype_scope(') !== false);
+check('gate no legacy fingerprint column', strpos($gateSrc, 'dec_not_confirmed') === false);
+$overrideSrc = $fnSlice('receipt_record_override', 'receipt_render_duplicate_warning');
+check('override slice exists', $overrideSrc !== '');
+check('override nonterminal predicate', strpos($overrideSrc, "payment_Status NOT IN ('paid','reject','rejected','expire')") !== false);
+check('override refunded predicate', strpos($overrideSrc, "(refunded_at IS NULL OR refunded_at='')") !== false);
+check('override bottype scope predicates', strpos($overrideSrc, '(bottype IS NULL OR bottype=') !== false && strpos($overrideSrc, 'bottype=?') !== false);
+check('override rowcount one and cache clear', strpos($overrideSrc, 'rowCount() === 1') !== false && strpos($overrideSrc, "clearSelectCache('Payment_report')") !== false);
+$renderSrc = $fnSlice('receipt_render_duplicate_warning', 'receipt_send_prior_preview');
+check('render escapes with ENT_QUOTES', strpos($renderSrc, 'htmlspecialchars(') !== false && strpos($renderSrc, 'ENT_QUOTES') !== false && strpos($renderSrc, 'ENT_SUBSTITUTE') !== false);
+check('render reads duplicateWarning lang key', strpos($renderSrc, 'duplicateWarning') !== false);
+$previewSrc = $fnSlice('receipt_send_prior_preview', '__no_such_function__');
+check('preview slice uses current token sendphoto', strpos($previewSrc, "telegram('sendphoto'") !== false && strpos($previewSrc, '$currentBotToken') !== false && strpos($previewSrc, '$currentBottypeScope') !== false);
+check('preview normalizes prior bottype', strpos($previewSrc, 'receipt_normalize_bottype_scope(') !== false);
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);

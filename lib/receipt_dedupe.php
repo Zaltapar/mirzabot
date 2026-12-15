@@ -879,3 +879,346 @@ function receipt_capture_and_flag(string $orderId, array $input, string $ownerBo
         return ['fingerprint' => $fingerprint, 'match' => null, 'flagged' => false];
     }
 }
+
+/*
+ * Task 4: paid gate, lock helpers, override record, warning/preview.
+ * Single lock contract: the paid-path handler owns the named lock and
+ * holds it across the gate, the fresh recheck, the atomic claim and
+ * credit/delivery, releasing it in a finally block. The gate itself
+ * never acquires or releases any lock; its only write is persisting a
+ * fresh match through the flag helper, which participates in any
+ * caller-open transaction.
+ */
+
+/**
+ * Normalize a bottype scope: trim; null and blank mean the main bot.
+ */
+function receipt_normalize_bottype_scope(?string $bottype): string
+{
+    return trim((string) ($bottype ?? ''));
+}
+
+/**
+ * Acquire a named MySQL lock. Returns false on timeout or any error;
+ * callers log and continue fail-open through the unchanged atomic
+ * claim predicate.
+ */
+function receipt_lock_acquire(string $name = 'mirza_receipt_gate', int $timeoutSeconds = 5): bool
+{
+    global $pdo;
+
+    $name = trim($name);
+    if ($name === '') {
+        error_log('[receipt_dedupe] lock stage=acquire failed: empty lock name');
+        return false;
+    }
+    if (!$pdo instanceof \PDO) {
+        error_log('[receipt_dedupe] lock stage=acquire name=' . $name . ' failed: pdo unavailable');
+        return false;
+    }
+
+    try {
+        $stmt = $pdo->prepare('SELECT GET_LOCK(?,?)');
+        $stmt->bindValue(1, $name, \PDO::PARAM_STR);
+        $stmt->bindValue(2, max(0, $timeoutSeconds), \PDO::PARAM_INT);
+        $stmt->execute();
+        return (int) $stmt->fetchColumn() === 1;
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] lock stage=acquire name=' . $name . ' failed: ' . get_class($e));
+        return false;
+    }
+}
+
+/**
+ * Release a named MySQL lock. Never throws; a lock that this
+ * connection does not hold is logged only.
+ */
+function receipt_lock_release(string $name = 'mirza_receipt_gate'): void
+{
+    global $pdo;
+
+    $name = trim($name);
+    if ($name === '') {
+        error_log('[receipt_dedupe] lock stage=release failed: empty lock name');
+        return;
+    }
+    if (!$pdo instanceof \PDO) {
+        error_log('[receipt_dedupe] lock stage=release name=' . $name . ' failed: pdo unavailable');
+        return;
+    }
+
+    try {
+        $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+        $stmt->bindValue(1, $name, \PDO::PARAM_STR);
+        $stmt->execute();
+        $released = $stmt->fetchColumn();
+        if ($released === null || (int) $released !== 1) {
+            error_log('[receipt_dedupe] lock stage=release name=' . $name . ' failed: lock not held by this connection');
+        }
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] lock stage=release name=' . $name . ' failed: ' . get_class($e));
+    }
+}
+
+/**
+ * Paid-transition gate. Returns
+ * ['allowed'=>bool,'code'=>'ok'|'duplicate'|'no_receipt'|'error','match'=>?array,'flagged'=>bool].
+ * An empty owner scope argument derives the scope from the row; a
+ * non-empty argument is used as-is (vpnbot callers pass their token).
+ * Detection errors fail open, but a persisted flag is never bypassed.
+ */
+function receipt_paid_gate(string $orderId, bool $overrideAuthorized = false, string $ownerBottype = ''): array
+{
+    global $pdo;
+
+    $errorResult = ['allowed' => true, 'code' => 'error', 'match' => null, 'flagged' => false];
+
+    if (trim($orderId) === '') {
+        error_log('[receipt_dedupe] gate stage=load order_id= failed: empty order id');
+        return $errorResult;
+    }
+
+    $columns = 'id_order,id_user,payment_Status,receipt_type,bottype,receipt_file_unique_id,receipt_file_id,receipt_sha256,receipt_phash,receipt_phash_algo,receipt_phash_version,receipt_text_hash,receipt_text_preview,receipt_ocr_hash,receipt_duplicate_of_order_id,receipt_duplicate_match_type,receipt_duplicate_distance,receipt_duplicate_detected_at';
+
+    $row = null;
+    try {
+        if (function_exists('select')) {
+            $row = select('Payment_report', $columns, 'id_order', $orderId, 'select', ['cache' => false]);
+        } else {
+            if (!$pdo instanceof \PDO) {
+                error_log('[receipt_dedupe] gate stage=load order_id=' . $orderId . ' failed: pdo unavailable');
+                return $errorResult;
+            }
+            $stmt = $pdo->prepare('SELECT ' . $columns . ' FROM Payment_report WHERE id_order=? LIMIT 1');
+            $stmt->execute([$orderId]);
+            $fetched = $stmt->fetch(\PDO::FETCH_ASSOC);
+            $row = is_array($fetched) ? $fetched : null;
+        }
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] gate stage=load order_id=' . $orderId . ' failed: ' . get_class($e));
+        return $errorResult;
+    }
+
+    if (!is_array($row)) {
+        error_log('[receipt_dedupe] gate stage=load order_id=' . $orderId . ' failed: row missing');
+        return $errorResult;
+    }
+
+    if (!receipt_row_has_fingerprint($row)) {
+        return ['allowed' => true, 'code' => 'no_receipt', 'match' => null, 'flagged' => false];
+    }
+
+    if (receipt_row_is_flagged($row)) {
+        $scalarString = static function ($value): ?string {
+            return isset($value) && is_scalar($value) && (string) $value !== '' ? (string) $value : null;
+        };
+        $storedMatch = [
+            'order_id' => $scalarString($row['receipt_duplicate_of_order_id'] ?? null),
+            'id_user' => null,
+            'status' => null,
+            'receipt_type' => null,
+            'match_type' => $scalarString($row['receipt_duplicate_match_type'] ?? null),
+            'distance' => isset($row['receipt_duplicate_distance']) && is_numeric($row['receipt_duplicate_distance']) ? (int) $row['receipt_duplicate_distance'] : 0,
+            'file_id' => null,
+            'text_preview' => null,
+            'detected_at' => $scalarString($row['receipt_duplicate_detected_at'] ?? null),
+        ];
+
+        $priorOrderId = $storedMatch['order_id'];
+        if (is_string($priorOrderId) && $priorOrderId !== '') {
+            try {
+                $priorRow = null;
+                if (function_exists('select')) {
+                    $priorRow = select('Payment_report', 'id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview', 'id_order', $priorOrderId, 'select', ['cache' => false]);
+                } elseif ($pdo instanceof \PDO) {
+                    $priorStmt = $pdo->prepare('SELECT id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order=? LIMIT 1');
+                    $priorStmt->execute([$priorOrderId]);
+                    $priorFetched = $priorStmt->fetch(\PDO::FETCH_ASSOC);
+                    $priorRow = is_array($priorFetched) ? $priorFetched : null;
+                }
+                if (is_array($priorRow)) {
+                    $storedMatch['id_user'] = $scalarString($priorRow['id_user'] ?? null);
+                    $storedMatch['status'] = $scalarString($priorRow['payment_Status'] ?? null);
+                    $storedMatch['receipt_type'] = $scalarString($priorRow['receipt_type'] ?? null);
+                    $storedMatch['file_id'] = $scalarString($priorRow['receipt_file_id'] ?? null);
+                    $storedMatch['text_preview'] = $scalarString($priorRow['receipt_text_preview'] ?? null);
+                }
+            } catch (\Throwable $e) {
+                error_log('[receipt_dedupe] gate stage=prior_load order_id=' . $orderId . ' failed: ' . get_class($e));
+            }
+        }
+
+        if ($overrideAuthorized) {
+            return ['allowed' => true, 'code' => 'ok', 'match' => $storedMatch, 'flagged' => true];
+        }
+        return ['allowed' => false, 'code' => 'duplicate', 'match' => $storedMatch, 'flagged' => true];
+    }
+
+    $scope = receipt_normalize_bottype_scope($ownerBottype);
+    if ($scope === '') {
+        $rowScope = isset($row['bottype']) && is_scalar($row['bottype']) ? (string) $row['bottype'] : null;
+        $scope = receipt_normalize_bottype_scope($rowScope);
+    }
+
+    try {
+        $match = receipt_find_duplicate($row, $orderId, $scope);
+        if (is_array($match)) {
+            if (!isset($match['detected_at']) || !is_string($match['detected_at']) || trim($match['detected_at']) === '') {
+                $match['detected_at'] = date('Y/m/d H:i:s');
+            }
+            receipt_flag_duplicate($orderId, $match);
+            return ['allowed' => false, 'code' => 'duplicate', 'match' => $match, 'flagged' => true];
+        }
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] gate stage=find order_id=' . $orderId . ' failed: ' . get_class($e));
+        return $errorResult;
+    }
+
+    return ['allowed' => true, 'code' => 'ok', 'match' => null, 'flagged' => false];
+}
+
+/**
+ * Record an explicit admin override. The conditional UPDATE only
+ * applies to a still-flagged, non-terminal, non-refunded row within
+ * the given bottype scope (empty scope = main-bot rows).
+ */
+function receipt_record_override(string $orderId, string $actorId, string $ownerBottype = ''): bool
+{
+    global $pdo;
+
+    if (trim($orderId) === '') {
+        error_log('[receipt_dedupe] override stage=record order_id= failed: empty order id');
+        return false;
+    }
+    if (trim($actorId) === '') {
+        error_log('[receipt_dedupe] override stage=record order_id=' . $orderId . ' failed: empty actor id');
+        return false;
+    }
+    if (!$pdo instanceof \PDO) {
+        error_log('[receipt_dedupe] override stage=record order_id=' . $orderId . ' failed: pdo unavailable');
+        return false;
+    }
+
+    try {
+        $scope = receipt_normalize_bottype_scope($ownerBottype);
+        $ownerSql = '(bottype IS NULL OR bottype=\'\')';
+        $values = [trim($actorId), date('Y/m/d H:i:s'), $orderId];
+        if ($scope !== '') {
+            $ownerSql = 'bottype=?';
+            $values[] = $scope;
+        }
+
+        $stmt = $pdo->prepare("UPDATE Payment_report SET receipt_duplicate_override_by=?, receipt_duplicate_override_at=? WHERE id_order=? AND receipt_duplicate_of_order_id IS NOT NULL AND payment_Status NOT IN ('paid','reject','rejected','expire') AND (refunded_at IS NULL OR refunded_at='') AND {$ownerSql}");
+        foreach ($values as $index => $param) {
+            $stmt->bindValue($index + 1, $param, \PDO::PARAM_STR);
+        }
+        $stmt->execute();
+
+        $recorded = $stmt->rowCount() === 1;
+        if (function_exists('clearSelectCache')) {
+            try {
+                clearSelectCache('Payment_report');
+            } catch (\Throwable $cacheError) {
+                error_log('[receipt_dedupe] override stage=cache_clear order_id=' . $orderId . ' failed: ' . get_class($cacheError));
+            }
+        }
+        return $recorded;
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] override stage=record order_id=' . $orderId . ' failed: ' . get_class($e));
+        return false;
+    }
+}
+
+/**
+ * Render the admin duplicate warning. Placeholders in order: prior
+ * order, prior user, prior status, match type, distance, detected
+ * time. Every interpolated value is HTML-escaped; the distance is
+ * rendered as '-' for non-phash matches.
+ */
+function receipt_render_duplicate_warning(array $match, ?string $template = null): string
+{
+    $resolvedTemplate = $template;
+    if (!is_string($resolvedTemplate) || $resolvedTemplate === '') {
+        $globalTemplate = $GLOBALS['textbotlang']['Admin']['Payment']['duplicateWarning'] ?? null;
+        $resolvedTemplate = is_string($globalTemplate) && $globalTemplate !== ''
+            ? $globalTemplate
+            : "⚠️ Possible duplicate receipt:\nPrior order: %s\nPrior user: %s\nPrior status: %s\nMatch type: %s\nDistance: %s\nDetected at: %s";
+    }
+
+    $escape = static function ($value): string {
+        return htmlspecialchars(is_scalar($value) ? (string) $value : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    };
+    $matchType = isset($match['match_type']) && is_scalar($match['match_type']) ? trim((string) $match['match_type']) : '';
+    $distance = $matchType === 'phash' && isset($match['distance']) && is_numeric($match['distance'])
+        ? (string) (int) $match['distance']
+        : '-';
+
+    $values = [
+        $escape($match['order_id'] ?? null),
+        $escape($match['id_user'] ?? null),
+        $escape($match['status'] ?? null),
+        $escape($matchType),
+        $escape($distance),
+        $escape($match['detected_at'] ?? null),
+    ];
+
+    $rendered = '';
+    $offset = 0;
+    $valueIndex = 0;
+    $valueCount = count($values);
+    while ($valueIndex < $valueCount) {
+        $pos = strpos($resolvedTemplate, '%s', $offset);
+        if ($pos === false) {
+            break;
+        }
+        $rendered .= substr($resolvedTemplate, $offset, $pos - $offset);
+        $rendered .= $values[$valueIndex];
+        $valueIndex++;
+        $offset = $pos + 2;
+    }
+    $rendered .= substr($resolvedTemplate, $offset);
+
+    return $rendered;
+}
+
+/**
+ * Send the prior receipt photo with the current bot token only, and
+ * only when the prior row belongs to the current bottype scope.
+ */
+function receipt_send_prior_preview(string $chatId, array $priorRow, string $currentBotToken, string $currentBottypeScope = ''): bool
+{
+    try {
+        $fileId = isset($priorRow['receipt_file_id']) && is_scalar($priorRow['receipt_file_id'])
+            ? trim((string) $priorRow['receipt_file_id'])
+            : '';
+        $currentBotToken = trim($currentBotToken);
+        if ($fileId === '' || trim($chatId) === '' || $currentBotToken === '') {
+            return false;
+        }
+
+        $priorScope = isset($priorRow['bottype']) && is_scalar($priorRow['bottype'])
+            ? (string) $priorRow['bottype']
+            : null;
+        if (receipt_normalize_bottype_scope($priorScope) !== receipt_normalize_bottype_scope($currentBottypeScope)) {
+            return false;
+        }
+
+        if (!function_exists('telegram')) {
+            error_log('[receipt_dedupe] preview stage=sendphoto failed: telegram unavailable');
+            return false;
+        }
+
+        $result = telegram('sendphoto', [
+            'chat_id' => $chatId,
+            'photo' => $fileId,
+        ], $currentBotToken);
+
+        if (is_array($result) && array_key_exists('ok', $result)) {
+            return (bool) $result['ok'];
+        }
+        return is_array($result);
+    } catch (\Throwable $e) {
+        error_log('[receipt_dedupe] preview stage=sendphoto failed: ' . get_class($e));
+        return false;
+    }
+}
