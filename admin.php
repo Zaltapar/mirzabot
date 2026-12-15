@@ -512,7 +512,7 @@ if ($adminrulecheck['rule'] != "administrator") {
     $limitedRoleCallbackPrefixes = [
         "Confirm_pay_", "Response_", "acceptblock_", "addbalamceuser_", "addbalanceuser_", "affiliates-", "agenttypshowlist_",
         "banuserlist_", "blockuserfake_", "carduserhide-", "changeloclimitbyuser_", "changestatusadmin_", "confirmaccountdisableadmin_",
-        "confirmchannel-", "confirmnumber_", "confirmremovefulls-", "confirmserivceadmin-", "disableconfig-", "extendadmin_", "hidepanel_",
+        "confirmchannel-", "confirmnumber_", "confirmremovefulls-", "confirmserivceadmin-", "disableconfig-", "dup_override_", "extendadmin_", "hidepanel_",
         "limitusertest_", "lowbalanceuser_", "manageinvoice_", "manageuser_", "next_pageinvoice_", "next_pageuseragent_",
         "previous_pageinvoice_", "previous_pageuseragent_", "reject_pay_", "removeaffiliate-", "removeaffiliateuser-", "removebotsell_",
         "removefull-", "removehide_", "removeservice-", "removeserviceandback-", "sendmessageuser_", "settimepricesrc_", "setvolumesrc_",
@@ -2175,6 +2175,151 @@ elseif ($datain == "systemsms") {
     sendmessage($from_id, $textbotlang['users']['selectoption'], $setting_panel, 'HTML');
 } elseif ($text == $textbotlang['keyboard']['supportSection'] && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $textbotlang['users']['selectoption'], $supportcenter, 'HTML');
+} elseif (preg_match('/^dup_override_(\w+)$/', $datain, $dataget) && ($adminrulecheck['rule'] == "administrator" || $adminrulecheck['rule'] == "Seller")) {
+    $order_id = $dataget[1];
+    $Payment_report = select("Payment_report", "*", "id_order", $order_id, "select");
+    if (!is_array($Payment_report)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['keyboard']['transactionDeleted'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    if (!admin_payment_is_main_bot($Payment_report)) {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    $Confirm_pay = json_encode([
+        'inline_keyboard' => [
+            [
+                ['text' => $textbotlang['keyboard']['confirmed'], 'callback_data' => "confirmpaid"],
+            ],
+            [
+                ['text' => $textbotlang['keyboard']['userManagementBtn'], 'callback_data' => "manageuser_" . $Payment_report['id_user']],
+            ]
+        ]
+    ]);
+    $format_price_cart = number_format($Payment_report['price']);
+    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
+    $paymentStatusLower = strtolower(trim((string) ($Payment_report['payment_Status'] ?? '')));
+    if (in_array($paymentStatusLower, ['paid', 'reject', 'rejected', 'expire'], true) || trim((string) ($Payment_report['refunded_at'] ?? '')) !== '') {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        $textconfrom = sprintf($textbotlang['Admin']['Payment']['approvedByOther'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
+        Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+        return;
+    }
+    $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
+    try {
+        $receiptGate = receipt_paid_gate($order_id, true, '');
+        if (!($receiptGate['allowed'] ?? false)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['duplicateOverrideAlert'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            return;
+        }
+        if (!claimPaymentPaid($order_id)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            $textconfrom = sprintf($textbotlang['Admin']['Payment']['approvedByOther'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
+            Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+            return;
+        }
+        if (!receipt_record_override($order_id, (string)$from_id, '')) {
+            error_log('admin-duplicate-override-confirm record_override failed order=' . $order_id . ' admin=' . $from_id . '; payment claimed but not delivered');
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['duplicateOverrideAlert'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            return;
+        }
+        try {
+            $directPaymentResult = DirectPayment($order_id, 'images.jpg', true);
+        } catch (Throwable $directPaymentError) {
+            error_log('admin-duplicate-override-confirm ' . $order_id . ': ' . $directPaymentError->getMessage());
+            if (!mirzaPaymentWasRefunded($order_id)) {
+                hold_payment_for_review($order_id, 'Admin confirmation failed: ' . $directPaymentError->getMessage());
+            }
+            $failureMessage = htmlspecialchars($directPaymentError->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $failureText = sprintf(
+                depositSettingsText('paymentFailedReview'),
+                htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                $failureMessage
+            );
+            sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
+            return;
+        }
+        $reconciledRow = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
+        $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));
+        $deliveredOk = ($directPaymentResult['ok'] ?? false) && $reconciledState !== 'held_limit';
+        if (!$deliveredOk) {
+            if ($reconciledState !== 'held_limit' && !mirzaPaymentWasRefunded($order_id)) {
+                $holdState = hold_payment_for_review(
+                    $order_id,
+                    'Admin confirmation failed: ' . (string) ($directPaymentResult['message'] ?? ($directPaymentResult['code'] ?? 'unknown'))
+                );
+                if ($holdState === 'held_limit') {
+                    $reconciledState = 'held_limit';
+                }
+            }
+            $failureText = $reconciledState === 'held_limit'
+                ? sprintf(depositSettingsText('paymentHeldReview'), htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'))
+                : sprintf(
+                    depositSettingsText('paymentFailedReview'),
+                    htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                    htmlspecialchars((string) ($directPaymentResult['message'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+                );
+            sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
+            return;
+        }
+        $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackcart", "select")['ValuePay'];
+        $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
+        if ($deliveredOk && $pricecashback != "0" && !mirzaPaymentWasRefunded($order_id)) {
+            $result = ($Payment_report['price'] * $pricecashback) / 100;
+            addBalance($Balance_id['id'], $result);
+            $pricecashback = number_format($pricecashback);
+            $text_report = sprintf($textbotlang['users']['Balance']['giftDepositAlt'], $result);
+            sendmessage($Balance_id['id'], $text_report, null, 'HTML');
+        }
+        $Payment_report['price'] = number_format($Payment_report['price']);
+        $text_report = sprintf($textbotlang['Admin']['reportgroup']['paymentApproved'], $Payment_report['Payment_Method'], $from_id, $Payment_report['price'], $Payment_report['id_user'], $Balance_id['username'], $order_id);
+        if (strlen($setting['Channel_Report']) > 0) {
+            telegram('sendmessage', [
+                'chat_id' => $setting['Channel_Report'],
+                'message_thread_id' => $paymentreports,
+                'text' => $text_report,
+                'parse_mode' => "HTML"
+            ]);
+        }
+        update("Payment_report", "payment_Status", "paid", "id_order", $Payment_report['id_order']);
+        update("user", "Processing_value_one", "none", "id", $Balance_id['id']);
+        update("user", "Processing_value_tow", "none", "id", $Balance_id['id']);
+        update("user", "Processing_value_four", "none", "id", $Balance_id['id']);
+    } finally {
+        if ($receiptGateLockHeld) {
+            receipt_lock_release('mirza_receipt_gate');
+        }
+    }
 } elseif (preg_match('/Confirm_pay_(\w+)/', $datain, $dataget) && ($adminrulecheck['rule'] == "administrator" || $adminrulecheck['rule'] == "Seller")) {
     $order_id = $dataget[1];
     $Payment_report = select("Payment_report", "*", "id_order", $order_id, "select");
@@ -2229,32 +2374,69 @@ elseif ($datain == "systemsms") {
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
-    if (!claimPaymentPaid($order_id)) {
-        telegram('answerCallbackQuery', array(
-            'callback_query_id' => $callback_query_id,
-            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
-            'show_alert' => true,
-            'cache_time' => 5,
-        ));
-        $textconfrom = sprintf($textbotlang['Admin']['Payment']['approvedByOther'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
-        Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
-        return;
-    }
+    $receiptGateLockHeld = receipt_lock_acquire('mirza_receipt_gate', 5);
     try {
-        $directPaymentResult = DirectPayment($order_id);
-    } catch (Throwable $directPaymentError) {
-        error_log('admin-card-confirm ' . $order_id . ': ' . $directPaymentError->getMessage());
-        if (!mirzaPaymentWasRefunded($order_id)) {
-            hold_payment_for_review($order_id, 'Admin confirmation failed: ' . $directPaymentError->getMessage());
+        $receiptGate = receipt_paid_gate($order_id, false, '');
+        if (!($receiptGate['allowed'] ?? false)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['duplicateOverrideAlert'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            if (!is_array($receiptGate['match'] ?? null)) {
+                $receiptGate['match'] = [];
+            }
+            $duplicatePriorOrderId = $receiptGate['match']['order_id'] ?? '';
+            $duplicatePriorRow = (is_string($duplicatePriorOrderId) && $duplicatePriorOrderId !== '') ? select("Payment_report", "*", "id_order", $duplicatePriorOrderId, "select", ['cache' => false]) : [];
+            if (!is_array($duplicatePriorRow)) {
+                $duplicatePriorRow = [];
+            }
+            receipt_send_prior_preview($from_id, $duplicatePriorRow, $APIKEY, '');
+            $duplicateKeyboard = json_encode([
+                'inline_keyboard' => [
+                    [
+                        ['text' => $textbotlang['Admin']['Payment']['duplicateOverrideBtn'], 'callback_data' => "dup_override_" . $order_id],
+                    ],
+                    [
+                        ['text' => '❌', 'callback_data' => "reject_pay_" . $order_id],
+                    ]
+                ]
+            ]);
+            sendmessage($from_id, receipt_render_duplicate_warning($receiptGate['match']), $duplicateKeyboard, 'HTML');
+            return;
         }
-        $failureMessage = htmlspecialchars($directPaymentError->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $failureText = sprintf(
-            depositSettingsText('paymentFailedReview'),
-            htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-            $failureMessage
-        );
-        sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
-        return;
+        if (!claimPaymentPaid($order_id)) {
+            telegram('answerCallbackQuery', array(
+                'callback_query_id' => $callback_query_id,
+                'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+                'show_alert' => true,
+                'cache_time' => 5,
+            ));
+            $textconfrom = sprintf($textbotlang['Admin']['Payment']['approvedByOther'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
+            Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+            return;
+        }
+        try {
+            $directPaymentResult = DirectPayment($order_id);
+        } catch (Throwable $directPaymentError) {
+            error_log('admin-card-confirm ' . $order_id . ': ' . $directPaymentError->getMessage());
+            if (!mirzaPaymentWasRefunded($order_id)) {
+                hold_payment_for_review($order_id, 'Admin confirmation failed: ' . $directPaymentError->getMessage());
+            }
+            $failureMessage = htmlspecialchars($directPaymentError->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $failureText = sprintf(
+                depositSettingsText('paymentFailedReview'),
+                htmlspecialchars((string) $order_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                $failureMessage
+            );
+            sendmessage($from_id, $failureText, admin_payment_review_keyboard($Payment_report), 'HTML');
+            return;
+        }
+    } finally {
+        if ($receiptGateLockHeld) {
+            receipt_lock_release('mirza_receipt_gate');
+        }
     }
     $reconciledRow = select("Payment_report", "reconciled", "id_order", $order_id, "select", ['cache' => false]);
     $reconciledState = strtolower(trim((string) (is_array($reconciledRow) ? ($reconciledRow['reconciled'] ?? '') : '')));

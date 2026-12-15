@@ -2606,7 +2606,7 @@ function hold_payment_for_review(string $paymentId, string $reason): string
     }
 }
 
-function credit_topup(string $paymentId, bool $allowLimitOverride = false): array
+function credit_topup(string $paymentId, bool $allowLimitOverride = false, bool $allowDuplicateOverride = false): array
 {
     global $pdo;
 
@@ -3180,7 +3180,7 @@ function notify_payment_held(string $paymentId, string $reason): void
     }
 }
 
-function DirectPayment($order_id, $image = 'images.jpg')
+function DirectPayment($order_id, $image = 'images.jpg', bool $duplicateOverrideAuthorized = false)
 {
     global $pdo, $ManagePanel, $textbotlang, $keyboardextendfnished, $keyboard, $Confirm_pay, $from_id, $message_id;
     $buyreport = select("topicid", "idreport", "report", "buyreport", "select")['idreport'];
@@ -3903,7 +3903,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
         }
         return ['ok' => true, 'code' => 'delivered', 'message' => ''];
     } else {
-        $topup = credit_topup($Payment_report['id_order']);
+        $topup = credit_topup($Payment_report['id_order'], false, $duplicateOverrideAuthorized);
         if (!($topup['ok'] ?? false)) {
             return $topup;
         }

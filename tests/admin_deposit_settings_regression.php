@@ -173,12 +173,13 @@ check(
 );
 
 echo "\n== confirm payment delivery ==\n";
-$confirmBranch = branch_segment($admin, '} elseif (preg_match(\'/Confirm_pay_(\\w+)/\'', 7000);
+$confirmStart = strpos($admin, '} elseif (preg_match(\'/Confirm_pay_(\\w+)/\'');
+$confirmEnd = $confirmStart === false ? false : strpos($admin, "preg_match('/reject_pay_(\\w+)/'", $confirmStart);
+$confirmBranch = ($confirmStart !== false && $confirmEnd !== false) ? substr($admin, $confirmStart, $confirmEnd - $confirmStart) : '';
 check(
     'DirectPayment is wrapped in try/catch',
-    strpos($confirmBranch, 'try {') !== false
+    strpos($confirmBranch, 'catch (Throwable $directPaymentError)') !== false
     && strpos($confirmBranch, 'DirectPayment($order_id)') !== false
-    && strpos($confirmBranch, 'catch (Throwable $directPaymentError)') !== false
 );
 check(
     'held or failed delivery is gated before the approved message',
@@ -211,6 +212,73 @@ check(
 check(
     'Confirm_pay_ refuses refunded and expired rows before delivery',
     strpos($confirmBranch, "['paid', 'reject', 'rejected', 'expire']") !== false
+);
+$confirmLockPos = strpos($confirmBranch, 'receipt_lock_acquire(');
+$confirmGatePos = strpos($confirmBranch, "receipt_paid_gate(\$order_id, false, '')");
+$confirmClaimPos = strpos($confirmBranch, 'claimPaymentPaid($order_id)');
+$confirmDirectPos = strpos($confirmBranch, 'DirectPayment($order_id)');
+$confirmFinallyPos = strpos($confirmBranch, 'finally');
+$confirmReleasePos = strpos($confirmBranch, 'receipt_lock_release(');
+check(
+    'Confirm_pay_ acquires lock before gate before claim before DirectPayment',
+    $confirmLockPos !== false && $confirmGatePos !== false && $confirmClaimPos !== false && $confirmDirectPos !== false
+    && $confirmLockPos < $confirmGatePos && $confirmGatePos < $confirmClaimPos && $confirmClaimPos < $confirmDirectPos
+);
+check(
+    'Confirm_pay_ releases lock inside finally',
+    $confirmFinallyPos !== false && $confirmReleasePos !== false && $confirmFinallyPos < $confirmReleasePos
+    && strpos($confirmBranch, "receipt_lock_acquire('mirza_receipt_gate', 5)") !== false
+    && strpos($confirmBranch, "receipt_lock_release('mirza_receipt_gate')") !== false
+);
+check(
+    'Confirm_pay_ blocked path warns with override and reject buttons',
+    strpos($confirmBranch, 'duplicateOverrideAlert') !== false
+    && strpos($confirmBranch, "receipt_render_duplicate_warning(\$receiptGate['match'])") !== false
+    && strpos($confirmBranch, 'receipt_send_prior_preview($from_id,') !== false
+    && strpos($confirmBranch, '"dup_override_" . $order_id') !== false
+    && strpos($confirmBranch, 'duplicateOverrideBtn') !== false
+    && strpos($confirmBranch, '"reject_pay_" . $order_id') !== false
+);
+$limitedRoleStart = strpos($admin, '$limitedRoleCallbackPrefixes');
+$limitedRoleSegment = '';
+if ($limitedRoleStart !== false) {
+    $limitedRoleEnd = strpos($admin, '];', $limitedRoleStart);
+    $limitedRoleSegment = $limitedRoleEnd === false ? '' : substr($admin, $limitedRoleStart, $limitedRoleEnd - $limitedRoleStart);
+}
+check(
+    'limited role allowlist admits dup_override_ prefix',
+    strpos($limitedRoleSegment, '"dup_override_"') !== false
+);
+$dupOverrideNeedle = "preg_match('/^dup_override_(\\w+)\$/'";
+$dupOverrideStart = strpos($admin, $dupOverrideNeedle);
+$dupOverrideEnd = ($dupOverrideStart !== false && $confirmStart !== false && $confirmStart > $dupOverrideStart) ? $confirmStart : false;
+$dupOverrideBranch = ($dupOverrideStart !== false && $dupOverrideEnd !== false) ? substr($admin, $dupOverrideStart, $dupOverrideEnd - $dupOverrideStart) : '';
+check(
+    'dup_override_ confirm branch is anchored and positioned before Confirm_pay_',
+    $dupOverrideBranch !== '' && $dupOverrideStart < $confirmStart
+    && strpos($dupOverrideBranch, "preg_match('/Confirm_pay_(\\w+)/'") === false
+);
+check(
+    'dup_override_ confirm branch allows administrator or Seller',
+    strpos($dupOverrideBranch, '$adminrulecheck[\'rule\'] == "administrator"') !== false
+    && strpos($dupOverrideBranch, '$adminrulecheck[\'rule\'] == "Seller"') !== false
+);
+$dupGatePos = strpos($dupOverrideBranch, "receipt_paid_gate(\$order_id, true, '')");
+$dupRecordPos = strpos($dupOverrideBranch, "receipt_record_override(\$order_id, (string)\$from_id, '')");
+$dupDirectPos = strpos($dupOverrideBranch, "DirectPayment(\$order_id, 'images.jpg', true)");
+$dupLockPos = strpos($dupOverrideBranch, 'receipt_lock_acquire(');
+$dupFinallyPos = strpos($dupOverrideBranch, 'finally');
+$dupReleasePos = strpos($dupOverrideBranch, 'receipt_lock_release(');
+check(
+    'dup_override_ locks, gates with override, records override before authorized DirectPayment',
+    $dupLockPos !== false && $dupGatePos !== false && $dupRecordPos !== false && $dupDirectPos !== false
+    && $dupLockPos < $dupGatePos && $dupGatePos < $dupRecordPos && $dupRecordPos < $dupDirectPos
+    && $dupFinallyPos !== false && $dupReleasePos !== false && $dupFinallyPos < $dupReleasePos
+);
+check(
+    'dup_override_ claims before recording override',
+    strpos($dupOverrideBranch, 'claimPaymentPaid($order_id)') !== false
+    && strpos($dupOverrideBranch, 'claimPaymentPaid($order_id)') < $dupRecordPos
 );
 
 echo "\n== deposit override ==\n";

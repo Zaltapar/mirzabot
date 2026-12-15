@@ -317,5 +317,31 @@ foreach ([
 }
 check('vpnbot text.json copies identical', ($vpnTextSources7['vpnbot Default text.json'] ?? '') !== '' && ($vpnTextSources7['vpnbot Default text.json'] ?? '') === ($vpnTextSources7['vpnbot update text.json'] ?? ''));
 
+// Task 8: main Confirm gate + dup_override_ (confirm) branch order + lang + Step 3.0 signatures.
+$adminSrc8 = file_get_contents(__DIR__ . '/../admin.php');
+check('task8 admin readable', is_string($adminSrc8) && $adminSrc8 !== '');
+$adminSrc8 = is_string($adminSrc8) ? $adminSrc8 : '';
+$dupPos8 = strpos($adminSrc8, "preg_match('/^dup_override_(\\w+)\$/'");
+$confirmPos8 = strpos($adminSrc8, "preg_match('/Confirm_pay_(\\w+)/'");
+$creditPos8 = strpos($adminSrc8, "preg_match('/^dup_override_credit_(\\w+)\$/'");
+check('task8 dup_override_ branch before Confirm_pay_', $dupPos8 !== false && $confirmPos8 !== false && $dupPos8 < $confirmPos8);
+check('task8 dup_override_credit_ before generic dup_override_ when present', $creditPos8 === false || ($creditPos8 !== false && $dupPos8 !== false && $creditPos8 < $dupPos8));
+$dupBranch8 = ($dupPos8 !== false && $confirmPos8 !== false && $confirmPos8 > $dupPos8) ? substr($adminSrc8, $dupPos8, $confirmPos8 - $dupPos8) : '';
+check('task8 dup_override_ branch has no Confirm needle', $dupBranch8 !== '' && strpos($dupBranch8, "preg_match('/Confirm_pay_(\\w+)/'") === false);
+check('task8 dup_override_ branch records override before DirectPayment true', strpos($dupBranch8, 'receipt_record_override(') !== false && strpos($dupBranch8, "DirectPayment(\$order_id, 'images.jpg', true)") !== false && strpos($dupBranch8, 'receipt_record_override(') < strpos($dupBranch8, "DirectPayment(\$order_id, 'images.jpg', true)"));
+foreach (['fa', 'en', 'ru', 'zh'] as $langCode8) {
+    $langArr8 = require __DIR__ . '/../lang/' . $langCode8 . '.php';
+    $btn8 = is_array($langArr8) ? ($langArr8['Admin']['Payment']['duplicateOverrideBtn'] ?? null) : null;
+    $alert8 = is_array($langArr8) ? ($langArr8['Admin']['Payment']['duplicateOverrideAlert'] ?? null) : null;
+    check('lang ' . $langCode8 . ' duplicateOverrideBtn', is_string($btn8) && trim($btn8) !== '');
+    check('lang ' . $langCode8 . ' duplicateOverrideAlert', is_string($alert8) && trim($alert8) !== '');
+}
+$fnSrc8 = file_get_contents(__DIR__ . '/../function.php');
+check('task8 function readable', is_string($fnSrc8) && $fnSrc8 !== '');
+$fnSrc8 = is_string($fnSrc8) ? $fnSrc8 : '';
+check('task8 credit_topup allowDuplicateOverride signature', strpos($fnSrc8, 'function credit_topup(string $paymentId, bool $allowLimitOverride = false, bool $allowDuplicateOverride = false)') !== false);
+check('task8 DirectPayment duplicateOverrideAuthorized signature', strpos($fnSrc8, "function DirectPayment(\$order_id, \$image = 'images.jpg', bool \$duplicateOverrideAuthorized = false)") !== false);
+check('task8 DirectPayment forwards override to credit_topup', strpos($fnSrc8, "credit_topup(\$Payment_report['id_order'], false, \$duplicateOverrideAuthorized)") !== false);
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);
