@@ -3355,5 +3355,169 @@ foreach (['admin.entry', 'admin.entryHint'] as $t19Key) {
     check("Task19 i18n defines {$t19Key} in every shipped dictionary", substr_count($i18n19, "'{$t19Key}'") >= 2);
 }
 
+// --- Task 20: cross-cutting regression sweep over Tasks 1-19 ---
+// Frozen Phase 1 sets (plan action table). R10 ruled idempotency set = every
+// POST mutation (Tasks 3, 9, 10, 11, 12, 13, 14 frozen payloads all carry
+// idempotency_key) and no GET read; R10 supplemental-audit set = the 12
+// money/destructive admin handlers below (Task 10 report: affiliates-remove
+// only among its seven; Task 11 extend/disable, Task 12 all three, Task 13
+// decide, Task 14 all three receipts, Task 9 both balance ops).
+$t20AdminActions = ['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_services_list', 'admin_service_detail', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_requests', 'admin_remove_request_decide', 'admin_receipts_list', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override'];
+$t20ReadActions = ['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_services_list', 'admin_service_detail', 'admin_remove_requests', 'admin_receipts_list'];
+$t20MutationActions = array_values(array_diff($t20AdminActions, $t20ReadActions));
+$t20AllPhase1Actions = array_merge($t20AdminActions, ['delete_service']);
+$t20IdempotencyRequired = array_merge($t20MutationActions, ['delete_service']);
+$t20SupplementalAudit = ['admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_affiliates_remove', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_request_decide', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override'];
+$t20SliceFor = static function (string $functionName) use ($miniapp): string {
+    $start = strpos($miniapp, 'function ' . $functionName . '(');
+    if ($start === false) {
+        return '';
+    }
+    $next = strpos($miniapp, "\nfunction ", $start + 1);
+    return $next === false ? substr($miniapp, $start) : substr($miniapp, $start, $next - $start);
+};
+$t20PublicSrc = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$t20DispatchSrc = between($miniapp, 'match ($action) {', 'default =>');
+$t20DispatchAdmin = [];
+if (preg_match_all("/'(admin_[a-z_]+)'\\s*=>/", $t20DispatchSrc, $t20DispatchMatches)) {
+    $t20DispatchAdmin = $t20DispatchMatches[1];
+}
+$t20Sorted = static function (array $values): array {
+    sort($values);
+    return $values;
+};
+check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (27)',
+    $t20Sorted($t20DispatchAdmin) === $t20Sorted($t20AdminActions));
+check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
+    $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
+foreach ($t20AllPhase1Actions as $t20Action) {
+    $t20Handler = 'mini_' . $t20Action;
+    check("Task20 {$t20Action} dispatch-registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($t20DispatchSrc, "'{$t20Action}' => {$t20Handler}(\$data, \$method)") !== false
+        && strpos($t20PublicSrc, "'{$t20Action}'") === false);
+}
+$t20IdempotencyActual = [];
+$t20SupplementalActual = [];
+foreach ($t20AllPhase1Actions as $t20Action) {
+    $t20HandlerSrc = $t20SliceFor('mini_' . $t20Action);
+    if (strpos($t20HandlerSrc, 'mini_idempotency_claim($pdo,') !== false && strpos($t20HandlerSrc, "'idempotency_key_required'") !== false) {
+        $t20IdempotencyActual[] = $t20Action;
+    }
+    if (strpos($t20HandlerSrc, 'logApiRequest($headers,') !== false) {
+        $t20SupplementalActual[] = $t20Action;
+    }
+    if ($t20Action === 'delete_service') {
+        check('Task20 delete_service POST-first, empty-key 422 before claim',
+            $t20HandlerSrc !== ''
+            && strpos($t20HandlerSrc, '$method') !== false && strpos($t20HandlerSrc, '$method') < strpos($t20HandlerSrc, 'mini_idempotency_key($data)')
+            && strpos($t20HandlerSrc, "'idempotency_key_required'") !== false
+            && strpos($t20HandlerSrc, "'idempotency_key_required'") < strpos($t20HandlerSrc, 'mini_idempotency_claim'));
+        continue;
+    }
+    $t20IsRead = in_array($t20Action, $t20ReadActions, true);
+    $t20MethodOk = $t20IsRead
+        ? (strpos($t20HandlerSrc, '$method !== "GET"') !== false || strpos($t20HandlerSrc, "\$method !== 'GET'") !== false)
+        : (strpos($t20HandlerSrc, "\$method !== 'POST'") !== false || strpos($t20HandlerSrc, '$method !== "POST"') !== false);
+    $t20MethodPos = strpos($t20HandlerSrc, '$method');
+    $t20CtxPos = strpos($t20HandlerSrc, 'mini_admin_context()');
+    $t20NotAdminPos = strpos($t20HandlerSrc, "'not_admin'");
+    $t20Code402Pos = strpos($t20HandlerSrc, '402');
+    $t20BlockedPos = strpos($t20HandlerSrc, "'user blocked'");
+    check("Task20 {$t20Action} RF1/RF2 gate order method -> mini_admin_context 403 not_admin -> fresh-blocked 402",
+        $t20HandlerSrc !== '' && $t20MethodOk
+        && $t20MethodPos !== false && $t20CtxPos !== false && $t20NotAdminPos !== false && $t20Code402Pos !== false && $t20BlockedPos !== false
+        && $t20MethodPos < $t20CtxPos && $t20CtxPos < $t20NotAdminPos && $t20NotAdminPos < $t20Code402Pos && $t20Code402Pos < $t20BlockedPos
+        && strpos($t20HandlerSrc, 'http_response_code(403)') !== false);
+    if (!$t20IsRead) {
+        $t20StorePositions = [];
+        $t20StoreOffset = 0;
+        while (($t20StoreAt = strpos($t20HandlerSrc, 'mini_idempotency_store($pdo,', $t20StoreOffset)) !== false) {
+            $t20StorePositions[] = $t20StoreAt;
+            $t20StoreOffset = $t20StoreAt + 1;
+        }
+        $t20EchoPositions = [];
+        $t20EchoOffset = 0;
+        while (($t20EchoAt = strpos($t20HandlerSrc, 'echo $responseJson;', $t20EchoOffset)) !== false) {
+            $t20EchoPositions[] = $t20EchoAt;
+            $t20EchoOffset = $t20EchoAt + 1;
+        }
+        $t20Paired = count($t20StorePositions) > 0 && count($t20StorePositions) === count($t20EchoPositions);
+        if ($t20Paired) {
+            foreach ($t20StorePositions as $t20Index => $t20StoreAt) {
+                if ($t20StoreAt >= $t20EchoPositions[$t20Index]) {
+                    $t20Paired = false;
+                }
+            }
+        }
+        check("Task20 {$t20Action} M7 empty-key 422 before claim, store paired before each success echo",
+            $t20BlockedPos !== false && strpos($t20HandlerSrc, 'mini_idempotency_key($data)') !== false && $t20BlockedPos < strpos($t20HandlerSrc, 'mini_idempotency_key($data)')
+            && strpos($t20HandlerSrc, "'idempotency_key_required'") !== false && strpos($t20HandlerSrc, "'idempotency_key_required'") < strpos($t20HandlerSrc, 'mini_idempotency_claim')
+            && strpos($t20HandlerSrc, "'{$t20Action}', \$idemKey") !== false
+            && $t20Paired);
+    }
+}
+check('Task20 idempotency-required set equals R10 ruled POST set exactly (18 admin mutations + delete_service, no reads)',
+    $t20Sorted($t20IdempotencyActual) === $t20Sorted($t20IdempotencyRequired));
+check('Task20 supplemental logApiRequest audit set equals R10 ruled list exactly (12 admin handlers)',
+    $t20Sorted($t20SupplementalActual) === $t20Sorted($t20SupplementalAudit));
+foreach (['mini_admin_user_summary', 'mini_admin_user_detail_dto', 'mini_admin_receipt_summary', 'mini_admin_balance_log_item', 'mini_admin_service_summary', 'mini_admin_service_detail_dto', 'mini_admin_remove_request_summary'] as $t20Builder) {
+    $t20BuilderSrc = $t20SliceFor($t20Builder);
+    $t20BannedPresent = false;
+    foreach (["'token'", "'token_expires_at'", "'url_panel'", "'password_panel'", "'bot_token'", "'webhook_secret'", "'bottype'", "'password'"] as $t20BannedKey) {
+        if (strpos($t20BuilderSrc, $t20BannedKey) !== false) {
+            $t20BannedPresent = true;
+        }
+    }
+    check("Task20 {$t20Builder} DTO banned-key absence (RF5)",
+        $t20BuilderSrc !== '' && !$t20BannedPresent && strpos($t20BuilderSrc, 'SELECT *') === false);
+}
+$t20PanelSettings20 = src($root . '/panel/settings.php');
+$t20T1DefsSrc = between($t20PanelSettings20, '$miniappFeatureDefinitions = [', '];');
+$t20T1Keys = [];
+if (preg_match_all("/'([a-z_]+)'\\s*=>\\s*\\['default'/", $t20T1DefsSrc, $t20T1Matches)) {
+    $t20T1Keys = $t20T1Matches[1];
+}
+$t20DefaultsInner20 = between($t20SliceFor('mini_feature_status'), '$defaults = [', '];');
+$t20DefaultKeys = [];
+if (preg_match_all("/'([a-z_]+)'\\s*=>/", $t20DefaultsInner20, $t20DefaultMatches)) {
+    $t20DefaultKeys = $t20DefaultMatches[1];
+}
+$t20SettingsHandler20 = between($t20PanelSettings20, "'save_miniapp_features'", "'save_cleanup'");
+check('Task20 T1 allow-list keys are a subset of mini_feature_status defaults keys',
+    $t20T1Keys !== [] && $t20DefaultKeys !== [] && array_diff($t20T1Keys, $t20DefaultKeys) === []
+    && in_array('delete_service', $t20T1Keys, true));
+check('Task20 settings writer uses prepared UPDATE setting SET miniapp_features and per-key isset loop, never generic update()',
+    $t20SettingsHandler20 !== ''
+    && strpos($t20SettingsHandler20, '$features[$key] = isset($_POST[$key]);') !== false
+    && strpos($t20SettingsHandler20, 'UPDATE setting SET miniapp_features = ?') !== false
+    && strpos($t20PanelSettings20, 'update("setting", "miniapp_features"') === false
+    && strpos($t20PanelSettings20, "update('setting', 'miniapp_features'") === false);
+$t20AdminSettingWriter = false;
+foreach ($t20AdminActions as $t20Action) {
+    $t20HandlerSrc = $t20SliceFor('mini_' . $t20Action);
+    if (strpos($t20HandlerSrc, 'update("setting"') !== false || strpos($t20HandlerSrc, "update('setting'") !== false) {
+        $t20AdminSettingWriter = true;
+    }
+}
+check('Task20 admin_* handlers contain no generic update("setting" writer', !$t20AdminSettingWriter);
+$t20AdminActionsTs20 = src($root . '/app-src/src/lib/admin-actions.ts');
+$t20QueriesTs20 = src($root . '/app-src/src/lib/queries.ts');
+$t20ServiceActionsTs20 = src($root . '/app-src/src/lib/service-actions.ts');
+$t20FrontendMutations = [];
+if (preg_match_all("/'(admin_[a-z_]+)'/", $t20AdminActionsTs20, $t20FrontendMutationMatches)) {
+    $t20FrontendMutations = $t20FrontendMutationMatches[1];
+}
+$t20FrontendReads = [];
+if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatches)) {
+    $t20FrontendReads = $t20FrontendReadMatches[1];
+}
+check('Task20 frontend parity: admin-actions.ts literals equal dispatch POST mutation set exactly',
+    $t20Sorted($t20FrontendMutations) === $t20Sorted($t20MutationActions));
+check('Task20 frontend parity: queries.ts literals equal dispatch GET read set exactly',
+    $t20Sorted($t20FrontendReads) === $t20Sorted($t20ReadActions));
+check('Task20 frontend parity: admin-actions + queries union equals dispatch admin set, delete_service once in service-actions.ts',
+    $t20Sorted(array_merge($t20FrontendMutations, $t20FrontendReads)) === $t20Sorted($t20DispatchAdmin)
+    && substr_count($t20ServiceActionsTs20, "'delete_service'") === 1);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
