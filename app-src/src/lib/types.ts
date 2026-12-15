@@ -65,6 +65,7 @@ export interface CustomPrice {
 }
 
 export interface InvoiceSummary {
+  id_invoice: string
   username: string
   status: string
   expire: string
@@ -81,6 +82,7 @@ export interface ServiceConfig {
 }
 
 export interface ServiceDetail {
+  id_invoice: string
   status: string
   username: string
   product_name: string
@@ -98,6 +100,7 @@ export interface FeatureStatus {
   edit_note: boolean
   report_issue: boolean
   delete_expired: boolean
+  delete_service: boolean
   change_link: boolean
   ticket_status: boolean
   channel_check: boolean

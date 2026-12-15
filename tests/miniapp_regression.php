@@ -947,5 +947,16 @@ check('delete_service default false fail-closed', strpos(between($miniapp,'funct
 check('delete_service merge order defaults-base', strpos($miniapp, 'array_merge($defaults, $features)') !== false);
 check('delete_service seed false', strpos(src($root.'/db/tables/setting.php'), "'delete_service' => false") !== false);
 
+// --- Task 2: id_invoice in payloads + types (M3) ---
+$task2InvoicesSrc = between($miniapp, 'function mini_invoices', 'function mini_service');
+$task2ServiceSrc = between($miniapp, 'function mini_service', 'function mini_user_info');
+check('mini_invoices SELECT includes id_invoice', strpos($task2InvoicesSrc, 'SELECT id_invoice') !== false);
+check('mini_invoices rows emit id_invoice', strpos($task2InvoicesSrc, "'id_invoice' => \$invoice['id_invoice']") !== false);
+check('mini_service payload emits id_invoice', strpos($task2ServiceSrc, "'id_invoice' => \$invoice['id_invoice']") !== false);
+$types = src($root . '/app-src/src/lib/types.ts');
+check('InvoiceSummary id_invoice', strpos(between($types, 'interface InvoiceSummary', 'export type ServiceConfigType'), 'id_invoice: string') !== false);
+check('ServiceDetail id_invoice', strpos(between($types, 'interface ServiceDetail', 'export interface FeatureStatus'), 'id_invoice: string') !== false);
+check('FeatureStatus delete_service', strpos(between($types, 'interface FeatureStatus', 'export interface ChannelCheck'), 'delete_service: boolean') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

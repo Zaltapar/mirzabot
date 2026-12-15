@@ -266,7 +266,7 @@ function mini_invoices(array $data, string $method): void
     $countStmt->execute();
     $totalItems = $countStmt->fetchColumn();
     $totalPages = ceil($totalItems / $limit);
-    $stmt = $pdo->prepare("SELECT username,note,Service_location,Status FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') $querywhere  ORDER BY time_sell DESC LIMIT :limit OFFSET :offset ");
+    $stmt = $pdo->prepare("SELECT id_invoice,username,note,Service_location,Status FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') $querywhere  ORDER BY time_sell DESC LIMIT :limit OFFSET :offset ");
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_INT);
     $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
@@ -295,6 +295,7 @@ function mini_invoices(array $data, string $method): void
                 $status = $DataUserOut['status'];
             }
             $datauser[] = [
+                'id_invoice' => $invoice['id_invoice'],
                 'username' => $invoice['username'],
                 'status' => $status,
                 'expire' => $expire,
@@ -418,6 +419,7 @@ function mini_service(array $data, string $method): void
             'obj' => array(
                 'status' => $DataUserOut['status'],
                 'username' => $usernameOutput,
+                'id_invoice' => $invoice['id_invoice'],
                 'product_name' => $invoice['name_product'],
                 'total_traffic_gb' => round($data_limit, 2),
                 'used_traffic_gb' => round($used_Traffic, 2),
