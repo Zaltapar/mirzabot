@@ -362,6 +362,13 @@ if ($channelFn !== '' && $emptyFn !== '' && function_exists('normalizeTelegramCh
     }
 }
 
+echo "\n== cronbot/run.php: shared .run.lock stays openable by the www-data dispatcher ==\n";
+$runLockSrc = src('cronbot/run.php');
+check('run.lock opened with c+', strpos($runLockSrc, "fopen(\$lockPath, 'c+')") !== false);
+check('run.lock keeps flock mutual exclusion', strpos($runLockSrc, 'flock($lockFh, LOCK_EX | LOCK_NB)') !== false);
+check('run.lock chmod 0666 when running as root so www-data can open a root-created lock', strpos($runLockSrc, 'chmod($lockPath, 0666)') !== false && strpos($runLockSrc, 'posix_geteuid() === 0') !== false);
+check('run.lock retries fopen once after chmod on root', strpos($runLockSrc, '@fopen($lockPath') !== false);
+
 echo "\n================ RESULT ================\n";
 echo "Passed: {$passed}, Failed: {$failures}\n";
 exit($failures === 0 ? 0 : 1);
