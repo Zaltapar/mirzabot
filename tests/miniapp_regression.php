@@ -1298,7 +1298,7 @@ check(
     && strpos($userInfoSrc, "'is_admin' =>") !== false
     && strpos($userInfoSrc, "'admin_rule' =>") !== false
 );
-$m11IntKeys = ['target_user_id', 'id_invoice', 'receipt_id', 'id_admin'];
+$m11IntKeys = ['target_user_id', 'receipt_id', 'id_admin'];
 foreach ($m11IntKeys as $m11Key) {
     check(
         "Task6 M11 GET parser {$m11Key} int guard",
@@ -2084,6 +2084,10 @@ check(
     && strpos($servicesListSrc, 'mini_admin_service_summary($row)') !== false
 );
 check(
+    'Task11 GET parser carries id_invoice as scalar string (varchar token id; int cast would zero hex-token invoices)',
+    strpos($getParserSrc, "'id_invoice' => isset(\$_GET['id_invoice']) && is_scalar(\$_GET['id_invoice']) ? (string) \$_GET['id_invoice'] : ''") !== false
+);
+check(
     'Task11 admin_service_detail explicit columns incl Volume/Service_time, scalar non-empty id_invoice 422 (varchar token id, not int), 404 not_found, detail DTO builder',
     strpos($serviceDetailSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
     && strpos($serviceDetailSrc, 'SELECT * FROM invoice') === false
@@ -2238,7 +2242,8 @@ check(
     $serviceDisableSrc !== ''
     && strpos($serviceDisableSrc, 'if ($disabled) {') !== false
     && substr_count($serviceDisableSrc, '$ManagePanel->Change_status($invoiceUsername, $panelName)') === 2
-    && strpos($serviceDisableSrc, "(\$changeOut['status'] ?? '') === 'Unsuccessful'") !== false
+    && strpos($serviceDisableSrc, "empty(\$changeOut['status']) || \$changeOut['status'] === 'Unsuccessful'") !== false
+    && substr_count($serviceDisableSrc, "empty(\$changeOut['status'])") === 2
     && $t11DisableFirstChangePos !== false && $t11DisableUpdatePos !== false && $t11DisableFirstChangePos < $t11DisableUpdatePos
     && strpos($serviceDisableSrc, "\$invoiceStatus = (\$panelStatus === 'active') ? 'active' : 'disablebyadmin';") !== false
     && strpos($serviceDisableSrc, 'bustPanelDataCache($panelName, $invoiceUsername)') !== false

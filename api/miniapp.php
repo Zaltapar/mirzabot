@@ -38,7 +38,7 @@ if ($method == "GET") {
         'status' => isset($_GET['status']) && is_string($_GET['status']) ? $_GET['status'] : '',
         'order_id' => isset($_GET['order_id']) && is_scalar($_GET['order_id']) ? (string) $_GET['order_id'] : '',
         'target_user_id' => isset($_GET['target_user_id']) && is_numeric($_GET['target_user_id']) ? (int) $_GET['target_user_id'] : 0,
-        'id_invoice' => isset($_GET['id_invoice']) && is_numeric($_GET['id_invoice']) ? (int) $_GET['id_invoice'] : 0,
+        'id_invoice' => isset($_GET['id_invoice']) && is_scalar($_GET['id_invoice']) ? (string) $_GET['id_invoice'] : '',
         'receipt_id' => isset($_GET['receipt_id']) && is_numeric($_GET['receipt_id']) ? (int) $_GET['receipt_id'] : 0,
         'id_admin' => isset($_GET['id_admin']) && is_numeric($_GET['id_admin']) ? (int) $_GET['id_admin'] : 0,
         'panel_name' => isset($_GET['panel_name']) && is_string($_GET['panel_name']) ? $_GET['panel_name'] : '',
@@ -5099,7 +5099,7 @@ function mini_admin_service_disable(array $data, string $method): void
     if ($disabled) {
         if ($panelStatus === 'active') {
             $changeOut = $ManagePanel->Change_status($invoiceUsername, $panelName);
-            if (!is_array($changeOut) || ($changeOut['status'] ?? '') === 'Unsuccessful') {
+            if (!is_array($changeOut) || empty($changeOut['status']) || $changeOut['status'] === 'Unsuccessful' || $changeOut['status'] === false) {
                 http_response_code(502);
                 echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
                 return;
@@ -5110,7 +5110,7 @@ function mini_admin_service_disable(array $data, string $method): void
     } else {
         if ($panelStatus !== 'active') {
             $changeOut = $ManagePanel->Change_status($invoiceUsername, $panelName);
-            if (!is_array($changeOut) || ($changeOut['status'] ?? '') === 'Unsuccessful') {
+            if (!is_array($changeOut) || empty($changeOut['status']) || $changeOut['status'] === 'Unsuccessful' || $changeOut['status'] === false) {
                 http_response_code(502);
                 echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
                 return;
