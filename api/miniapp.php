@@ -3509,6 +3509,324 @@ function mini_admin_stats_overview(array $data, string $method): void
     ]);
 }
 
+function mini_admin_user_summary(array $row): array
+{
+    return [
+        'id' => (string) ($row['id'] ?? ''),
+        'username' => (string) ($row['username'] ?? ''),
+        'balance' => (int) ($row['Balance'] ?? 0),
+        'agent' => (string) ($row['agent'] ?? ''),
+        'user_status' => (string) ($row['User_Status'] ?? ''),
+        'phone' => (string) ($row['number'] ?? ''),
+        'register' => (int) ($row['register'] ?? 0),
+    ];
+}
+
+function mini_admin_user_detail_dto(array $row): array
+{
+    $dto = mini_admin_user_summary($row);
+    $dto['affiliatescount'] = (int) ($row['affiliatescount'] ?? 0);
+    $dto['limitchangeloc'] = (int) ($row['limitchangeloc'] ?? 0);
+    $dto['hide_panel'] = null;
+    return $dto;
+}
+
+function mini_admin_receipt_summary(array $row): array
+{
+    return [
+        'id_order' => (string) ($row['id_order'] ?? ''),
+        'id_user' => (string) ($row['id_user'] ?? ''),
+        'price' => (int) ($row['price'] ?? 0),
+        'status' => (string) ($row['payment_Status'] ?? ''),
+        'method' => (string) ($row['Payment_Method'] ?? ''),
+        'time' => (string) ($row['time'] ?? ''),
+        'id_invoice' => isset($row['id_invoice']) ? (string) $row['id_invoice'] : null,
+    ];
+}
+
+function mini_admin_balance_log_item(array $row): array
+{
+    return [
+        'time' => (string) ($row['created_at'] ?? ''),
+        'amount' => (int) ($row['amount'] ?? 0),
+        'before' => (int) ($row['balance_before'] ?? 0),
+        'after' => (int) ($row['balance_after'] ?? 0),
+        'source' => (string) ($row['source'] ?? ''),
+        'reason' => isset($row['reason']) ? (string) $row['reason'] : null,
+        'actor_id' => (string) ($row['actor_id'] ?? ''),
+        'ref_id' => isset($row['ref_id']) ? (string) $row['ref_id'] : null,
+    ];
+}
+
+function mini_admin_users_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId < 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $q = trim(mini_scalar_str($data, 'q'));
+    $phone = trim(mini_scalar_str($data, 'phone'));
+    $uuid = trim(mini_scalar_str($data, 'uuid'));
+
+    $clauses = [];
+    $params = [];
+    if ($targetUserId > 0) {
+        $clauses[] = 'id = :target_user_id';
+        $params[':target_user_id'] = (string) $targetUserId;
+    }
+    if ($q !== '') {
+        $qPattern = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+        $clauses[] = "(username LIKE :q_name ESCAPE '!' OR id LIKE :q_id ESCAPE '!')";
+        $params[':q_name'] = $qPattern;
+        $params[':q_id'] = $qPattern;
+    }
+    if ($phone !== '') {
+        $clauses[] = 'number = :phone';
+        $params[':phone'] = $phone;
+    }
+    if ($uuid !== '') {
+        $clauses[] = 'id IN (SELECT DISTINCT id_user FROM invoice WHERE uuid = :uuid)';
+        $params[':uuid'] = $uuid;
+    }
+    $whereSql = $clauses === [] ? '' : ' WHERE ' . implode(' AND ', $clauses);
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM user{$whereSql}");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT id, username, Balance, agent, User_Status, number, register FROM user{$whereSql} ORDER BY register DESC, id ASC LIMIT :limit OFFSET :offset");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_user_summary($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
+function mini_admin_user_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => mini_admin_user_detail_dto($row),
+    ]);
+}
+
+function mini_admin_user_payments(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $where = "id_user = :target_user_id AND (bottype IS NULL OR bottype = '')";
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM Payment_report WHERE {$where}");
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice FROM Payment_report WHERE {$where} ORDER BY id DESC LIMIT :limit OFFSET :offset");
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_receipt_summary($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
+function mini_admin_user_balance_log(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $where = 'id_user = :target_user_id';
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM BalanceLog WHERE {$where}");
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT created_at, amount, balance_before, balance_after, source, reason, actor_id, ref_id FROM BalanceLog WHERE {$where} ORDER BY id DESC LIMIT :limit OFFSET :offset");
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_balance_log_item($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
 function mini_agent_overview(array $data, string $method): void
 {
     global $pdo;
@@ -4310,6 +4628,10 @@ match ($action) {
     'agent_prices_get' => mini_agent_prices_get($data, $method),
     'agent_prices_set' => mini_agent_prices_set($data, $method),
     'admin_stats_overview' => mini_admin_stats_overview($data, $method),
+    'admin_users_list' => mini_admin_users_list($data, $method),
+    'admin_user_detail' => mini_admin_user_detail($data, $method),
+    'admin_user_payments' => mini_admin_user_payments($data, $method),
+    'admin_user_balance_log' => mini_admin_user_balance_log($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

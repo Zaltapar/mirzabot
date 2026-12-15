@@ -1322,7 +1322,7 @@ check(
 );
 
 // --- Task 7: admin_stats_overview (first admin action, proves the gate) ---
-$adminStatsSrc = between($miniapp, 'function mini_admin_stats_overview', 'function mini_agent_overview');
+$adminStatsSrc = between($miniapp, 'function mini_admin_stats_overview', 'function mini_admin_user_summary');
 $adminStatsMethodPos = strpos($adminStatsSrc, "if (\$method !== 'GET')");
 $adminStatsCtxPos = strpos($adminStatsSrc, '$ctx = mini_admin_context();');
 $adminStats403Pos = strpos($adminStatsSrc, 'http_response_code(403)');
@@ -1374,6 +1374,209 @@ check('Task7 admin_stats_overview dispatch registered', strpos($miniapp, "'admin
 check(
     'Task7 admin_stats_overview absent from MINIAPP_PUBLIC_ACTIONS (public list still has no admin_)',
     $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_stats_overview') === false
+);
+
+// --- Task 8: admin user reads (list/detail/payments/balance log, M13 DTOs) ---
+$userSummarySrc = between($miniapp, 'function mini_admin_user_summary', 'function mini_admin_user_detail_dto');
+$userDetailDtoSrc = between($miniapp, 'function mini_admin_user_detail_dto', 'function mini_admin_receipt_summary');
+$receiptSummarySrc = between($miniapp, 'function mini_admin_receipt_summary', 'function mini_admin_balance_log_item');
+$balanceLogItemSrc = between($miniapp, 'function mini_admin_balance_log_item', 'function mini_admin_users_list');
+check('Task8 mini_admin_user_summary builder exists', $userSummarySrc !== '');
+check('Task8 mini_admin_user_detail_dto builder exists', $userDetailDtoSrc !== '');
+check('Task8 mini_admin_receipt_summary builder exists', $receiptSummarySrc !== '');
+check('Task8 mini_admin_balance_log_item builder exists', $balanceLogItemSrc !== '');
+check(
+    'Task8 user summary DTO maps frozen fields from explicit user columns',
+    strpos($userSummarySrc, "'id' => (string) (\$row['id'] ?? '')") !== false
+    && strpos($userSummarySrc, "'username' => (string) (\$row['username'] ?? '')") !== false
+    && strpos($userSummarySrc, "'balance' => (int) (\$row['Balance'] ?? 0)") !== false
+    && strpos($userSummarySrc, "'agent' => (string) (\$row['agent'] ?? '')") !== false
+    && strpos($userSummarySrc, "'user_status' => (string) (\$row['User_Status'] ?? '')") !== false
+    && strpos($userSummarySrc, "'phone' => (string) (\$row['number'] ?? '')") !== false
+    && strpos($userSummarySrc, "'register' => (int) (\$row['register'] ?? 0)") !== false
+    && strpos($userSummarySrc, "'affiliatescount'") === false
+);
+check(
+    'Task8 user detail DTO = summary + affiliatescount/limitchangeloc + hide_panel null, no code invitation field',
+    strpos($userDetailDtoSrc, 'mini_admin_user_summary($row)') !== false
+    && strpos($userDetailDtoSrc, "\$dto['affiliatescount'] = (int) (\$row['affiliatescount'] ?? 0);") !== false
+    && strpos($userDetailDtoSrc, "\$dto['limitchangeloc'] = (int) (\$row['limitchangeloc'] ?? 0);") !== false
+    && strpos($userDetailDtoSrc, "\$dto['hide_panel'] = null;") !== false
+    && strpos($userDetailDtoSrc, "'code_invitation'") === false
+    && strpos($userDetailDtoSrc, 'codeInvitation') === false
+);
+check(
+    'Task8 receipt summary DTO maps frozen AdminReceiptSummary fields',
+    strpos($receiptSummarySrc, "'id_order' => (string) (\$row['id_order'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'id_user' => (string) (\$row['id_user'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'price' => (int) (\$row['price'] ?? 0)") !== false
+    && strpos($receiptSummarySrc, "'status' => (string) (\$row['payment_Status'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'method' => (string) (\$row['Payment_Method'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'time' => (string) (\$row['time'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'id_invoice' =>") !== false
+);
+check(
+    'Task8 balance log item maps frozen fields 1:1 from BalanceLog columns',
+    strpos($balanceLogItemSrc, "'time' => (string) (\$row['created_at'] ?? '')") !== false
+    && strpos($balanceLogItemSrc, "'amount' => (int) (\$row['amount'] ?? 0)") !== false
+    && strpos($balanceLogItemSrc, "'before' => (int) (\$row['balance_before'] ?? 0)") !== false
+    && strpos($balanceLogItemSrc, "'after' => (int) (\$row['balance_after'] ?? 0)") !== false
+    && strpos($balanceLogItemSrc, "'source' => (string) (\$row['source'] ?? '')") !== false
+    && strpos($balanceLogItemSrc, "'reason' =>") !== false
+    && strpos($balanceLogItemSrc, "'actor_id' => (string) (\$row['actor_id'] ?? '')") !== false
+    && strpos($balanceLogItemSrc, "'ref_id' =>") !== false
+);
+$task8BuilderSrcs = [
+    'mini_admin_user_summary' => $userSummarySrc,
+    'mini_admin_user_detail_dto' => $userDetailDtoSrc,
+    'mini_admin_receipt_summary' => $receiptSummarySrc,
+    'mini_admin_balance_log_item' => $balanceLogItemSrc,
+];
+foreach ($task8BuilderSrcs as $builderName => $builderSrc) {
+    check(
+        "Task8 {$builderName} DTO builder carries no secret keys and no SELECT *",
+        $builderSrc !== ''
+        && strpos($builderSrc, "'token'") === false
+        && strpos($builderSrc, 'token_expires_at') === false
+        && strpos($builderSrc, 'url_panel') === false
+        && strpos($builderSrc, 'password_panel') === false
+        && strpos($builderSrc, 'bot_token') === false
+        && strpos($builderSrc, 'webhook_secret') === false
+        && strpos($builderSrc, 'SELECT *') === false
+    );
+}
+$userTableSrc8 = src($root . '/db/tables/user.php');
+check(
+    'Task8 frozen user DTO columns exist in db/tables/user.php',
+    strpos($userTableSrc8, 'Balance') !== false
+    && strpos($userTableSrc8, 'User_Status') !== false
+    && strpos($userTableSrc8, 'affiliatescount') !== false
+    && strpos($userTableSrc8, 'limitchangeloc') !== false
+);
+check(
+    'Task8 BalanceLog columns exist in db/tables/BalanceLog.php (log_balance_change store)',
+    strpos(src($root . '/db/tables/BalanceLog.php'), 'balance_before') !== false
+    && strpos(src($root . '/db/tables/BalanceLog.php'), 'created_at') !== false
+    && strpos($functions, 'INSERT INTO BalanceLog (id_user, actor_id, amount, balance_before, balance_after, source, reason, ref_id, created_at)') !== false
+);
+$task8HandlerSrcs = [
+    'mini_admin_users_list' => between($miniapp, 'function mini_admin_users_list', 'function mini_admin_user_detail'),
+    'mini_admin_user_detail' => between($miniapp, 'function mini_admin_user_detail', 'function mini_admin_user_payments'),
+    'mini_admin_user_payments' => between($miniapp, 'function mini_admin_user_payments', 'function mini_admin_user_balance_log'),
+    'mini_admin_user_balance_log' => between($miniapp, 'function mini_admin_user_balance_log', 'function mini_agent_overview'),
+];
+foreach ($task8HandlerSrcs as $handlerName => $handlerSrc) {
+    $t8MethodPos = strpos($handlerSrc, "if (\$method !== 'GET')");
+    $t8CtxPos = strpos($handlerSrc, '$ctx = mini_admin_context();');
+    $t8ForbiddenPos = strpos($handlerSrc, 'http_response_code(403)');
+    $t8BlockedPos = strpos($handlerSrc, "\$ctx['user']['User_Status']");
+    $t8LimitPos = strpos($handlerSrc, 'http_response_code(402)');
+    check(
+        "Task8 {$handlerName} method-first GET check with obj precedes mini_admin_context",
+        $handlerSrc !== ''
+        && $t8MethodPos !== false && $t8CtxPos !== false && $t8MethodPos < $t8CtxPos
+        && strpos($handlerSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+    );
+    check(
+        "Task8 {$handlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($handlerSrc, 'if (!$ctx)') !== false
+        && strpos($handlerSrc, "'not_admin'") !== false
+        && strpos($handlerSrc, "'obj' => []") !== false
+        && $t8CtxPos !== false && $t8ForbiddenPos !== false && $t8LimitPos !== false && $t8BlockedPos !== false
+        && $t8CtxPos < $t8ForbiddenPos && $t8ForbiddenPos < $t8LimitPos && $t8BlockedPos < $t8LimitPos
+    );
+    check(
+        "Task8 {$handlerName} fresh-blocked 402 on ctx user User_Status with user blocked msg",
+        $t8BlockedPos !== false
+        && strpos($handlerSrc, "'user blocked'") !== false
+    );
+}
+$usersListSrc = $task8HandlerSrcs['mini_admin_users_list'];
+check(
+    'Task8 admin_users_list explicit-column SELECT, q/phone/uuid/target lookups folded in',
+    strpos($usersListSrc, 'SELECT id, username, Balance, agent, User_Status, number, register FROM user') !== false
+    && strpos($usersListSrc, 'SELECT * FROM user') === false
+    && strpos($usersListSrc, 'username LIKE :q_name') !== false
+    && strpos($usersListSrc, 'id LIKE :q_id') !== false
+    && strpos($usersListSrc, "ESCAPE '!'") !== false
+    && strpos($usersListSrc, 'number = :phone') !== false
+    && strpos($usersListSrc, 'SELECT DISTINCT id_user FROM invoice WHERE uuid = :uuid') !== false
+    && strpos($usersListSrc, 'id = :target_user_id') !== false
+);
+check(
+    'Task8 admin_users_list validates target_user_id positivity server-side (422 invalid on negative)',
+    strpos($usersListSrc, "\$targetUserId = mini_scalar_int(\$data, 'target_user_id', 0);") !== false
+    && strpos($usersListSrc, 'if ($targetUserId < 0)') !== false
+    && strpos($usersListSrc, 'http_response_code(422)') !== false
+    && strpos($usersListSrc, "'invalid'") !== false
+);
+check(
+    'Task8 admin_users_list paging clamped via mini_history_pagination 10/50 with total/page/pages obj and summary builder',
+    strpos($usersListSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($usersListSrc, "'items' => \$items") !== false
+    && strpos($usersListSrc, "'total' => \$total") !== false
+    && strpos($usersListSrc, "'page' => \$page") !== false
+    && strpos($usersListSrc, "'pages' => \$pages") !== false
+    && strpos($usersListSrc, 'mini_admin_user_summary($row)') !== false
+);
+$userDetailSrc = $task8HandlerSrcs['mini_admin_user_detail'];
+check(
+    'Task8 admin_user_detail requires positive target_user_id (422 invalid), explicit detail SELECT, 404 not_found, detail DTO obj',
+    strpos($userDetailSrc, "\$targetUserId = mini_scalar_int(\$data, 'target_user_id', 0);") !== false
+    && strpos($userDetailSrc, 'if ($targetUserId <= 0)') !== false
+    && strpos($userDetailSrc, 'http_response_code(422)') !== false
+    && strpos($userDetailSrc, "'invalid'") !== false
+    && strpos($userDetailSrc, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc FROM user') !== false
+    && strpos($userDetailSrc, 'http_response_code(404)') !== false
+    && strpos($userDetailSrc, "'not_found'") !== false
+    && strpos($userDetailSrc, "'obj' => mini_admin_user_detail_dto(\$row)") !== false
+);
+$userPaymentsSrc = $task8HandlerSrcs['mini_admin_user_payments'];
+check(
+    'Task8 admin_user_payments positive target + 404 existence, main-bot scope, explicit receipt SELECT, paging and receipt builder',
+    strpos($userPaymentsSrc, 'if ($targetUserId <= 0)') !== false
+    && strpos($userPaymentsSrc, 'SELECT id FROM user WHERE id = :target_user_id LIMIT 1') !== false
+    && strpos($userPaymentsSrc, 'http_response_code(404)') !== false
+    && strpos($userPaymentsSrc, "'not_found'") !== false
+    && strpos($userPaymentsSrc, "(bottype IS NULL OR bottype = '')") !== false
+    && strpos($userPaymentsSrc, 'SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice FROM Payment_report') !== false
+    && strpos($userPaymentsSrc, 'ORDER BY id DESC') !== false
+    && strpos($userPaymentsSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($userPaymentsSrc, "'items' => \$items") !== false
+    && strpos($userPaymentsSrc, "'total' => \$total") !== false
+    && strpos($userPaymentsSrc, "'pages' => \$pages") !== false
+    && strpos($userPaymentsSrc, 'mini_admin_receipt_summary($row)') !== false
+);
+$balanceLogSrc = $task8HandlerSrcs['mini_admin_user_balance_log'];
+check(
+    'Task8 admin_user_balance_log positive target + 404 existence, explicit BalanceLog SELECT id DESC, paging and balance item builder',
+    strpos($balanceLogSrc, 'if ($targetUserId <= 0)') !== false
+    && strpos($balanceLogSrc, 'SELECT id FROM user WHERE id = :target_user_id LIMIT 1') !== false
+    && strpos($balanceLogSrc, 'http_response_code(404)') !== false
+    && strpos($balanceLogSrc, "'not_found'") !== false
+    && strpos($balanceLogSrc, 'SELECT created_at, amount, balance_before, balance_after, source, reason, actor_id, ref_id FROM BalanceLog') !== false
+    && strpos($balanceLogSrc, 'ORDER BY id DESC') !== false
+    && strpos($balanceLogSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($balanceLogSrc, "'items' => \$items") !== false
+    && strpos($balanceLogSrc, "'total' => \$total") !== false
+    && strpos($balanceLogSrc, "'pages' => \$pages") !== false
+    && strpos($balanceLogSrc, 'mini_admin_balance_log_item($row)') !== false
+);
+$task8Dispatch = [
+    'admin_users_list' => 'mini_admin_users_list',
+    'admin_user_detail' => 'mini_admin_user_detail',
+    'admin_user_payments' => 'mini_admin_user_payments',
+    'admin_user_balance_log' => 'mini_admin_user_balance_log',
+];
+foreach ($task8Dispatch as $task8Action => $task8Fn) {
+    check(
+        "Task8 dispatch {$task8Action} registered",
+        strpos($miniapp, "'{$task8Action}' => {$task8Fn}(\$data, \$method)") !== false
+    );
+}
+check(
+    'Task8 four admin user actions absent from MINIAPP_PUBLIC_ACTIONS (no admin_ in public list)',
+    $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_users_list') === false
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
