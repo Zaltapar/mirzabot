@@ -24,6 +24,7 @@ $miniappFeatures = json_encode([
     'channel_check' => true,
     'usertest' => true,
     'delete_service' => false,
+    'auto_renew' => false,
 ]);
 
 return [

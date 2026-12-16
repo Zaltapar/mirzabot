@@ -96,6 +96,9 @@ export interface ServiceDetail {
   last_subscription_update: string | null
   online_at: string
   service_output: ServiceConfig[]
+  /** Public shop identifier of the panel (marzban_panel.code_panel). */
+  panel_id: string
+  auto_renew: AutoRenewState
 }
 
 export interface FeatureStatus {
@@ -104,6 +107,8 @@ export interface FeatureStatus {
   report_issue: boolean
   delete_expired: boolean
   delete_service: boolean
+  /** Auto-renew feature flag; the card can still render when the DTO says enabled. */
+  auto_renew: boolean
   change_link: boolean
   ticket_status: boolean
   channel_check: boolean
@@ -306,6 +311,82 @@ export interface TestAccountResult {
   username: string
   subscription_url: string
   configs: unknown[]
+}
+
+// ---------------------------------------------------------------------------
+// Auto-renew (auto_extend_* actions in api/miniapp.php)
+// ---------------------------------------------------------------------------
+
+/** Resolved mode the backend reports for a stored auto-renew spec. */
+export type AutoRenewMode = 'product' | 'volume_days'
+
+/** Why a service cannot auto-renew (null when it can). */
+export type AutoRenewReason = 'unsupported_type' | 'extend_off' | 'test_service'
+
+/**
+ * Explicit allow-list DTO of the service detail and the set/off responses:
+ * 17 fields, mirroring mini_auto_renew_dto() exactly.
+ */
+export interface AutoRenewState {
+  /** The deployment's auto_renew feature flag. */
+  flag: boolean
+  eligible: boolean
+  reason: AutoRenewReason | null
+  enabled: boolean
+  mode: AutoRenewMode | null
+  /** True for a custom-volume service; volume/days is offered only then. */
+  custom_volume: boolean
+  volume_gb: number | null
+  days: number | null
+  product_id: string | null
+  product_name: string | null
+  /** Reserved spec price; null when no spec is stored. */
+  price: number | null
+  renew_at_any_price: boolean
+  retries: number
+  attempts: number
+  last_attempt_at: number
+  max_retries: number
+  default_retries: number
+}
+
+/**
+ * Setup-sheet input. `months` is a filter only: the chosen plan sends
+ * productId + months and the backend stores the product spec.
+ */
+export interface AutoRenewSpec {
+  mode: AutoRenewMode | 'months'
+  volumeGb?: number
+  days?: number
+  months?: number
+  productId?: string
+}
+
+/**
+ * auto_extend_preview response. Its spec is the response mapping of the
+ * stored cron keys, so product_id/product_name/volume_gb/days may be null.
+ */
+export interface AutoRenewPreview {
+  price: number
+  balance: number
+  sufficient: boolean
+  mode: AutoRenewMode
+  spec: {
+    product_id: string | null
+    product_name: string | null
+    volume_gb: number | null
+    days: number | null
+  }
+  max_retries: number
+  default_retries: number
+}
+
+/** auto_extend_set response: the fresh DTO plus the priced/sufficiency line. */
+export interface AutoRenewSetResult {
+  auto_renew: AutoRenewState
+  price: number
+  balance: number
+  sufficient: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -514,9 +595,29 @@ export interface AdminServiceSummary {
   note: string
 }
 
+/**
+ * Read-only auto-renew state on the admin service detail: an explicit
+ * allow-list mirror of mini_admin_service_detail_dto() (no panel secrets).
+ */
+export interface AdminServiceAutoExtend {
+  enabled: boolean
+  spec: {
+    volume_gb: number | null
+    days: number | null
+    product_id: string
+    product_name: string
+    price: number | null
+    renew_at_any_price: boolean
+  }
+  retries: number
+  attempts: number
+  last_attempt_at: number
+}
+
 export interface AdminServiceDetail extends AdminServiceSummary {
   volume: string
   service_time: string
+  auto_extend: AdminServiceAutoExtend
 }
 
 export interface AdminRemoveRequestSummary {

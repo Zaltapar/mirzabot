@@ -67,6 +67,36 @@ const state = {
   deleteServiceEnabled: false,
   deleteServiceRequests: [],
   deleteServiceMismatches: [],
+  autoRenewEnabled: true,
+  autoRenewOn: false,
+  autoRenewRequests: [],
+}
+
+/**
+ * 17-field auto-renew DTO mirroring mini_auto_renew_dto(): the service detail
+ * and the set/off responses all carry the same allow-list shape.
+ */
+function autoRenewPayload(overrides = {}) {
+  return {
+    flag: state.autoRenewEnabled,
+    eligible: true,
+    reason: null,
+    enabled: false,
+    mode: null,
+    custom_volume: true,
+    volume_gb: null,
+    days: null,
+    product_id: null,
+    product_name: null,
+    price: null,
+    renew_at_any_price: true,
+    retries: 1,
+    attempts: 0,
+    last_attempt_at: 0,
+    max_retries: 2,
+    default_retries: 1,
+    ...overrides,
+  }
 }
 
 /** Simulated server page size (the real handler caps at 10). */
@@ -85,6 +115,9 @@ function servicePayload(username) {
       last_subscription_update: null,
       online_at: 'offline',
       service_output: [{ type: 'link', value: 'https://sub.example.com/trial' }],
+      panel_id: 'panel-1',
+      // Minimal DTO: the card gate must tolerate a partial auto_renew object.
+      auto_renew: { flag: false, eligible: false, enabled: false },
     }
   }
   if (!state.usernames.includes(username)) return null
@@ -109,6 +142,11 @@ function servicePayload(username) {
     last_subscription_update: isBeta ? null : '1403/09/01 12:00:00',
     online_at: isBeta ? 'offline' : 'online',
     service_output: output,
+    panel_id: 'panel-1',
+    auto_renew: autoRenewPayload({
+      // Only alpha's renewal is enabled in this mock, after auto_extend_set.
+      enabled: state.autoRenewOn && username === 'alpha',
+    }),
   }
 }
 
@@ -162,6 +200,7 @@ function handleAction(action, params) {
           report_issue: true,
           delete_expired: true,
           delete_service: state.deleteServiceEnabled,
+          auto_renew: state.autoRenewEnabled,
           change_link: true,
           ticket_status: true,
           channel_check: true,
@@ -232,6 +271,71 @@ function handleAction(action, params) {
       state.usernames = state.usernames.filter((item) => item !== username)
       return { status: true, msg: 'Successful', obj: { panel_removed: true } }
     }
+    case 'custom_price':
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: { price: 45000, traffic_min: 1, traffic_max: 100, time_min: 1, time_max: 90 },
+      }
+    case 'services':
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: [
+          {
+            id: 'p1',
+            name: '30G / 30d',
+            description: '',
+            price: 45000,
+            traffic_gb: 30,
+            time_days: 30,
+            category_id: null,
+            country_id: 'panel-1',
+            time_range_id: 1,
+          },
+        ],
+      }
+    case 'auto_extend_preview':
+      state.autoRenewRequests.push({ action, ...params })
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: {
+          price: 45000,
+          balance: 125000,
+          sufficient: true,
+          mode: 'product',
+          spec: { product_id: 'p1', product_name: '30G / 30d', volume_gb: 30, days: 30 },
+          max_retries: 2,
+          default_retries: 1,
+        },
+      }
+    case 'auto_extend_set':
+      state.autoRenewRequests.push({ action, ...params })
+      state.autoRenewOn = true
+      return {
+        status: true,
+        msg: 'Successful',
+        obj: {
+          auto_renew: autoRenewPayload({
+            // The real set re-reads the row: the stored spec is what the
+            // summary and the reopened sheet prefill from.
+            enabled: true,
+            mode: 'volume_days',
+            volume_gb: 30,
+            days: 30,
+            price: 45000,
+            retries: 2,
+          }),
+          price: 45000,
+          balance: 125000,
+          sufficient: true,
+        },
+      }
+    case 'auto_extend_off':
+      state.autoRenewRequests.push({ action, ...params })
+      state.autoRenewOn = false
+      return { status: true, msg: 'Successful', obj: { auto_renew: autoRenewPayload({ enabled: false }) } }
     case 'report_issue':
       state.reports.push({ username: params.username, text: params.text })
       return { status: true, msg: 'Successful', obj: { ticket: 'ticket1234' } }
@@ -617,13 +721,13 @@ async function run() {
       await en.locator('a[href*="/services/alpha"]').click()
       await en.getByRole('heading', { name: 'Service details' }).waitFor()
 
-      const toggle = en.getByRole('switch')
+      const toggle = en.getByRole('switch', { name: 'Service status' })
       await toggle.waitFor()
       assert.equal(await toggle.getAttribute('aria-checked'), 'true')
       await toggle.click()
       await en.getByText('Service status updated', { exact: true }).waitFor()
-      await en.getByRole('switch').waitFor()
-      assert.equal(await en.getByRole('switch').getAttribute('aria-checked'), 'false')
+      await en.getByRole('switch', { name: 'Service status' }).waitFor()
+      assert.equal(await en.getByRole('switch', { name: 'Service status' }).getAttribute('aria-checked'), 'false')
 
       await en.getByRole('button', { name: 'Change' }).click()
       await en.locator('#service-note').fill('hello note')
@@ -702,13 +806,113 @@ async function run() {
       await fa.locator('a[href*="/services/gamma"]').click()
       await fa.getByRole('heading', { name: 'جزئیات سرویس' }).waitFor()
       assert.equal(await fa.evaluate(() => document.documentElement.dir), 'rtl')
-      assert.equal(await fa.getByRole('switch').count(), 1)
+      assert.equal(await fa.getByRole('switch', { name: 'وضعیت سرویس' }).count(), 1)
       const faHapp = fa.locator('a[href^="happ://"]')
       await faHapp.waitFor()
       assert.equal(await faHapp.locator('bdi').getAttribute('dir'), 'ltr', 'fa client labels must stay LTR')
       await snap(fa, 'detail-fa')
     })
     await faContext.close()
+
+    // ------------------------------------------------------------------
+    // auto-renew: card -> setup sheet -> preview -> set -> summary
+    // -> prefilled sheet -> off
+    // ------------------------------------------------------------------
+    const { context: arContext, page: ar } = await openContext('en')
+    await ar.goto(`${BASE_URL}/services`)
+
+    await step('auto-renew: switch opens the sheet, previews and enables the spec', async () => {
+      await ar.locator('a[href*="/services/alpha"]').first().click()
+      await ar.getByRole('heading', { name: 'Service details' }).waitFor()
+      await ar.getByText('Auto-renew', { exact: true }).waitFor()
+      const autoSwitch = ar.getByRole('switch', { name: 'Auto-renew' })
+      assert.equal(await autoSwitch.getAttribute('aria-checked'), 'false', 'card must start disabled')
+      await autoSwitch.click()
+
+      const sheet = ar.getByRole('dialog')
+      await sheet.waitFor()
+      await sheet.getByText('1/3', { exact: false }).waitFor()
+      await ar.locator('#auto-renew-volume').fill('30')
+      await ar.locator('#auto-renew-days').fill('30')
+      // Bounds come from custom_price keyed by the DTO panel_id.
+      await sheet.getByText('max 100 GB', { exact: false }).waitFor()
+      await sheet.getByRole('button', { name: 'Next' }).click()
+
+      // Step 2 previews on entry: price + wallet from auto_extend_preview.
+      await sheet.getByText('Price now', { exact: true }).waitFor()
+      await sheet.getByText('45,000', { exact: false }).waitFor()
+      assert.equal(
+        await sheet.getByRole('button', { name: '1', exact: true }).getAttribute('aria-pressed'),
+        'true',
+        'retry budget must default to 1',
+      )
+      await sheet.getByRole('button', { name: '2', exact: true }).click()
+      await sheet.getByRole('button', { name: 'Next' }).click()
+
+      await sheet.getByText('3/3', { exact: false }).waitFor()
+      await sheet.getByText('30G / 30d', { exact: false }).waitFor()
+      await sheet.getByRole('button', { name: 'Enable auto-renew' }).click()
+      await ar.getByText('Auto-renew enabled', { exact: true }).waitFor()
+
+      const set = state.autoRenewRequests.find((request) => request.action === 'auto_extend_set')
+      assert.ok(set, 'auto_extend_set was not called')
+      assert.equal(set.username, 'alpha')
+      assert.equal(set.id_invoice, INVOICES.alpha.id_invoice)
+      assert.equal(set.mode, 'volume_days')
+      assert.equal(Number(set.volume_gb), 30)
+      assert.equal(Number(set.days), 30)
+      assert.equal(set.renew_at_any_price, true)
+      assert.equal(Number(set.retries), 2)
+      assert.ok(
+        typeof set.idempotency_key === 'string' && set.idempotency_key.trim(),
+        'set must send an idempotency key',
+      )
+      const preview = state.autoRenewRequests.find((request) => request.action === 'auto_extend_preview')
+      assert.ok(preview, 'auto_extend_preview was not called')
+      assert.equal(preview.mode, 'volume_days')
+      assert.ok(
+        state.requests.some(
+          (request) => request.action === 'custom_price' && request.params.country_id === 'panel-1',
+        ),
+        'custom_price not keyed by the DTO panel_id',
+      )
+    })
+
+    await step('auto-renew: summary reopens the prefilled sheet and the switch disables it', async () => {
+      await ar.getByRole('button', { name: /30 GB \/ 30 days/ }).click()
+      const sheet = ar.getByRole('dialog')
+      await sheet.waitFor()
+      assert.equal(await ar.locator('#auto-renew-volume').inputValue(), '30', 'sheet must prefill the stored volume')
+      assert.equal(await ar.locator('#auto-renew-days').inputValue(), '30', 'sheet must prefill the stored days')
+      await sheet.getByRole('button', { name: 'Next' }).click()
+      assert.equal(
+        await sheet.getByRole('button', { name: '2', exact: true }).getAttribute('aria-pressed'),
+        'true',
+        'sheet must prefill the stored retry budget',
+      )
+      assert.equal(
+        await sheet.getByRole('switch', { name: 'Renew even if the price rises' }).getAttribute('aria-checked'),
+        'true',
+        'sheet must prefill the stored price policy',
+      )
+      await ar.keyboard.press('Escape')
+      await sheet.waitFor({ state: 'detached' })
+
+      const autoSwitch = ar.getByRole('switch', { name: 'Auto-renew' })
+      assert.equal(await autoSwitch.getAttribute('aria-checked'), 'true')
+      await autoSwitch.click()
+      await ar.getByText('Auto-renew disabled', { exact: true }).waitFor()
+      const off = state.autoRenewRequests.find((request) => request.action === 'auto_extend_off')
+      assert.ok(off, 'auto_extend_off was not called')
+      assert.equal(off.username, 'alpha')
+      assert.equal(off.id_invoice, INVOICES.alpha.id_invoice)
+      assert.ok(
+        typeof off.idempotency_key === 'string' && off.idempotency_key.trim(),
+        'off must send an idempotency key',
+      )
+      await snap(ar, 'auto-renew-off-en')
+    })
+    await arContext.close()
 
     // ------------------------------------------------------------------
     // delete_service (feature flag on): verbatim hex id_invoice token

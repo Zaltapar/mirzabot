@@ -62,6 +62,14 @@ check('short callback_data is untouched', mirzaShortenCallbackData('confirmseriv
 $exactly64 = str_repeat('a', 64);
 check('64-byte callback_data is untouched', mirzaShortenCallbackData($exactly64), $exactly64);
 
+$rmvconfLong = 'rmvconf-' . str_repeat('a', 60);
+$rmvconfToken = mirzaShortenCallbackData($rmvconfLong);
+check('rmvconf long payload becomes an 18-byte token', strlen($rmvconfToken), 18);
+check('rmvconf token round-trips', mirzaResolveCallbackData($rmvconfToken), $rmvconfLong);
+$removeautoLong = 'removeauto-' . str_repeat('b', 60);
+$removeautoToken = mirzaShortenCallbackData($removeautoLong);
+check('removeauto token round-trips', mirzaResolveCallbackData($removeautoToken), $removeautoLong);
+
 $long = 'serviceextendselects-' . str_repeat('u', 60);
 $token = mirzaShortenCallbackData($long);
 check('65+ byte payload becomes an 18-byte token', strlen($token), 18);

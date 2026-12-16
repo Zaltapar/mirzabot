@@ -27,6 +27,8 @@ import { toast } from 'sonner'
 
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
+import { AutoRenewCard } from '../components/service/auto-renew-card'
+import { AutoRenewSheet } from '../components/service/auto-renew-sheet'
 import { ConfirmSheet } from '../components/service/confirm-sheet'
 import { ExtraPurchaseSheet } from '../components/service/extra-purchase-sheet'
 import { NoteSheet } from '../components/service/note-sheet'
@@ -43,11 +45,12 @@ import { formatNumber, formatTraffic, localizeDigits } from '../lib/format'
 import { useI18n, type TranslationKey } from '../lib/i18n'
 import { daysLeftFromExpire } from '../lib/jalali'
 import { discountedPrice } from '../lib/pricing'
-import { queryKeys, useExtraOptions, useFeatureStatus, useInvoices, useInvoicesInfinite, useService } from '../lib/queries'
+import { queryKeys, useExtraOptions, useFeatureStatus, useInvoices, useInvoicesInfinite, useService, useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import {
   deleteExpiredService,
   deleteService,
+  disableAutoRenew,
   editServiceNote,
   guardReportText,
   guardUsername,
@@ -115,6 +118,7 @@ export function ServiceDetailScreen() {
 
   const service = useService(username, ready)
   const features = useFeatureStatus(ready)
+  const userInfo = useUserInfo(ready)
   const invoices = useInvoicesInfinite(ready, '')
   const extraOptions = useExtraOptions(username, ready)
 
@@ -148,6 +152,7 @@ export function ServiceDetailScreen() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
   const [extraType, setExtraType] = useState<'volume' | 'time' | null>(null)
+  const [autoRenewOpen, setAutoRenewOpen] = useState(false)
   const [revealedPasswords, setRevealedPasswords] = useState<Record<number, boolean>>({})
 
   const data: ServiceDetail | undefined = service.data
@@ -310,6 +315,17 @@ export function ServiceDetailScreen() {
       void queryClient.invalidateQueries({ queryKey: ['invoices'] })
       void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
       navigate('/services', { replace: true })
+    },
+    onError: showError,
+  })
+
+  const autoRenewOff = useMutation({
+    mutationFn: () => disableAutoRenew(username, invoice?.id_invoice ?? data?.id_invoice),
+    onSuccess: () => {
+      haptic.notification('success')
+      toast.success(t('service.autoRenewOffToast'))
+      void queryClient.invalidateQueries({ queryKey: queryKeys.service(username) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
     },
     onError: showError,
   })
@@ -642,6 +658,17 @@ export function ServiceDetailScreen() {
             </CardContent>
           </Card>
 
+          {data.auto_renew?.enabled || (data.auto_renew?.flag && data.auto_renew?.eligible) ? (
+            <AutoRenewCard
+              state={data.auto_renew}
+              balance={Number(userInfo.data?.balance ?? 0) || 0}
+              offPending={autoRenewOff.isPending}
+              onEnable={() => setAutoRenewOpen(true)}
+              onEdit={() => setAutoRenewOpen(true)}
+              onDisable={() => autoRenewOff.mutate()}
+            />
+          ) : null}
+
           {configs.length > 0 ? (
             <Card>
               <CardHeader>
@@ -861,6 +888,25 @@ export function ServiceDetailScreen() {
           pending={report.isPending}
           onClose={() => setReportOpen(false)}
           onSubmit={(text) => report.mutate(text)}
+        />
+      ) : null}
+
+      {autoRenewOpen && data ? (
+        <AutoRenewSheet
+          open
+          username={username}
+          idInvoice={invoice?.id_invoice ?? data.id_invoice}
+          panelId={data.panel_id}
+          initial={data.auto_renew}
+          onClose={() => setAutoRenewOpen(false)}
+          onSaved={(state) => {
+            haptic.notification('success')
+            toast.success(t('service.autoRenewOnToast'))
+            queryClient.setQueryData<ServiceDetail>(queryKeys.service(username), (old) =>
+              old ? { ...old, auto_renew: state } : old,
+            )
+            void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
+          }}
         />
       ) : null}
     </Page>

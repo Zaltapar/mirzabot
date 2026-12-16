@@ -1,6 +1,10 @@
 import { ApiError, action, type ActionOptions, type ActionParams } from './api'
 import { persistentIdempotencyKey } from './idempotency'
 import type {
+  AutoRenewPreview,
+  AutoRenewSetResult,
+  AutoRenewSpec,
+  AutoRenewState,
   ChangeLinkResult,
   DeleteExpiredResult,
   EditNoteResult,
@@ -127,6 +131,94 @@ export async function deleteService(
       : persistentIdempotencyKey('service-delete', `${clean}:${invoiceId}`)
   const response = await action<DeleteExpiredResult>(
     'delete_service',
+    { username: clean, id_invoice: invoiceId, idempotency_key: key },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/**
+ * Maps a setup-sheet spec to the auto_extend_* request fields. `months` is a
+ * filter only: the backend resolves the product and stores the product spec.
+ */
+export function autoRenewSpecParams(spec: AutoRenewSpec): ActionParams {
+  if (spec.mode === 'volume_days') {
+    return { mode: 'volume_days', volume_gb: spec.volumeGb ?? 0, days: spec.days ?? 0 }
+  }
+  if (spec.mode === 'months') {
+    return { mode: 'months', months: spec.months ?? 0, product_id: spec.productId ?? '' }
+  }
+  return { mode: 'product', product_id: spec.productId ?? '' }
+}
+
+/** Read-only price/sufficiency preview for a spec; writes nothing. */
+export async function previewAutoRenew(
+  username: unknown,
+  idInvoice: unknown,
+  spec: AutoRenewSpec,
+): Promise<AutoRenewPreview> {
+  const clean = requireUsername(username)
+  const invoiceId = requireInvoiceId(idInvoice)
+  const response = await action<AutoRenewPreview>('auto_extend_preview', {
+    username: clean,
+    id_invoice: invoiceId,
+    ...autoRenewSpecParams(spec),
+  })
+  return response.obj
+}
+
+/**
+ * Enables auto-renew for an owned service. The key is optional (R7) like
+ * deleteService: a caller retrying the same attempt passes its stored key,
+ * otherwise the persistent helper reuses one key per payload intent.
+ */
+export async function setAutoRenew(
+  username: unknown,
+  idInvoice: unknown,
+  spec: AutoRenewSpec,
+  renewAtAnyPrice: boolean,
+  retries: 0 | 1 | 2,
+  idempotencyKey?: string,
+): Promise<AutoRenewSetResult> {
+  const clean = requireUsername(username)
+  const invoiceId = requireInvoiceId(idInvoice)
+  const key =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim()
+      ? idempotencyKey.trim()
+      : persistentIdempotencyKey('auto-renew-set', `${clean}:${invoiceId}:${JSON.stringify(spec)}:${renewAtAnyPrice ? 1 : 0}:${retries}`)
+  const response = await action<AutoRenewSetResult>(
+    'auto_extend_set',
+    {
+      username: clean,
+      id_invoice: invoiceId,
+      ...autoRenewSpecParams(spec),
+      renew_at_any_price: renewAtAnyPrice,
+      retries,
+      idempotency_key: key,
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/**
+ * Stops auto-renew. Works even when the feature flag is off (the server has no
+ * flag/status/panel gate here), so the key follows the same optional R7
+ * pattern as setAutoRenew.
+ */
+export async function disableAutoRenew(
+  username: unknown,
+  idInvoice: unknown,
+  idempotencyKey?: string,
+): Promise<{ auto_renew: AutoRenewState }> {
+  const clean = requireUsername(username)
+  const invoiceId = requireInvoiceId(idInvoice)
+  const key =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim()
+      ? idempotencyKey.trim()
+      : persistentIdempotencyKey('auto-renew-off', `${clean}:${invoiceId}`)
+  const response = await action<{ auto_renew: AutoRenewState }>(
+    'auto_extend_off',
     { username: clean, id_invoice: invoiceId, idempotency_key: key },
     { method: 'POST' },
   )

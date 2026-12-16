@@ -45,6 +45,11 @@ if ($method == "GET") {
         'gateway_name' => isset($_GET['gateway_name']) && is_string($_GET['gateway_name']) ? $_GET['gateway_name'] : '',
         'lang' => isset($_GET['lang']) && is_string($_GET['lang']) ? $_GET['lang'] : '',
         'phone' => isset($_GET['phone']) && is_string($_GET['phone']) ? $_GET['phone'] : '',
+        'mode' => isset($_GET['mode']) && is_string($_GET['mode']) ? $_GET['mode'] : '',
+        'volume_gb' => isset($_GET['volume_gb']) && is_numeric($_GET['volume_gb']) ? (int) $_GET['volume_gb'] : 0,
+        'days' => isset($_GET['days']) && is_numeric($_GET['days']) ? (int) $_GET['days'] : 0,
+        'months' => isset($_GET['months']) && is_numeric($_GET['months']) ? (int) $_GET['months'] : 0,
+        'product_id' => isset($_GET['product_id']) && is_string($_GET['product_id']) ? $_GET['product_id'] : '',
         'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : ''
     );
 } elseif ($method == "POST") {
@@ -326,9 +331,67 @@ function mini_invoices(array $data, string $method): void
     ]);
 }
 
+/**
+ * Auto-renew state for the mini app service detail, as an explicit
+ * allow-list: no panel credentials, tokens or URLs ever reach the client.
+ * $userId is part of the contract so callers pass the authenticated user id
+ * explicitly; the DTO itself reads only the given invoice/panel/user rows.
+ */
+function mini_auto_renew_dto(array $invoice, ?array $panel, array $usercheck, string $userId, array $features, array $labels = []): array
+{
+    global $pdo;
+    $spec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
+    $spec = is_array($spec) ? $spec : [];
+    $enabled = (string) ($invoice['auto_extend'] ?? '0') === '1';
+    $reason = autoExtendUnsupportedReason($invoice, $panel, $labels);
+    $reason = in_array($reason, ['unsupported_type', 'extend_off', 'test_service'], true) ? $reason : null;
+    $code = trim((string) ($spec['code_product'] ?? ''));
+    $isCustomCode = in_array($code, ['customvolume', 'custom_volume'], true);
+    // Mode mirrors the cron's resolution order (autoExtendResolveProduct): a
+    // resolvable stored product wins, then stored volume/days. When the stored
+    // product no longer resolves the cron falls back to volume/days, so the
+    // product mode reported here is an approximation for that edge case.
+    $agent = (string) ($usercheck['agent'] ?? 'f');
+    $panelName = (string) ($panel['name_panel'] ?? '');
+    $codeResolves = false;
+    if ($code !== '' && !$isCustomCode && $panelName !== '') {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM product WHERE code_product = ? AND (Location = ? OR Location = '/all') AND (agent = ? OR agent = 'all') AND one_buy_status != '1' AND status_product != 'disable'");
+        $stmt->execute([$code, $panelName, $agent]);
+        $codeResolves = (int) $stmt->fetchColumn() > 0;
+    }
+    if ($codeResolves) {
+        $mode = 'product';
+    } elseif (isset($spec['volume'])) {
+        $mode = 'volume_days';
+    } elseif ($code !== '' && !$isCustomCode) {
+        $mode = 'product'; // approximation: the cron may fall back to volume/days
+    } else {
+        $mode = null;
+    }
+    return [
+        'flag' => ($features['auto_renew'] ?? false) === true,
+        'eligible' => $reason === null,
+        'reason' => $reason,
+        'enabled' => $enabled,
+        'mode' => $mode,
+        'custom_volume' => autoExtendCustomVolumeService($invoice, $labels),
+        'volume_gb' => isset($spec['volume']) ? (int) $spec['volume'] : null,
+        'days' => isset($spec['days']) ? (int) $spec['days'] : null,
+        'product_id' => isset($spec['code_product']) ? (string) $spec['code_product'] : null,
+        'product_name' => isset($spec['name_product']) ? (string) $spec['name_product'] : null,
+        'price' => isset($spec['price']) ? (int) $spec['price'] : null,
+        'renew_at_any_price' => !isset($spec['price_lock']) || (int) $spec['price_lock'] === 1,
+        'retries' => autoExtendRetryLimit($invoice),
+        'attempts' => (int) ($invoice['auto_extend_attempts'] ?? 0),
+        'last_attempt_at' => (int) ($invoice['auto_extend_last_attempt'] ?? 0),
+        'max_retries' => AUTOEXTEND_MAX_RETRIES,
+        'default_retries' => AUTOEXTEND_DEFAULT_RETRIES,
+    ];
+}
+
 function mini_service(array $data, string $method): void
 {
-    global $pdo, $textbotlang, $ManagePanel;
+    global $pdo, $textbotlang, $ManagePanel, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -338,6 +401,7 @@ function mini_service(array $data, string $method): void
         return;
     }
     $user_id = $data['user_id'];
+    $features = mini_feature_values();
     $username = mini_scalar_str($data, 'username');
     $stmt = $pdo->prepare("SELECT * FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') AND username = :username");
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_INT);
@@ -436,6 +500,8 @@ function mini_service(array $data, string $method): void
                 'expiration_time' => $expirationDate,
                 'last_subscription_update' => $lastupdate,
                 'online_at' => $lastonline,
+                'panel_id' => (string) $panel['code_panel'],
+                'auto_renew' => mini_auto_renew_dto($invoice, $panel, $usercheck, (string) $data['user_id'], $features, $textbotlang),
                 'service_output' => $config
             ),
         ]);
@@ -2273,6 +2339,313 @@ function mini_renew(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * Shared validator for the auto-renew preview and set actions (spec §B.4
+ * steps 3-8 and 10). Performs the ownership and panel lookups itself and
+ * returns them so the caller does not repeat them. Policy fields (price lock,
+ * retries) are set-only and validated by the caller, so $isSet only records
+ * the caller's intent.
+ *
+ * @param bool $isSet The caller will persist the resolved spec (set) or not (preview).
+ * @return array{ok:bool,http:int,msg:string,reason:?string,mode:?string,price:float,spec:array,invoiceId:string,panel:array}
+ */
+function mini_auto_extend_resolve(array $data, array $usercheck, bool $isSet, array $labels): array
+{
+    global $pdo;
+
+    $err = static function (int $http, string $msg, ?string $reason = null): array {
+        return ['ok' => false, 'http' => $http, 'msg' => $msg, 'reason' => $reason, 'mode' => null, 'price' => 0.0, 'spec' => [], 'invoiceId' => '', 'panel' => []];
+    };
+
+    $username = mini_scalar_str($data, 'username');
+    $idInvoice = trim(mini_scalar_str($data, 'id_invoice'));
+    if ($username === '' || $idInvoice === '') {
+        return $err(422, 'invalid');
+    }
+
+    $invoice = mini_owns_service((string) $data['user_id'], $username);
+    if (!$invoice || (string) $invoice['id_invoice'] !== $idInvoice) {
+        return $err(404, 'Service Not Found');
+    }
+
+    $norm = strtolower(trim((string) ($invoice['Status'] ?? '')));
+    if (!in_array($norm, ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true)) {
+        return $err(409, 'Service cannot be auto-renewed in its current state');
+    }
+
+    $panelName = (string) $invoice['Service_location'];
+    $panel = select("marzban_panel", "*", "name_panel", $panelName, "select");
+    if (!$panel) {
+        return $err(404, 'Panel Not Found');
+    }
+    if (!mini_panel_visible($panel, $usercheck)) {
+        return $err(403, 'Panel unavailable');
+    }
+
+    $reason = autoExtendUnsupportedReason($invoice, $panel, $labels);
+    if ($reason !== null) {
+        return $err($reason === 'panel_missing' ? 404 : 422, $reason === 'panel_missing' ? 'Panel Not Found' : 'auto_renew_unsupported', $reason);
+    }
+
+    // Caller context: the agent key prices the panel and scopes the product
+    // query, exactly like the cron's $user['agent'].
+    $agent = (string) ($usercheck['agent'] ?? 'f');
+    // Mode input mapping: the two plan branches resolve to the stored
+    // 'product' mode, the custom branch to 'volume_days'.
+    $modeInput = strtolower(trim(mini_scalar_str($data, 'mode')));
+    $mode = null;
+    $spec = [];
+    $row = null;
+    $volume = 0;
+    $days = 0;
+    if ($modeInput === 'volume_days') {
+        if (!autoExtendCustomVolumeService($invoice, $labels)) {
+            return $err(422, 'invalid');
+        }
+        $volume = mini_scalar_int($data, 'volume_gb');
+        $days = mini_scalar_int($data, 'days');
+        $mainvolume = (int) panelAgentValue($panel['mainvolume'] ?? '', $agent);
+        $maxvolume = (int) panelAgentValue($panel['maxvolume'] ?? '', $agent);
+        $maintime = (int) panelAgentValue($panel['maintime'] ?? '', $agent);
+        $maxtime = (int) panelAgentValue($panel['maxtime'] ?? '', $agent);
+        if ($volume <= 0 || $days <= 0 || $volume < $mainvolume || $volume > $maxvolume || $days < $maintime || $days > $maxtime) {
+            return $err(422, 'invalid');
+        }
+        $spec = ['volume' => $volume, 'days' => $days];
+        $mode = 'volume_days';
+    } elseif ($modeInput === 'months' || $modeInput === 'product') {
+        $productId = mini_scalar_str($data, 'product_id');
+        $months = 0;
+        if ($modeInput === 'months') {
+            // months is a filter only: it is never stored in the spec.
+            $months = mini_scalar_int($data, 'months');
+            if ($months <= 0 || $productId === '') {
+                return $err(422, 'invalid');
+            }
+        } elseif ($productId === '') {
+            return $err(422, 'invalid');
+        }
+        // The cron's product filters, so the picker, preview and renewal agree.
+        $productSql = "SELECT * FROM product WHERE code_product = ? AND (Location = ? OR Location = '/all') AND (agent = ? OR agent = 'all') AND one_buy_status != '1' AND status_product != 'disable'";
+        $productArgs = [$productId, $panelName, $agent];
+        if ($months > 0) {
+            $productSql .= " AND Service_time = ?";
+            $productArgs[] = $months;
+        }
+        $stmt = $pdo->prepare($productSql . " LIMIT 1");
+        $stmt->execute($productArgs);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return $err(422, 'invalid');
+        }
+        $hide = json_decode((string) ($row['hide_panel'] ?? ''), true);
+        if (is_array($hide) && in_array($panel['name_panel'], $hide)) {
+            return $err(422, 'invalid');
+        }
+        // One spec shape for both plan branches; storage keys stay the
+        // cron's (code/name/volume/days), the preview response maps them.
+        $spec = [
+            'code_product' => $row['code_product'],
+            'name_product' => $row['name_product'],
+            'volume' => (int) $row['Volume_constraint'],
+            'days' => (int) $row['Service_time'],
+        ];
+        $mode = 'product';
+    } else {
+        return $err(422, 'invalid');
+    }
+
+    if ($mode === 'product') {
+        $price = autoExtendEffectivePrice((float) $row['price_product'], false, $usercheck['pricediscount'] ?? 0);
+    } else {
+        // The custom-volume helper already applies the global sale.
+        $base = autoExtendCustomPriceFromPanel($panel, $agent, $volume, $days);
+        if ($base === null) {
+            return $err(422, 'invalid');
+        }
+        $price = autoExtendEffectivePrice($base, true, $usercheck['pricediscount'] ?? 0);
+    }
+    if ($price <= 0) {
+        return $err(422, 'invalid');
+    }
+
+    return ['ok' => true, 'http' => 200, 'msg' => 'Successful', 'reason' => null, 'mode' => $mode, 'price' => $price, 'spec' => $spec, 'invoiceId' => (string) $invoice['id_invoice'], 'panel' => $panel];
+}
+
+function mini_auto_extend_preview(array $data, string $method): void
+{
+    global $textbotlang, $usercheck;
+
+    if ($method !== "GET") {
+        echo json_encode(['status' => false, 'msg' => "Method invalid; must be GET", 'obj' => []]);
+        return;
+    }
+    $features = mini_feature_values();
+    $labels = $textbotlang;
+    if (($features['auto_renew'] ?? false) !== true) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
+        return;
+    }
+    $resolved = mini_auto_extend_resolve($data, $usercheck, false, $labels);
+    if (!$resolved['ok']) {
+        http_response_code($resolved['http']);
+        echo json_encode(['status' => false, 'msg' => $resolved['msg'], 'obj' => $resolved['reason'] !== null ? ['reason' => $resolved['reason']] : []]);
+        return;
+    }
+    // Response mapping only: storage keeps the cron's keys.
+    $spec = $resolved['spec'];
+    $specOut = [
+        'product_id' => isset($spec['code_product']) ? (string) $spec['code_product'] : null,
+        'product_name' => isset($spec['name_product']) ? (string) $spec['name_product'] : null,
+        'volume_gb' => isset($spec['volume']) ? (int) $spec['volume'] : null,
+        'days' => isset($spec['days']) ? (int) $spec['days'] : null,
+    ];
+    $balance = (int) ($usercheck['Balance'] ?? 0);
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'price' => $resolved['price'],
+            'balance' => $balance,
+            'sufficient' => $balance >= $resolved['price'],
+            'mode' => $resolved['mode'],
+            'spec' => $specOut,
+            'max_retries' => AUTOEXTEND_MAX_RETRIES,
+            'default_retries' => AUTOEXTEND_DEFAULT_RETRIES,
+        ],
+    ]);
+}
+
+function mini_auto_extend_set(array $data, string $method): void
+{
+    global $pdo, $textbotlang, $usercheck;
+
+    if ($method !== "POST") {
+        echo json_encode(['status' => false, 'msg' => "Method invalid; must be POST", 'obj' => []]);
+        return;
+    }
+    $userId = (string) $data['user_id'];
+    $features = mini_feature_values();
+    $labels = $textbotlang;
+    $idemKey = mini_idempotency_key($data);
+    $idem = mini_idempotency_claim($pdo, $userId, 'auto_extend_set', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+    if (($features['auto_renew'] ?? false) !== true) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
+        return;
+    }
+    $resolved = mini_auto_extend_resolve($data, $usercheck, true, $labels);
+    if (!$resolved['ok']) {
+        http_response_code($resolved['http']);
+        echo json_encode(['status' => false, 'msg' => $resolved['msg'], 'obj' => $resolved['reason'] !== null ? ['reason' => $resolved['reason']] : []]);
+        return;
+    }
+    // Policy fields are set-only (steps 9 and 11).
+    $renewAtAnyPrice = $data['renew_at_any_price'] ?? null;
+    if (!is_bool($renewAtAnyPrice)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    // sanitize_recursive() stringifies JSON integers, so retries arrives as
+    // "0"/"1"/"2" on the normal path: accept those canonical strings (and real
+    // ints from internal callers), then normalize to int for the spec.
+    $retriesRaw = $data['retries'] ?? null;
+    if (is_string($retriesRaw) && ctype_digit($retriesRaw) && in_array($retriesRaw, ['0', '1', '2'], true)) {
+        $retries = (int) $retriesRaw;
+    } elseif (is_int($retriesRaw) && in_array($retriesRaw, [0, 1, 2], true)) {
+        $retries = $retriesRaw;
+    } else {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $price = (int) round($resolved['price']);
+    saveAutoExtendSpec($resolved['invoiceId'], $resolved['spec'], $price, $renewAtAnyPrice, $retries);
+    $fresh = select("invoice", "*", "id_invoice", $resolved['invoiceId'], "select");
+    if (!is_array($fresh) || $fresh === []) {
+        // The reservation is written even when the re-read fails: synthesize
+        // the saved row so a successful set never reports enabled:false.
+        $fallbackSpec = $resolved['spec'];
+        $fallbackSpec['price_lock'] = $renewAtAnyPrice ? 1 : 0;
+        $fallbackSpec['price'] = $price;
+        $fresh = [
+            'id_invoice' => $resolved['invoiceId'],
+            'auto_extend' => '1',
+            'auto_extend_spec' => json_encode($fallbackSpec, JSON_UNESCAPED_UNICODE),
+            'auto_extend_retries' => (string) $retries,
+            'auto_extend_attempts' => '0',
+        ];
+    }
+    $dto = mini_auto_renew_dto($fresh, $resolved['panel'], $usercheck, $userId, $features, $labels);
+    $balance = (int) ($usercheck['Balance'] ?? 0);
+    $responseJson = json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'auto_renew' => $dto,
+            'price' => $price,
+            'balance' => $balance,
+            'sufficient' => $balance >= $price,
+        ],
+    ]);
+    if ($responseJson !== false) {
+        mini_idempotency_store($pdo, $userId, 'auto_extend_set', $idemKey, $responseJson);
+    }
+    echo $responseJson;
+}
+
+function mini_auto_extend_off(array $data, string $method): void
+{
+    global $pdo, $textbotlang, $usercheck;
+
+    if ($method !== "POST") {
+        echo json_encode(['status' => false, 'msg' => "Method invalid; must be POST", 'obj' => []]);
+        return;
+    }
+    $userId = (string) $data['user_id'];
+    $features = mini_feature_values();
+    $labels = $textbotlang;
+    $username = mini_scalar_str($data, 'username');
+    $idInvoice = trim(mini_scalar_str($data, 'id_invoice'));
+    $invoice = mini_owns_service($userId, $username);
+    if (!$invoice || (string) $invoice['id_invoice'] !== $idInvoice) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'Service Not Found', 'obj' => []]);
+        return;
+    }
+    // No flag, status or panel check: a user must always be able to stop
+    // renewals, even when the operator switched the feature off.
+    $idemKey = mini_idempotency_key($data);
+    $idem = mini_idempotency_claim($pdo, $userId, 'auto_extend_off', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+    // Exact bot parity (index.php autoextoff handler).
+    update("invoice", "auto_extend", "0", "id_invoice", $idInvoice);
+    update("invoice", "auto_extend_spec", null, "id_invoice", $idInvoice);
+    update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice);
+    clearSelectCache('invoice');
+    $fresh = select("invoice", "*", "id_invoice", $idInvoice, "select");
+    $fresh = is_array($fresh) ? $fresh : [];
+    // Best effort: a missing panel row must not block turning renewals off.
+    $panelRow = select("marzban_panel", "*", "name_panel", $fresh['Service_location'] ?? '', "select");
+    $dto = mini_auto_renew_dto($fresh, is_array($panelRow) ? $panelRow : null, $usercheck, $userId, $features, $labels);
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['auto_renew' => $dto]]);
+    if ($responseJson !== false) {
+        mini_idempotency_store($pdo, $userId, 'auto_extend_off', $idemKey, $responseJson);
+    }
+    echo $responseJson;
+}
+
 function mini_service_toggle(array $data, string $method): void
 {
     global $pdo, $ManagePanel, $textbotlang;
@@ -2418,31 +2791,53 @@ function mini_delete_expired(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Method invalid; must be POST", 'obj' => []]);
         return;
     }
-    $username = (string) ($data['username'] ?? '');
+    $username = mini_scalar_str($data, 'username');
     $invoice = mini_owns_service((string) $data['user_id'], $username);
     if (!$invoice) {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
         return;
     }
-    if (!in_array((string) ($invoice['Status'] ?? ''), ['end_of_time', 'end_of_volume'], true)) {
+    $features = mini_feature_values();
+    if (($features['delete_expired'] ?? false) !== true) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
+        return;
+    }
+    $norm = strtolower(trim((string) ($invoice['Status'] ?? '')));
+    if (!in_array($norm, ['end_of_time', 'end_of_volume'], true)) {
         echo json_encode(['status' => false, 'msg' => "Only expired services can be deleted", 'obj' => []]);
         return;
     }
     $panelName = (string) $invoice['Service_location'];
-    $res = $ManagePanel->RemoveUser($panelName, $username);
-    $removedPanel = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
-    $notFoundOnPanel = is_array($res) && (stripos((string) ($res['msg'] ?? ''), 'not found') !== false);
-    if (!$removedPanel && !$notFoundOnPanel) {
-        // Keep the local record so the user can retry; do not lie about deletion.
-        http_response_code(502);
-        echo json_encode(['status' => false, 'msg' => is_array($res) ? ($res['msg'] ?? 'Panel removal failed') : 'Panel removal failed', 'obj' => ['panel_removed' => false]]);
+    $siblings = liveSiblingInvoiceCount($pdo, $username, $panelName, (string) $invoice['id_invoice']);
+    if ($siblings === null) {
+        http_response_code(503);
+        echo json_encode(['status' => false, 'msg' => 'service_check_failed', 'obj' => []]);
         return;
     }
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ?");
-    $stmt->execute([$invoice['id_invoice']]);
+    if ($siblings > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'service_shared', 'obj' => []]);
+        return;
+    }
+    $res = $ManagePanel->RemoveUser($panelName, $username);
+    $outcome = panelRemovalOutcome($res);
+    if (!$outcome['proceed']) {
+        http_response_code(502);
+        $panelMsg = $outcome['msg'] !== '' ? $outcome['msg'] : 'Panel removal failed';
+        echo json_encode(['status' => false, 'msg' => $panelMsg, 'obj' => ['panel_removed' => false]]);
+        return;
+    }
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
+    $stmt->execute([$invoice['id_invoice'], (string) $data['user_id']]);
+    if ($stmt->rowCount() !== 1) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'Service changed; try again', 'obj' => []]);
+        return;
+    }
     bustPanelDataCache($panelName, $username);
-    echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => ['panel_removed' => $removedPanel]]);
+    echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => ['panel_removed' => $outcome['removed']]]);
 }
 
 function mini_delete_service(array $data, string $method): void
@@ -2464,22 +2859,7 @@ function mini_delete_service(array $data, string $method): void
         echo $idem['response'];
         return;
     }
-    $features = json_decode((string) ($setting['miniapp_features'] ?? ''), true);
-    if (!is_array($features)) {
-        $features = [];
-    }
-    $defaults = [
-        'toggle_service' => true,
-        'edit_note' => true,
-        'report_issue' => true,
-        'delete_expired' => true,
-        'change_link' => true,
-        'ticket_status' => true,
-        'channel_check' => true,
-        'usertest' => true,
-        'delete_service' => false,
-    ];
-    $features = array_merge($defaults, $features);
+    $features = mini_feature_values();
     if (($features['delete_service'] ?? false) !== true) {
         http_response_code(403);
         echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
@@ -2517,15 +2897,23 @@ function mini_delete_service(array $data, string $method): void
         return;
     }
     $panelName = (string) $invoice['Service_location'];
+    $siblings = liveSiblingInvoiceCount($pdo, $username, $panelName, $idInvoice);
+    if ($siblings === null) {
+        http_response_code(503);
+        echo json_encode(['status' => false, 'msg' => 'service_check_failed', 'obj' => []]);
+        return;
+    }
+    if ($siblings > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'service_shared', 'obj' => []]);
+        return;
+    }
     $res = $ManagePanel->RemoveUser($panelName, $username);
-    $removedPanel = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
-    $notFoundOnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), 'not found') !== false;
-    $status404OnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), '404') !== false;
-    if (!$removedPanel && !$notFoundOnPanel && !$status404OnPanel) {
-        // Keep the local record so the user can retry; do not claim success.
+    $outcome = panelRemovalOutcome($res);
+    if (!$outcome['proceed']) {
         http_response_code(502);
-        $panelMsg = is_array($res) ? (string) ($res['msg'] ?? '') : '';
-        echo json_encode(['status' => false, 'msg' => $panelMsg !== '' ? $panelMsg : 'Panel removal failed', 'obj' => ['panel_removed' => false]]);
+        $panelMsg = $outcome['msg'] !== '' ? $outcome['msg'] : 'Panel removal failed';
+        echo json_encode(['status' => false, 'msg' => $panelMsg, 'obj' => ['panel_removed' => false]]);
         return;
     }
     $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
@@ -2536,7 +2924,7 @@ function mini_delete_service(array $data, string $method): void
         return;
     }
     bustPanelDataCache($panelName, $username);
-    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['panel_removed' => $removedPanel]]);
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['panel_removed' => $outcome['removed']]]);
     mini_idempotency_store($pdo, (string) $data['user_id'], 'delete_service', $idemKey, $responseJson);
     echo $responseJson;
 }
@@ -2573,6 +2961,23 @@ function mini_change_link(array $data, string $method): void
     ]);
 }
 
+function mini_feature_defaults(): array
+{
+    return [
+        'toggle_service' => true, 'edit_note' => true, 'report_issue' => true,
+        'delete_expired' => true, 'change_link' => true, 'ticket_status' => true,
+        'channel_check' => true, 'usertest' => true, 'delete_service' => false,
+        'auto_renew' => false,
+    ];
+}
+
+function mini_feature_values(): array
+{
+    global $setting;
+    $stored = json_decode((string) ($setting['miniapp_features'] ?? ''), true);
+    return array_merge(mini_feature_defaults(), is_array($stored) ? $stored : []);
+}
+
 function mini_feature_status(array $data, string $method): void
 {
     global $setting, $usercheck, $usernamebot;
@@ -2580,23 +2985,7 @@ function mini_feature_status(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Method invalid; must be GET", 'obj' => []]);
         return;
     }
-    $raw = $setting['miniapp_features'] ?? '';
-    $features = json_decode((string) $raw, true);
-    if (!is_array($features)) {
-        $features = [];
-    }
-    $defaults = [
-        'toggle_service' => true,
-        'edit_note' => true,
-        'report_issue' => true,
-        'delete_expired' => true,
-        'change_link' => true,
-        'ticket_status' => true,
-        'channel_check' => true,
-        'usertest' => true,
-        'delete_service' => false,
-    ];
-    $features = array_merge($defaults, $features);
+    $features = mini_feature_values();
     $features['terms_required'] = strlen((string) ($setting['terms_text'] ?? '')) > 0;
     $features['terms_accepted'] = ((string) ($usercheck['terms_accepted'] ?? '0')) === '1';
     $features['test_account_available'] = ((int) ($usercheck['limit_usertest'] ?? 0)) > 0;
@@ -4745,6 +5134,23 @@ function mini_admin_service_detail_dto(array $row): array
     $dto = mini_admin_service_summary($row);
     $dto['volume'] = (string) ($row['Volume'] ?? '');
     $dto['service_time'] = (string) ($row['Service_time'] ?? '');
+    // Read-only auto-renew state: display fields only, never panel credentials.
+    $spec = json_decode((string) ($row['auto_extend_spec'] ?? ''), true);
+    $spec = is_array($spec) ? $spec : [];
+    $dto['auto_extend'] = [
+        'enabled' => (string) ($row['auto_extend'] ?? '0') === '1',
+        'spec' => [
+            'volume_gb' => isset($spec['volume']) ? (int) $spec['volume'] : null,
+            'days' => isset($spec['days']) ? (int) $spec['days'] : null,
+            'product_id' => (string) ($spec['code_product'] ?? ''),
+            'product_name' => (string) ($spec['name_product'] ?? ''),
+            'price' => isset($spec['price']) ? (int) $spec['price'] : null,
+            'renew_at_any_price' => !isset($spec['price_lock']) || (int) $spec['price_lock'] === 1,
+        ],
+        'retries' => autoExtendRetryLimit($row),
+        'attempts' => (int) ($row['auto_extend_attempts'] ?? 0),
+        'last_attempt_at' => (int) ($row['auto_extend_last_attempt'] ?? 0),
+    ];
     return $dto;
 }
 
@@ -4850,7 +5256,8 @@ function mini_admin_service_detail(array $data, string $method): void
         return;
     }
 
-    $stmt = $pdo->prepare('SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
+    // R-08: the auto-extend columns feed the read-only DTO section.
+    $stmt = $pdo->prepare('SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time, auto_extend, auto_extend_spec, auto_extend_retries, auto_extend_attempts, auto_extend_last_attempt FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
     $stmt->bindValue(':id_invoice', $idInvoice, PDO::PARAM_STR);
     $stmt->execute();
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -7346,6 +7753,9 @@ match ($action) {
     'custom_price' => mini_custom_price($data, $method),
     'purchase' => mini_purchase($data, $method),
     'renew' => mini_renew($data, $method),
+    'auto_extend_preview' => mini_auto_extend_preview($data, $method),
+    'auto_extend_set' => mini_auto_extend_set($data, $method),
+    'auto_extend_off' => mini_auto_extend_off($data, $method),
     'extra_options' => mini_extra_options($data, $method),
     'extra_purchase' => mini_extra_purchase($data, $method),
     'service_toggle' => mini_service_toggle($data, $method),

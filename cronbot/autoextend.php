@@ -7,9 +7,8 @@
 // attempts (they consume the budget too), but the 24h window bounds them.
 require_once __DIR__ . '/guard.php';
 mirza_cron_guard_or_exit();
+require_once __DIR__ . '/../lib/autoextend.php';
 
-const AUTOEXTEND_MAX_RETRIES = 2;
-const AUTOEXTEND_DEFAULT_RETRIES = 1;
 const AUTOEXTEND_ATTEMPT_WINDOW = 86400; // 24h
 const AUTOEXTEND_VOLUME_THRESHOLD_BYTES = 104857600; // 100MB of traffic left
 const AUTOEXTEND_TIME_THRESHOLD_SECONDS = 3600; // 1 hour to expiry
@@ -215,13 +214,11 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             autoExtendHandleFailure($invoice, 'could not resolve product', true, $throttleSeconds, $panel['name_panel'], 'config');
             return;
         }
-        // Charge the same sale-adjusted price the auto-renew picker showed. The
-        // custom-volume resolver already applied the sale (and marks the
-        // result), so it must not be applied a second time here.
-        $price = (float) $product['price_product'];
-        if (empty($product['sale_applied'])) {
-            $price = (float) applyGlobalSale($price);
-        }
+        // Charge the same effective price the auto-renew picker showed: the
+        // shared helper applies the global sale (unless the custom-volume
+        // resolver already applied it and marked the result) and then the
+        // per-user pricediscount, exactly like the picker and manual renew.
+        $price = autoExtendEffectivePrice((float) $product['price_product'], !empty($product['sale_applied']), $user['pricediscount'] ?? 0);
         $reservedSpec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
         $renewAtAnyPrice = is_array($reservedSpec) ? (int) ($reservedSpec['price_lock'] ?? 1) === 1 : true;
         $oldPrice = (float) $invoice['price_product'];
@@ -331,6 +328,12 @@ function autoExtendFinishRenewal(array $invoice, array $panel, array $product, f
         $priceChangedLine = strtr($texts['users']['extend']['autoRenewPriceNote'], ['{old}' => number_format((float) $invoice['price_product'], 0)]);
     }
     update("invoice", "price_product", (string) $price, "id_invoice", $invoice['id_invoice']);
+    // A successful renewal restores the invoice to active so the row is no
+    // longer selected for removal (end_of_time/end_of_volume). The guard keeps
+    // a concurrently deleted or user-cancelled row from being resurrected.
+    $statusStmt = $pdo->prepare("UPDATE invoice SET Status='active' WHERE id_invoice=? AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyuser','removebyadmin'))");
+    $statusStmt->execute([$invoice['id_invoice']]);
+    clearSelectCache('invoice');
     $reservedSpec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
     if (is_array($reservedSpec) && (isset($reservedSpec['volume']) || !empty($reservedSpec['code_product']))) {
         update("invoice", "Volume", (string) ($product['Volume_constraint'] ?? ''), "id_invoice", $invoice['id_invoice']);
@@ -381,7 +384,7 @@ function autoExtendResolveProduct($invoice, $user, $panel)
         // A stale reserved code_product must not block the volume/days
         // fallback: this was an elseif, so the fallback never ran.
         if (isset($reserved['volume'])) {
-            $price = autoExtendCustomPrice($panel, $agent, (int) $reserved['volume'], (int) ($reserved['days'] ?? 0));
+            $price = autoExtendCustomPriceFromPanel($panel, $agent, (int) $reserved['volume'], (int) ($reserved['days'] ?? 0));
             if ($price !== null) {
                 return [
                     'code_product' => 'custom_volume',
@@ -396,7 +399,7 @@ function autoExtendResolveProduct($invoice, $user, $panel)
     }
     $code = trim((string) ($invoice['code_product'] ?? ''));
     if ($code === 'customvolume' || $code === 'custom_volume') {
-        $price = autoExtendCustomPrice($panel, $agent, (int) $invoice['Volume'], (int) $invoice['Service_time']);
+        $price = autoExtendCustomPriceFromPanel($panel, $agent, (int) $invoice['Volume'], (int) $invoice['Service_time']);
         if ($price === null) {
             return 'gone';
         }
@@ -430,18 +433,6 @@ function autoExtendResolveProduct($invoice, $user, $panel)
     return 'gone';
 }
 
-function autoExtendCustomPrice($panel, $agent, int $volumeGb, int $days)
-{
-    $priceper = json_decode((string) ($panel['pricecustomvolume'] ?? ''), true);
-    $timeper = json_decode((string) ($panel['pricecustomtime'] ?? ''), true);
-    if (!is_array($priceper) || !isset($priceper[$agent]) || !is_array($timeper) || !isset($timeper[$agent])) {
-        return null;
-    }
-    $price = ($volumeGb * (float) $priceper[$agent]) + ($days * (float) $timeper[$agent]);
-
-    return (float) applyGlobalSale($price);
-}
-
 function autoExtendUserTexts($invoice)
 {
     $user = select("user", "lang", "id", $invoice['id_user'], "select");
@@ -467,20 +458,6 @@ function autoExtendMeta($invoice): array
 function autoExtendSaveMeta($invoice, array $meta): void
 {
     update("invoice", "auto_extend_spec", json_encode($meta, JSON_UNESCAPED_UNICODE), "id_invoice", $invoice['id_invoice']);
-}
-
-/**
- * Effective retry budget for an invoice. Missing/legacy values fall back to the
- * default (1) and the stored value is always clamped to the hard cap (2), so a
- * manually edited or corrupted row can never retry indefinitely.
- */
-function autoExtendRetryLimit($invoice): int
-{
-    $stored = $invoice['auto_extend_retries'] ?? null;
-    if ($stored === null || $stored === '') {
-        return AUTOEXTEND_DEFAULT_RETRIES;
-    }
-    return max(0, min(AUTOEXTEND_MAX_RETRIES, (int) $stored));
 }
 
 /**

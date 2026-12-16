@@ -37,7 +37,10 @@ $functions = src($root . '/function.php');
 $rate = src($root . '/lib/rate_limit.php');
 
 $purchaseSrc = between($miniapp, 'function mini_purchase', 'function mini_owns_service');
-$renewSrc = between($miniapp, 'function mini_renew', 'function mini_service_toggle');
+// R-06: the auto-renew actions sit between mini_renew and mini_service_toggle,
+// so the renew slice ends at the new resolver (the store-count pin at :109
+// depends on this anchor).
+$renewSrc = between($miniapp, 'function mini_renew', 'function mini_auto_extend_resolve');
 $toggleSrc = between($miniapp, 'function mini_service_toggle', 'function mini_edit_note');
 $channelSrc = between($miniapp, 'function mini_channel_check', 'function mini_terms(');
 $usertestSrc = between($miniapp, 'function mini_usertest', 'function mini_logout');
@@ -943,8 +946,8 @@ if ($walletFn === '' || !function_exists('mini_agent_customer_id')) {
 }
 
 // --- Task 1: delete_service flag defaults + seed (fail-closed) ---
-check('delete_service default false fail-closed', strpos(between($miniapp,'function mini_feature_status','function mini_ticket_status'), "'delete_service' => false") !== false);
-check('delete_service merge order defaults-base', strpos($miniapp, 'array_merge($defaults, $features)') !== false);
+check('delete_service default false fail-closed', strpos(between($miniapp,'function mini_feature_defaults','function mini_feature_values'), "'delete_service' => false") !== false);
+check('delete_service merge order defaults-base', strpos($miniapp, 'array_merge(mini_feature_defaults(), is_array($stored) ? $stored : [])') !== false);
 check('delete_service seed false', strpos(src($root.'/db/tables/setting.php'), "'delete_service' => false") !== false);
 
 // --- Task 2: id_invoice in payloads + types (M3) ---
@@ -1005,9 +1008,10 @@ check(
 );
 check(
     'delete_service flag enforcement is 403 feature_disabled with Task 1 defaults merge',
-    strpos($deleteServiceSrc, "\$setting['miniapp_features']") !== false
-    && strpos($deleteServiceSrc, "'delete_service' => false") !== false
-    && strpos($deleteServiceSrc, 'array_merge($defaults, $features)') !== false
+    strpos($deleteServiceSrc, 'mini_feature_values()') !== false
+    && strpos($deleteServiceSrc, "\$setting['miniapp_features']") === false
+    && strpos($deleteServiceSrc, "'delete_service' => false") === false
+    && strpos($deleteServiceSrc, 'array_merge($defaults, $features)') === false
     && strpos($deleteServiceSrc, "(\$features['delete_service'] ?? false) !== true") !== false
     && strpos($deleteServiceSrc, "'feature_disabled'") !== false
     && strpos($deleteServiceSrc, 'http_response_code(403)') !== false
@@ -1057,14 +1061,18 @@ check(
     && strpos($deleteServiceSrc, 'Manualsale') === false
 );
 check(
-    'delete_service M4 proceed predicate is success OR not-found OR 404 in msg',
-    strpos($deleteServiceSrc, "!empty(\$res['status'])") !== false
-    && strpos($deleteServiceSrc, "\$res['status'] !== 'Unsuccessful'") !== false
-    && strpos($deleteServiceSrc, "\$res['status'] !== false") !== false
-    && strpos($deleteServiceSrc, "stripos((string) (\$res['msg'] ?? ''), 'not found') !== false") !== false
-    && strpos($deleteServiceSrc, "stripos((string) (\$res['msg'] ?? ''), '404') !== false") !== false
-    && strpos($deleteServiceSrc, '!$removedPanel && !$notFoundOnPanel && !$status404OnPanel') !== false
+    'delete_service and delete_expired use panelRemovalOutcome (success/not-found/404 proceed)',
+    strpos($deleteServiceSrc, 'panelRemovalOutcome(') !== false
+    && strpos(between($miniapp, 'function mini_delete_expired', 'function mini_delete_service'), 'panelRemovalOutcome(') !== false
 );
+eval(between($functions, 'function panelRemovalOutcome', 'function liveSiblingInvoiceCount'));
+check('panelRemovalOutcome proceeds on success', panelRemovalOutcome(['status' => true, 'msg' => 'ok'])['proceed'] === true);
+check('panelRemovalOutcome proceeds on not found', panelRemovalOutcome(['status' => 'Unsuccessful', 'msg' => 'User not found'])['proceed'] === true);
+check('panelRemovalOutcome proceeds on numeric 404 msg', panelRemovalOutcome(['status' => false, 'msg' => '404'])['proceed'] === true);
+check('panelRemovalOutcome refuses any other failure', panelRemovalOutcome(['status' => 'Unsuccessful', 'msg' => 'timeout'])['proceed'] === false);
+check('panelRemovalOutcome removed only on real success',
+    panelRemovalOutcome(['status' => true, 'msg' => 'ok'])['removed'] === true
+    && panelRemovalOutcome(['status' => 'Unsuccessful', 'msg' => 'User not found'])['removed'] === false);
 check(
     'delete_service panel failure is 502 panel_removed false with no DELETE before it',
     $dsRemovePos !== false && $ds502Pos !== false && $dsDeletePos !== false
@@ -1086,7 +1094,7 @@ check(
     'delete_service success envelope carries panel_removed',
     strpos($deleteServiceSrc, "'status' => true") !== false
     && strpos($deleteServiceSrc, "'Successful'") !== false
-    && strpos($deleteServiceSrc, "'panel_removed' => \$removedPanel") !== false
+    && strpos($deleteServiceSrc, "'panel_removed' => \$outcome['removed']") !== false
 );
 $driverMsgShapes = [
     'Hiddify' => 'user not found on panel',
@@ -1126,7 +1134,7 @@ $saveMiniappFeaturesSrc = between($panelSettings, 'save_miniapp_features', 'save
 check('T1 panel handler exists beside save_switches', $saveMiniappFeaturesSrc !== '');
 check('T1 panel file is guarded by require_auth', strpos($panelSettings, 'require_auth();') !== false);
 check('T1 handler checks CSRF', strpos($saveMiniappFeaturesSrc, 'csrf_check_post()') !== false);
-foreach (['toggle_service', 'edit_note', 'report_issue', 'delete_expired', 'change_link', 'ticket_status', 'channel_check', 'usertest', 'delete_service'] as $t1Key) {
+foreach (['toggle_service', 'edit_note', 'report_issue', 'delete_expired', 'change_link', 'ticket_status', 'channel_check', 'usertest', 'delete_service', 'auto_renew'] as $t1Key) {
     check('T1 handler allow-lists key ' . $t1Key, strpos($saveMiniappFeaturesSrc, "'" . $t1Key . "'") !== false);
 }
 check(
@@ -2107,7 +2115,7 @@ check(
 );
 check(
     'Task11 admin_service_detail explicit columns incl Volume/Service_time, scalar non-empty id_invoice 422 (varchar token id, not int), 404 not_found, detail DTO builder',
-    strpos($serviceDetailSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+    strpos($serviceDetailSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time, auto_extend, auto_extend_spec, auto_extend_retries, auto_extend_attempts, auto_extend_last_attempt FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
     && strpos($serviceDetailSrc, 'SELECT * FROM invoice') === false
     && strpos($serviceDetailSrc, "\$idInvoice = trim(mini_scalar_str(\$data, 'id_invoice'));") !== false
     && strpos($serviceDetailSrc, "if (\$idInvoice === '')") !== false
@@ -3423,6 +3431,111 @@ foreach (['admin.entry', 'admin.entryHint'] as $t19Key) {
     check("Task19 i18n defines {$t19Key} in every shipped dictionary", substr_count($i18n19, "'{$t19Key}'") >= 2);
 }
 
+// --- Plan 2 Task 1: shared deletion helpers ---
+$panelRemovalFnSrc = between($functions, 'function panelRemovalOutcome', 'function liveSiblingInvoiceCount');
+$liveSiblingFnSrc = between($functions, 'function liveSiblingInvoiceCount', 'function cubepayFeeValue');
+check('P2T1 panelRemovalOutcome defined once', substr_count($functions, 'function panelRemovalOutcome(') === 1);
+check('P2T1 liveSiblingInvoiceCount defined once', substr_count($functions, 'function liveSiblingInvoiceCount(') === 1);
+check('P2T1 sibling SQL normalizes Status with TRIM', strpos($liveSiblingFnSrc, "LOWER(TRIM(COALESCE(Status, ''))) NOT IN (\$placeholders)") !== false);
+foreach (['removebyuser', 'removebyadmin', 'removetime', 'removevolume', 'failed', 'unsuccessful'] as $p2TerminalStatus) {
+    check('P2T1 sibling terminal status ' . $p2TerminalStatus, strpos($liveSiblingFnSrc, "'" . $p2TerminalStatus . "'") !== false);
+}
+check('P2T1 sibling scopes username + panel and excludes self',
+    strpos($liveSiblingFnSrc, 'username = ? AND Service_location = ? AND id_invoice != ?') !== false);
+check('P2T1 sibling fresh-claim predicate',
+    strpos($liveSiblingFnSrc, 'migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= ?') !== false);
+check('P2T1 sibling claim ttl default is 600', strpos($liveSiblingFnSrc, 'int $claimTtl = 600') !== false);
+check('P2T1 sibling returns null on query error',
+    strpos($liveSiblingFnSrc, 'catch (Throwable $e)') !== false && strpos($liveSiblingFnSrc, 'return null;') !== false);
+require_once $root . '/panels/PanelMigrator.php';
+check('P2T1 sibling default matches PanelMigrator::CLAIM_TTL', 600 === PanelMigrator::CLAIM_TTL);
+
+// --- Plan 2 Task 2: delete_expired hardening + shared-panel refusal ---
+$deleteExpiredSrc = between($miniapp, 'function mini_delete_expired', 'function mini_delete_service');
+$featureStatusSrc = between($miniapp, 'function mini_feature_status', 'function mini_ticket_status');
+$deMethodPos = strpos($deleteExpiredSrc, 'if ($method !== "POST")');
+$deOwnsPos = strpos($deleteExpiredSrc, 'mini_owns_service(');
+$deFlagPos = strpos($deleteExpiredSrc, 'mini_feature_values()');
+$deStatusPos = strpos($deleteExpiredSrc, 'strtolower(trim(');
+$deSiblingPos = strpos($deleteExpiredSrc, 'liveSiblingInvoiceCount(');
+$deRemovePos = strpos($deleteExpiredSrc, '$ManagePanel->RemoveUser(');
+$deDeletePos = strpos($deleteExpiredSrc, 'DELETE FROM invoice');
+$deBustPos = strpos($deleteExpiredSrc, 'bustPanelDataCache(');
+$deSuccessEchoPos = strpos($deleteExpiredSrc, "'status' => true");
+check(
+    'P2T2 delete_expired check order method -> ownership -> flag -> status -> sibling -> panel -> local delete',
+    $deMethodPos !== false && $deOwnsPos !== false && $deFlagPos !== false && $deStatusPos !== false
+    && $deSiblingPos !== false && $deRemovePos !== false && $deDeletePos !== false
+    && $deMethodPos < $deOwnsPos && $deOwnsPos < $deFlagPos && $deFlagPos < $deStatusPos
+    && $deStatusPos < $deSiblingPos && $deSiblingPos < $deRemovePos && $deRemovePos < $deDeletePos
+);
+$deFlagSlice = between($deleteExpiredSrc, 'mini_feature_values()', '$norm = strtolower');
+check(
+    'P2T2 delete_expired flag gate uses merged values, only literal true enabled, 403 feature_disabled',
+    $deFlagSlice !== ''
+    && strpos($deFlagSlice, "(\$features['delete_expired'] ?? false) !== true") !== false
+    && strpos($deFlagSlice, "'feature_disabled'") !== false
+    && strpos($deFlagSlice, 'http_response_code(403)') !== false
+);
+check(
+    'P2T2 delete_expired normalizes status before the expired-only check',
+    $deStatusPos !== false && strpos($deleteExpiredSrc, "['end_of_time', 'end_of_volume']") !== false
+    && $deStatusPos < strpos($deleteExpiredSrc, "['end_of_time', 'end_of_volume']")
+);
+check(
+    'P2T2 delete_expired sibling refusal 409 service_shared / 503 service_check_failed before RemoveUser',
+    $deSiblingPos !== false && $deRemovePos !== false && $deSiblingPos < $deRemovePos
+    && strpos($deleteExpiredSrc, "'service_shared'") !== false
+    && strpos($deleteExpiredSrc, "'service_check_failed'") !== false
+    && strpos($deleteExpiredSrc, 'http_response_code(409)') !== false
+    && strpos($deleteExpiredSrc, 'http_response_code(503)') !== false
+);
+check(
+    'P2T2 delete_expired owner-pinned DELETE id_invoice + id_user, rowCount 409, no bare id-only DELETE',
+    strpos($deleteExpiredSrc, 'DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?') !== false
+    && strpos($deleteExpiredSrc, "\$stmt->rowCount() !== 1") !== false
+    && strpos($deleteExpiredSrc, 'http_response_code(409)') !== false
+    && strpos($deleteExpiredSrc, 'DELETE FROM invoice WHERE id_invoice = ?"') === false
+);
+check(
+    'P2T2 delete_expired BC20 delete < cache-bust < success echo',
+    $deDeletePos !== false && $deBustPos !== false && $deSuccessEchoPos !== false
+    && $deDeletePos < $deBustPos && $deBustPos < $deSuccessEchoPos
+);
+check(
+    'P2T2 delete_service sibling refusal before RemoveUser with 409/503 envelopes',
+    strpos($deleteServiceSrc, 'liveSiblingInvoiceCount(') !== false
+    && strpos($deleteServiceSrc, 'liveSiblingInvoiceCount(') < $dsRemovePos
+    && strpos($deleteServiceSrc, "'service_shared'") !== false
+    && strpos($deleteServiceSrc, "'service_check_failed'") !== false
+);
+check(
+    'P2T2 delete_service resolves panel name before the sibling check (R-01)',
+    strpos($deleteServiceSrc, "\$panelName = (string) \$invoice['Service_location'];") !== false
+    && strpos($deleteServiceSrc, "\$panelName = (string) \$invoice['Service_location'];") < strpos($deleteServiceSrc, 'liveSiblingInvoiceCount(')
+);
+check(
+    'P2T2 feature defaults shared by status and both delete handlers',
+    substr_count($miniapp, 'function mini_feature_defaults(') === 1
+    && strpos($featureStatusSrc, 'mini_feature_values()') !== false
+    && strpos($deleteExpiredSrc, 'mini_feature_values()') !== false
+    && strpos($deleteServiceSrc, 'mini_feature_values()') !== false
+);
+$i18nT2 = src($root . '/app-src/src/lib/i18n.tsx');
+$errorMessageT2 = src($root . '/app-src/src/lib/error-message.ts');
+check(
+    'P2T2 frontend copy for shared-panel and check-failed in fa+en',
+    substr_count($i18nT2, "'service.deleteShared'") === 2
+    && substr_count($i18nT2, "'service.deleteCheckFailed'") === 2
+);
+check(
+    'P2T2 frontend maps service_shared / service_check_failed API messages',
+    strpos($errorMessageT2, "error.message === 'service_shared'") !== false
+    && strpos($errorMessageT2, "t('service.deleteShared')") !== false
+    && strpos($errorMessageT2, "error.message === 'service_check_failed'") !== false
+    && strpos($errorMessageT2, "t('service.deleteCheckFailed')") !== false
+);
+
 // --- Task 20: cross-cutting regression sweep over Tasks 1-19 ---
 // Frozen Phase 1 sets (plan action table). R10 ruled idempotency set = every
 // POST mutation (Tasks 3, 9, 10, 11, 12, 13, 14 frozen payloads all carry
@@ -3554,7 +3667,7 @@ $t20T1Keys = [];
 if (preg_match_all("/'([a-z_]+)'\\s*=>\\s*\\['default'/", $t20T1DefsSrc, $t20T1Matches)) {
     $t20T1Keys = $t20T1Matches[1];
 }
-$t20DefaultsInner20 = between($t20SliceFor('mini_feature_status'), '$defaults = [', '];');
+$t20DefaultsInner20 = between($t20SliceFor('mini_feature_defaults'), 'return [', '];');
 $t20DefaultKeys = [];
 if (preg_match_all("/'([a-z_]+)'\\s*=>/", $t20DefaultsInner20, $t20DefaultMatches)) {
     $t20DefaultKeys = $t20DefaultMatches[1];
@@ -3595,6 +3708,450 @@ check('Task20 frontend parity: queries.ts literals equal dispatch GET read set e
 check('Task20 frontend parity: admin-actions + queries union equals dispatch admin set, delete_service once in service-actions.ts',
     $t20Sorted(array_merge($t20FrontendMutations, $t20FrontendReads)) === $t20Sorted($t20DispatchAdmin)
     && substr_count($t20ServiceActionsTs20, "'delete_service'") === 1);
+
+// --- Plan 2 Task 3: bot delete confirm + hardened removal ---
+$botConfirmSrc = between($index, "preg_match('/rmvconf-(\\w+)/'", "preg_match('/removeauto-(\\w+)/'");
+$botRemoveEntrySrc = between($index, "} elseif (preg_match('/removeauto-(\\w+)/'", "} elseif (preg_match('/config_(\\w+)/'");
+check('P2T3 removeauto entry only shows the confirm', $botRemoveEntrySrc !== '' && strpos($botRemoveEntrySrc, 'RemoveUser(') === false);
+check('P2T3 removeauto entry builds rmvconf callback', strpos($botRemoveEntrySrc, "'rmvconf-' . \$id_invoice") !== false);
+check('P2T3 removeauto entry answers the callback', strpos($botRemoveEntrySrc, "telegram('answerCallbackQuery'") !== false);
+check('P2T3 rmvconf answers every alert exit', substr_count($botConfirmSrc, "telegram('answerCallbackQuery'") >= 8);
+foreach (['deleteServiceAlready', 'deleteServicePanelFailed', 'deleteServiceShared', 'deleteServiceCheckFailed', 'deleteServicePendingRequest', 'deleteServiceUnpaid'] as $p2BotKey) {
+    check('P2T3 rmvconf uses ' . $p2BotKey, strpos($botConfirmSrc, $p2BotKey) !== false);
+}
+check('P2T3 rmvconf re-checks normalized invoice status',
+    strpos($botConfirmSrc, 'strtolower(trim((string) ($nameloc[\'Status\'] ?? \'\')))') !== false);
+check('P2T3 rmvconf refuses while a cancel request waits',
+    strpos($botConfirmSrc, "cancel_service") !== false && strpos($botConfirmSrc, "status = 'waiting'") !== false);
+check('P2T3 rmvconf checks siblings before the panel', ($p2SibPos = strpos($botConfirmSrc, 'liveSiblingInvoiceCount(')) !== false && $p2SibPos < strpos($botConfirmSrc, 'RemoveUser('));
+check('P2T3 rmvconf uses the shared panel outcome', strpos($botConfirmSrc, 'panelRemovalOutcome(') !== false);
+check('P2T3 rmvconf CAS update excludes removed statuses',
+    strpos($botConfirmSrc, "UPDATE invoice SET Status='removebyuser' WHERE id_invoice=? AND id_user=? AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyuser','removebyadmin'))") !== false);
+check('P2T3 rmvconf CAS rowCount decides the report', strpos($botConfirmSrc, 'rowCount()') !== false);
+check('P2T3 rmvconf is panel-first and reports only after the CAS',
+    ($p2BotRemovePos = strpos($botConfirmSrc, 'RemoveUser(')) !== false
+    && ($p2BotCasPos = strpos($botConfirmSrc, "UPDATE invoice SET Status='removebyuser'")) !== false
+    && ($p2BotReportPos = strpos($botConfirmSrc, 'Channel_Report')) !== false
+    && $p2BotRemovePos < $p2BotCasPos && $p2BotCasPos < $p2BotReportPos);
+check('P2T3 rmvconf keeps the channel report', strpos($botConfirmSrc, 'Channel_Report') !== false && strpos($botConfirmSrc, 'userDeletedService') !== false);
+check('P2T3 old unconditional status write is gone', strpos($botConfirmSrc, "update('invoice', 'status', 'removebyuser'") === false);
+foreach (['fa', 'en', 'ru', 'zh'] as $p2LangFile) {
+    $p2LangSrc = src($root . '/lang/' . $p2LangFile . '.php');
+    foreach (['deleteServiceConfirm', 'deleteServiceYes', 'deleteServiceAlready', 'deleteServicePanelFailed', 'deleteServiceShared', 'deleteServiceCheckFailed', 'deleteServicePendingRequest', 'deleteServiceUnpaid'] as $p2LangKey) {
+        check('P2T3 ' . $p2LangFile . ' defines ' . $p2LangKey, strpos($p2LangSrc, "'" . $p2LangKey . "' =>") !== false);
+    }
+}
+
+// --- Plan 2 Task 4: bot delete entry on the active keyboard ---
+$activeKeyboardSrc = between($index, '$pendingCancelRequest = select(', '        $keyboardsetting = json_encode($keyboardsetting);');
+check('P2T4 active keyboard has the delete row', strpos($activeKeyboardSrc, "'deleteservice' => array(") !== false);
+check('P2T4 delete row callback is exactly removeauto-', strpos($activeKeyboardSrc, "'callback_data' => 'removeauto-'") !== false && strpos($activeKeyboardSrc, "'removeauto-' . \$username") === false);
+check('P2T4 delete row is hidden while a cancel request waits',
+    strpos($activeKeyboardSrc, 'cancel_service') !== false
+    && strpos($activeKeyboardSrc, "unset(\$keyboarddate['deleteservice'])") !== false);
+check('P2T4 hide rule only counts a waiting request', strpos($activeKeyboardSrc, "status = 'waiting'") !== false);
+$testServiceUnsetSrc = between($index, "if (\$nameloc['name_product'] == \$textbotlang['common']['labels']['testService1']) {", "if (\$marzban['type'] == \"ibsng\"");
+check('P2T4 test services keep direct delete', strpos($testServiceUnsetSrc, 'deleteservice') === false);
+check('P2T4 backserviecstatus off does not hide direct delete', strpos(between($index, 'if ($statusremoveserveice == "off")', 'if ($statusshowconfig'), 'deleteservice') === false);
+
+// --- Plan 2 Task 5: lib/autoextend extraction ---
+$libAutoextend = src($root . '/lib/autoextend.php');
+$cronAutoextendSrc = src($root . '/cronbot/autoextend.php');
+check('P2T5 lib/autoextend defines the retry constants', strpos($libAutoextend, 'const AUTOEXTEND_MAX_RETRIES = 2;') !== false && strpos($libAutoextend, 'const AUTOEXTEND_DEFAULT_RETRIES = 1;') !== false);
+check('P2T5 retry constants are not duplicated', substr_count($libAutoextend, 'const AUTOEXTEND_MAX_RETRIES') === 1 && strpos($cronAutoextendSrc, 'const AUTOEXTEND_MAX_RETRIES') === false && strpos($functions, 'const AUTOEXTEND_MAX_RETRIES') === false);
+check('P2T5 retry limit lives only in lib', strpos($libAutoextend, 'function autoExtendRetryLimit(') !== false && strpos($cronAutoextendSrc, 'function autoExtendRetryLimit(') === false);
+check('P2T5 function.php requires lib', preg_match('~require_once __DIR__ \. \'/lib/autoextend\.php\';~', $functions) === 1);
+check('P2T5 cron requires lib before the test-mode return', ($p2CronReq = strpos($cronAutoextendSrc, "lib/autoextend.php")) !== false && $p2CronReq < strpos($cronAutoextendSrc, "if (defined('AUTOEXTEND_TEST_MODE'))"));
+check('P2T5 custom price moved out of cron', strpos($cronAutoextendSrc, 'function autoExtendCustomPrice(') === false && strpos($libAutoextend, 'function autoExtendCustomPriceFromPanel(') !== false);
+
+// --- Plan 2 Task 6: single-source auto-renew helpers + bot refactor ---
+check('P2T6 saveAutoExtendSpec defined once', substr_count($functions, 'function saveAutoExtendSpec(') === 1);
+check('P2T6 unsupported reason defined once', substr_count($functions, 'function autoExtendUnsupportedReason(') === 1);
+check('P2T6 custom-volume detector defined once', substr_count($functions, 'function autoExtendCustomVolumeService(') === 1);
+check('P2T6 forced-removal guard defined once', substr_count($functions, 'function autoRenewBlocksForcedRemoval(') === 1);
+// R-04: narrowed to the wizard slices; the autoextoff branch (out of Task 6
+// scope) keeps its direct auto_extend_spec writes.
+$p2t6WizardHandlerSrc = between($index, "preg_match('/^autoextend_(\\w+)/'", "preg_match('/^autoextoff_(\\w+)/'");
+$p2t6WizardFlowSrc = between($index, '} elseif ($user[\'step\'] == "autoext_volume") {', '} elseif ($user[\'step\'] == "gettimecustomvolomforextend") {');
+check('P2T6 spec is written only through saveAutoExtendSpec in the bot wizard',
+    $p2t6WizardHandlerSrc !== '' && $p2t6WizardFlowSrc !== ''
+    && strpos($p2t6WizardHandlerSrc . $p2t6WizardFlowSrc, "update(\"invoice\", \"auto_extend_spec\"") === false
+    && strpos($p2t6WizardHandlerSrc . $p2t6WizardFlowSrc, "update('invoice', 'auto_extend_spec'") === false);
+check('P2T6 finalize uses the shared writer', strpos(between($functions, 'function finalizeAutoExtendSpec', 'function resetAutoExtendRetryBudget'), 'saveAutoExtendSpec(') !== false);
+check('P2T6 bot unsupported check uses the shared reason', strpos(between($index, '} elseif (preg_match(\'/^autoextend_(\\w+)/\'', '} elseif (preg_match(\'/^autoexttime_'), 'autoExtendUnsupportedReason(') !== false);
+check('P2T6 bot plan price uses the shared formula', substr_count($index, 'autoExtendEffectivePrice(') >= 3);
+check('P2T6 bot inline discount blocks are gone from the wizard',
+    strpos(between($index, "preg_match('/^autoexttime_(\\d+)_(\\w+)/'", "preg_match('/^autoextprice_([01])_(\\w+)/'"), '($planPriceValue * intval($user[\'pricediscount\'])) / 100') === false
+    && strpos(between($index, "preg_match('/^autoextprod_(\\w+)_(\\w+)/'", "preg_match('/^autoextprice_([01])_(\\w+)/'"), '($specPrice * intval($user[\'pricediscount\'])) / 100') === false);
+
+// --- Plan 2 Task 7: auto_renew feature flag ---
+check('P2T7 auto_renew default false', strpos(between($miniapp, 'function mini_feature_defaults', 'function mini_feature_values'), "'auto_renew' => false") !== false);
+check('P2T7 auto_renew seed false', strpos(src($root . '/db/tables/setting.php'), "'auto_renew' => false") !== false);
+check('P2T7 panel defines auto_renew', strpos(src($root . '/panel/settings.php'), "'auto_renew' => ['default' => false") !== false);
+
+// --- Plan 2 Task 8: mini_service auto-renew DTO ---
+$autoRenewDtoSrc = between($miniapp, 'function mini_auto_renew_dto', 'function mini_service');
+$serviceFnSrc = between($miniapp, 'function mini_service', 'function mini_user_info');
+$servicePayloadSrc = between($serviceFnSrc, "'obj' => array(", "'service_output' => \$config");
+check('P2T8 DTO signature is explicit', strpos($miniapp, 'function mini_auto_renew_dto(array $invoice, ?array $panel, array $usercheck, string $userId, array $features, array $labels = []): array') !== false);
+check('P2T8 DTO never reads the user id from globals or $data', strpos($autoRenewDtoSrc, 'global $usercheck') === false && strpos($autoRenewDtoSrc, "\$data['user_id']") === false);
+foreach (['flag', 'eligible', 'reason', 'enabled', 'mode', 'custom_volume', 'volume_gb', 'days', 'product_id', 'product_name', 'price', 'renew_at_any_price', 'retries', 'attempts', 'last_attempt_at', 'max_retries', 'default_retries'] as $p2DtoKey) {
+    check('P2T8 DTO emits ' . $p2DtoKey, strpos($autoRenewDtoSrc, "'" . $p2DtoKey . "' =>") !== false);
+}
+check('P2T8 DTO has no secret fields', strpos($autoRenewDtoSrc, "'token'") === false && strpos($autoRenewDtoSrc, "'url_panel'") === false && strpos($autoRenewDtoSrc, "'password_panel'") === false);
+check('P2T8 DTO reason enum excludes panel_missing/status',
+    strpos($autoRenewDtoSrc, "in_array(\$reason, ['unsupported_type', 'extend_off', 'test_service'], true)") !== false);
+check('P2T8 DTO mode follows the cron resolution order',
+    strpos($autoRenewDtoSrc, 'code_product') !== false
+    && strpos($autoRenewDtoSrc, "isset(\$spec['volume'])") !== false
+    && strpos($autoRenewDtoSrc, '$mode = ') !== false);
+check('P2T8 DTO custom_volume uses the shared detector', strpos($autoRenewDtoSrc, 'autoExtendCustomVolumeService(') !== false);
+check('P2T8 DTO retries use the shared limit', strpos($autoRenewDtoSrc, 'autoExtendRetryLimit($invoice)') !== false);
+check('P2T8 service payload exposes panel_id and auto_renew', strpos($servicePayloadSrc, "'panel_id' =>") !== false && strpos($servicePayloadSrc, "'auto_renew' => mini_auto_renew_dto(") !== false);
+
+// --- Plan 2 Task 9: auto-renew actions ---
+$previewSrc = between($miniapp, 'function mini_auto_extend_preview', 'function mini_auto_extend_set');
+$setSrc = between($miniapp, 'function mini_auto_extend_set', 'function mini_auto_extend_off');
+$offSrc = between($miniapp, 'function mini_auto_extend_off', 'function mini_service_toggle');
+$resolveSrc = between($miniapp, 'function mini_auto_extend_resolve', 'function mini_auto_extend_preview');
+foreach (['auto_extend_preview' => 'mini_auto_extend_preview', 'auto_extend_set' => 'mini_auto_extend_set', 'auto_extend_off' => 'mini_auto_extend_off'] as $p2Action => $p2Fn) {
+    check('P2T9 ' . $p2Action . ' dispatch registered', strpos($miniapp, "'" . $p2Action . "' => " . $p2Fn . '($data, $method)') !== false);
+    check('P2T9 ' . $p2Action . ' absent from MINIAPP_PUBLIC_ACTIONS', strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), $p2Action) === false);
+}
+check('P2T9 preview is GET-only', strpos($previewSrc, '$method !== "GET"') !== false);
+check('P2T9 set and off are POST-only', strpos($setSrc, '$method !== "POST"') !== false && strpos($offSrc, '$method !== "POST"') !== false);
+check('P2T9 preview/set require the flag', strpos($previewSrc, 'feature_disabled') !== false && strpos($setSrc, 'feature_disabled') !== false);
+// R-05: off builds the returned DTO, so mini_feature_values() is allowed;
+// only the flag gate (and the panel 404) must be absent.
+check('P2T9 off has no flag gate', strpos($offSrc, 'feature_disabled') === false);
+check('P2T9 off has no panel check', strpos($offSrc, 'Panel Not Found') === false);
+check('P2T9 off writes the three bot-parity columns',
+    substr_count($offSrc, 'update("invoice"') === 3
+    && strpos($offSrc, '"auto_extend"') !== false
+    && strpos($offSrc, '"auto_extend_spec"') !== false
+    && strpos($offSrc, '"auto_extend_attempts"') !== false
+    && strpos($offSrc, "clearSelectCache('invoice')") !== false);
+check('P2T9 off pins id_invoice and ownership', strpos($offSrc, 'mini_owns_service(') !== false && strpos($offSrc, "['id_invoice']") !== false);
+check('P2T9 off supports the optional idempotency replay', strpos($offSrc, 'mini_idempotency_claim(') !== false && strpos($offSrc, 'mini_idempotency_store(') !== false);
+check('P2T9 preview writes nothing', strpos($previewSrc, 'saveAutoExtendSpec(') === false && strpos($previewSrc, 'mini_idempotency_store(') === false && strpos($previewSrc, 'update(') === false);
+check('P2T9 preview ignores policy fields', strpos($previewSrc, "\$data['renew_at_any_price']") === false && strpos($previewSrc, "\$data['retries']") === false);
+check('P2T9 resolver normalizes status and uses the renew allow-list', strpos($resolveSrc, 'strtolower(trim(') !== false && strpos($resolveSrc, "['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold']") !== false);
+check('P2T9 resolver checks panel visibility', strpos($resolveSrc, 'mini_panel_visible(') !== false);
+check('P2T9 resolver uses the shared unsupported reason', strpos($resolveSrc, 'autoExtendUnsupportedReason(') !== false);
+check('P2T9 resolver product filters match the cron', strpos($resolveSrc, "one_buy_status != '1'") !== false && strpos($resolveSrc, "status_product != 'disable'") !== false && strpos($resolveSrc, "Location = '/all'") !== false && strpos($resolveSrc, "agent = 'all'") !== false);
+check('P2T9 resolver months is a filter only', strpos($resolveSrc, "Service_time") !== false && strpos($resolveSrc, "mini_scalar_int(\$data, 'months')") !== false && strpos($resolveSrc, "'months' =>") === false);
+check('P2T9 set writes the spec through saveAutoExtendSpec only',
+    strpos($setSrc, 'saveAutoExtendSpec(') !== false
+    && substr_count($miniapp, 'update("invoice", "auto_extend_spec"') === 1
+    && strpos($offSrc, 'update("invoice", "auto_extend_spec"') !== false);
+check('P2T9 resolver prices via the shared helper', strpos($resolveSrc, 'autoExtendEffectivePrice(') !== false && strpos($resolveSrc, 'autoExtendCustomPriceFromPanel(') !== false);
+check('P2T9 set requires a boolean price policy', strpos($setSrc, 'is_bool(') !== false && strpos($setSrc, 'renew_at_any_price') !== false);
+// sanitize_recursive() (function.php:5177-5178) turns JSON integers into
+// strings, so the old is_int($retries) gate could never pass. The handler must
+// accept the canonical digit strings {0,1,2} (or real ints) and cast to int.
+check('P2T9 sanitizer stringifies JSON integers', filter_var(1, FILTER_SANITIZE_NUMBER_INT) === '1' && is_int(filter_var(1, FILTER_SANITIZE_NUMBER_INT)) === false);
+check('P2T9 set retries accepts canonical strings and casts them',
+    strpos($setSrc, 'ctype_digit($retriesRaw)') !== false
+    && strpos($setSrc, "['0', '1', '2']") !== false
+    && strpos($setSrc, 'in_array($retriesRaw, [0, 1, 2], true)') !== false
+    && strpos($setSrc, '(int) $retriesRaw') !== false
+    && strpos($setSrc, 'is_int($retries)') === false);
+check('P2T9 set sufficient uses the same rounded price', strpos($setSrc, "\$price = (int) round(\$resolved['price']);") !== false && strpos($setSrc, '$balance >= $price') !== false && strpos($setSrc, "\$balance >= \$resolved['price']") === false);
+check('P2T9 set re-read failure falls back to the saved spec', strpos($setSrc, '$fresh === []') !== false && strpos($setSrc, "'auto_extend' => '1'") !== false && strpos($setSrc, "'auto_extend_spec' => json_encode(") !== false);
+check('P2T9 both plan branches build one spec shape', substr_count($resolveSrc, "'code_product' =>") === 1 && strpos($resolveSrc, "'volume' => (int) \$row['Volume_constraint']") !== false && strpos($resolveSrc, "'days' => (int) \$row['Service_time']") !== false);
+check('P2T9 set writes through saveAutoExtendSpec and returns the set envelope', strpos($setSrc, 'saveAutoExtendSpec(') !== false && strpos($setSrc, "'sufficient' =>") !== false);
+check('P2T9 set claims an optional idempotency key', strpos($setSrc, 'mini_idempotency_claim(') !== false && strpos($setSrc, 'mini_idempotency_store(') !== false);
+
+// --- Plan 2 Task 10: frontend auto-renew lib (types, queries, actions, i18n) ---
+$p2t10Types = src($root . '/app-src/src/lib/types.ts');
+$p2t10Queries = src($root . '/app-src/src/lib/queries.ts');
+$p2t10Actions = src($root . '/app-src/src/lib/service-actions.ts');
+$p2t10I18n = src($root . '/app-src/src/lib/i18n.tsx');
+// Each TS name must exist: the DTO, its enums and the spec/preview/set shapes.
+foreach (['AutoRenewMode', 'AutoRenewReason', 'AutoRenewState', 'AutoRenewSpec', 'AutoRenewPreview', 'AutoRenewSetResult'] as $p2t10TypeName) {
+    check('P2T10 types.ts declares ' . $p2t10TypeName, strpos($p2t10Types, $p2t10TypeName) !== false);
+}
+// The service detail carries the panel id and the 17-field DTO; the flag is
+// on FeatureStatus so screens can gate the setup controls.
+$p2t10ServiceDetail = between($p2t10Types, 'export interface ServiceDetail', 'export interface FeatureStatus');
+$p2t10FeatureStatus = between($p2t10Types, 'export interface FeatureStatus', 'export interface ChannelCheck');
+check('P2T10 ServiceDetail carries auto_renew', strpos($p2t10ServiceDetail, 'auto_renew: AutoRenewState') !== false);
+check('P2T10 ServiceDetail carries panel_id', strpos($p2t10ServiceDetail, 'panel_id: string') !== false);
+check('P2T10 FeatureStatus carries auto_renew', strpos($p2t10FeatureStatus, 'auto_renew: boolean') !== false);
+// One call site per action in service-actions.ts (no duplicated literals).
+foreach (['auto_extend_preview', 'auto_extend_set', 'auto_extend_off'] as $p2t10ActionName) {
+    check(
+        'P2T10 service-actions.ts calls ' . $p2t10ActionName . ' exactly once',
+        substr_count($p2t10Actions, "'" . $p2t10ActionName . "'") === 1
+    );
+}
+check('P2T10 set uses a persistent idempotency key', strpos($p2t10Actions, "persistentIdempotencyKey('auto-renew-set'") !== false);
+check('P2T10 off uses a persistent idempotency key', strpos($p2t10Actions, "persistentIdempotencyKey('auto-renew-off'") !== false);
+check('P2T10 queries.ts exposes useAutoRenewPreview', strpos($p2t10Queries, 'useAutoRenewPreview') !== false);
+check('P2T10 queries.ts has the auto_renew_preview query key', strpos($p2t10Queries, "'auto_renew_preview'") !== false);
+// The shipped dictionaries are exactly {fa, en} (R-10: Task 12 adds none), so
+// every key must appear exactly twice: once per dictionary.
+check(
+    'P2T10 i18n ships exactly the fa and en dictionaries',
+    strpos($p2t10I18n, 'const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }') !== false
+);
+$p2t10I18nKeys = [
+    'service.autoRenewTitle',
+    'service.autoRenewCurrentSpec',
+    'service.autoRenewRetries',
+    'service.autoRenewWallet',
+    'service.autoRenewShortWallet',
+    'service.autoRenewOff',
+    'service.autoRenewOnToast',
+    'service.autoRenewOffToast',
+    'service.autoRenewSheetTitle',
+    'service.autoRenewStepSpec',
+    'service.autoRenewStepPolicy',
+    'service.autoRenewStepConfirm',
+    'service.autoRenewTabVolume',
+    'service.autoRenewTabPlans',
+    'service.autoRenewVolume',
+    'service.autoRenewDays',
+    'service.autoRenewBounds',
+    'service.autoRenewMonths',
+    'service.autoRenewPriceNow',
+    'service.autoRenewAnyPrice',
+    'service.autoRenewAnyPriceHint',
+    'service.autoRenewRetryBudget',
+    'service.autoRenewBack',
+    'service.autoRenewNext',
+    'service.autoRenewCancel',
+    'service.autoRenewEnable',
+    'service.autoRenewConfirmLine',
+    'service.autoRenewPolicyLine',
+    'service.autoRenewRetriesLine',
+    'service.autoRenewChargeNote',
+];
+foreach ($p2t10I18nKeys as $p2t10I18nKey) {
+    check(
+        'P2T10 i18n key ' . $p2t10I18nKey . ' appears in fa and en only',
+        substr_count($p2t10I18n, "'" . $p2t10I18nKey . "'") === 2
+    );
+}
+
+// --- Plan 2 Task 11: auto-renew setup sheet (3 steps) ---
+$p2t11SheetPath = $root . '/app-src/src/components/service/auto-renew-sheet.tsx';
+$p2t11Sheet = src($p2t11SheetPath);
+check('P2T11 sheet file exists', file_exists($p2t11SheetPath));
+check(
+    'P2T11 sheet exports AutoRenewSheet with the brief props',
+    strpos($p2t11Sheet, 'export function AutoRenewSheet(') !== false
+    && strpos($p2t11Sheet, 'initial: AutoRenewState') !== false
+    && strpos($p2t11Sheet, 'onSaved: (state: AutoRenewState) => void') !== false
+);
+check('P2T11 sheet wires the Task 10 preview hook', strpos($p2t11Sheet, 'useAutoRenewPreview(') !== false);
+// BC16: preview runs when step 2 is entered (and refetches on spec edits via
+// the spec key), so the hook is gated on the step.
+check('P2T11 preview is enabled by entering step 2', strpos($p2t11Sheet, 'useAutoRenewPreview(username, idInvoice, spec, step === 2)') !== false);
+check('P2T11 sheet models the three steps', strpos($p2t11Sheet, 'useState<1 | 2 | 3>(1)') !== false);
+// BC3/BC16: a non-custom-volume service hides the volume tab; it can only be
+// selected when the DTO says custom_volume.
+check(
+    'P2T11 volume tab is gated by custom_volume',
+    substr_count($p2t11Sheet, 'initial.custom_volume') >= 2
+);
+check(
+    'P2T11 sheet reuses the plans and custom-price reads',
+    strpos($p2t11Sheet, 'usePlans(panelId') !== false
+    && strpos($p2t11Sheet, 'useCustomPrice(panelId') !== false
+);
+check(
+    'P2T11 custom bounds render the panel limits',
+    strpos($p2t11Sheet, "t('service.autoRenewBounds'") !== false
+    && strpos($p2t11Sheet, 'traffic_min') !== false
+    && strpos($p2t11Sheet, 'traffic_max') !== false
+    && strpos($p2t11Sheet, 'time_min') !== false
+    && strpos($p2t11Sheet, 'time_max') !== false
+);
+// A plan row is a filter + product id: the request is always months mode,
+// never the product mode (§B.5, BC10).
+check(
+    'P2T11 plan rows produce the months spec',
+    strpos($p2t11Sheet, "mode: 'months'") !== false
+    && strpos($p2t11Sheet, 'plan.time_days') !== false
+    && strpos($p2t11Sheet, 'plan.id') !== false
+    && strpos($p2t11Sheet, "mode: 'product'") === false
+);
+check(
+    'P2T11 header names the sheet and each step',
+    strpos($p2t11Sheet, "t('service.autoRenewSheetTitle')") !== false
+    && strpos($p2t11Sheet, "t('service.autoRenewStepSpec')") !== false
+    && strpos($p2t11Sheet, "t('service.autoRenewStepPolicy')") !== false
+    && strpos($p2t11Sheet, "t('service.autoRenewStepConfirm')") !== false
+);
+// BC16: a preview failure is inline text; the only imperative close is the
+// saved handler, so an error can never dismiss the sheet.
+check(
+    'P2T11 preview errors render inline',
+    strpos($p2t11Sheet, 'apiErrorMessage(preview.error, t)') !== false
+);
+check(
+    'P2T11 only the saved handler closes the sheet',
+    substr_count($p2t11Sheet, 'onClose()') === 1
+    && strpos($p2t11Sheet, 'onClose()') > strpos($p2t11Sheet, 'onSuccess:')
+);
+check(
+    'P2T11 setAutoRenew is triggered from the confirm step only',
+    substr_count($p2t11Sheet, 'setAutoRenew(') === 1
+    && substr_count($p2t11Sheet, 'enable.mutate(') === 1
+    && strpos($p2t11Sheet, 'enable.mutate(') > strpos($p2t11Sheet, 'step === 3')
+);
+check(
+    'P2T11 retries prefill from the DTO and offer 0/1/2',
+    strpos($p2t11Sheet, 'initial.default_retries') !== false
+    && strpos($p2t11Sheet, 'initial.retries') !== false
+    && strpos($p2t11Sheet, '[0, 1, 2]') !== false
+);
+// R-14: the policy defaults to "renew at any price" only when no stored spec
+// exists; an enabled service is prefilled with its saved choice.
+check(
+    'P2T11 price policy prefill reconciles default true with the DTO',
+    strpos($p2t11Sheet, 'initial.enabled ? initial.renew_at_any_price : true') !== false
+);
+// The wallet warning is informational: sufficiency must never disable Next or
+// Enable (spec §B.4 wallet policy, bot parity).
+check(
+    'P2T11 short wallet warns without disabling Next/Enable',
+    strpos($p2t11Sheet, 'sufficient === false') !== false
+    && strpos($p2t11Sheet, "t('service.autoRenewShortWallet')") !== false
+    && preg_match('/disabled=\{[^}]*sufficient/', $p2t11Sheet) === 0
+);
+
+// --- Plan 2 Task 12: service-detail auto-renew card + switch/summary/off flow ---
+$p2t12CardPath = $root . '/app-src/src/components/service/auto-renew-card.tsx';
+$p2t12Card = src($p2t12CardPath);
+$p2t12Detail = src($root . '/app-src/src/screens/service-detail.tsx');
+check('P2T12 card file exists', file_exists($p2t12CardPath));
+check(
+    'P2T12 card exports AutoRenewCard with the brief props',
+    strpos($p2t12Card, 'export function AutoRenewCard(') !== false
+    && strpos($p2t12Card, 'state: AutoRenewState') !== false
+    && strpos($p2t12Card, 'balance: number') !== false
+    && strpos($p2t12Card, 'offPending: boolean') !== false
+    && strpos($p2t12Card, 'onEnable: () => void') !== false
+    && strpos($p2t12Card, 'onEdit: () => void') !== false
+    && strpos($p2t12Card, 'onDisable: () => void') !== false
+);
+// BC8: the card renders whenever the DTO says enabled (even with the flag
+// off) or when setup is allowed; Off stays reachable for an enabled service.
+check(
+    'P2T12 screen gate renders enabled-any-flag or flag-and-eligible',
+    strpos($p2t12Detail, 'data.auto_renew?.enabled || (data.auto_renew?.flag && data.auto_renew?.eligible)') !== false
+);
+check('P2T12 screen loads the wallet for the card', strpos($p2t12Detail, 'useUserInfo(ready)') !== false);
+// BC16: the switch never writes the on direction - it opens the setup sheet;
+// the off direction calls the off mutation immediately (bot parity).
+check(
+    'P2T12 switch opens the sheet when checked and disables when unchecked',
+    preg_match('/onCheckedChange=\{\(next\) => \{.*?if \(next\) onEnable\(\).*?else onDisable\(\)/s', $p2t12Card) === 1
+);
+// BC16/BC8: the summary row is the only edit entry and exists only when the
+// flag is on and the service is eligible.
+check(
+    'P2T12 summary row opens the sheet only when flag and eligible',
+    strpos($p2t12Card, 'const canSetup = state.flag && state.eligible') !== false
+    && preg_match('/\{canSetup \? \(\s*<button\b[^>]*onClick=\{onEdit\}/s', $p2t12Card) === 1
+);
+// BC8: with the flag off (or an ineligible service) the card exposes only an
+// Off control and no setup entry.
+check(
+    'P2T12 card exposes only Off without setup',
+    preg_match("/\\) : \\(\\s*<Button\\b[^>]*onClick=\\{onDisable\\}[^>]*>\\s*\\{t\\('service\\.autoRenewOff'\\)\\}/s", $p2t12Card) === 1
+);
+$p2t12Off = between($p2t12Detail, 'const autoRenewOff = useMutation({', 'const report = useMutation({');
+check(
+    'P2T12 off mutation calls disableAutoRenew with the invoice fallback',
+    strpos($p2t12Off, 'disableAutoRenew(username, invoice?.id_invoice ?? data?.id_invoice)') !== false
+);
+check(
+    'P2T12 off mutation toasts and invalidates service + user info',
+    strpos($p2t12Off, "t('service.autoRenewOffToast')") !== false
+    && strpos($p2t12Off, 'queryKeys.service(username)') !== false
+    && strpos($p2t12Off, 'queryKeys.userInfo') !== false
+    && strpos($p2t12Off, 'showError') !== false
+);
+// Ruling (Task 12 hand-off): the sheet initializes state once, so it is
+// conditionally mounted (unmounted while closed): every reopen starts at step 1
+// from the fresh DTO and a closed sheet runs no queries.
+check(
+    'P2T12 sheet is mounted only while open with panel id and DTO prefill',
+    substr_count($p2t12Detail, '<AutoRenewSheet') === 1
+    && preg_match('/autoRenewOpen && data \? \(\s*<AutoRenewSheet\b.*?panelId=\{data\.panel_id\}.*?initial=\{data\.auto_renew\}/s', $p2t12Detail) === 1
+);
+check(
+    'P2T12 saved state updates the service query, toasts and invalidates the wallet',
+    strpos($p2t12Detail, "t('service.autoRenewOnToast')") !== false
+    && strpos($p2t12Detail, 'auto_renew: state') !== false
+    && strpos($p2t12Detail, 'queryKeys.userInfo') !== false
+);
+
+// --- Plan 2 Task 13: admin service detail read-only auto-renew section ---
+// The admin DTO is a separate allow-list from the user-facing one: it must
+// expose the stored auto-renew state without any panel secret.
+$p2t13AdminDto = between($miniapp, 'function mini_admin_service_detail_dto', 'function mini_admin_services_list');
+$p2t13AdminDetailSrc = between($miniapp, 'function mini_admin_service_detail(', 'function mini_admin_service_extend');
+check('P2T13 admin detail DTO builds the auto_extend allow-list', strpos($p2t13AdminDto, "\$dto['auto_extend'] = [") !== false);
+foreach (['enabled', 'volume_gb', 'days', 'product_id', 'product_name', 'price', 'renew_at_any_price', 'retries', 'attempts', 'last_attempt_at'] as $p2t13Field) {
+    check('P2T13 DTO emits ' . $p2t13Field, strpos($p2t13AdminDto, "'" . $p2t13Field . "' =>") !== false);
+}
+check('P2T13 DTO retries use the shared limit', strpos($p2t13AdminDto, 'autoExtendRetryLimit(') !== false);
+check('P2T13 DTO has no secret fields', strpos($p2t13AdminDto, "'token'") === false && strpos($p2t13AdminDto, "'url_panel'") === false && strpos($p2t13AdminDto, "'password_panel'") === false);
+// R-08: the detail SELECT must carry the auto-extend columns or the DTO
+// would always read defaults and the section would be disabled/empty.
+$p2t13Select = between($p2t13AdminDetailSrc, 'SELECT ', ' FROM invoice');
+foreach (['auto_extend,', 'auto_extend_spec', 'auto_extend_retries', 'auto_extend_attempts', 'auto_extend_last_attempt'] as $p2t13Column) {
+    check('P2T13 admin detail SELECT reads ' . rtrim($p2t13Column, ','), $p2t13Select !== '' && strpos($p2t13Select, $p2t13Column) !== false);
+}
+$p2t13Types = src($root . '/app-src/src/lib/types.ts');
+$p2t13DetailType = between($p2t13Types, 'export interface AdminServiceDetail', 'export interface AdminRemoveRequestSummary');
+check('P2T13 AdminServiceDetail carries auto_extend', strpos($p2t13DetailType, 'auto_extend:') !== false);
+$p2t13Component = src($root . '/app-src/src/components/admin/admin-service-detail.tsx');
+check('P2T13 admin detail renders the auto_extend section', strpos($p2t13Component, 'detail.data.auto_extend') !== false && strpos($p2t13Component, 'Badge') !== false);
+// The shipped dictionaries are exactly {fa, en}: every admin key appears
+// exactly twice, once per dictionary.
+$p2t13I18n = src($root . '/app-src/src/lib/i18n.tsx');
+$p2t13I18nKeys = [
+    'admin.autoRenewTitle',
+    'admin.autoRenewEnabled',
+    'admin.autoRenewDisabled',
+    'admin.autoRenewSpec',
+    'admin.autoRenewVolume',
+    'admin.autoRenewDays',
+    'admin.autoRenewProduct',
+    'admin.autoRenewPrice',
+    'admin.autoRenewPricePolicy',
+    'admin.autoRenewAnyPrice',
+    'admin.autoRenewCurrentPriceOnly',
+    'admin.autoRenewRetries',
+    'admin.autoRenewAttempts',
+    'admin.autoRenewLastAttempt',
+];
+foreach ($p2t13I18nKeys as $p2t13I18nKey) {
+    check(
+        'P2T13 i18n key ' . $p2t13I18nKey . ' appears in fa and en only',
+        substr_count($p2t13I18n, "'" . $p2t13I18nKey . "'") === 2
+    );
+}
+
+// --- Plan 2 Task 14: cron safety ---
+$notifSrc = src($root . '/cronbot/NoticationsService.php');
+$cronAutoextendSrc = src($root . '/cronbot/autoextend.php');
+$finishSrc = between($cronAutoextendSrc, 'function autoExtendFinishRenewal', 'function autoExtendResolveProduct');
+$chargeSrc = between($cronAutoextendSrc, '$product = autoExtendResolveProduct', 'autoExtendMaybeRechargeHint');
+check('P2T14 time removal guards auto-renew first',
+    preg_match('/private function shouldRemoveService\([^)]*\)\s*\{\s*if \(autoRenewBlocksForcedRemoval\(\$invoice\)\) \{\s*return;/', $notifSrc) === 1);
+check('P2T14 volume removal guards auto-renew first',
+    preg_match('/private function shouldRemoveServiceـvolume\([^)]*\)\s*\{\s*if \(autoRenewBlocksForcedRemoval\(\$invoice\)\) \{\s*return;/', $notifSrc) === 1);
+check('P2T14 finish renewal writes the guarded active status',
+    strpos($finishSrc, "UPDATE invoice SET Status='active' WHERE id_invoice=? AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyuser','removebyadmin'))") !== false
+    && strpos($finishSrc, "clearSelectCache('invoice')") !== false);
+check('P2T14 charge uses the shared effective price',
+    strpos($chargeSrc, 'autoExtendEffectivePrice(') !== false && strpos($chargeSrc, 'applyGlobalSale($price)') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

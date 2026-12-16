@@ -3,6 +3,7 @@ require_once 'vendor/autoload.php';
 require 'config.php';
 require_once __DIR__ . '/lib/amounts.php';
 require_once __DIR__ . '/lib/receipt_dedupe.php';
+require_once __DIR__ . '/lib/autoextend.php';
 require_once __DIR__ . '/agent_sale_limits.php';
 ini_set('error_log', 'error_log');
 
@@ -1396,6 +1397,47 @@ function isValidDate($date)
 function invoiceBelongsToUser($invoice, $userId)
 {
     return is_array($invoice) && isset($invoice['id_user']) && (string) $invoice['id_user'] === (string) $userId;
+}
+/**
+ * Normalized outcome of a ManagePanel::RemoveUser() result.
+ * proceed: the panel user is absent afterwards (success, "not found" or "404").
+ * removed: the panel reported an actual success (for the user-facing flag).
+ */
+function panelRemovalOutcome($res): array
+{
+    $msg = is_array($res) && is_scalar($res['msg'] ?? null) ? (string) $res['msg'] : '';
+    $removed = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
+    return [
+        'proceed' => $removed || stripos($msg, 'not found') !== false || stripos($msg, '404') !== false,
+        'removed' => $removed,
+        'msg' => $msg,
+    ];
+}
+
+/**
+ * Count invoices that still share a panel user with the invoice being deleted.
+ * Non-terminal statuses (and any status outside the terminal set) block, as
+ * does a fresh panel_migrate claim. null = the check itself failed (refuse).
+ */
+function liveSiblingInvoiceCount(PDO $pdo, string $username, string $panelName, string $excludeIdInvoice, int $now = 0, int $claimTtl = 600): ?int
+{
+    if ($now <= 0) {
+        $now = time();
+    }
+    $terminal = ['removebyuser', 'removebyadmin', 'removetime', 'removevolume', 'failed', 'unsuccessful'];
+    $placeholders = implode(',', array_fill(0, count($terminal), '?'));
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM invoice WHERE username = ? AND Service_location = ? AND id_invoice != ?"
+            . " AND (LOWER(TRIM(COALESCE(Status, ''))) NOT IN ($placeholders)"
+            . " OR (migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= ?))"
+        );
+        $stmt->execute(array_merge([$username, $panelName, $excludeIdInvoice], $terminal, [$now - $claimTtl]));
+        return (int) $stmt->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('mirza live sibling check failed: ' . $e->getMessage());
+        return null;
+    }
 }
 function cubepayFeeValue()
 {
@@ -5305,7 +5347,7 @@ function autoExtendSpecLabel($spec, $invoice, $textbotlang): string
 function startAutoExtendSpecCapture($from_id, $nameloc, $marzban, $user, $textbotlang, $backuser): void
 {
     $id_invoice = $nameloc['id_invoice'];
-    $isCustom = $nameloc['name_product'] == $textbotlang['users']['customSellVolume']['btnVolume'] || $nameloc['name_product'] == $textbotlang['users']['customSellVolume']['btnService'];
+    $isCustom = autoExtendCustomVolumeService($nameloc, $textbotlang);
     savedata("clear", "id_invoice", $id_invoice);
     if ($isCustom) {
         $pricePerGb = json_decode((string) $marzban['pricecustomvolume'], true)[$user['agent']] ?? 0;
@@ -5355,14 +5397,11 @@ function promptAutoExtendRetries($from_id, $nameloc, $textbotlang): void
 
 function finalizeAutoExtendSpec($from_id, $nameloc, $user, array $spec, $specPrice, bool $renewAtAnyPrice, $textbotlang, int $retries = 1): void
 {
-    $retries = in_array($retries, [0, 1, 2], true) ? $retries : 1;
+    $price = (int) round((float) $specPrice);
+    saveAutoExtendSpec((string) $nameloc['id_invoice'], $spec, $price, $renewAtAnyPrice, $retries);
+    // saveAutoExtendSpec() owns the stored shape; rebuild it locally for the label.
     $spec['price_lock'] = $renewAtAnyPrice ? 1 : 0;
-    $spec['price'] = (int) round((float) $specPrice);
-    update("invoice", "auto_extend_spec", json_encode($spec, JSON_UNESCAPED_UNICODE), "id_invoice", $nameloc['id_invoice']);
-    update("invoice", "auto_extend_retries", (string) $retries, "id_invoice", $nameloc['id_invoice']);
-    update("invoice", "auto_extend_attempts", "0", "id_invoice", $nameloc['id_invoice']);
-    update("invoice", "auto_extend", "1", "id_invoice", $nameloc['id_invoice']);
-    clearSelectCache('invoice');
+    $spec['price'] = $price;
     $label = autoExtendSpecLabel($spec, $nameloc, $textbotlang);
     $backToService = json_encode([
         'inline_keyboard' => [
@@ -5372,10 +5411,10 @@ function finalizeAutoExtendSpec($from_id, $nameloc, $user, array $spec, $specPri
     $message = strtr($textbotlang['users']['extend']['autoRenewSpecOn'], [
         '{username}' => $nameloc['username'],
         '{spec}' => $label,
-        '{price}' => number_format((float) $specPrice, 0),
+        '{price}' => number_format((float) $price, 0),
     ]);
     if (!$renewAtAnyPrice) {
-        $message .= ' ' . strtr($textbotlang['users']['extend']['autoRenewPriceLockNote'] ?? '', ['{price}' => number_format((float) $specPrice, 0)]);
+        $message .= ' ' . strtr($textbotlang['users']['extend']['autoRenewPriceLockNote'] ?? '', ['{price}' => number_format((float) $price, 0)]);
     }
     $message .= ' ' . strtr($textbotlang['users']['extend']['autoRenewRetriesNote'] ?? '', ['{count}' => (string) $retries]);
     sendmessage($from_id, $message, $backToService, 'html');
@@ -5401,6 +5440,67 @@ function resetAutoExtendRetryBudget($idInvoice, $invoiceRow): void
     if (array_key_exists('auto_extend_last_attempt', $invoiceRow)) {
         update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $idInvoice);
     }
+}
+
+/**
+ * Whether an invoice is a custom-volume service. The stable product code wins;
+ * legacy rows are matched on the custom sell labels.
+ */
+function autoExtendCustomVolumeService(array $invoice, array $labels): bool
+{
+    $code = trim((string) ($invoice['code_product'] ?? ''));
+    if (in_array($code, ['customvolume', 'custom_volume'], true)) {
+        return true;
+    }
+    $name = (string) ($invoice['name_product'] ?? '');
+    return $name === (string) ($labels['users']['customSellVolume']['btnVolume'] ?? '')
+        || $name === (string) ($labels['users']['customSellVolume']['btnService'] ?? '');
+}
+
+/**
+ * Persist an auto-renew reservation: spec (with price lock + price), retry
+ * budget, a fresh attempt counter and the enabled flag. Sends no message.
+ */
+function saveAutoExtendSpec(string $idInvoice, array $spec, int $price, bool $renewAtAnyPrice, int $retries): void
+{
+    $retries = in_array($retries, [0, 1, 2], true) ? $retries : AUTOEXTEND_DEFAULT_RETRIES;
+    $spec['price_lock'] = $renewAtAnyPrice ? 1 : 0;
+    $spec['price'] = $price;
+    update("invoice", "auto_extend_spec", json_encode($spec, JSON_UNESCAPED_UNICODE), "id_invoice", $idInvoice);
+    update("invoice", "auto_extend_retries", (string) $retries, "id_invoice", $idInvoice);
+    update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice);
+    update("invoice", "auto_extend", "1", "id_invoice", $idInvoice);
+    clearSelectCache('invoice');
+}
+
+/**
+ * Why auto-renew cannot be offered for this invoice, or null when it can.
+ * Shared by the bot wizard and the mini app; the mini app never surfaces
+ * panel_missing (it 404s a missing panel first).
+ */
+function autoExtendUnsupportedReason(array $invoice, ?array $panel, array $labels): ?string
+{
+    if (!$panel) {
+        return 'panel_missing';
+    }
+    if (in_array((string) ($panel['type'] ?? ''), ['ibsng', 'mikrotik', 'Manualsale'], true)) {
+        return 'unsupported_type';
+    }
+    if ((string) ($panel['status_extend'] ?? '') === 'off_extend') {
+        return 'extend_off';
+    }
+    $name = (string) ($invoice['name_product'] ?? '');
+    if ($name === (string) ($labels['common']['labels']['testServiceName'] ?? '')
+        || $name === (string) ($labels['common']['labels']['testServiceFn'] ?? '')) {
+        return 'test_service';
+    }
+    return null;
+}
+
+/** Forced removal must not race an enabled auto-renew reservation. */
+function autoRenewBlocksForcedRemoval(array $invoice): bool
+{
+    return (string) ($invoice['auto_extend'] ?? '0') === '1';
 }
 function sendMessageService($panel_info, $config, $sub_link, $username_service, $reply_markup, $caption, $invoice_id, $user_id = null, $image = 'images.jpg', $wireguard = [])
 {

@@ -1014,6 +1014,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         } else {
             $namestatus = $textbotlang['users']['status']['btnTurnOn'];
         }
+        // A waiting cancel/refund request hides direct delete; a decided one
+        // no longer blocks it. The broad count is the cheap cached pre-check;
+        // the waiting count is authoritative (same SQL as the confirm handler).
+        $pendingCancelRequest = select("cancel_service", "*", "username", $nameloc['username'], "count");
+        if ($pendingCancelRequest != 0) {
+            $waitStmt = $pdo->prepare("SELECT COUNT(*) FROM cancel_service WHERE username = ? AND status = 'waiting'");
+            $waitStmt->execute([(string) $nameloc['username']]);
+            $pendingCancelRequest = (int) $waitStmt->fetchColumn();
+        }
         $keyboarddate = array(
             'updateinfo' => array(
                 'text' => $textbotlang['keyboard']['refreshInfo'],
@@ -1048,6 +1057,10 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             'removeservice' => array(
                 'text' => $textbotlang['users']['status']['removeservice'],
                 'callback_data' => "removeserviceuser_"
+            ),
+            'deleteservice' => array(
+                'text' => $textbotlang['keyboard']['deleteService'],
+                'callback_data' => 'removeauto-'
             ),
             'changenameconfig' => array(
                 'text' => $textbotlang['users']['status']['btnEditNote'],
@@ -1139,6 +1152,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             unset($keyboarddate['Extra_time']);
         if ($marzbanstatusextra == "offextra")
             unset($keyboarddate['Extra_volume']);
+        if ($pendingCancelRequest != 0) unset($keyboarddate['deleteservice']);
         $favoriteRow = null;
         $favoriteServiceAction = favoriteActionValue($from_id, 'service');
         if ($favoriteServiceAction !== null && isset($keyboarddate[$favoriteServiceAction])) {
@@ -1260,16 +1274,58 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ]);
         @unlink($urlimage);
     }
-} elseif (preg_match('/removeauto-(\w+)/', $datain, $dataget)) {
+} elseif (preg_match('/rmvconf-(\w+)/', $datain, $dataget)) {
     $id_invoice = $dataget[1];
     $nameloc = select("invoice", "*", "id_invoice", $id_invoice, "select");
-    if (!$nameloc || $nameloc['id_user'] != $from_id) {
+    if (!$nameloc || !invoiceBelongsToUser($nameloc, $from_id)) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        return;
+    }
+    $normStatus = strtolower(trim((string) ($nameloc['Status'] ?? '')));
+    if (in_array($normStatus, ['removebyuser', 'removebyadmin'], true)) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        Editmessagetext($from_id, $message_id, $textbotlang['users']['status']['deleteServiceAlready'], null);
+        return;
+    }
+    if ($normStatus === 'unpaid') {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServiceUnpaid'], 'show_alert' => true]);
         return;
     }
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-    $ManagePanel->RemoveUser($nameloc['Service_location'], $nameloc['username']);
+    if (!$marzban_list_get) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServicePanelFailed'], 'show_alert' => true]);
+        return;
+    }
+    $siblings = liveSiblingInvoiceCount($pdo, (string) $nameloc['username'], (string) $nameloc['Service_location'], (string) $id_invoice);
+    if ($siblings === null) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServiceCheckFailed'], 'show_alert' => true]);
+        return;
+    }
+    if ($siblings > 0) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServiceShared'], 'show_alert' => true]);
+        return;
+    }
+    $waitStmt = $pdo->prepare("SELECT COUNT(*) FROM cancel_service WHERE username = ? AND status = 'waiting'");
+    $waitStmt->execute([(string) $nameloc['username']]);
+    if ((int) $waitStmt->fetchColumn() > 0) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServicePendingRequest'], 'show_alert' => true]);
+        return;
+    }
+    $res = $ManagePanel->RemoveUser($nameloc['Service_location'], $nameloc['username']);
+    $outcome = panelRemovalOutcome($res);
+    if (!$outcome['proceed']) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServicePanelFailed'], 'show_alert' => true]);
+        return;
+    }
+    $casStmt = $pdo->prepare("UPDATE invoice SET Status='removebyuser' WHERE id_invoice=? AND id_user=? AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyuser','removebyadmin'))");
+    $casStmt->execute([$id_invoice, $from_id]);
+    if ($casStmt->rowCount() !== 1) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServiceAlready']]);
+        return;
+    }
+    clearSelectCache('invoice');
+    telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
     bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
-    update('invoice', 'status', 'removebyuser', 'id_invoice', $id_invoice);
     $tetremove = sprintf($textbotlang['Admin']['reportgroup']['userDeletedService'], $nameloc['username']);
     if (strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [
@@ -1279,7 +1335,22 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             'parse_mode' => "HTML"
         ]);
     }
-    sendmessage($from_id, $textbotlang['users']['status']['deletedSuccess'], null, 'html');
+    Editmessagetext($from_id, $message_id, $textbotlang['users']['status']['deletedSuccess'], null);
+} elseif (preg_match('/removeauto-(\w+)/', $datain, $dataget)) {
+    $id_invoice = $dataget[1];
+    $nameloc = select("invoice", "*", "id_invoice", $id_invoice, "select");
+    if (!$nameloc || !invoiceBelongsToUser($nameloc, $from_id)) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        return;
+    }
+    $confirmKeyboard = json_encode([
+        'inline_keyboard' => [
+            [['text' => $textbotlang['users']['status']['deleteServiceYes'], 'callback_data' => 'rmvconf-' . $id_invoice]],
+            [['text' => $textbotlang['users']['status']['backservice'], 'callback_data' => 'product_' . $id_invoice]],
+        ]
+    ]);
+    Editmessagetext($from_id, $message_id, $textbotlang['users']['status']['deleteServiceConfirm'], $confirmKeyboard);
+    telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
 } elseif (preg_match('/config_(\w+)/', $datain, $dataget) || strpos($text, "/link ") !== false) {
     trackUserAction($from_id, 'service', 'config');
     if (!empty($text) && $text[0] == "/") {
@@ -1580,12 +1651,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     $marzban = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-    $isTestService = $nameloc['name_product'] == $textbotlang['common']['labels']['testServiceName'] || $nameloc['name_product'] == $textbotlang['common']['labels']['testServiceFn'];
-    $unsupported = !$marzban
-        || in_array($marzban['type'], ['ibsng', 'mikrotik', 'Manualsale'], true)
-        || $marzban['status_extend'] == "off_extend"
-        || $isTestService;
-    if ($unsupported) {
+    $unsupportedReason = autoExtendUnsupportedReason($nameloc, is_array($marzban) ? $marzban : null, $textbotlang);
+    if ($unsupportedReason !== null) {
         sendmessage($from_id, $textbotlang['users']['extend']['autoExtendUnsupported'], $backuser, 'html');
         return;
     }
@@ -1676,7 +1743,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         'volume' => intval($userdate['volume']),
         'days' => intval($text),
     ];
-    $specPrice = applyGlobalSale($spec['volume'] * $volumePrice + $spec['days'] * $timePrice);
+    $specPrice = autoExtendEffectivePrice($spec['volume'] * $volumePrice + $spec['days'] * $timePrice, false, $user['pricediscount'] ?? 0);
     promptAutoExtendPricePolicy($from_id, $nameloc, $user, $spec, $specPrice, $textbotlang);
     return;
 } elseif (preg_match('/^autoexttime_(\d+)_(\w+)/', $datain, $dataget)) {
@@ -1698,10 +1765,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
         $planLabel = $row['name_product'];
         if ($statusshowprice != "offshowprice") {
-            $planPriceValue = applyGlobalSale($row['price_product']);
-            if (intval($user['pricediscount']) != 0) {
-                $planPriceValue = $planPriceValue - ($planPriceValue * intval($user['pricediscount'])) / 100;
-            }
+            $planPriceValue = autoExtendEffectivePrice((float) $row['price_product'], false, $user['pricediscount'] ?? 0);
             $planPrice = number_format($planPriceValue);
             $planLabel .= " - " . $planPrice . $textbotlang['common']['labels']['tomanUnit'];
         }
@@ -1733,10 +1797,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, $textbotlang['users']['extend']['planNotAvailable'], $backuser, 'HTML');
         return;
     }
-    $specPrice = applyGlobalSale($product['price_product']);
-    if (intval($user['pricediscount']) != 0) {
-        $specPrice = $specPrice - ($specPrice * intval($user['pricediscount'])) / 100;
-    }
+    $specPrice = autoExtendEffectivePrice((float) $product['price_product'], false, $user['pricediscount'] ?? 0);
     $spec = [
         'code_product' => $product['code_product'],
         'name_product' => $product['name_product'],

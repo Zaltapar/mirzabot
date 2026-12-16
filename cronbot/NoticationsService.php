@@ -135,6 +135,9 @@ class ServiceMonitor
     }
     private function shouldRemoveService($invoice, $user, $userData, $username)
     {
+        if (autoRenewBlocksForcedRemoval($invoice)) {
+            return;
+        }
         if (!in_array($userData['status'], ['limited', 'expired']))
             return false;
         $timeService = $userData['expire'] - time();
@@ -164,6 +167,9 @@ class ServiceMonitor
     }
     private function shouldRemoveServiceـvolume($invoice, $user, $userData, $username)
     {
+        if (autoRenewBlocksForcedRemoval($invoice)) {
+            return;
+        }
         if (!in_array($userData['status'], ['limited', 'expired']))
             return false;
         $panel = select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
