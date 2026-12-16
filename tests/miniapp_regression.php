@@ -3934,5 +3934,93 @@ foreach ($p2t10I18nKeys as $p2t10I18nKey) {
     );
 }
 
+// --- Plan 2 Task 11: auto-renew setup sheet (3 steps) ---
+$p2t11SheetPath = $root . '/app-src/src/components/service/auto-renew-sheet.tsx';
+$p2t11Sheet = src($p2t11SheetPath);
+check('P2T11 sheet file exists', file_exists($p2t11SheetPath));
+check(
+    'P2T11 sheet exports AutoRenewSheet with the brief props',
+    strpos($p2t11Sheet, 'export function AutoRenewSheet(') !== false
+    && strpos($p2t11Sheet, 'initial: AutoRenewState') !== false
+    && strpos($p2t11Sheet, 'onSaved: (state: AutoRenewState) => void') !== false
+);
+check('P2T11 sheet wires the Task 10 preview hook', strpos($p2t11Sheet, 'useAutoRenewPreview(') !== false);
+// BC16: preview runs when step 2 is entered (and refetches on spec edits via
+// the spec key), so the hook is gated on the step.
+check('P2T11 preview is enabled by entering step 2', strpos($p2t11Sheet, 'useAutoRenewPreview(username, idInvoice, spec, step === 2)') !== false);
+check('P2T11 sheet models the three steps', strpos($p2t11Sheet, 'useState<1 | 2 | 3>(1)') !== false);
+// BC3/BC16: a non-custom-volume service hides the volume tab; it can only be
+// selected when the DTO says custom_volume.
+check(
+    'P2T11 volume tab is gated by custom_volume',
+    substr_count($p2t11Sheet, 'initial.custom_volume') >= 2
+);
+check(
+    'P2T11 sheet reuses the plans and custom-price reads',
+    strpos($p2t11Sheet, 'usePlans(panelId') !== false
+    && strpos($p2t11Sheet, 'useCustomPrice(panelId') !== false
+);
+check(
+    'P2T11 custom bounds render the panel limits',
+    strpos($p2t11Sheet, "t('service.autoRenewBounds'") !== false
+    && strpos($p2t11Sheet, 'traffic_min') !== false
+    && strpos($p2t11Sheet, 'traffic_max') !== false
+    && strpos($p2t11Sheet, 'time_min') !== false
+    && strpos($p2t11Sheet, 'time_max') !== false
+);
+// A plan row is a filter + product id: the request is always months mode,
+// never the product mode (§B.5, BC10).
+check(
+    'P2T11 plan rows produce the months spec',
+    strpos($p2t11Sheet, "mode: 'months'") !== false
+    && strpos($p2t11Sheet, 'plan.time_days') !== false
+    && strpos($p2t11Sheet, 'plan.id') !== false
+    && strpos($p2t11Sheet, "mode: 'product'") === false
+);
+check(
+    'P2T11 header names the sheet and each step',
+    strpos($p2t11Sheet, "t('service.autoRenewSheetTitle')") !== false
+    && strpos($p2t11Sheet, "t('service.autoRenewStepSpec')") !== false
+    && strpos($p2t11Sheet, "t('service.autoRenewStepPolicy')") !== false
+    && strpos($p2t11Sheet, "t('service.autoRenewStepConfirm')") !== false
+);
+// BC16: a preview failure is inline text; the only imperative close is the
+// saved handler, so an error can never dismiss the sheet.
+check(
+    'P2T11 preview errors render inline',
+    strpos($p2t11Sheet, 'apiErrorMessage(preview.error, t)') !== false
+);
+check(
+    'P2T11 only the saved handler closes the sheet',
+    substr_count($p2t11Sheet, 'onClose()') === 1
+    && strpos($p2t11Sheet, 'onClose()') > strpos($p2t11Sheet, 'onSuccess:')
+);
+check(
+    'P2T11 setAutoRenew is triggered from the confirm step only',
+    substr_count($p2t11Sheet, 'setAutoRenew(') === 1
+    && substr_count($p2t11Sheet, 'enable.mutate(') === 1
+    && strpos($p2t11Sheet, 'enable.mutate(') > strpos($p2t11Sheet, 'step === 3')
+);
+check(
+    'P2T11 retries prefill from the DTO and offer 0/1/2',
+    strpos($p2t11Sheet, 'initial.default_retries') !== false
+    && strpos($p2t11Sheet, 'initial.retries') !== false
+    && strpos($p2t11Sheet, '[0, 1, 2]') !== false
+);
+// R-14: the policy defaults to "renew at any price" only when no stored spec
+// exists; an enabled service is prefilled with its saved choice.
+check(
+    'P2T11 price policy prefill reconciles default true with the DTO',
+    strpos($p2t11Sheet, 'initial.enabled ? initial.renew_at_any_price : true') !== false
+);
+// The wallet warning is informational: sufficiency must never disable Next or
+// Enable (spec §B.4 wallet policy, bot parity).
+check(
+    'P2T11 short wallet warns without disabling Next/Enable',
+    strpos($p2t11Sheet, 'sufficient === false') !== false
+    && strpos($p2t11Sheet, "t('service.autoRenewShortWallet')") !== false
+    && preg_match('/disabled=\{[^}]*sufficient/', $p2t11Sheet) === 0
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
