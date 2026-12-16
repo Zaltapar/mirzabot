@@ -21,6 +21,9 @@ export interface UserInfo {
   agent?: string
   /** True only for representatives ('n' or 'n2'). */
   is_agent?: boolean
+  /** True only for administrators (rule === 'administrator'); gate admin UI on this boolean, never on admin_rule presence. */
+  is_admin?: boolean
+  admin_rule?: string | null
   time_join: string
   affiliatescount: number | string
 }
@@ -65,6 +68,7 @@ export interface CustomPrice {
 }
 
 export interface InvoiceSummary {
+  id_invoice: string
   username: string
   status: string
   expire: string
@@ -81,6 +85,7 @@ export interface ServiceConfig {
 }
 
 export interface ServiceDetail {
+  id_invoice: string
   status: string
   username: string
   product_name: string
@@ -98,6 +103,7 @@ export interface FeatureStatus {
   edit_note: boolean
   report_issue: boolean
   delete_expired: boolean
+  delete_service: boolean
   change_link: boolean
   ticket_status: boolean
   channel_check: boolean
@@ -429,4 +435,107 @@ export interface AgentPrices {
   pricetime: number
   minpricevolume: number
   minpricetime: number
+}
+
+// ---------------------------------------------------------------------------
+// Administrator console (admin_* actions in api/miniapp.php)
+// Field-for-field mirrors of the Task 7-14 DTO builders. Ids that are hex
+// tokens (id_invoice, id_order) are strings, never numbers. Money and
+// counts are numbers. `pages` is 0 when the result set is empty.
+// ---------------------------------------------------------------------------
+
+export interface AdminPage<T> {
+  items: T[]
+  total: number
+  page: number
+  /** 0 when total is 0 (backend precedent), not 1. */
+  pages: number
+}
+
+export interface AdminStatsOverview {
+  users: number
+  orders: number
+  revenue: number
+  pending_receipts: number
+  services_active: number
+}
+
+export interface AdminUserSummary {
+  id: string
+  username: string
+  balance: number
+  agent: string
+  user_status: string
+  phone: string
+  register: number
+}
+
+export interface AdminUserDetail extends AdminUserSummary {
+  affiliatescount: number
+  limitchangeloc: number
+  /** Panel-scoped storage: always null on the read side, never a boolean. */
+  hide_panel: null
+}
+
+export interface AdminReceiptSummary {
+  id_order: string
+  id_user: string
+  price: number
+  status: string
+  method: string
+  time: string
+  id_invoice: string | null
+}
+
+export interface AdminBalanceLogItem {
+  time: string
+  amount: number
+  before: number
+  after: number
+  source: string
+  reason: string | null
+  actor_id: string
+  ref_id: string | null
+}
+
+export type AdminUserPaymentsPage = AdminPage<AdminReceiptSummary>
+
+export type AdminBalanceLogPage = AdminPage<AdminBalanceLogItem>
+
+export interface AdminServiceSummary {
+  id_invoice: string
+  username: string
+  id_user: string
+  status: string
+  location: string
+  product: string
+  price: number
+  time_sell: string
+  note: string
+}
+
+export interface AdminServiceDetail extends AdminServiceSummary {
+  volume: string
+  service_time: string
+}
+
+export interface AdminRemoveRequestSummary {
+  id_invoice: string
+  username: string
+  id_user: string
+  description: string
+  status: string
+  /** cancel_service has no time column: always null. */
+  time: null
+}
+
+/**
+ * Result of admin_remove_request_decide (Task 16 mutation). The optional
+ * `reason` is a call input to that mutation, not a field of this result
+ * or of AdminRemoveRequestSummary.
+ */
+export interface AdminRemoveRequestDecideResult {
+  status: string
+  refunded: number
+  amount: number
 }

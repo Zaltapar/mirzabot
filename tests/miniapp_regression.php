@@ -942,5 +942,2659 @@ if ($walletFn === '' || !function_exists('mini_agent_customer_id')) {
     $removeWalletTree($walletRoot);
 }
 
+// --- Task 1: delete_service flag defaults + seed (fail-closed) ---
+check('delete_service default false fail-closed', strpos(between($miniapp,'function mini_feature_status','function mini_ticket_status'), "'delete_service' => false") !== false);
+check('delete_service merge order defaults-base', strpos($miniapp, 'array_merge($defaults, $features)') !== false);
+check('delete_service seed false', strpos(src($root.'/db/tables/setting.php'), "'delete_service' => false") !== false);
+
+// --- Task 2: id_invoice in payloads + types (M3) ---
+$task2InvoicesSrc = between($miniapp, 'function mini_invoices', 'function mini_service');
+$task2ServiceSrc = between($miniapp, 'function mini_service', 'function mini_user_info');
+check('mini_invoices SELECT includes id_invoice', strpos($task2InvoicesSrc, 'SELECT id_invoice') !== false);
+check('mini_invoices rows emit id_invoice', strpos($task2InvoicesSrc, "'id_invoice' => \$invoice['id_invoice']") !== false);
+check('mini_service payload emits id_invoice', strpos($task2ServiceSrc, "'id_invoice' => \$invoice['id_invoice']") !== false);
+$types = src($root . '/app-src/src/lib/types.ts');
+check('InvoiceSummary id_invoice', strpos(between($types, 'interface InvoiceSummary', 'export type ServiceConfigType'), 'id_invoice: string') !== false);
+check('ServiceDetail id_invoice', strpos(between($types, 'interface ServiceDetail', 'export interface FeatureStatus'), 'id_invoice: string') !== false);
+check('FeatureStatus delete_service', strpos(between($types, 'interface FeatureStatus', 'export interface ChannelCheck'), 'delete_service: boolean') !== false);
+
+// --- Task 3: delete_service backend action ---
+// Per-driver M4 note: Ibsng/WGDashboard failure msgs are panel passthroughs
+// ($UsernameData['msg'] / ['error'] ?? ['body']) so they proceed only if that
+// passthrough text contains 'not found'/'404' (including accidentally, as a
+// substring of another word) — recorded here; the predicate in
+// mini_delete_service, not driver intent, is what is pinned. Manualsale
+// remove() has no failure branch (always 'successful').
+$deleteServiceSrc = between($miniapp, 'function mini_delete_service', 'function mini_change_link');
+$deleteServicePublicSrc = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$dsMethodPos = strpos($deleteServiceSrc, 'if ($method !== "POST")');
+$dsIdemKeyPos = strpos($deleteServiceSrc, 'mini_idempotency_key($data)');
+$dsEmptyKeyPos = strpos($deleteServiceSrc, "\$idemKey === ''");
+$dsEmptyKeyCodePos = strpos($deleteServiceSrc, 'http_response_code(422)');
+$dsClaimPos = strpos($deleteServiceSrc, 'mini_idempotency_claim($pdo,');
+$dsFlagPos = strpos($deleteServiceSrc, "\$features['delete_service']");
+$dsOwnsPos = strpos($deleteServiceSrc, 'mini_owns_service(');
+$dsUnpaidPos = strpos($deleteServiceSrc, "\$norm === 'unpaid'");
+$dsLivePos = strpos($deleteServiceSrc, 'SELECT id_invoice FROM invoice WHERE id_invoice = ?');
+$dsRemovePos = strpos($deleteServiceSrc, '$ManagePanel->RemoveUser(');
+$ds502Pos = strpos($deleteServiceSrc, 'http_response_code(502)');
+$dsDeletePos = strpos($deleteServiceSrc, 'DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?');
+$dsBustPos = strpos($deleteServiceSrc, 'bustPanelDataCache($panelName, $username)');
+$dsStorePos = strpos($deleteServiceSrc, 'mini_idempotency_store($pdo,');
+check('delete_service handler exists beside mini_delete_expired', $deleteServiceSrc !== '');
+check('delete_service dispatch registered', strpos($miniapp, "'delete_service' => mini_delete_service(\$data, \$method)") !== false);
+check('delete_service absent from MINIAPP_PUBLIC_ACTIONS', $deleteServicePublicSrc !== '' && strpos($deleteServicePublicSrc, 'delete_service') === false);
+check('delete_service method-first POST check', $dsMethodPos !== false && $dsIdemKeyPos !== false && $dsMethodPos < $dsIdemKeyPos);
+check(
+    'delete_service empty idempotency key is 422 before claim',
+    $dsEmptyKeyPos !== false && $dsEmptyKeyCodePos !== false && $dsClaimPos !== false
+    && $dsEmptyKeyPos < $dsEmptyKeyCodePos && $dsEmptyKeyCodePos < $dsClaimPos
+);
+check(
+    'delete_service claims idempotency before panel work and replays stored response',
+    strpos($deleteServiceSrc, "mini_idempotency_claim(\$pdo, (string) \$data['user_id'], 'delete_service', \$idemKey)") !== false
+    && strpos($deleteServiceSrc, "'state'] === 'replay'") !== false
+    && strpos($deleteServiceSrc, "\$idem['response']") !== false
+    && $dsClaimPos !== false && $dsRemovePos !== false && $dsClaimPos < $dsRemovePos
+);
+check(
+    'delete_service stores idempotency only on success before final echo',
+    substr_count($deleteServiceSrc, 'mini_idempotency_store($pdo,') === 1
+    && stores_before_echo($deleteServiceSrc)
+    && $dsDeletePos !== false && $dsStorePos !== false && $dsDeletePos < $dsStorePos
+);
+check(
+    'delete_service flag enforcement is 403 feature_disabled with Task 1 defaults merge',
+    strpos($deleteServiceSrc, "\$setting['miniapp_features']") !== false
+    && strpos($deleteServiceSrc, "'delete_service' => false") !== false
+    && strpos($deleteServiceSrc, 'array_merge($defaults, $features)') !== false
+    && strpos($deleteServiceSrc, "(\$features['delete_service'] ?? false) !== true") !== false
+    && strpos($deleteServiceSrc, "'feature_disabled'") !== false
+    && strpos($deleteServiceSrc, 'http_response_code(403)') !== false
+    && $dsClaimPos !== false && $dsFlagPos !== false && $dsOwnsPos !== false
+    && $dsClaimPos < $dsFlagPos && $dsFlagPos < $dsOwnsPos
+);
+check(
+    'delete_service ownership is token user + mini_owns_service + id_invoice triple pin',
+    strpos($deleteServiceSrc, "mini_scalar_str(\$data, 'username')") !== false
+    && strpos($deleteServiceSrc, "trim(mini_scalar_str(\$data, 'id_invoice'))") !== false
+    && strpos($deleteServiceSrc, "mini_scalar_int(\$data, 'id_invoice')") === false
+    && strpos($deleteServiceSrc, "\$idInvoice === ''") !== false
+    && strpos($deleteServiceSrc, "\$idInvoice <= 0") === false
+    && strpos($deleteServiceSrc, "mini_owns_service((string) \$data['user_id'], \$username)") !== false
+    && strpos($deleteServiceSrc, "(string) (\$invoice['id_invoice'] ?? '') !== \$idInvoice") !== false
+    && strpos($deleteServiceSrc, "(int) (\$invoice['id_invoice'] ?? 0) !== \$idInvoice") === false
+    && strpos($deleteServiceSrc, "\$liveStmt->execute([\$idInvoice])") !== false
+    && strpos($deleteServiceSrc, "\$stmt->execute([\$idInvoice, (string) \$data['user_id']])") !== false
+);
+check(
+    'delete_service never trusts a client user_id scalar',
+    strpos($deleteServiceSrc, "mini_scalar_int(\$data, 'user_id')") === false
+    && strpos($deleteServiceSrc, "mini_scalar_str(\$data, 'user_id')") === false
+    && strpos($deleteServiceSrc, "\$_GET['user_id']") === false
+    && strpos($deleteServiceSrc, "\$_POST") === false
+);
+check(
+    'delete_service M1 normalized status rejects only unpaid (422) plus removeby* unreachable',
+    strpos($deleteServiceSrc, "strtolower(trim((string) (\$invoice['Status'] ?? '')))") !== false
+    && strpos($deleteServiceSrc, "\$norm === 'unpaid'") !== false
+    && substr_count($deleteServiceSrc, "\$norm === '") === 1
+    && strpos($deleteServiceSrc, "'removebyuser'") !== false
+    && strpos($deleteServiceSrc, "'removebyadmin'") !== false
+    && strpos($deleteServiceSrc, 'in_array($norm,') !== false
+    && strpos($deleteServiceSrc, "'end_of_time'") === false
+    && strpos($deleteServiceSrc, "'active'") === false
+    && $dsUnpaidPos !== false && $dsRemovePos !== false && $dsUnpaidPos < $dsRemovePos
+);
+check(
+    'delete_service A2 cheap live-row check exists before panel step with no FK branch',
+    $dsLivePos !== false && $dsRemovePos !== false && $dsLivePos < $dsRemovePos
+    && strpos($deleteServiceSrc, 'FOREIGN KEY') === false
+);
+check(
+    'delete_service M5 RemoveUser unconditional before DELETE with no type skip',
+    $dsRemovePos !== false && $dsDeletePos !== false && $dsRemovePos < $dsDeletePos
+    && strpos($deleteServiceSrc, 'Manualsale') === false
+);
+check(
+    'delete_service M4 proceed predicate is success OR not-found OR 404 in msg',
+    strpos($deleteServiceSrc, "!empty(\$res['status'])") !== false
+    && strpos($deleteServiceSrc, "\$res['status'] !== 'Unsuccessful'") !== false
+    && strpos($deleteServiceSrc, "\$res['status'] !== false") !== false
+    && strpos($deleteServiceSrc, "stripos((string) (\$res['msg'] ?? ''), 'not found') !== false") !== false
+    && strpos($deleteServiceSrc, "stripos((string) (\$res['msg'] ?? ''), '404') !== false") !== false
+    && strpos($deleteServiceSrc, '!$removedPanel && !$notFoundOnPanel && !$status404OnPanel') !== false
+);
+check(
+    'delete_service panel failure is 502 panel_removed false with no DELETE before it',
+    $dsRemovePos !== false && $ds502Pos !== false && $dsDeletePos !== false
+    && $dsRemovePos < $ds502Pos && $ds502Pos < $dsDeletePos
+    && strpos($deleteServiceSrc, "'panel_removed' => false") !== false
+);
+check(
+    'delete_service conditional DELETE pinned to id_invoice + token id_user with rowCount 409',
+    strpos($deleteServiceSrc, 'DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?') !== false
+    && strpos($deleteServiceSrc, "\$stmt->rowCount() !== 1") !== false
+    && strpos($deleteServiceSrc, 'http_response_code(409)') !== false
+);
+check(
+    'delete_service busts panel cache after delete before idempotency store',
+    $dsDeletePos !== false && $dsBustPos !== false && $dsStorePos !== false
+    && $dsDeletePos < $dsBustPos && $dsBustPos < $dsStorePos
+);
+check(
+    'delete_service success envelope carries panel_removed',
+    strpos($deleteServiceSrc, "'status' => true") !== false
+    && strpos($deleteServiceSrc, "'Successful'") !== false
+    && strpos($deleteServiceSrc, "'panel_removed' => \$removedPanel") !== false
+);
+$driverMsgShapes = [
+    'Hiddify' => 'user not found on panel',
+    'Ibsng' => "['msg']",
+    'Manualsale' => '',
+    'Marzban' => "'msg' => \$UsernameData['status']",
+    'Marzneshin' => "'error code : '",
+    'Mikrotik' => 'user not found on panel',
+    'MirzaAgent' => "'msg' => \$UsernameData['status']",
+    'Nexora' => "'error code : '",
+    'Rebeca' => "'error code : '",
+    'WGDashboard' => "['body']",
+    'WGMate' => "'error code : '",
+    'XuiSingle' => "'msg' => \$UsernameData['status']",
+];
+foreach ($driverMsgShapes as $driverName => $driverMsgShape) {
+    $driverSrc = src($root . '/panels/Drivers/' . $driverName . '.php');
+    $driverRemoveSrc = extractFunction($driverSrc, 'remove');
+    $driverHasSuccess = strpos($driverRemoveSrc, "'status' => 'successful'") !== false;
+    if ($driverMsgShape === '') {
+        $driverShapeOk = $driverHasSuccess && strpos($driverRemoveSrc, "'Unsuccessful'") === false;
+    } else {
+        $driverShapeOk = $driverHasSuccess && strpos($driverRemoveSrc, $driverMsgShape) !== false;
+    }
+    check('delete_service driver ' . $driverName . ' remove() success + not-found/404 msg shape', $driverRemoveSrc !== '' && $driverShapeOk);
+}
+$marzbanRemoveSrc = extractFunction(src($root . '/panels/Drivers/Marzban.php'), 'remove');
+check(
+    'delete_service Marzban remove() numeric HTTP status as msg covers 404',
+    strpos($marzbanRemoveSrc, "\$UsernameData['status'] != 200") !== false
+    && strpos($marzbanRemoveSrc, "'msg' => \$UsernameData['status']") !== false
+);
+
+// --- Task 4: panel toggle for miniapp_features (T1) ---
+$panelSettings = src($root . '/panel/settings.php');
+$saveMiniappFeaturesSrc = between($panelSettings, 'save_miniapp_features', 'save_cleanup');
+check('T1 panel handler exists beside save_switches', $saveMiniappFeaturesSrc !== '');
+check('T1 panel file is guarded by require_auth', strpos($panelSettings, 'require_auth();') !== false);
+check('T1 handler checks CSRF', strpos($saveMiniappFeaturesSrc, 'csrf_check_post()') !== false);
+foreach (['toggle_service', 'edit_note', 'report_issue', 'delete_expired', 'change_link', 'ticket_status', 'channel_check', 'usertest', 'delete_service'] as $t1Key) {
+    check('T1 handler allow-lists key ' . $t1Key, strpos($saveMiniappFeaturesSrc, "'" . $t1Key . "'") !== false);
+}
+check(
+    'T1 handler reads current JSON and invalid decode falls back to empty array',
+    strpos($saveMiniappFeaturesSrc, 'SELECT miniapp_features FROM setting') !== false
+    && strpos($saveMiniappFeaturesSrc, '$features = is_array($decoded) ? $decoded : [];') !== false
+);
+check(
+    'T1 handler sets each allow-listed key from isset POST preserving other keys',
+    strpos($saveMiniappFeaturesSrc, 'foreach ($miniappFeatureKeys as $key)') !== false
+    && strpos($saveMiniappFeaturesSrc, '$features[$key] = isset($_POST[$key]);') !== false
+);
+check(
+    'T1 handler uses prepared UPDATE for miniapp_features only',
+    strpos($saveMiniappFeaturesSrc, 'db_query($pdo, "UPDATE setting SET miniapp_features = ?", [$encoded])') !== false
+    && strpos($saveMiniappFeaturesSrc, 'update("setting", "miniapp_features"') === false
+    && strpos($saveMiniappFeaturesSrc, "update('setting', 'miniapp_features'") === false
+);
+check(
+    'T1 handler flashes, clears setting cache, and redirects to automation tab',
+    strpos($saveMiniappFeaturesSrc, "flash('success'") !== false
+    && strpos($saveMiniappFeaturesSrc, "flash('error'") !== false
+    && strpos($saveMiniappFeaturesSrc, "clearSelectCache('setting')") !== false
+    && strpos($saveMiniappFeaturesSrc, "header('Location: settings.php?tab=automation');") !== false
+);
+$miniappFeaturesCardSrc = between($panelSettings, 'Turn mini app features on or off', 'Unused subscription cleanup');
+check(
+    'T1 automation card posts save_miniapp_features with CSRF and checkbox loop',
+    $miniappFeaturesCardSrc !== ''
+    && strpos($miniappFeaturesCardSrc, 'name="action" value="save_miniapp_features"') !== false
+    && strpos($miniappFeaturesCardSrc, 'csrf_token()') !== false
+    && strpos($miniappFeaturesCardSrc, 'type="checkbox"') !== false
+    && strpos($miniappFeaturesCardSrc, '$miniappFeatureDefinitions') !== false
+);
+check(
+    'T1 card checked state merges defaults base with stored JSON overriding',
+    strpos($panelSettings, 'array_merge($miniappFeatureDefaults, $miniappFeaturesStored)') !== false
+);
+
+// --- Task 5: frontend delete flow (M2 + deleteService + i18n) ---
+// R7 supersedes the brief's literal newIdempotencyKey()/closure-regeneration
+// wording: deleteService takes an optional key param and defaults to the
+// persistent helper (idempotency.ts, which creates keys via newIdempotencyKey()
+// on first use). Same intent (username:id_invoice) reuses one key across
+// sheet retries; the server stores only on success, so reuse after a
+// 502/409/422 is the intended M7 retry.
+$serviceActions = src($root . '/app-src/src/lib/service-actions.ts');
+$serviceDetail = src($root . '/app-src/src/screens/service-detail.tsx');
+$i18n = src($root . '/app-src/src/lib/i18n.tsx');
+$deleteServiceFn = between($serviceActions, 'export async function deleteService', 'export async function reportServiceIssue');
+check('Task5 deleteService export exists beside deleteExpiredService', $deleteServiceFn !== '' && strpos($serviceActions, 'export async function deleteExpiredService') !== false);
+check(
+    'Task5 deleteService posts delete_service with id_invoice + idempotency_key via persistent helper (R7 optional key)',
+    strpos($deleteServiceFn, "'delete_service'") !== false
+    && strpos($deleteServiceFn, 'idempotency_key') !== false
+    && strpos($deleteServiceFn, 'id_invoice') !== false
+    && strpos($deleteServiceFn, 'persistentIdempotencyKey(') !== false
+    && strpos($deleteServiceFn, 'idempotencyKey?: string') !== false
+    && strpos($deleteServiceFn, 'requireUsername') !== false
+);
+$requireInvoiceIdSrc = between($serviceActions, 'function requireInvoiceId', 'export async function toggleService');
+check(
+    'Task5 deleteService coerces idInvoice to a scalar-string token before any request',
+    strpos($deleteServiceFn, 'requireInvoiceId(idInvoice)') !== false
+    && $requireInvoiceIdSrc !== ''
+    && strpos($requireInvoiceIdSrc, "throw new ApiError('Invalid invoice id.', 0, 'invalid')") !== false
+    && strpos($requireInvoiceIdSrc, 'Number(') === false
+    && strpos($requireInvoiceIdSrc, "typeof idInvoice === 'string'") !== false
+    && strpos($requireInvoiceIdSrc, 'idInvoice.trim()') !== false
+    && strpos($requireInvoiceIdSrc, '.length > 200') !== false
+    && strpos($requireInvoiceIdSrc, 'Number.isSafeInteger(idInvoice)') !== false
+    && strpos($requireInvoiceIdSrc, 'idInvoice > 0') !== false
+    && strpos($requireInvoiceIdSrc, 'String(idInvoice)') !== false
+);
+check(
+    'Task5 M2 canDelete formula verbatim with allowlist on invoiceStatus || panelStatus',
+    strpos($serviceDetail, '(features.data?.delete_service === true && allowlist(invoiceStatus || panelStatus)) ||') !== false
+    && strpos($serviceDetail, '(features.data?.delete_expired !== false && (invoice ? invoiceAllowsDelete : panelAllowsDelete))') !== false
+);
+check(
+    'Task5 M2 allowlist mirrors M1 (everything except unpaid/removebyuser/removebyadmin, empty allowed)',
+    strpos($serviceDetail, "'unpaid'") !== false
+    && strpos($serviceDetail, "'removebyuser'") !== false
+    && strpos($serviceDetail, "'removebyadmin'") !== false
+    && strpos($serviceDetail, 'allowlist') !== false
+);
+check(
+    'Task5 invoiceAllowsDelete/panelAllowsDelete definitions unchanged',
+    strpos($serviceDetail, "const invoiceAllowsDelete = invoiceStatus === 'end_of_time' || invoiceStatus === 'end_of_volume'") !== false
+    && strpos($serviceDetail, "const panelAllowsDelete = ['expired', 'end_of_time', 'end_of_volume', 'limited'].includes(") !== false
+);
+check(
+    'Task5 new-flag path uses deleteService pinned to invoice.id_invoice ?? data.id_invoice',
+    strpos($serviceDetail, 'deleteService(username, invoice?.id_invoice ?? data?.id_invoice)') !== false
+);
+check(
+    'Task5 expired-only path keeps deleteExpiredService',
+    strpos($serviceDetail, 'deleteExpiredService(username)') !== false
+);
+$removeServiceSrc = between($serviceDetail, 'const removeService', 'const report = useMutation');
+check(
+    'Task5 new-flag mutation mirrors remove success and keeps sheet open on error (no setDeleteOpen in onError)',
+    $removeServiceSrc !== ''
+    && strpos($removeServiceSrc, "toast.success(t('service.deleteSuccess'))") !== false
+    && strpos($removeServiceSrc, 'clearCachedSubscription(username)') !== false
+    && strpos($removeServiceSrc, "invalidateQueries({ queryKey: ['invoices'] })") !== false
+    && strpos($removeServiceSrc, "navigate('/services'") !== false
+    && strpos($removeServiceSrc, 'onError: showError') !== false
+    && strpos($removeServiceSrc, 'setDeleteOpen(false)') === false
+);
+check(
+    'Task5 ConfirmSheet active copy variant uses destructive delete_confirm_active keys',
+    strpos($serviceDetail, "t('service.deleteTitleActive')") !== false
+    && strpos($serviceDetail, "t('service.deleteWarningActive')") !== false
+    && strpos($serviceDetail, "t('service.deleteConfirmActive')") !== false
+    && strpos($serviceDetail, "t('service.deleteTitle')") !== false
+);
+check(
+    'Task5 i18n active delete keys present in every existing dictionary (fa+en)',
+    substr_count($i18n, "'service.deleteTitleActive'") >= 2
+    && substr_count($i18n, "'service.deleteWarningActive'") >= 2
+    && substr_count($i18n, "'service.deleteConfirmActive'") >= 2
+);
+check(
+    'Task5 i18n en active warning states permanent/lost/no-refund/history and confirm label',
+    strpos($i18n, 'permanently deleted') !== false
+    && strpos($i18n, 'Remaining days are lost') !== false
+    && strpos($i18n, 'No refund is issued') !== false
+    && strpos($i18n, 'order history') !== false
+    && strpos($i18n, "'Delete permanently'") !== false
+);
+
+// --- Task 6: admin foundation — mini_admin_context, user_info flags, M11 GET parser ---
+$adminCtxSrc = between($miniapp, 'function mini_admin_context', 'function mini_agent_overview');
+$userInfoSrc = between($miniapp, 'function mini_user_info', 'function mini_countries');
+$getParserSrc = between($miniapp, 'if ($method == "GET")', '} elseif ($method == "POST")');
+$publicActionsSrc = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$dispatchSrc = between($miniapp, 'match ($action) {', '};');
+check('Task6 mini_admin_context exists beside agent context (before mini_agent_overview)', $adminCtxSrc !== '');
+check(
+    'Task6 mini_admin_context fresh-reads token-owner user row cache=>false keyed by $userId from $usercheck id',
+    strpos($adminCtxSrc, "is_scalar(\$usercheck['id'] ?? null) ? (string) \$usercheck['id'] : ''") !== false
+    && strpos($adminCtxSrc, "if (\$userId === '')") !== false
+    && strpos($adminCtxSrc, "select('user', '*', 'id', \$userId, 'select', ['cache' => false])") !== false
+    && strpos($adminCtxSrc, "if (!is_array(\$user))") !== false
+);
+check(
+    'Task6 mini_admin_context fresh-reads admin row by id_admin cache=>false',
+    strpos($adminCtxSrc, "select('admin', '*', 'id_admin', \$userId, 'select', ['cache' => false])") !== false
+);
+check(
+    'Task6 mini_admin_context administrator-only gate (string)rule !== administrator -> null',
+    strpos($adminCtxSrc, "if (!is_array(\$admin) || (string) (\$admin['rule'] ?? '') !== 'administrator')") !== false
+    && strpos($adminCtxSrc, 'return null;') !== false
+);
+$adminUserPos = strpos($adminCtxSrc, "select('user'");
+$adminSelectPos = strpos($adminCtxSrc, "select('admin'");
+$adminRulePos = strpos($adminCtxSrc, "(string) (\$admin['rule'] ?? '') !== 'administrator'");
+check(
+    'Task6 mini_admin_context order fresh user read -> fresh admin read -> rule gate',
+    $adminUserPos !== false && $adminSelectPos !== false && $adminRulePos !== false
+    && $adminUserPos < $adminSelectPos && $adminSelectPos < $adminRulePos
+);
+check(
+    'Task6 mini_admin_context returns user+admin and never assigns $usercheck',
+    strpos($adminCtxSrc, "return ['user' => \$user, 'admin' => \$admin];") !== false
+    && preg_match('/\$usercheck\s*(?:\[[^\]]+\]\s*)?=(?!=)/', $adminCtxSrc) === 0
+);
+check(
+    'Task6 mini_user_info own fresh admin select by token user id cache=>false inside slice',
+    $userInfoSrc !== ''
+    && strpos($userInfoSrc, "select('admin', '*', 'id_admin', (string) \$user_info['id'], 'select', ['cache' => false])") !== false
+);
+check(
+    'Task6 mini_user_info does not call mini_admin_context',
+    $userInfoSrc !== '' && strpos($userInfoSrc, 'mini_admin_context(') === false
+);
+check(
+    'Task6 mini_user_info emits is_admin/admin_rule from own admin row (administrator only, null when no row)',
+    strpos($userInfoSrc, "\$isAdmin = is_array(\$adminRow) && (string) (\$adminRow['rule'] ?? '') === 'administrator';") !== false
+    && strpos($userInfoSrc, "\$adminRule = is_array(\$adminRow) ? (string) (\$adminRow['rule'] ?? '') : null;") !== false
+    && strpos($userInfoSrc, "'is_admin' =>") !== false
+    && strpos($userInfoSrc, "'admin_rule' =>") !== false
+);
+$m11IntKeys = ['target_user_id', 'id_admin'];
+foreach ($m11IntKeys as $m11Key) {
+    check(
+        "Task6 M11 GET parser {$m11Key} int guard",
+        strpos($getParserSrc, "'{$m11Key}' => isset(\$_GET['{$m11Key}']) && is_numeric(\$_GET['{$m11Key}']) ? (int) \$_GET['{$m11Key}'] : 0") !== false
+    );
+}
+check(
+    'Task6 M11 GET parser receipt_id scalar-string guard (like id_invoice)',
+    strpos($getParserSrc, "'receipt_id' => isset(\$_GET['receipt_id']) && is_scalar(\$_GET['receipt_id']) ? (string) \$_GET['receipt_id'] : ''") !== false
+    && strpos($getParserSrc, "'receipt_id' => isset(\$_GET['receipt_id']) && is_numeric(\$_GET['receipt_id']) ? (int) \$_GET['receipt_id'] : 0") === false
+);
+$m11StringKeys = ['panel_name', 'gateway_name', 'lang', 'phone', 'uuid'];
+foreach ($m11StringKeys as $m11Key) {
+    check(
+        "Task6 M11 GET parser {$m11Key} string guard",
+        strpos($getParserSrc, "'{$m11Key}' => isset(\$_GET['{$m11Key}']) && is_string(\$_GET['{$m11Key}']) ? \$_GET['{$m11Key}'] : ''") !== false
+    );
+}
+check(
+    'Task6 MINIAPP_PUBLIC_ACTIONS contains no admin_ substring',
+    $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false
+);
+check(
+    'Task6 dispatch match contains admin_stats_overview registration (Task7 flipped the foundation-only no-admin_ invariant)',
+    $dispatchSrc !== '' && strpos($dispatchSrc, "'admin_stats_overview' => mini_admin_stats_overview(\$data, \$method)") !== false
+);
+
+// --- Task 7: admin_stats_overview (first admin action, proves the gate) ---
+$adminStatsSrc = between($miniapp, 'function mini_admin_stats_overview', 'function mini_admin_user_summary');
+$adminStatsMethodPos = strpos($adminStatsSrc, "if (\$method !== 'GET')");
+$adminStatsCtxPos = strpos($adminStatsSrc, '$ctx = mini_admin_context();');
+$adminStats403Pos = strpos($adminStatsSrc, 'http_response_code(403)');
+$adminStatsBlockedPos = strpos($adminStatsSrc, "\$ctx['user']['User_Status']");
+$adminStats402Pos = strpos($adminStatsSrc, 'http_response_code(402)');
+$adminStatsCountPos = strpos($adminStatsSrc, 'SELECT COUNT(*) FROM user');
+check('Task7 admin_stats_overview handler exists beside mini_admin_context', $adminStatsSrc !== '');
+check(
+    'Task7 admin_stats_overview method-first GET check precedes mini_admin_context',
+    $adminStatsMethodPos !== false && $adminStatsCtxPos !== false && $adminStatsMethodPos < $adminStatsCtxPos
+    && strpos($adminStatsSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+);
+check(
+    'Task7 admin_stats_overview 403 not_admin block on null context before blocked/counts',
+    strpos($adminStatsSrc, 'if (!$ctx)') !== false
+    && $adminStats403Pos !== false
+    && strpos($adminStatsSrc, "'not_admin'") !== false
+    && strpos($adminStatsSrc, "'obj' => []") !== false
+    && $adminStatsCtxPos !== false && $adminStats403Pos !== false && $adminStats402Pos !== false && $adminStatsCountPos !== false
+    && $adminStatsCtxPos < $adminStats403Pos && $adminStats403Pos < $adminStats402Pos && $adminStats402Pos < $adminStatsCountPos
+);
+check(
+    'Task7 admin_stats_overview fresh-blocked 402 on $ctx[user] User_Status with user blocked msg',
+    $adminStatsBlockedPos !== false
+    && $adminStats402Pos !== false
+    && strpos($adminStatsSrc, "'user blocked'") !== false
+    && $adminStatsBlockedPos < $adminStats402Pos
+);
+check(
+    'Task7 admin_stats_overview counts pinned queries with int casts',
+    strpos($adminStatsSrc, "\$pdo->prepare('SELECT COUNT(*) FROM user')") !== false
+    && strpos($adminStatsSrc, "\$pdo->prepare('SELECT COUNT(*) FROM invoice')") !== false
+    && strpos($adminStatsSrc, "SELECT COALESCE(SUM(price), 0) FROM Payment_report WHERE payment_Status = 'paid'") !== false
+    && strpos($adminStatsSrc, "SELECT COUNT(*) FROM Payment_report WHERE Payment_Method = 'cart to cart' AND payment_Status = 'waiting' AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($adminStatsSrc, "SELECT COUNT(*) FROM invoice WHERE Status = 'active'") !== false
+    && substr_count($adminStatsSrc, '(int) $stmt->fetchColumn()') === 5
+);
+check(
+    'Task7 admin_stats_overview success envelope carries frozen int fields',
+    strpos($adminStatsSrc, "'status' => true") !== false
+    && strpos($adminStatsSrc, "'Successful'") !== false
+    && strpos($adminStatsSrc, "'users' => \$users") !== false
+    && strpos($adminStatsSrc, "'orders' => \$orders") !== false
+    && strpos($adminStatsSrc, "'revenue' => \$revenue") !== false
+    && strpos($adminStatsSrc, "'pending_receipts' => \$pendingReceipts") !== false
+    && strpos($adminStatsSrc, "'services_active' => \$servicesActive") !== false
+);
+check('Task7 admin_stats_overview dispatch registered', strpos($miniapp, "'admin_stats_overview' => mini_admin_stats_overview(\$data, \$method)") !== false);
+check(
+    'Task7 admin_stats_overview absent from MINIAPP_PUBLIC_ACTIONS (public list still has no admin_)',
+    $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_stats_overview') === false
+);
+
+// --- Task 8: admin user reads (list/detail/payments/balance log, M13 DTOs) ---
+$userSummarySrc = between($miniapp, 'function mini_admin_user_summary', 'function mini_admin_user_detail_dto');
+$userDetailDtoSrc = between($miniapp, 'function mini_admin_user_detail_dto', 'function mini_admin_receipt_summary');
+$receiptSummarySrc = between($miniapp, 'function mini_admin_receipt_summary', 'function mini_admin_balance_log_item');
+$balanceLogItemSrc = between($miniapp, 'function mini_admin_balance_log_item', 'function mini_admin_users_list');
+check('Task8 mini_admin_user_summary builder exists', $userSummarySrc !== '');
+check('Task8 mini_admin_user_detail_dto builder exists', $userDetailDtoSrc !== '');
+check('Task8 mini_admin_receipt_summary builder exists', $receiptSummarySrc !== '');
+check('Task8 mini_admin_balance_log_item builder exists', $balanceLogItemSrc !== '');
+check(
+    'Task8 user summary DTO maps frozen fields from explicit user columns',
+    strpos($userSummarySrc, "'id' => (string) (\$row['id'] ?? '')") !== false
+    && strpos($userSummarySrc, "'username' => (string) (\$row['username'] ?? '')") !== false
+    && strpos($userSummarySrc, "'balance' => (int) (\$row['Balance'] ?? 0)") !== false
+    && strpos($userSummarySrc, "'agent' => (string) (\$row['agent'] ?? '')") !== false
+    && strpos($userSummarySrc, "'user_status' => (string) (\$row['User_Status'] ?? '')") !== false
+    && strpos($userSummarySrc, "'phone' => (string) (\$row['number'] ?? '')") !== false
+    && strpos($userSummarySrc, "'register' => (int) (\$row['register'] ?? 0)") !== false
+    && strpos($userSummarySrc, "'affiliatescount'") === false
+);
+check(
+    'Task8 user detail DTO = summary + affiliatescount/limitchangeloc + hide_panel null, no code invitation field',
+    strpos($userDetailDtoSrc, 'mini_admin_user_summary($row)') !== false
+    && strpos($userDetailDtoSrc, "\$dto['affiliatescount'] = (int) (\$row['affiliatescount'] ?? 0);") !== false
+    && strpos($userDetailDtoSrc, "\$dto['limitchangeloc'] = (int) (\$row['limitchangeloc'] ?? 0);") !== false
+    && strpos($userDetailDtoSrc, "\$dto['hide_panel'] = null;") !== false
+    && strpos($userDetailDtoSrc, "'code_invitation'") === false
+    && strpos($userDetailDtoSrc, 'codeInvitation') === false
+);
+check(
+    'Task8 receipt summary DTO maps frozen AdminReceiptSummary fields',
+    strpos($receiptSummarySrc, "'id_order' => (string) (\$row['id_order'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'id_user' => (string) (\$row['id_user'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'price' => (int) (\$row['price'] ?? 0)") !== false
+    && strpos($receiptSummarySrc, "'status' => (string) (\$row['payment_Status'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'method' => (string) (\$row['Payment_Method'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'time' => (string) (\$row['time'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'id_invoice' =>") !== false
+);
+check(
+    'Task8 balance log item maps frozen fields 1:1 from BalanceLog columns',
+    strpos($balanceLogItemSrc, "'time' => (string) (\$row['created_at'] ?? '')") !== false
+    && strpos($balanceLogItemSrc, "'amount' => (int) (\$row['amount'] ?? 0)") !== false
+    && strpos($balanceLogItemSrc, "'before' => (int) (\$row['balance_before'] ?? 0)") !== false
+    && strpos($balanceLogItemSrc, "'after' => (int) (\$row['balance_after'] ?? 0)") !== false
+    && strpos($balanceLogItemSrc, "'source' => (string) (\$row['source'] ?? '')") !== false
+    && strpos($balanceLogItemSrc, "'reason' =>") !== false
+    && strpos($balanceLogItemSrc, "'actor_id' => (string) (\$row['actor_id'] ?? '')") !== false
+    && strpos($balanceLogItemSrc, "'ref_id' =>") !== false
+);
+$task8BuilderSrcs = [
+    'mini_admin_user_summary' => $userSummarySrc,
+    'mini_admin_user_detail_dto' => $userDetailDtoSrc,
+    'mini_admin_receipt_summary' => $receiptSummarySrc,
+    'mini_admin_balance_log_item' => $balanceLogItemSrc,
+];
+foreach ($task8BuilderSrcs as $builderName => $builderSrc) {
+    check(
+        "Task8 {$builderName} DTO builder carries no secret keys and no SELECT *",
+        $builderSrc !== ''
+        && strpos($builderSrc, "'token'") === false
+        && strpos($builderSrc, 'token_expires_at') === false
+        && strpos($builderSrc, 'url_panel') === false
+        && strpos($builderSrc, 'password_panel') === false
+        && strpos($builderSrc, 'bot_token') === false
+        && strpos($builderSrc, 'webhook_secret') === false
+        && strpos($builderSrc, 'SELECT *') === false
+    );
+}
+$userTableSrc8 = src($root . '/db/tables/user.php');
+check(
+    'Task8 frozen user DTO columns exist in db/tables/user.php',
+    strpos($userTableSrc8, 'Balance') !== false
+    && strpos($userTableSrc8, 'User_Status') !== false
+    && strpos($userTableSrc8, 'affiliatescount') !== false
+    && strpos($userTableSrc8, 'limitchangeloc') !== false
+);
+check(
+    'Task8 BalanceLog columns exist in db/tables/BalanceLog.php (log_balance_change store)',
+    strpos(src($root . '/db/tables/BalanceLog.php'), 'balance_before') !== false
+    && strpos(src($root . '/db/tables/BalanceLog.php'), 'created_at') !== false
+    && strpos($functions, 'INSERT INTO BalanceLog (id_user, actor_id, amount, balance_before, balance_after, source, reason, ref_id, created_at)') !== false
+);
+$task8HandlerSrcs = [
+    'mini_admin_users_list' => between($miniapp, 'function mini_admin_users_list', 'function mini_admin_user_detail'),
+    'mini_admin_user_detail' => between($miniapp, 'function mini_admin_user_detail', 'function mini_admin_user_payments'),
+    'mini_admin_user_payments' => between($miniapp, 'function mini_admin_user_payments', 'function mini_admin_user_balance_log'),
+    'mini_admin_user_balance_log' => between($miniapp, 'function mini_admin_user_balance_log', 'function mini_admin_user_balance_adjust'),
+];
+foreach ($task8HandlerSrcs as $handlerName => $handlerSrc) {
+    $t8MethodPos = strpos($handlerSrc, "if (\$method !== 'GET')");
+    $t8CtxPos = strpos($handlerSrc, '$ctx = mini_admin_context();');
+    $t8ForbiddenPos = strpos($handlerSrc, 'http_response_code(403)');
+    $t8BlockedPos = strpos($handlerSrc, "\$ctx['user']['User_Status']");
+    $t8LimitPos = strpos($handlerSrc, 'http_response_code(402)');
+    check(
+        "Task8 {$handlerName} method-first GET check with obj precedes mini_admin_context",
+        $handlerSrc !== ''
+        && $t8MethodPos !== false && $t8CtxPos !== false && $t8MethodPos < $t8CtxPos
+        && strpos($handlerSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+    );
+    check(
+        "Task8 {$handlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($handlerSrc, 'if (!$ctx)') !== false
+        && strpos($handlerSrc, "'not_admin'") !== false
+        && strpos($handlerSrc, "'obj' => []") !== false
+        && $t8CtxPos !== false && $t8ForbiddenPos !== false && $t8LimitPos !== false && $t8BlockedPos !== false
+        && $t8CtxPos < $t8ForbiddenPos && $t8ForbiddenPos < $t8LimitPos && $t8BlockedPos < $t8LimitPos
+    );
+    check(
+        "Task8 {$handlerName} fresh-blocked 402 on ctx user User_Status with user blocked msg",
+        $t8BlockedPos !== false
+        && strpos($handlerSrc, "'user blocked'") !== false
+    );
+}
+$usersListSrc = $task8HandlerSrcs['mini_admin_users_list'];
+check(
+    'Task8 admin_users_list explicit-column SELECT, q/phone/uuid/target lookups folded in',
+    strpos($usersListSrc, 'SELECT id, username, Balance, agent, User_Status, number, register FROM user') !== false
+    && strpos($usersListSrc, 'SELECT * FROM user') === false
+    && strpos($usersListSrc, 'username LIKE :q_name') !== false
+    && strpos($usersListSrc, 'id LIKE :q_id') !== false
+    && strpos($usersListSrc, "ESCAPE '!'") !== false
+    && strpos($usersListSrc, 'number = :phone') !== false
+    && strpos($usersListSrc, 'SELECT DISTINCT id_user FROM invoice WHERE uuid = :uuid') !== false
+    && strpos($usersListSrc, 'id = :target_user_id') !== false
+);
+check(
+    'Task8 admin_users_list validates target_user_id positivity server-side (422 invalid on negative)',
+    strpos($usersListSrc, "\$targetUserId = mini_scalar_int(\$data, 'target_user_id', 0);") !== false
+    && strpos($usersListSrc, 'if ($targetUserId < 0)') !== false
+    && strpos($usersListSrc, 'http_response_code(422)') !== false
+    && strpos($usersListSrc, "'invalid'") !== false
+);
+check(
+    'Task8 admin_users_list paging clamped via mini_history_pagination 10/50 with total/page/pages obj and summary builder',
+    strpos($usersListSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($usersListSrc, "'items' => \$items") !== false
+    && strpos($usersListSrc, "'total' => \$total") !== false
+    && strpos($usersListSrc, "'page' => \$page") !== false
+    && strpos($usersListSrc, "'pages' => \$pages") !== false
+    && strpos($usersListSrc, 'mini_admin_user_summary($row)') !== false
+);
+$userDetailSrc = $task8HandlerSrcs['mini_admin_user_detail'];
+check(
+    'Task8 admin_user_detail requires positive target_user_id (422 invalid), explicit detail SELECT, 404 not_found, detail DTO obj',
+    strpos($userDetailSrc, "\$targetUserId = mini_scalar_int(\$data, 'target_user_id', 0);") !== false
+    && strpos($userDetailSrc, 'if ($targetUserId <= 0)') !== false
+    && strpos($userDetailSrc, 'http_response_code(422)') !== false
+    && strpos($userDetailSrc, "'invalid'") !== false
+    && strpos($userDetailSrc, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc FROM user') !== false
+    && strpos($userDetailSrc, 'http_response_code(404)') !== false
+    && strpos($userDetailSrc, "'not_found'") !== false
+    && strpos($userDetailSrc, "'obj' => mini_admin_user_detail_dto(\$row)") !== false
+);
+$userPaymentsSrc = $task8HandlerSrcs['mini_admin_user_payments'];
+check(
+    'Task8 admin_user_payments positive target + 404 existence, main-bot scope, explicit receipt SELECT, paging and receipt builder',
+    strpos($userPaymentsSrc, 'if ($targetUserId <= 0)') !== false
+    && strpos($userPaymentsSrc, 'SELECT id FROM user WHERE id = :target_user_id LIMIT 1') !== false
+    && strpos($userPaymentsSrc, 'http_response_code(404)') !== false
+    && strpos($userPaymentsSrc, "'not_found'") !== false
+    && strpos($userPaymentsSrc, "(bottype IS NULL OR bottype = '')") !== false
+    && strpos($userPaymentsSrc, 'SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice FROM Payment_report') !== false
+    && strpos($userPaymentsSrc, 'ORDER BY id DESC') !== false
+    && strpos($userPaymentsSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($userPaymentsSrc, "'items' => \$items") !== false
+    && strpos($userPaymentsSrc, "'total' => \$total") !== false
+    && strpos($userPaymentsSrc, "'pages' => \$pages") !== false
+    && strpos($userPaymentsSrc, 'mini_admin_receipt_summary($row)') !== false
+);
+$balanceLogSrc = $task8HandlerSrcs['mini_admin_user_balance_log'];
+check(
+    'Task8 admin_user_balance_log positive target + 404 existence, explicit BalanceLog SELECT id DESC, paging and balance item builder',
+    strpos($balanceLogSrc, 'if ($targetUserId <= 0)') !== false
+    && strpos($balanceLogSrc, 'SELECT id FROM user WHERE id = :target_user_id LIMIT 1') !== false
+    && strpos($balanceLogSrc, 'http_response_code(404)') !== false
+    && strpos($balanceLogSrc, "'not_found'") !== false
+    && strpos($balanceLogSrc, 'SELECT created_at, amount, balance_before, balance_after, source, reason, actor_id, ref_id FROM BalanceLog') !== false
+    && strpos($balanceLogSrc, 'ORDER BY id DESC') !== false
+    && strpos($balanceLogSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($balanceLogSrc, "'items' => \$items") !== false
+    && strpos($balanceLogSrc, "'total' => \$total") !== false
+    && strpos($balanceLogSrc, "'pages' => \$pages") !== false
+    && strpos($balanceLogSrc, 'mini_admin_balance_log_item($row)') !== false
+);
+$task8Dispatch = [
+    'admin_users_list' => 'mini_admin_users_list',
+    'admin_user_detail' => 'mini_admin_user_detail',
+    'admin_user_payments' => 'mini_admin_user_payments',
+    'admin_user_balance_log' => 'mini_admin_user_balance_log',
+];
+foreach ($task8Dispatch as $task8Action => $task8Fn) {
+    check(
+        "Task8 dispatch {$task8Action} registered",
+        strpos($miniapp, "'{$task8Action}' => {$task8Fn}(\$data, \$method)") !== false
+    );
+}
+check(
+    'Task8 four admin user actions absent from MINIAPP_PUBLIC_ACTIONS (no admin_ in public list)',
+    $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_users_list') === false
+);
+
+// --- Task 9: admin balance adjust (add/deduct/zero) + manual credit (M7 money ops) ---
+$adminBotSrc = src($root . '/admin.php');
+$balanceAdjustSrc = between($miniapp, 'function mini_admin_user_balance_adjust', 'function mini_admin_balance_manual_credit');
+$manualCreditSrc = between($miniapp, 'function mini_admin_balance_manual_credit', 'function mini_admin_user_block');
+check('Task9 mini_admin_user_balance_adjust handler exists', $balanceAdjustSrc !== '');
+check('Task9 mini_admin_balance_manual_credit handler exists', $manualCreditSrc !== '');
+$task9HandlerSrcs = [
+    'mini_admin_user_balance_adjust' => $balanceAdjustSrc,
+    'mini_admin_balance_manual_credit' => $manualCreditSrc,
+];
+$task9Actions = [
+    'mini_admin_user_balance_adjust' => 'admin_user_balance_adjust',
+    'mini_admin_balance_manual_credit' => 'admin_balance_manual_credit',
+];
+foreach ($task9HandlerSrcs as $handlerName => $handlerSrc) {
+    $task9Action = $task9Actions[$handlerName];
+    $t9MethodPos = strpos($handlerSrc, "if (\$method !== 'POST')");
+    $t9CtxPos = strpos($handlerSrc, '$ctx = mini_admin_context();');
+    $t9ForbiddenPos = strpos($handlerSrc, 'http_response_code(403)');
+    $t9BlockedPos = strpos($handlerSrc, "\$ctx['user']['User_Status']");
+    $t9LimitPos = strpos($handlerSrc, 'http_response_code(402)');
+    check(
+        "Task9 {$handlerName} method-first POST check with obj precedes mini_admin_context",
+        $handlerSrc !== ''
+        && $t9MethodPos !== false && $t9CtxPos !== false && $t9MethodPos < $t9CtxPos
+        && strpos($handlerSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    );
+    check(
+        "Task9 {$handlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($handlerSrc, 'if (!$ctx)') !== false
+        && strpos($handlerSrc, "'not_admin'") !== false
+        && strpos($handlerSrc, "'obj' => []") !== false
+        && $t9CtxPos !== false && $t9ForbiddenPos !== false && $t9LimitPos !== false && $t9BlockedPos !== false
+        && $t9CtxPos < $t9ForbiddenPos && $t9ForbiddenPos < $t9LimitPos && $t9BlockedPos < $t9LimitPos
+        && strpos($handlerSrc, "'user blocked'") !== false
+    );
+    check(
+        "Task9 {$handlerName} M7 empty idempotency key 422s before any balance write, claim replays stored response",
+        strpos($handlerSrc, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($handlerSrc, "if (\$idemKey === '')") !== false
+        && strpos($handlerSrc, "'idempotency_key_required'") !== false
+        && strpos($handlerSrc, "mini_idempotency_claim(\$pdo, \$actorId, '{$task9Action}', \$idemKey)") !== false
+        && strpos($handlerSrc, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($handlerSrc, 'echo $idem[\'response\'];') !== false
+    );
+    $t9Key422Pos = strpos($handlerSrc, "'idempotency_key_required'");
+    $t9FirstWritePos = false;
+    foreach (['admin_manual_balance_add(', 'admin_manual_balance_deduct(', 'addBalance($targetId, $amount)'] as $t9WriteNeedle) {
+        $t9WriteAt = strpos($handlerSrc, $t9WriteNeedle);
+        if ($t9WriteAt !== false) {
+            $t9FirstWritePos = $t9FirstWritePos === false ? $t9WriteAt : min($t9FirstWritePos, $t9WriteAt);
+        }
+    }
+    check(
+        "Task9 {$handlerName} empty-key 422 precedes first balance write call",
+        $t9Key422Pos !== false && $t9FirstWritePos !== false && $t9Key422Pos < $t9FirstWritePos
+    );
+    check(
+        "Task9 {$handlerName} idempotency store only on success path (stores_before_echo, single store)",
+        substr_count($handlerSrc, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($handlerSrc)
+        && strpos($handlerSrc, "mini_idempotency_store(\$pdo, \$actorId, '{$task9Action}', \$idemKey, \$responseJson)") !== false
+    );
+    check(
+        "Task9 {$handlerName} positive target_user_id (422 invalid), fresh existence 404 not_found, supplemental logApiRequest audit with actor and delta only",
+        strpos($handlerSrc, "\$targetUserId = mini_scalar_int(\$data, 'target_user_id', 0);") !== false
+        && strpos($handlerSrc, 'if ($targetUserId <= 0)') !== false
+        && strpos($handlerSrc, 'http_response_code(422)') !== false
+        && strpos($handlerSrc, "'invalid'") !== false
+        && strpos($handlerSrc, 'SELECT id, Balance FROM user WHERE id = :target_user_id LIMIT 1') !== false
+        && strpos($handlerSrc, 'http_response_code(404)') !== false
+        && strpos($handlerSrc, "'not_found'") !== false
+        && strpos($handlerSrc, "logApiRequest(\$headers, ['target_user_id' => \$targetId, 'delta' =>") !== false
+        && strpos($handlerSrc, "'actor_id' => \$actorId") !== false
+    );
+    check(
+        "Task9 dispatch {$task9Action} registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($miniapp, "'{$task9Action}' => {$handlerName}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $task9Action) === false
+    );
+}
+check(
+    'Task9 admin_user_balance_adjust validates direction allow-list and amount>0 for add/deduct (422 invalid), naming settlement comment recorded',
+    strpos($balanceAdjustSrc, "\$direction = trim(mini_scalar_str(\$data, 'direction'));") !== false
+    && strpos($balanceAdjustSrc, "in_array(\$direction, ['add', 'deduct', 'zero'], true)") !== false
+    && strpos($balanceAdjustSrc, "\$amount = mini_scalar_int(\$data, 'amount', 0);") !== false
+    && strpos($balanceAdjustSrc, "if (\$direction !== 'zero' && \$amount <= 0)") !== false
+    && between($miniapp, 'admin_user_balance_adjust = bot add/withdraw branch', 'function mini_admin_user_balance_adjust') !== ''
+);
+$balanceAddBranchSrc = between($balanceAdjustSrc, "if (\$direction === 'add')", "elseif (\$direction === 'deduct')");
+check(
+    'Task9 adjust add branch: reason present uses locked admin_manual_balance_add, absent uses addBalance + log_balance_change',
+    $balanceAddBranchSrc !== ''
+    && strpos($balanceAddBranchSrc, "if (\$reason !== '')") !== false
+    && strpos($balanceAddBranchSrc, 'admin_manual_balance_add($targetId, $amount, $reason, $actorId)') !== false
+    && strpos($balanceAddBranchSrc, 'addBalance($targetId, $amount);') !== false
+    && strpos($balanceAddBranchSrc, "log_balance_change(\$targetId, \$amount, \$before, \$after, 'manual', \$reason, \$actorId, '')") !== false
+);
+$balanceDeductBranchSrc = between($balanceAdjustSrc, "elseif (\$direction === 'deduct')", '} else {');
+check(
+    'Task9 adjust deduct branch calls admin_manual_balance_deduct and never addBalance (no negative addBalance withdraw)',
+    $balanceDeductBranchSrc !== ''
+    && strpos($balanceDeductBranchSrc, 'admin_manual_balance_deduct($targetId, $amount, $reason, $actorId)') !== false
+    && strpos($balanceDeductBranchSrc, 'addBalance(') === false
+    && strpos($balanceDeductBranchSrc, "\$result['ok']") !== false
+);
+$addBalanceFnSrc = between($functions, 'function addBalance', 'function admin_manual_balance_add');
+check(
+    'Task9 addBalance in function.php remains positive-only (amount<=0 no-op) untouched by withdraw',
+    $addBalanceFnSrc !== ''
+    && strpos($addBalanceFnSrc, 'if ($amount <= 0)') !== false
+    && strpos($addBalanceFnSrc, 'Balance = Balance + ?') !== false
+);
+check(
+    'Task9 adjust helper failure (not_enough/overflow) fails closed to 422 invalid via failureCode',
+    strpos($balanceAdjustSrc, '$failureCode') !== false
+    && strpos($balanceAdjustSrc, "if (\$failureCode !== '')") !== false
+    && strpos($balanceAdjustSrc, "'result' => \$failureCode") !== false
+);
+check(
+    'Task9 adjust zero path computes delta from fresh balance, defaults reason zeroed by admin, deducts exact balance through deduct path (adding back only a negative fresh balance)',
+    strpos($balanceAdjustSrc, 'direction \'zero\' deducts the exact fresh balance') !== false
+    && strpos($balanceAdjustSrc, '$delta = -$before;') !== false
+    && strpos($balanceAdjustSrc, "\$zeroReason = \$reason !== '' ? \$reason : 'zeroed by admin';") !== false
+    && strpos($balanceAdjustSrc, 'if ($before === 0)') !== false
+    && strpos($balanceAdjustSrc, 'admin_manual_balance_deduct($targetId, $before, $zeroReason, $actorId)') !== false
+    && strpos($balanceAdjustSrc, 'admin_manual_balance_add($targetId, -$before, $zeroReason, $actorId)') !== false
+    && strpos($balanceAdjustSrc, 'log_balance_change(') !== false
+);
+check(
+    'Task9 adjust success obj is {balance} only, stored before echo',
+    strpos($balanceAdjustSrc, "'obj' => ['balance' => \$after]") !== false
+);
+check(
+    'Task9 admin_balance_manual_credit requires amount>0 and non-empty reason (422 invalid) before the helper call, mandatory-reason comment recorded',
+    between($miniapp, 'admin_balance_manual_credit = manual credit with mandatory reason', 'function mini_admin_balance_manual_credit') !== ''
+    && strpos($manualCreditSrc, "\$amount = mini_scalar_int(\$data, 'amount', 0);") !== false
+    && strpos($manualCreditSrc, 'if ($amount <= 0)') !== false
+    && strpos($manualCreditSrc, "\$reason = trim(mini_scalar_str(\$data, 'reason'));") !== false
+    && strpos($manualCreditSrc, "if (\$reason === '')") !== false
+    && strpos($manualCreditSrc, "'invalid'") !== false
+    && strpos($manualCreditSrc, "if (\$reason === '')") < strpos($manualCreditSrc, 'admin_manual_balance_add(')
+);
+check(
+    'Task9 manual credit calls admin_manual_balance_add only (no direct addBalance, no payment-claim helper) and returns {balance, ref} from helper result',
+    strpos($manualCreditSrc, 'admin_manual_balance_add($targetId, $amount, $reason, $actorId)') !== false
+    && strpos($manualCreditSrc, 'addBalance(') === false
+    && strpos($manualCreditSrc, 'admin_manual_payment_credit(') === false
+    && strpos($manualCreditSrc, "\$ref = (string) (\$result['ref'] ?? '');") !== false
+    && strpos($manualCreditSrc, "'obj' => ['balance' => \$balance, 'ref' => \$ref]") !== false
+);
+$manualAddFnSrc = between($functions, 'function admin_manual_balance_add', 'function admin_manual_balance_deduct');
+$manualDeductFnSrc = between($functions, 'function admin_manual_balance_deduct', 'function admin_order_price');
+check(
+    'Task9/R2 shared helpers live once in function.php (admin_manual_balance_add/deduct moved, admin.php call sites intact, no duplicate definitions)',
+    substr_count($functions, 'function admin_manual_balance_add(') === 1
+    && substr_count($functions, 'function admin_manual_balance_deduct(') === 1
+    && strpos($adminBotSrc, 'function admin_manual_balance_add(') === false
+    && strpos($adminBotSrc, 'function admin_manual_balance_deduct(') === false
+    && strpos($adminBotSrc, 'admin_manual_balance_add($targetId, $amount, $reason, (string) $from_id)') !== false
+    && strpos($adminBotSrc, 'admin_manual_balance_deduct($targetId, $amount, $reason, (string) $from_id)') !== false
+    && strpos($miniapp, "require_once __DIR__ . '/../function.php';") !== false
+);
+check(
+    'Task9/R2 moved admin_manual_balance_add keeps overflow guard, Payment_report insert and manual BalanceLog write',
+    $manualAddFnSrc !== ''
+    && strpos($manualAddFnSrc, '$before + $amount > 2147483647') !== false
+    && strpos($manualAddFnSrc, "'add balance by admin'") !== false
+    && strpos($manualAddFnSrc, 'addBalance($targetId, $amount)') !== false
+    && strpos($manualAddFnSrc, "log_balance_change(\$targetId, \$amount, \$before, \$after, 'manual', \$reason, \$actorId, \$randomString)") !== false
+);
+check(
+    'Task9/R2 moved admin_manual_balance_deduct keeps deductBalance gate, not_enough rollback and manual BalanceLog write',
+    $manualDeductFnSrc !== ''
+    && strpos($manualDeductFnSrc, 'deductBalance($lockedUser, $amount)') !== false
+    && strpos($manualDeductFnSrc, "'code' => 'not_enough'") !== false
+    && strpos($manualDeductFnSrc, "'low balance by admin'") !== false
+    && strpos($manualDeductFnSrc, "log_balance_change(\$targetId, -\$amount, \$before, \$after, 'manual', \$reason, \$actorId, \$randomString)") !== false
+);
+
+// --- Task 10: admin user ops (block/verify/confirm-phone/affiliates/location-limit/hide-panel/send-message) ---
+// Per-action writes clone the bot branches recorded in inventory §I.2-§I.6:
+// block acceptblock_/unbanuserr_ (admin.php:4482,4537-4538), verify verify_/
+// unverify- (4504,4509: user.verify '1'/'0' — NOT number; the plan Step 1
+// parenthetical conflated verify with confirmnumber_), confirm-phone
+// confirmnumber_ (4544: number='confrim number by admin' verbatim sic),
+// affiliates bulk removeaffiliateuser- (4650-4654), location-limit
+// getlimitchangenewbyuser (10618: user.limitchangeloc), hide-panel
+// getuserhide/getuserhideforremove (9034-9036,9061-9067: marzban_panel.
+// hide_user JSON list, panel_name required per inventory amendment (1)),
+// send-message sendmessageuser_ (1725-1781: direct DM, no DB row).
+$blockSrc = between($miniapp, 'function mini_admin_user_block', 'function mini_admin_user_verify');
+$verifySrc = between($miniapp, 'function mini_admin_user_verify', 'function mini_admin_user_confirm_phone');
+$confirmPhoneSrc = between($miniapp, 'function mini_admin_user_confirm_phone', 'function mini_admin_user_affiliates_remove');
+$affiliatesSrc = between($miniapp, 'function mini_admin_user_affiliates_remove', 'function mini_admin_user_location_limit');
+$locationSrc = between($miniapp, 'function mini_admin_user_location_limit', 'function mini_admin_user_hide_panel');
+$hidePanelSrc = between($miniapp, 'function mini_admin_user_hide_panel', 'function mini_admin_user_send_message');
+$sendMsgSrc = between($miniapp, 'function mini_admin_user_send_message', 'function mini_admin_service_summary');
+$task10HandlerSrcs = [
+    'mini_admin_user_block' => $blockSrc,
+    'mini_admin_user_verify' => $verifySrc,
+    'mini_admin_user_confirm_phone' => $confirmPhoneSrc,
+    'mini_admin_user_affiliates_remove' => $affiliatesSrc,
+    'mini_admin_user_location_limit' => $locationSrc,
+    'mini_admin_user_hide_panel' => $hidePanelSrc,
+    'mini_admin_user_send_message' => $sendMsgSrc,
+];
+$task10Actions = [
+    'mini_admin_user_block' => 'admin_user_block',
+    'mini_admin_user_verify' => 'admin_user_verify',
+    'mini_admin_user_confirm_phone' => 'admin_user_confirm_phone',
+    'mini_admin_user_affiliates_remove' => 'admin_user_affiliates_remove',
+    'mini_admin_user_location_limit' => 'admin_user_location_limit',
+    'mini_admin_user_hide_panel' => 'admin_user_hide_panel',
+    'mini_admin_user_send_message' => 'admin_user_send_message',
+];
+$task10WriteNeedles = [
+    'mini_admin_user_block' => ['UPDATE user SET User_Status'],
+    'mini_admin_user_verify' => ['UPDATE user SET verify'],
+    'mini_admin_user_confirm_phone' => ['UPDATE user SET number'],
+    'mini_admin_user_affiliates_remove' => ['UPDATE user SET affiliatescount'],
+    'mini_admin_user_location_limit' => ['UPDATE user SET limitchangeloc'],
+    'mini_admin_user_hide_panel' => ['UPDATE marzban_panel SET hide_user'],
+    'mini_admin_user_send_message' => ["sendmessage(\$targetId, \$text, null, 'HTML')"],
+];
+foreach ($task10HandlerSrcs as $handlerName => $handlerSrc) {
+    $task10Action = $task10Actions[$handlerName];
+    check("Task10 {$handlerName} handler exists", $handlerSrc !== '');
+    $t10MethodPos = strpos($handlerSrc, "if (\$method !== 'POST')");
+    $t10CtxPos = strpos($handlerSrc, '$ctx = mini_admin_context();');
+    $t10ForbiddenPos = strpos($handlerSrc, 'http_response_code(403)');
+    $t10BlockedPos = strpos($handlerSrc, "\$ctx['user']['User_Status']");
+    $t10LimitPos = strpos($handlerSrc, 'http_response_code(402)');
+    check(
+        "Task10 {$handlerName} method-first POST check with obj precedes mini_admin_context",
+        $handlerSrc !== ''
+        && $t10MethodPos !== false && $t10CtxPos !== false && $t10MethodPos < $t10CtxPos
+        && strpos($handlerSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    );
+    check(
+        "Task10 {$handlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($handlerSrc, 'if (!$ctx)') !== false
+        && strpos($handlerSrc, "'not_admin'") !== false
+        && strpos($handlerSrc, "'obj' => []") !== false
+        && $t10CtxPos !== false && $t10ForbiddenPos !== false && $t10LimitPos !== false && $t10BlockedPos !== false
+        && $t10CtxPos < $t10ForbiddenPos && $t10ForbiddenPos < $t10LimitPos && $t10BlockedPos < $t10LimitPos
+        && strpos($handlerSrc, "'user blocked'") !== false
+    );
+    check(
+        "Task10 {$handlerName} M7 empty idempotency key 422s before any write, claim replays stored response (uniform, all seven)",
+        strpos($handlerSrc, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($handlerSrc, "if (\$idemKey === '')") !== false
+        && strpos($handlerSrc, "'idempotency_key_required'") !== false
+        && strpos($handlerSrc, "mini_idempotency_claim(\$pdo, \$actorId, '{$task10Action}', \$idemKey)") !== false
+        && strpos($handlerSrc, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($handlerSrc, 'echo $idem[\'response\'];') !== false
+    );
+    $t10Key422Pos = strpos($handlerSrc, "'idempotency_key_required'");
+    $t10FirstWritePos = false;
+    foreach ($task10WriteNeedles[$handlerName] as $t10WriteNeedle) {
+        $t10WriteAt = strpos($handlerSrc, $t10WriteNeedle);
+        if ($t10WriteAt !== false) {
+            $t10FirstWritePos = $t10FirstWritePos === false ? $t10WriteAt : min($t10FirstWritePos, $t10WriteAt);
+        }
+    }
+    check(
+        "Task10 {$handlerName} empty-key 422 precedes first write call",
+        $t10Key422Pos !== false && $t10FirstWritePos !== false && $t10Key422Pos < $t10FirstWritePos
+    );
+    check(
+        "Task10 {$handlerName} idempotency store only on success path (stores_before_echo, single store)",
+        substr_count($handlerSrc, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($handlerSrc)
+        && strpos($handlerSrc, "mini_idempotency_store(\$pdo, \$actorId, '{$task10Action}', \$idemKey, \$responseJson)") !== false
+    );
+    check(
+        "Task10 {$handlerName} positive target_user_id (422 invalid), fresh existence 404 not_found",
+        strpos($handlerSrc, "\$targetUserId = mini_scalar_int(\$data, 'target_user_id', 0);") !== false
+        && strpos($handlerSrc, 'if ($targetUserId <= 0)') !== false
+        && strpos($handlerSrc, 'http_response_code(422)') !== false
+        && strpos($handlerSrc, "'invalid'") !== false
+        && strpos($handlerSrc, 'http_response_code(404)') !== false
+        && strpos($handlerSrc, "'not_found'") !== false
+    );
+    check(
+        "Task10 {$handlerName} dispatch {$task10Action} registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($miniapp, "'{$task10Action}' => {$handlerName}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $task10Action) === false
+    );
+}
+check(
+    'Task10 bot source pins: acceptblock_ block, unbanuserr_ Active + single-space description_blocking, verify_/unverify- 1/0, confirmnumber_ sentinel',
+    strpos($adminBotSrc, 'update("user", "User_Status", "block", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "User_Status", "Active", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "description_blocking", " ", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "verify", "1", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "verify", "0", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "number", "confrim number by admin", "id", $iduser)') !== false
+);
+check(
+    'Task10 bot source pins: removeaffiliateuser- bulk writes, limitchangeloc write, getuserhide hide_user append, sendmessageuser_ direct sendmessage',
+    strpos($adminBotSrc, 'update("user", "affiliatescount", "0", "id", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "affiliates", "0", "affiliates", $iduser)') !== false
+    && strpos($adminBotSrc, 'update("user", "limitchangeloc", $text, "id", $userdate[\'id_user\'])') !== false
+    && strpos($adminBotSrc, 'update("marzban_panel", "hide_user", $hideuserid, "name_panel", $user[\'Processing_value\'])') !== false
+    && strpos($adminBotSrc, "sendmessage(\$userdata['iduser'], \$textsendadmin, null, 'HTML')") !== false
+);
+$userTableSrc10 = src($root . '/db/tables/user.php');
+check(
+    'Task10 user columns verified in db/tables/user.php (User_Status, verify, number, affiliates, affiliatescount, limitchangeloc, description_blocking)',
+    strpos($userTableSrc10, 'User_Status') !== false
+    && strpos($userTableSrc10, 'verify') !== false
+    && strpos($userTableSrc10, 'description_blocking') !== false
+    && strpos($userTableSrc10, 'limitchangeloc') !== false
+    && strpos($userTableSrc10, 'affiliatescount') !== false
+    && strpos(src($root . '/db/tables/marzban_panel.php'), 'hide_user') !== false
+);
+check(
+    'Task10 block: scalar-presence + FILTER_VALIDATE_BOOLEAN parse, block/Active values, unblock resets description_blocking to single space, prepared UPDATEs, rowCount race guard, clearSelectCache user, {user_status} obj',
+    strpos($blockSrc, "is_scalar(\$data['block'] ?? null)") !== false
+    && strpos($blockSrc, "filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($blockSrc, 'if ($block === null)') !== false
+    && strpos($blockSrc, "\$userStatus = \$block ? 'block' : 'Active';") !== false
+    && strpos($blockSrc, "UPDATE user SET User_Status = :user_status WHERE id = :target_user_id") !== false
+    && strpos($blockSrc, "UPDATE user SET User_Status = :user_status, description_blocking = ' ' WHERE id = :target_user_id") !== false
+    && strpos($blockSrc, 'if ($stmt->rowCount() !== 1)') !== false
+    && strpos($blockSrc, "clearSelectCache('user')") !== false
+    && strpos($blockSrc, "'obj' => ['user_status' => \$userStatus]") !== false
+    && between($miniapp, 'acceptblock_', 'function mini_admin_user_block') !== ''
+);
+check(
+    'Task10 verify: writes user.verify 1/0 only (never number), returns frozen {number} as the unchanged current number',
+    strpos($verifySrc, "is_scalar(\$data['verified'] ?? null)") !== false
+    && strpos($verifySrc, "filter_var(mini_scalar_str(\$data, 'verified'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($verifySrc, 'if ($verified === null)') !== false
+    && strpos($verifySrc, "\$verifyValue = \$verified ? '1' : '0';") !== false
+    && strpos($verifySrc, "UPDATE user SET verify = :verify WHERE id = :target_user_id") !== false
+    && strpos($verifySrc, 'SET number') === false
+    && strpos($verifySrc, "'obj' => ['number' => \$number]") !== false
+    && strpos($verifySrc, "clearSelectCache('user')") !== false
+);
+check(
+    'Task10 confirm-phone: writes verbatim sentinel number=confrim number by admin via prepared UPDATE, returns {number} sentinel',
+    strpos($confirmPhoneSrc, "\$confirmedNumber = 'confrim number by admin';") !== false
+    && strpos($confirmPhoneSrc, "UPDATE user SET number = :number WHERE id = :target_user_id") !== false
+    && strpos($confirmPhoneSrc, "'obj' => ['number' => \$confirmedNumber]") !== false
+    && strpos($confirmPhoneSrc, "clearSelectCache('user')") !== false
+);
+check(
+    'Task10 affiliates-remove: bulk semantics only (count=0 by id, detach by affiliates=id), no single-detach decrement, supplemental audit without payload, {affiliatescount:0}',
+    strpos($affiliatesSrc, "UPDATE user SET affiliatescount = '0' WHERE id = :target_user_id") !== false
+    && strpos($affiliatesSrc, "UPDATE user SET affiliates = '0' WHERE affiliates = :target_user_id") !== false
+    && strpos($affiliatesSrc, 'affiliatescount - 1') === false
+    && strpos($affiliatesSrc, '$pdo->beginTransaction();') !== false
+    && strpos($affiliatesSrc, '$pdo->commit();') !== false
+    && strpos($affiliatesSrc, "logApiRequest(\$headers, ['target_user_id' => \$targetId, 'actor_id' => \$actorId], 'admin_user_affiliates_remove')") !== false
+    && strpos($affiliatesSrc, "'obj' => ['affiliatescount' => 0]") !== false
+    && strpos($affiliatesSrc, "clearSelectCache('user')") !== false
+);
+check(
+    'Task10 location-limit: presence-checked limit>=0 (422 invalid), writes user.limitchangeloc verbatim, {limit} obj',
+    strpos($locationSrc, "is_scalar(\$data['limit'] ?? null)") !== false
+    && strpos($locationSrc, "\$limit = mini_scalar_int(\$data, 'limit', 0);") !== false
+    && strpos($locationSrc, 'if ($limit < 0)') !== false
+    && strpos($locationSrc, "UPDATE user SET limitchangeloc = :limit WHERE id = :target_user_id") !== false
+    && strpos($locationSrc, "'obj' => ['limit' => \$limit]") !== false
+    && strpos($locationSrc, "clearSelectCache('user')") !== false
+);
+check(
+    'Task10 hide-panel: panel_name required (422 when empty), marzban_panel.hide_user JSON dedupe-append/remove, prepared UPDATE by name_panel, {hidden} obj, cache clear marzban_panel',
+    strpos($hidePanelSrc, "\$panelName = trim(mini_scalar_str(\$data, 'panel_name'));") !== false
+    && strpos($hidePanelSrc, "if (\$panelName === '')") !== false
+    && strpos($hidePanelSrc, 'SELECT name_panel, hide_user FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1') !== false
+    && strpos($hidePanelSrc, "filter_var(mini_scalar_str(\$data, 'hidden'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($hidePanelSrc, 'if ($hidden === null)') !== false
+    && strpos($hidePanelSrc, 'in_array($targetIdStr, $hiddenListNormalized, true)') !== false
+    && strpos($hidePanelSrc, 'if ($hiddenListNormalized !== $originalList)') !== false
+    && strpos($hidePanelSrc, "UPDATE marzban_panel SET hide_user = :hide_user WHERE name_panel = :panel_name") !== false
+    && strpos($hidePanelSrc, "'obj' => ['hidden' => \$hidden]") !== false
+    && strpos($hidePanelSrc, "clearSelectCache('marzban_panel')") !== false
+);
+check(
+    'Task10 send-message: text<=4096 (422 over/empty), bot sendmessage helper call, 502 send_failed without store on failure, body never logged (no logApiRequest in handler), {sent:true}',
+    strpos($sendMsgSrc, "\$text = mini_scalar_str(\$data, 'text');") !== false
+    && strpos($sendMsgSrc, '4096') !== false
+    && strpos($sendMsgSrc, "if (\$textLength > 4096)") !== false
+    && strpos($sendMsgSrc, "sendmessage(\$targetId, \$text, null, 'HTML')") !== false
+    && strpos($sendMsgSrc, "'send_failed'") !== false
+    && strpos($sendMsgSrc, 'http_response_code(502)') !== false
+    && strpos($sendMsgSrc, 'logApiRequest') === false
+    && strpos($sendMsgSrc, "'obj' => ['sent' => true]") !== false
+    && strpos($sendMsgSrc, 'mini_idempotency_store($pdo,') > strpos($sendMsgSrc, "sendmessage(\$targetId, \$text, null, 'HTML')")
+);
+
+// --- Task 11: admin services reads + extend/disable ---
+// Extend clones the bot R4 flow (admin.php extendadmin_ :9359, step handlers
+// :9386/:9398 intermediates name_product/price_product=0/Volume/Service_time,
+// confirmserivceadmin- :9432: status allowlist + ManagePanel->extend exact
+// shape + service_other extend_user_by_admin with acting admin id + Status
+// active) under controller amendment (6): PANEL-FIRST — the panel extend call
+// runs BEFORE any local Volume/Service_time/Status/service_other write, and a
+// panel failure returns 502 with no local change. Data-flow evidence for
+// panel-first: panels.php ManagePanel::extend() (panels.php:195) consumes its
+// scalar args $new_limit/$time_day directly (data_limit_new_add/time_new_add
+// arithmetic at :233/:236) and reads the invoice only for the notifctions
+// reset + success mark (its own pre-existing panel-lib behaviour, also in the
+// bot path); it never reads invoice.Volume/Service_time, so no pre-write is
+// required to feed it. Disable clones the single-invoice bot toggle
+// (changestatusadmin_ :10816 prompt guards, confirmaccountdisableadmin_
+// :10853: Change_status panel-first, then invoice.Status derived from the
+// re-read DataUser status) keyed by the frozen `disabled` bool; the queued
+// per-user activeconfig-/disableconfig- branches stay Phase 2 OUT.
+$serviceSummarySrc = between($miniapp, 'function mini_admin_service_summary', 'function mini_admin_service_detail_dto');
+$serviceDetailDtoSrc = between($miniapp, 'function mini_admin_service_detail_dto', 'function mini_admin_services_list');
+$servicesListSrc = between($miniapp, 'function mini_admin_services_list', 'function mini_admin_service_detail');
+$serviceDetailSrc = between($miniapp, 'function mini_admin_service_detail', 'function mini_admin_service_extend');
+$serviceExtendSrc = between($miniapp, 'function mini_admin_service_extend', 'function mini_admin_service_disable');
+$serviceDisableSrc = between($miniapp, 'function mini_admin_service_disable', 'function mini_admin_service_remove');
+check(
+    'Task11 service DTO builders exist (summary + detail = summary + volume/service_time)',
+    $serviceSummarySrc !== '' && $serviceDetailDtoSrc !== ''
+    && strpos($serviceDetailDtoSrc, 'mini_admin_service_summary($row)') !== false
+    && strpos($serviceDetailDtoSrc, "\$dto['volume'] = (string) (\$row['Volume'] ?? '');") !== false
+    && strpos($serviceDetailDtoSrc, "\$dto['service_time'] = (string) (\$row['Service_time'] ?? '');") !== false
+);
+check(
+    'Task11 AdminServiceSummary frozen DTO maps explicit invoice columns 1:1',
+    strpos($serviceSummarySrc, "'id_invoice' => (string) (\$row['id_invoice'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'username' => (string) (\$row['username'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'id_user' => (string) (\$row['id_user'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'status' => (string) (\$row['Status'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'location' => (string) (\$row['Service_location'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'product' => (string) (\$row['name_product'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'price' => (int) (\$row['price_product'] ?? 0)") !== false
+    && strpos($serviceSummarySrc, "'time_sell' => (string) (\$row['time_sell'] ?? '')") !== false
+    && strpos($serviceSummarySrc, "'note' => (string) (\$row['note'] ?? '')") !== false
+);
+foreach (['mini_admin_service_summary' => $serviceSummarySrc, 'mini_admin_service_detail_dto' => $serviceDetailDtoSrc] as $task11BuilderName => $task11BuilderSrc) {
+    check(
+        "Task11 {$task11BuilderName} DTO allow-list: no bottype/panel credential keys, no SELECT * passthrough",
+        $task11BuilderSrc !== ''
+        && strpos($task11BuilderSrc, 'bottype') === false
+        && strpos($task11BuilderSrc, 'url_panel') === false
+        && strpos($task11BuilderSrc, 'password_panel') === false
+        && strpos($task11BuilderSrc, 'bot_token') === false
+        && strpos($task11BuilderSrc, 'webhook_secret') === false
+        && strpos($task11BuilderSrc, 'SELECT *') === false
+    );
+}
+check(
+    'Task11 frozen service DTO columns exist in db/tables/invoice.php',
+    strpos(src($root . '/db/tables/invoice.php'), "'create' => <<<SQL") !== false
+    && strpos(src($root . '/db/tables/invoice.php'), 'id_invoice varchar(200)') !== false
+    && strpos(src($root . '/db/tables/invoice.php'), 'Volume varchar(200)') !== false
+    && strpos(src($root . '/db/tables/invoice.php'), 'Service_time varchar(200)') !== false
+    && strpos(src($root . '/db/tables/service_other.php'), 'id_user varchar(500)') !== false
+    && strpos(src($root . '/db/tables/marzban_panel.php'), 'Methodextend') !== false
+);
+$task11GetHandlers = [
+    'mini_admin_services_list' => $servicesListSrc,
+    'mini_admin_service_detail' => $serviceDetailSrc,
+];
+foreach ($task11GetHandlers as $task11HandlerName => $task11HandlerSrc) {
+    $t11MethodPos = strpos($task11HandlerSrc, "if (\$method !== 'GET')");
+    $t11CtxPos = strpos($task11HandlerSrc, '$ctx = mini_admin_context();');
+    $t11ForbiddenPos = strpos($task11HandlerSrc, 'http_response_code(403)');
+    $t11BlockedPos = strpos($task11HandlerSrc, "\$ctx['user']['User_Status']");
+    $t11LimitPos = strpos($task11HandlerSrc, 'http_response_code(402)');
+    check(
+        "Task11 {$task11HandlerName} method-first GET check with obj precedes mini_admin_context",
+        $task11HandlerSrc !== ''
+        && $t11MethodPos !== false && $t11CtxPos !== false && $t11MethodPos < $t11CtxPos
+        && strpos($task11HandlerSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($task11HandlerSrc, 'if (!$ctx)') !== false
+        && strpos($task11HandlerSrc, "'not_admin'") !== false
+        && strpos($task11HandlerSrc, "'obj' => []") !== false
+        && $t11CtxPos !== false && $t11ForbiddenPos !== false && $t11LimitPos !== false && $t11BlockedPos !== false
+        && $t11CtxPos < $t11ForbiddenPos && $t11ForbiddenPos < $t11LimitPos && $t11BlockedPos < $t11LimitPos
+        && strpos($task11HandlerSrc, "'user blocked'") !== false
+    );
+}
+check(
+    'Task11 dispatch admin_services_list/admin_service_detail registered and absent from MINIAPP_PUBLIC_ACTIONS',
+    strpos($miniapp, "'admin_services_list' => mini_admin_services_list(\$data, \$method)") !== false
+    && strpos($miniapp, "'admin_service_detail' => mini_admin_service_detail(\$data, \$method)") !== false
+    && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false
+);
+check(
+    'Task11 admin_services_list explicit-column SELECT (no *), q LIKE search, status filter, paging clamp 10/50 with total/page/pages + summary builder',
+    strpos($servicesListSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note FROM invoice') !== false
+    && strpos($servicesListSrc, 'SELECT * FROM invoice') === false
+    && strpos($servicesListSrc, 'username LIKE :q_name') !== false
+    && strpos($servicesListSrc, 'note LIKE :q_note') !== false
+    && strpos($servicesListSrc, 'id_invoice LIKE :q_id') !== false
+    && strpos($servicesListSrc, "ESCAPE '!'") !== false
+    && strpos($servicesListSrc, 'Status = :status') !== false
+    && strpos($servicesListSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($servicesListSrc, "'items' => \$items") !== false
+    && strpos($servicesListSrc, "'total' => \$total") !== false
+    && strpos($servicesListSrc, "'page' => \$page") !== false
+    && strpos($servicesListSrc, "'pages' => \$pages") !== false
+    && strpos($servicesListSrc, 'mini_admin_service_summary($row)') !== false
+);
+check(
+    'Task11 GET parser carries id_invoice as scalar string (varchar token id; int cast would zero hex-token invoices)',
+    strpos($getParserSrc, "'id_invoice' => isset(\$_GET['id_invoice']) && is_scalar(\$_GET['id_invoice']) ? (string) \$_GET['id_invoice'] : ''") !== false
+);
+check(
+    'Task11 admin_service_detail explicit columns incl Volume/Service_time, scalar non-empty id_invoice 422 (varchar token id, not int), 404 not_found, detail DTO builder',
+    strpos($serviceDetailSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+    && strpos($serviceDetailSrc, 'SELECT * FROM invoice') === false
+    && strpos($serviceDetailSrc, "\$idInvoice = trim(mini_scalar_str(\$data, 'id_invoice'));") !== false
+    && strpos($serviceDetailSrc, "if (\$idInvoice === '')") !== false
+    && strpos($serviceDetailSrc, 'http_response_code(422)') !== false
+    && strpos($serviceDetailSrc, "'invalid'") !== false
+    && strpos($serviceDetailSrc, 'http_response_code(404)') !== false
+    && strpos($serviceDetailSrc, "'not_found'") !== false
+    && strpos($serviceDetailSrc, 'mini_admin_service_detail_dto($row)') !== false
+    && strpos($serviceDetailSrc, 'bottype') === false
+);
+$task11PostHandlers = [
+    'mini_admin_service_extend' => [$serviceExtendSrc, 'admin_service_extend'],
+    'mini_admin_service_disable' => [$serviceDisableSrc, 'admin_service_disable'],
+];
+foreach ($task11PostHandlers as $task11HandlerName => [$task11HandlerSrc, $task11Action]) {
+    $t11MethodPos = strpos($task11HandlerSrc, "if (\$method !== 'POST')");
+    $t11CtxPos = strpos($task11HandlerSrc, '$ctx = mini_admin_context();');
+    $t11ForbiddenPos = strpos($task11HandlerSrc, 'http_response_code(403)');
+    $t11BlockedPos = strpos($task11HandlerSrc, "\$ctx['user']['User_Status']");
+    $t11LimitPos = strpos($task11HandlerSrc, 'http_response_code(402)');
+    check(
+        "Task11 {$task11HandlerName} method-first POST check with obj precedes mini_admin_context",
+        $task11HandlerSrc !== ''
+        && $t11MethodPos !== false && $t11CtxPos !== false && $t11MethodPos < $t11CtxPos
+        && strpos($task11HandlerSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($task11HandlerSrc, 'if (!$ctx)') !== false
+        && strpos($task11HandlerSrc, "'not_admin'") !== false
+        && strpos($task11HandlerSrc, "'obj' => []") !== false
+        && $t11CtxPos !== false && $t11ForbiddenPos !== false && $t11LimitPos !== false && $t11BlockedPos !== false
+        && $t11CtxPos < $t11ForbiddenPos && $t11ForbiddenPos < $t11LimitPos && $t11BlockedPos < $t11LimitPos
+        && strpos($task11HandlerSrc, "'user blocked'") !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} M7 empty idempotency key 422 (idempotency-required), claim replays stored response",
+        strpos($task11HandlerSrc, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($task11HandlerSrc, "if (\$idemKey === '')") !== false
+        && strpos($task11HandlerSrc, "'idempotency_key_required'") !== false
+        && strpos($task11HandlerSrc, "mini_idempotency_claim(\$pdo, \$actorId, '{$task11Action}', \$idemKey)") !== false
+        && strpos($task11HandlerSrc, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($task11HandlerSrc, 'echo $idem[\'response\'];') !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} idempotency store only on success path (stores_before_echo, single store), supplemental logApiRequest audit (R10)",
+        substr_count($task11HandlerSrc, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($task11HandlerSrc)
+        && strpos($task11HandlerSrc, "mini_idempotency_store(\$pdo, \$actorId, '{$task11Action}', \$idemKey, \$responseJson)") !== false
+        && strpos($task11HandlerSrc, "logApiRequest(\$headers,") !== false
+        && strpos($task11HandlerSrc, "'{$task11Action}')") !== false
+    );
+    check(
+        "Task11 {$task11HandlerName} dispatch {$task11Action} registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($miniapp, "'{$task11Action}' => {$task11HandlerName}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $task11Action) === false
+    );
+    check(
+        "Task11 {$task11HandlerName} fresh invoice load by id_invoice with 404 not_found on unknown id",
+        strpos($task11HandlerSrc, 'FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+        && strpos($task11HandlerSrc, 'http_response_code(404)') !== false
+        && strpos($task11HandlerSrc, "'not_found'") !== false
+    );
+}
+check(
+    'Task11 bot source pins: extend intermediates, confirm allowlist + ManagePanel->extend exact shape, service_other extend_user_by_admin + Status active',
+    strpos($adminBotSrc, 'update("invoice", "Volume", $prodcut[\'Volume_constraint\'], "id_invoice", $userdate[\'id_invoice\'])') !== false
+    && strpos($adminBotSrc, '$prodcut[\'code_product\'] = "custom_volume";') !== false
+    && strpos($adminBotSrc, "in_array(\$nameloc['Status'], ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'])") !== false
+    && strpos($adminBotSrc, "\$ManagePanel->extend(\$marzban_list_get['Methodextend'], \$prodcut['Volume_constraint'], \$prodcut['Service_time'], \$nameloc['username'], \$prodcut['code_product'], \$marzban_list_get['code_panel'])") !== false
+    && strpos($adminBotSrc, 'INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output, status)') !== false
+    && strpos($adminBotSrc, '$type = "extend_user_by_admin";') !== false
+    && strpos($adminBotSrc, 'update("invoice", "Status", "active", "id_invoice", $id_invoice)') !== false
+);
+check(
+    'Task11 bot source pins: confirmaccountdisableadmin_ Change_status panel-first then DataUser-derived active/disablebyadmin',
+    strpos($adminBotSrc, "\$ManagePanel->Change_status(\$nameloc['username'], \$nameloc['Service_location'])") !== false
+    && strpos($adminBotSrc, 'update("invoice", "Status", "active", "id_invoice", $nameloc[\'id_invoice\'])') !== false
+    && strpos($adminBotSrc, 'update("invoice", "Status", "disablebyadmin", "id_invoice", $nameloc[\'id_invoice\'])') !== false
+);
+$panelsSrc11 = src($root . '/panels.php');
+$panelExtendSrc = between($panelsSrc11, 'function extend(', 'function extra_volume(');
+check(
+    'Task11 panel-first data-flow evidence: ManagePanel::extend consumes scalar $new_limit/$time_day args directly and never reads invoice Volume/Service_time (no DB pre-write required)',
+    $panelExtendSrc !== ''
+    && strpos($panelExtendSrc, 'function extend($Method_extend, $new_limit, $time_day, $username, $code_product, $name_panel') !== false
+    && strpos($panelExtendSrc, '$data_limit_new_add = $new_limit == 0 ? 0 : $data_limit_old + ($new_limit * pow(1024, 3));') !== false
+    && strpos($panelExtendSrc, '$time_new_add = $time_day == 0 ? 0 : $time_old + ($time_day * 86400);') !== false
+    && strpos($panelExtendSrc, "\$invoice['Volume']") === false
+    && strpos($panelExtendSrc, "\$invoice['Service_time']") === false
+);
+$t11ExtendPanelPos = strpos($serviceExtendSrc, "\$ManagePanel->extend(\$panelRow['Methodextend'] ?? '', \$volumeGb, \$days, \$invoiceUsername, 'custom_volume', \$panelRow['code_panel'] ?? '')");
+$t11ExtendUpdatePos = strpos($serviceExtendSrc, 'UPDATE invoice SET name_product = :name_product, price_product = :price_product, Volume = :volume, Service_time = :service_time, Status = :status WHERE id_invoice = :id_invoice');
+$t11ExtendInsertPos = strpos($serviceExtendSrc, 'INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output, status)');
+$t11ExtendFailPos = strpos($serviceExtendSrc, "if (!is_array(\$extend) || (\$extend['status'] ?? false) == false)");
+check(
+    'Task11 extend: scalars volume_gb/days >=0 with both-zero 422, removeby* 404 before R4 allowlist 422, unknown id 404',
+    $serviceExtendSrc !== ''
+    && strpos($serviceExtendSrc, "\$volumeGb = mini_scalar_int(\$data, 'volume_gb', 0);") !== false
+    && strpos($serviceExtendSrc, "\$days = mini_scalar_int(\$data, 'days', 0);") !== false
+    && strpos($serviceExtendSrc, 'if ($volumeGb < 0 || $days < 0)') !== false
+    && strpos($serviceExtendSrc, 'if ($volumeGb === 0 && $days === 0)') !== false
+    && strpos($serviceExtendSrc, "strpos(\$normalizedStatus, 'removeby') === 0") !== false
+    && strpos($serviceExtendSrc, "in_array((string) (\$invoiceRow['Status'] ?? ''), ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true)") !== false
+    && strpos($serviceExtendSrc, '$removedPos') === false
+);
+check(
+    'Task11 extend PANEL-FIRST (amendment 6): ManagePanel->extend exact bot call shape precedes every local invoice/service_other write; failure branch 502 before writes, Throwable caught to 502',
+    $t11ExtendPanelPos !== false && $t11ExtendUpdatePos !== false && $t11ExtendInsertPos !== false && $t11ExtendFailPos !== false
+    && $t11ExtendPanelPos < $t11ExtendUpdatePos && $t11ExtendPanelPos < $t11ExtendInsertPos
+    && $t11ExtendFailPos > $t11ExtendPanelPos && $t11ExtendFailPos < $t11ExtendUpdatePos
+    && strpos($serviceExtendSrc, 'catch (Throwable $e)') !== false
+    && strpos(substr($serviceExtendSrc, $t11ExtendFailPos, $t11ExtendUpdatePos - $t11ExtendFailPos), 'http_response_code(502)') !== false
+);
+check(
+    'Task11 extend success writes: invoice name/price=0/Volume/Service_time absolute set + Status active, service_other extend_user_by_admin paid with acting admin id_user, bustPanelDataCache, frozen {id_invoice,status} obj',
+    strpos($serviceExtendSrc, "':price_product' => '0'") !== false
+    && strpos($serviceExtendSrc, "':status' => 'active'") !== false
+    && strpos($serviceExtendSrc, '$value = $volumeGb . "_" . $days;') !== false
+    && strpos($serviceExtendSrc, "':id_user' => \$actorId") !== false
+    && strpos($serviceExtendSrc, "':type' => 'extend_user_by_admin'") !== false
+    && strpos($serviceExtendSrc, "':price' => '0'") !== false
+    && strpos($serviceExtendSrc, "':status' => 'paid'") !== false
+    && strpos($serviceExtendSrc, "':output' => json_encode(\$extend)") !== false
+    && strpos($serviceExtendSrc, 'bustPanelDataCache($panelName, $invoiceUsername)') !== false
+    && strpos($serviceExtendSrc, "clearSelectCache('invoice')") !== false
+    && strpos($serviceExtendSrc, "'obj' => ['id_invoice' => \$idInvoice, 'status' => 'active']") !== false
+);
+$t11RemovebyPos = strpos($serviceExtendSrc, "strpos(\$normalizedStatus, 'removeby') === 0");
+$t11AllowlistPos = strpos($serviceExtendSrc, "['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true");
+check(
+    'Task11 extend removeby* 404 branch precedes the R4 status allowlist',
+    $t11RemovebyPos !== false && $t11AllowlistPos !== false && $t11RemovebyPos < $t11AllowlistPos
+    && strpos($serviceExtendSrc, 'http_response_code(404)') !== false
+);
+$t11DisableFirstChangePos = strpos($serviceDisableSrc, '$ManagePanel->Change_status($invoiceUsername, $panelName)');
+$t11DisableUpdatePos = strpos($serviceDisableSrc, 'UPDATE invoice SET Status = :status WHERE id_invoice = :id_invoice');
+$t11DisablePreReadPos = strpos($serviceDisableSrc, '$ManagePanel->DataUser($panelName, $invoiceUsername)');
+check(
+    'Task11 disable: disabled bool scalar-presence + FILTER_VALIDATE_BOOLEAN parse (422 on garbage), DataUser pre-read guards on_hold/Unsuccessful before panel-first Change_status, removeby* 404',
+    strpos($serviceDisableSrc, "is_scalar(\$data['disabled'] ?? null)") !== false
+    && strpos($serviceDisableSrc, "filter_var(mini_scalar_str(\$data, 'disabled'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($serviceDisableSrc, 'if ($disabled === null)') !== false
+    && strpos($serviceDisableSrc, "strpos(\$normalizedStatus, 'removeby') === 0") !== false
+    && $t11DisablePreReadPos !== false && $t11DisableFirstChangePos !== false && $t11DisablePreReadPos < $t11DisableFirstChangePos
+    && strpos($serviceDisableSrc, "\$panelStatus === 'on_hold'") !== false
+    && strpos($serviceDisableSrc, "\$panelStatus === 'Unsuccessful'") !== false
+);
+check(
+    'Task11 disable PANEL-FIRST keyed by disabled bool: two distinct Change_status branches (disable/enable), Unsuccessful 502 before local write, status derived from re-read DataUser (active/disablebyadmin), bust+cache clear, frozen {status} obj',
+    $serviceDisableSrc !== ''
+    && strpos($serviceDisableSrc, 'if ($disabled) {') !== false
+    && substr_count($serviceDisableSrc, '$ManagePanel->Change_status($invoiceUsername, $panelName)') === 2
+    && strpos($serviceDisableSrc, "empty(\$changeOut['status']) || \$changeOut['status'] === 'Unsuccessful'") !== false
+    && substr_count($serviceDisableSrc, "empty(\$changeOut['status'])") === 2
+    && $t11DisableFirstChangePos !== false && $t11DisableUpdatePos !== false && $t11DisableFirstChangePos < $t11DisableUpdatePos
+    && strpos($serviceDisableSrc, "\$invoiceStatus = (\$panelStatus === 'active') ? 'active' : 'disablebyadmin';") !== false
+    && strpos($serviceDisableSrc, 'bustPanelDataCache($panelName, $invoiceUsername)') !== false
+    && strpos($serviceDisableSrc, "clearSelectCache('invoice')") !== false
+    && strpos($serviceDisableSrc, "'obj' => ['status' => \$invoiceStatus]") !== false
+    && strpos(substr($serviceDisableSrc, $t11DisableFirstChangePos, $t11DisableUpdatePos - $t11DisableFirstChangePos), 'http_response_code(502)') !== false
+);
+check(
+    'FinalFix disable Throwable wrap: pre-read DataUser and both Change_status+post-read panel calls are try/catch Throwable -> 502 panel_failed before any local write',
+    substr_count($serviceDisableSrc, 'catch (Throwable $e)') === 3
+    && substr_count($serviceDisableSrc, "'panel_failed'") >= 3
+    && strpos($serviceDisableSrc, '$preRead = $ManagePanel->DataUser($panelName, $invoiceUsername);') !== false
+    && strpos($serviceDisableSrc, 'catch (Throwable $e)') < $t11DisableUpdatePos
+    && strpos(substr($serviceDisableSrc, strpos($serviceDisableSrc, 'catch (Throwable $e)'), 260), 'http_response_code(502)') !== false
+);
+
+// --- Task 12: admin service remove family ---
+// Soft remove clones bot removeservice- (admin.php:4655) but per R5 keeps the
+// safer Task-3 M4 gate + refundable-set conditional UPDATE (documented
+// deviation from the bot unconditional write). Remove+refund clones
+// removeserviceandback- (admin.php:4664-4750): DataUser prechecks first,
+// normalize_non_negative_amount(price_product) null -> 422 pre-transaction,
+// atomic claim inside the transaction, RemoveUser Unsuccessful-only rollback,
+// addBalance + log_balance_change 'refund'. The claim adds the main-bot
+// bottype predicate the bot claim lacks (spec §B.4/R5 deviation; bot claim at
+// admin.php:4696 has no bottype). Hard delete is panel-first per spec §B.4,
+// never the bot confirmremovefulls- orphaning DELETE (admin.php:10893).
+$serviceRemoveSrc = between($miniapp, 'function mini_admin_service_remove', 'function mini_admin_service_remove_refund');
+$serviceRemoveRefundSrc = between($miniapp, 'function mini_admin_service_remove_refund', 'function mini_admin_service_hard_delete');
+$serviceHardDeleteSrc = between($miniapp, 'function mini_admin_service_hard_delete', 'function mini_admin_remove_request_summary');
+$task12PostHandlers = [
+    'mini_admin_service_remove' => [$serviceRemoveSrc, 'admin_service_remove'],
+    'mini_admin_service_remove_refund' => [$serviceRemoveRefundSrc, 'admin_service_remove_refund'],
+    'mini_admin_service_hard_delete' => [$serviceHardDeleteSrc, 'admin_service_hard_delete'],
+];
+foreach ($task12PostHandlers as $t12HandlerName => [$t12HandlerSrc, $t12Action]) {
+    $t12MethodPos = strpos($t12HandlerSrc, "if (\$method !== 'POST')");
+    $t12CtxPos = strpos($t12HandlerSrc, '$ctx = mini_admin_context();');
+    $t12ForbiddenPos = strpos($t12HandlerSrc, 'http_response_code(403)');
+    $t12BlockedPos = strpos($t12HandlerSrc, "\$ctx['user']['User_Status']");
+    $t12LimitPos = strpos($t12HandlerSrc, 'http_response_code(402)');
+    check(
+        "Task12 {$t12HandlerName} method-first POST check with obj precedes mini_admin_context",
+        $t12HandlerSrc !== ''
+        && $t12MethodPos !== false && $t12CtxPos !== false && $t12MethodPos < $t12CtxPos
+        && strpos($t12HandlerSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    );
+    check(
+        "Task12 {$t12HandlerName} 403 not_admin block precedes fresh-blocked 402",
+        strpos($t12HandlerSrc, 'if (!$ctx)') !== false
+        && strpos($t12HandlerSrc, "'not_admin'") !== false
+        && strpos($t12HandlerSrc, "'obj' => []") !== false
+        && $t12CtxPos !== false && $t12ForbiddenPos !== false && $t12LimitPos !== false && $t12BlockedPos !== false
+        && $t12CtxPos < $t12ForbiddenPos && $t12ForbiddenPos < $t12LimitPos && $t12BlockedPos < $t12LimitPos
+        && strpos($t12HandlerSrc, "'user blocked'") !== false
+    );
+    check(
+        "Task12 {$t12HandlerName} M7 empty idempotency key 422 (idempotency-required), claim replays stored response",
+        strpos($t12HandlerSrc, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($t12HandlerSrc, "if (\$idemKey === '')") !== false
+        && strpos($t12HandlerSrc, "'idempotency_key_required'") !== false
+        && strpos($t12HandlerSrc, "mini_idempotency_claim(\$pdo, \$actorId, '{$t12Action}', \$idemKey)") !== false
+        && strpos($t12HandlerSrc, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($t12HandlerSrc, 'echo $idem[\'response\'];') !== false
+    );
+    check(
+        "Task12 {$t12HandlerName} idempotency store only on success path (stores_before_echo, single store), supplemental logApiRequest audit (R10)",
+        substr_count($t12HandlerSrc, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($t12HandlerSrc)
+        && strpos($t12HandlerSrc, "mini_idempotency_store(\$pdo, \$actorId, '{$t12Action}', \$idemKey, \$responseJson)") !== false
+        && strpos($t12HandlerSrc, "logApiRequest(\$headers,") !== false
+        && strpos($t12HandlerSrc, "'{$t12Action}')") !== false
+    );
+    check(
+        "Task12 {$t12HandlerName} dispatch {$t12Action} registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($miniapp, "'{$t12Action}' => {$t12HandlerName}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $t12Action) === false
+    );
+    check(
+        "Task12 {$t12HandlerName} id_invoice is trim(mini_scalar_str) token with '' -> 422 invalid and PARAM_STR pin (never int cast)",
+        strpos($t12HandlerSrc, "\$idInvoice = trim(mini_scalar_str(\$data, 'id_invoice'));") !== false
+        && strpos($t12HandlerSrc, "if (\$idInvoice === '')") !== false
+        && strpos(substr($t12HandlerSrc, strpos($t12HandlerSrc, "if (\$idInvoice === '')"), 220), 'http_response_code(422)') !== false
+        && strpos($t12HandlerSrc, "mini_scalar_int(\$data, 'id_invoice'") === false
+        && strpos($t12HandlerSrc, 'PDO::PARAM_STR') !== false
+        && strpos($t12HandlerSrc, 'FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+        && strpos($t12HandlerSrc, 'http_response_code(404)') !== false
+        && strpos($t12HandlerSrc, "'not_found'") !== false
+    );
+}
+$t12M4Success = "\$removedPanel = is_array(\$res) && !empty(\$res['status']) && \$res['status'] !== 'Unsuccessful' && \$res['status'] !== false;";
+$t12M4NotFound = "stripos((string) (\$res['msg'] ?? ''), 'not found') !== false";
+$t12M4Status404 = "stripos((string) (\$res['msg'] ?? ''), '404') !== false";
+$t12RefundableSet = "['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin']";
+check(
+    'FinalFix soft remove claim-first: M4 predicate (success/not-found/404) still gates panel RemoveUser, but the conditional refundable-set UPDATE + rowCount!==1 -> 409 now run FIRST inside a transaction, no addBalance/log_balance_change, frozen {status:removebyadmin}',
+    $serviceRemoveSrc !== ''
+    && strpos($serviceRemoveSrc, '$ManagePanel->RemoveUser($panelName, $invoiceUsername)') !== false
+    && strpos($serviceRemoveSrc, $t12M4Success) !== false
+    && strpos($serviceRemoveSrc, $t12M4NotFound) !== false
+    && strpos($serviceRemoveSrc, $t12M4Status404) !== false
+    && strpos($serviceRemoveSrc, "UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ? AND Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin')") !== false
+    && strpos($serviceRemoveSrc, '$claim->rowCount() !== 1') !== false
+    && strpos($serviceRemoveSrc, 'addBalance(') === false
+    && strpos($serviceRemoveSrc, 'log_balance_change(') === false
+    && strpos($serviceRemoveSrc, "'obj' => ['status' => 'removebyadmin']") !== false
+);
+$t12SoftRemovePos = strpos($serviceRemoveSrc, '$ManagePanel->RemoveUser($panelName, $invoiceUsername)');
+$t12SoftUpdatePos = strpos($serviceRemoveSrc, "UPDATE invoice SET Status = 'removebyadmin'");
+$t12SoftRowCountPos = strpos($serviceRemoveSrc, '$claim->rowCount() !== 1');
+$t12SoftBeginPos = strpos($serviceRemoveSrc, '$pdo->beginTransaction();');
+$t12SoftCommitPos = strpos($serviceRemoveSrc, '$pdo->commit();');
+check(
+    'FinalFix soft remove tx order: beginTransaction < conditional UPDATE < rowCount gate < RemoveUser < commit, panel non-proceed/Throwable rolls back with 502 panel_failed {panel_removed:false} and no panel side effect on claim-loss 409',
+    $t12SoftBeginPos !== false && $t12SoftRemovePos !== false && $t12SoftUpdatePos !== false && $t12SoftRowCountPos !== false && $t12SoftCommitPos !== false
+    && $t12SoftBeginPos < $t12SoftUpdatePos && $t12SoftUpdatePos < $t12SoftRowCountPos && $t12SoftRowCountPos < $t12SoftRemovePos && $t12SoftRemovePos < $t12SoftCommitPos
+    && strpos(substr($serviceRemoveSrc, $t12SoftRowCountPos, 400), 'http_response_code(409)') !== false
+    && strpos(substr($serviceRemoveSrc, $t12SoftRowCountPos, 400), "'already_removed'") !== false
+    && strpos(substr($serviceRemoveSrc, $t12SoftRowCountPos, 400), '$pdo->rollBack();') !== false
+    && strpos($serviceRemoveSrc, "'obj' => ['panel_removed' => false]") !== false
+    && strpos($serviceRemoveSrc, '$pdo->rollBack();') !== false
+);
+$t12RefundBeginPos = strpos($serviceRemoveRefundSrc, '$pdo->beginTransaction();');
+$t12RefundClaimPos = strpos($serviceRemoveRefundSrc, "UPDATE invoice SET Status = 'removebyadmin'");
+$t12RefundRemovePos = strpos($serviceRemoveRefundSrc, '$removeResult = $ManagePanel->RemoveUser($panelName, $invoiceUsername)');
+$t12RefundAddBalancePos = strpos($serviceRemoveRefundSrc, 'addBalance($payerId, $refundAmount);');
+$t12RefundDataUserPos = strpos($serviceRemoveRefundSrc, '$dataUserOut = $ManagePanel->DataUser($panelName, $invoiceUsername)');
+$t12RefundAmountPos = strpos($serviceRemoveRefundSrc, "normalize_non_negative_amount(\$invoiceRow['price_product'] ?? null)");
+check(
+    'Task12 remove+refund RF4 order: beginTransaction < claim UPDATE < RemoveUser < addBalance; bottype-scoped claim (R5 deviation from bot claim)',
+    $serviceRemoveRefundSrc !== ''
+    && $t12RefundBeginPos !== false && $t12RefundClaimPos !== false && $t12RefundRemovePos !== false && $t12RefundAddBalancePos !== false
+    && $t12RefundBeginPos < $t12RefundClaimPos && $t12RefundClaimPos < $t12RefundRemovePos && $t12RefundRemovePos < $t12RefundAddBalancePos
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundClaimPos, 500), "AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($serviceRemoveRefundSrc, "Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin')") !== false
+);
+check(
+    'Task12 remove+refund prechecks pre-transaction: normalized refundable set, DataUser User-not-found -> 404 and Unsuccessful -> 502 before beginTransaction, normalize_non_negative_amount null -> 422 pre-transaction',
+    strpos($serviceRemoveRefundSrc, "\$refundableInvoiceStatuses = {$t12RefundableSet};") !== false
+    && strpos($serviceRemoveRefundSrc, "\$invoiceStatus = strtolower(trim((string) (\$invoiceRow['Status'] ?? '')));") !== false
+    && strpos($serviceRemoveRefundSrc, '!in_array($invoiceStatus, $refundableInvoiceStatuses, true)') !== false
+    && $t12RefundDataUserPos !== false && $t12RefundBeginPos !== false && $t12RefundDataUserPos < $t12RefundBeginPos
+    && strpos($serviceRemoveRefundSrc, "\$dataUserOut['msg'] ?? ''") !== false
+    && strpos($serviceRemoveRefundSrc, "'User not found'") !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundDataUserPos, 700), 'http_response_code(404)') !== false
+    && strpos($serviceRemoveRefundSrc, '($dataUserOut[\'status\'] ?? \'\') == "Unsuccessful"') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundDataUserPos, 1200), 'http_response_code(502)') !== false
+    && $t12RefundAmountPos !== false && $t12RefundAmountPos < $t12RefundBeginPos
+    && strpos($serviceRemoveRefundSrc, 'if ($refundAmount === null)') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundAmountPos, 300), 'http_response_code(422)') !== false
+);
+$t12RefundClaimRowCountPos = strpos($serviceRemoveRefundSrc, '$claim->rowCount() !== 1');
+$t12RefundRemoveUnsuccessfulPos = strpos($serviceRemoveRefundSrc, '($removeResult[\'status\'] ?? \'\') == "Unsuccessful"');
+$t12RefundCatchPos = strpos($serviceRemoveRefundSrc, 'catch (Throwable $refundError)');
+check(
+    'Task12 remove+refund claim rowCount!==1 -> rollback + 409; RemoveUser Unsuccessful -> rollBack before 502 return; throwable catch -> rollBack + 502; commit on success',
+    $t12RefundClaimRowCountPos !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundClaimRowCountPos, 500), '$pdo->rollBack();') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundClaimRowCountPos, 500), 'http_response_code(409)') !== false
+    && $t12RefundRemoveUnsuccessfulPos !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundRemoveUnsuccessfulPos, 500), '$pdo->rollBack();') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundRemoveUnsuccessfulPos, 500), 'http_response_code(502)') !== false
+    && $t12RefundCatchPos !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundCatchPos, 700), '$pdo->rollBack();') !== false
+    && strpos(substr($serviceRemoveRefundSrc, $t12RefundCatchPos, 700), 'http_response_code(502)') !== false
+    && strpos($serviceRemoveRefundSrc, '$pdo->commit();') !== false
+);
+check(
+    'Task12 remove+refund credit path: locked payer FOR UPDATE + overflow guard, addBalance then log_balance_change refund with actor+id_invoice ref, frozen {status,refunded}',
+    strpos($serviceRemoveRefundSrc, 'SELECT Balance FROM user WHERE id = ? FOR UPDATE') !== false
+    && strpos($serviceRemoveRefundSrc, 'if ($balanceBefore + $refundAmount > 2147483647)') !== false
+    && strpos($serviceRemoveRefundSrc, "log_balance_change((string) \$payerId, \$refundAmount, \$balanceBefore, \$balanceBefore + \$refundAmount, 'refund', 'Service removed and refunded by administrator', \$actorId, \$idInvoice)") !== false
+    && strpos($serviceRemoveRefundSrc, "'obj' => ['status' => 'removebyadmin', 'refunded' => \$refundAmount]") !== false
+    && strpos($serviceRemoveRefundSrc, "'refunded' => \$refundAmount") !== false
+    && strpos($serviceRemoveRefundSrc, "'actor_id' => \$actorId") !== false
+);
+$t12HardRemovePos = strpos($serviceHardDeleteSrc, '$ManagePanel->RemoveUser($panelName, $invoiceUsername)');
+$t12HardDeletePos = strpos($serviceHardDeleteSrc, 'DELETE FROM invoice WHERE id_invoice = ?');
+check(
+    'Task12 hard delete panel-first (never bot orphaning variant): unconditional RemoveUser + M4 before DELETE FROM invoice WHERE id_invoice = ?, 502 row kept between, rowCount!==1 -> 409, bust cache, frozen {deleted:true}',
+    $serviceHardDeleteSrc !== ''
+    && $t12HardRemovePos !== false && $t12HardDeletePos !== false && $t12HardRemovePos < $t12HardDeletePos
+    && strpos($serviceHardDeleteSrc, $t12M4Success) !== false
+    && strpos($serviceHardDeleteSrc, $t12M4NotFound) !== false
+    && strpos($serviceHardDeleteSrc, $t12M4Status404) !== false
+    && strpos(substr($serviceHardDeleteSrc, $t12HardRemovePos, $t12HardDeletePos - $t12HardRemovePos), 'http_response_code(502)') !== false
+    && strpos(substr($serviceHardDeleteSrc, $t12HardRemovePos, $t12HardDeletePos - $t12HardRemovePos), "'panel_failed'") !== false
+    && strpos($serviceHardDeleteSrc, '$stmt->rowCount() !== 1') !== false
+    && strpos($serviceHardDeleteSrc, 'bustPanelDataCache($panelName, $invoiceUsername)') !== false
+    && strpos($serviceHardDeleteSrc, "'obj' => ['deleted' => true]") !== false
+    && strpos($serviceHardDeleteSrc, 'addBalance(') === false
+    && strpos($serviceHardDeleteSrc, "UPDATE invoice SET Status = 'removebyadmin'") === false
+);
+
+// --- Task 13: admin remove-requests list + decide (R3 bot semantics) ---
+// R3 supersedes the brief's Task 12 claim-reuse wording: cancel_service is
+// keyed by username (resolved server-side from the addressed invoice),
+// approve credits the bot pro-rata remainder or the admin-entered manual
+// amount (never the Task 12 full price_product), and reject only closes the
+// request. Bot sources: rejectremoceserviceadmin- + descriptionsrequsts
+// step, remoceserviceadmin- pro-rata with extras sum, and
+// remoceserviceadminmanual- + getpricebackremove manual-amount step
+// (admin.php:6346-6494 in the current tree).
+$removeRequestSummarySrc = between($miniapp, 'function mini_admin_remove_request_summary', 'function mini_admin_remove_requests');
+$removeRequestsSrc = between($miniapp, 'function mini_admin_remove_requests', 'function mini_admin_remove_request_decide');
+$removeRequestDecideSrc = between($miniapp, 'function mini_admin_remove_request_decide', 'function mini_admin_receipts_list');
+$removeRequestRejectSrc = between($removeRequestDecideSrc, "if (\$decision === 'reject')", '// approve path begins');
+$t13GetMethodPos = strpos($removeRequestsSrc, "if (\$method !== 'GET')");
+$t13GetCtxPos = strpos($removeRequestsSrc, '$ctx = mini_admin_context();');
+$t13GetForbiddenPos = strpos($removeRequestsSrc, 'http_response_code(403)');
+$t13GetBlockedPos = strpos($removeRequestsSrc, "\$ctx['user']['User_Status']");
+$t13GetLimitPos = strpos($removeRequestsSrc, 'http_response_code(402)');
+check(
+    'Task13 mini_admin_remove_requests GET-first gate (method -> 403 not_admin -> 402 fresh-blocked, obj envelopes), dispatch registered, not public',
+    $removeRequestsSrc !== ''
+    && $t13GetMethodPos !== false && $t13GetCtxPos !== false && $t13GetMethodPos < $t13GetCtxPos
+    && strpos($removeRequestsSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+    && strpos($removeRequestsSrc, 'if (!$ctx)') !== false
+    && strpos($removeRequestsSrc, "'not_admin'") !== false
+    && $t13GetCtxPos < $t13GetForbiddenPos && $t13GetForbiddenPos < $t13GetLimitPos && $t13GetBlockedPos !== false && $t13GetBlockedPos < $t13GetLimitPos
+    && strpos($removeRequestsSrc, "'user blocked'") !== false
+    && strpos($miniapp, "'admin_remove_requests' => mini_admin_remove_requests(\$data, \$method)") !== false
+    && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_remove_requests') === false
+);
+check(
+    'Task13 remove-requests list: waiting-only count+select, latest invoice by username correlated subquery, frozen paging envelope via DTO builder',
+    strpos($removeRequestsSrc, "SELECT COUNT(*) FROM cancel_service WHERE status = 'waiting'") !== false
+    && strpos($removeRequestsSrc, '(SELECT i.id_invoice FROM invoice i WHERE i.username = c.username ORDER BY i.time_sell DESC, i.id_invoice DESC LIMIT 1) AS id_invoice') !== false
+    && strpos($removeRequestsSrc, "FROM cancel_service c WHERE c.status = 'waiting' ORDER BY c.id DESC") !== false
+    && strpos($removeRequestsSrc, 'SELECT *') === false
+    && strpos($removeRequestsSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($removeRequestsSrc, 'mini_admin_remove_request_summary($row)') !== false
+    && strpos($removeRequestsSrc, "'items' => \$items") !== false
+    && strpos($removeRequestsSrc, "'total' => \$total") !== false
+    && strpos($removeRequestsSrc, "'page' => \$page") !== false
+    && strpos($removeRequestsSrc, "'pages' => \$pages") !== false
+);
+// cancel_service schema (db/tables/cancel_service.php) has no time column:
+// the DTO exposes time as null instead of inventing a request timestamp.
+check(
+    'Task13 remove-request DTO allow-list (id_invoice, username, id_user, description, status, time null), no secret/banned keys',
+    $removeRequestSummarySrc !== ''
+    && strpos($removeRequestSummarySrc, "'id_invoice' => (string) (\$row['id_invoice'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'username' => (string) (\$row['username'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'id_user' => (string) (\$row['id_user'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'description' => (string) (\$row['description'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'status' => (string) (\$row['status'] ?? '')") !== false
+    && strpos($removeRequestSummarySrc, "'time' => null") !== false
+    && strpos($removeRequestSummarySrc, "'token'") === false
+    && strpos($removeRequestSummarySrc, "'token_expires_at'") === false
+    && strpos($removeRequestSummarySrc, "'password_panel'") === false
+    && strpos($removeRequestSummarySrc, "'url_panel'") === false
+    && strpos($removeRequestSummarySrc, "'bot_token'") === false
+    && strpos($removeRequestSummarySrc, "'webhook_secret'") === false
+    && strpos($removeRequestSummarySrc, "'bottype'") === false
+    && strpos($removeRequestSummarySrc, "'Balance'") === false
+);
+$t13MethodPos = strpos($removeRequestDecideSrc, "if (\$method !== 'POST')");
+$t13CtxPos = strpos($removeRequestDecideSrc, '$ctx = mini_admin_context();');
+$t13ForbiddenPos = strpos($removeRequestDecideSrc, 'http_response_code(403)');
+$t13BlockedPos = strpos($removeRequestDecideSrc, "\$ctx['user']['User_Status']");
+$t13LimitPos = strpos($removeRequestDecideSrc, 'http_response_code(402)');
+check(
+    'Task13 mini_admin_remove_request_decide POST-first gate (method -> 403 not_admin -> 402 fresh-blocked, obj envelopes)',
+    $removeRequestDecideSrc !== ''
+    && $t13MethodPos !== false && $t13CtxPos !== false && $t13MethodPos < $t13CtxPos
+    && strpos($removeRequestDecideSrc, "'Method invalid; must be POST', 'obj' => []") !== false
+    && strpos($removeRequestDecideSrc, 'if (!$ctx)') !== false
+    && strpos($removeRequestDecideSrc, "'not_admin'") !== false
+    && $t13CtxPos < $t13ForbiddenPos && $t13ForbiddenPos < $t13LimitPos && $t13BlockedPos !== false && $t13BlockedPos < $t13LimitPos
+    && strpos($removeRequestDecideSrc, "'user blocked'") !== false
+);
+check(
+    'Task13 decide M7 empty idempotency key 422 (idempotency-required, R10), claim replays stored response, dispatch registered, not public',
+    strpos($removeRequestDecideSrc, '$idemKey = mini_idempotency_key($data);') !== false
+    && strpos($removeRequestDecideSrc, "if (\$idemKey === '')") !== false
+    && strpos($removeRequestDecideSrc, "'idempotency_key_required'") !== false
+    && strpos($removeRequestDecideSrc, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_remove_request_decide', \$idemKey)") !== false
+    && strpos($removeRequestDecideSrc, "if (\$idem['state'] === 'replay')") !== false
+    && strpos($removeRequestDecideSrc, 'echo $idem[\'response\'];') !== false
+    && strpos($miniapp, "'admin_remove_request_decide' => mini_admin_remove_request_decide(\$data, \$method)") !== false
+    && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_remove_request_decide') === false
+);
+check(
+    'Task13 decide idempotency store only on success paths (reject+approve stores before their echoes), supplemental logApiRequest audit with actor/target/amount on both branches (R10)',
+    substr_count($removeRequestDecideSrc, 'mini_idempotency_store($pdo,') === 2 && stores_before_echo($removeRequestDecideSrc)
+    && substr_count($removeRequestDecideSrc, "mini_idempotency_store(\$pdo, \$actorId, 'admin_remove_request_decide', \$idemKey, \$responseJson)") === 2
+    && strpos($removeRequestDecideSrc, "logApiRequest(\$headers, ['id_invoice' => \$idInvoice, 'username' => \$invoiceUsername, 'refunded' => \$refundAmount, 'target_user_id' => \$payerId, 'actor_id' => \$actorId], 'admin_remove_request_decide')") !== false
+    && strpos($removeRequestDecideSrc, "logApiRequest(\$headers, ['id_invoice' => \$idInvoice, 'username' => \$invoiceUsername, 'decision' => 'reject', 'target_user_id' => (string) (\$cancelRow['id_user'] ?? ''), 'actor_id' => \$actorId], 'admin_remove_request_decide')") !== false
+);
+$t13IdInvoicePos = strpos($removeRequestDecideSrc, "if (\$idInvoice === '')");
+check(
+    'Task13 decide addressing R3: id_invoice trim(mini_scalar_str) token with empty -> 422 and PARAM_STR pin (never int cast), invoice 404, username resolved server-side, cancel_service by username with waiting guard 409 already_reviewed',
+    strpos($removeRequestDecideSrc, "\$idInvoice = trim(mini_scalar_str(\$data, 'id_invoice'));") !== false
+    && $t13IdInvoicePos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13IdInvoicePos, 220), 'http_response_code(422)') !== false
+    && strpos($removeRequestDecideSrc, "mini_scalar_int(\$data, 'id_invoice'") === false
+    && strpos($removeRequestDecideSrc, 'PDO::PARAM_STR') !== false
+    && strpos($removeRequestDecideSrc, 'FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+    && strpos($removeRequestDecideSrc, 'http_response_code(404)') !== false
+    && strpos($removeRequestDecideSrc, "'not_found'") !== false
+    && strpos($removeRequestDecideSrc, "\$invoiceUsername = (string) (\$invoiceRow['username'] ?? '');") !== false
+    && strpos($removeRequestDecideSrc, 'FROM cancel_service WHERE username = :username ORDER BY id DESC LIMIT 1') !== false
+    && strpos($removeRequestDecideSrc, "bindValue(':username', \$invoiceUsername, PDO::PARAM_STR)") !== false
+    && strpos($removeRequestDecideSrc, "(\$cancelRow['status'] ?? '') !== 'waiting'") !== false
+    && strpos($removeRequestDecideSrc, 'http_response_code(409)') !== false
+    && strpos($removeRequestDecideSrc, "'already_reviewed'") !== false
+);
+$t13DecisionPos = strpos($removeRequestDecideSrc, "if (!in_array(\$decision, ['approve', 'reject'], true))");
+check(
+    'Task13 decide validation: decision allow-list approve/reject else 422; refund bool scalar-presence + FILTER_VALIDATE_BOOLEAN (garbage 422); manual amount present only when scalar non-empty',
+    strpos($removeRequestDecideSrc, "\$decision = trim(mini_scalar_str(\$data, 'decision'));") !== false
+    && $t13DecisionPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13DecisionPos, 300), 'http_response_code(422)') !== false
+    && strpos($removeRequestDecideSrc, "is_scalar(\$data['refund'] ?? null)") !== false
+    && strpos($removeRequestDecideSrc, "filter_var(mini_scalar_str(\$data, 'refund'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($removeRequestDecideSrc, 'if ($refund === null)') !== false
+    && strpos($removeRequestDecideSrc, "\$manualAmountPresent = \$decision === 'approve' && array_key_exists('amount', \$data) && is_scalar(\$data['amount'] ?? null) && trim(mini_scalar_str(\$data, 'amount')) !== '';") !== false
+);
+$t13ManualConflictPos = strpos($removeRequestDecideSrc, 'if ($refund !== true)');
+$t13ManualAmountPos = strpos($removeRequestDecideSrc, "\$manualAmount = normalize_non_negative_amount(mini_scalar_str(\$data, 'amount'));");
+$t13BeginPos = strpos($removeRequestDecideSrc, '$pdo->beginTransaction();');
+check(
+    'Task13 decide payload mapping: amount without refund===true -> 422 conflict; manual amount normalized (null -> 422) validated before beginTransaction/RemoveUser (bot manual credits after entry, miniapp validates first)',
+    $t13ManualConflictPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13ManualConflictPos, 300), 'http_response_code(422)') !== false
+    && $t13ManualAmountPos !== false
+    && strpos($removeRequestDecideSrc, 'if ($manualAmount === null)') !== false
+    && $t13BeginPos !== false && $t13ManualAmountPos < $t13BeginPos
+    && strpos($removeRequestDecideSrc, '$refundAmount = $manualAmount;') !== false
+);
+check(
+    'Task13 bot source pins: reject status+description by username, pro-rata extras/on_hold/time/volume/both formulae, manual step ctype_digit, accept writes, direct Balance credit',
+    strpos($adminBotSrc, 'update("cancel_service", "status", "reject", "username", $user[\'Processing_value\'])') !== false
+    && strpos($adminBotSrc, 'update("cancel_service", "description", $text, "username", $user[\'Processing_value\'])') !== false
+    && strpos($adminBotSrc, "SELECT  SUM(price) FROM service_other WHERE username = :username AND type != 'change_location' AND type != 'extend_user' AND COALESCE(status, '') NOT IN ('unpaid', 'failed') LIMIT 1") !== false
+    && strpos($adminBotSrc, '$pricelast = $invoice[\'price_product\'];') !== false
+    && strpos($adminBotSrc, "\$pricetime = (\$nameloc['price_product'] / \$serviceTime) + intval(\$sumproduct['SUM(price)']);") !== false
+    && strpos($adminBotSrc, "\$pricelast = round(\$volumeleft * (\$nameloc['price_product'] + intval(\$sumproduct['SUM(price)'])), 2);") !== false
+    && strpos($adminBotSrc, "\$pricelast = round(\$timeleft * \$volumeleft * (\$nameloc['price_product'] + intval(\$sumproduct['SUM(price)'])), 2);") !== false
+    && strpos($adminBotSrc, '$user[\'step\'] == "getpricebackremove"') !== false
+    && strpos($adminBotSrc, 'update("cancel_service", "status", "accept", "username", $requestcheck[\'username\'])') !== false
+    && strpos($adminBotSrc, 'update("user", "Balance", $Balance_id_cancel_fee, "id", $nameloc[\'id_user\'])') !== false
+);
+$t13DataUserPos = strpos($removeRequestDecideSrc, '$dataUserOut = $ManagePanel->DataUser($panelName, $invoiceUsername);');
+check(
+    'Task13 pro-rata prechecks: DataUser try -> 502, User not found -> 404, Unsuccessful -> 502, unlimited (data_limit+expire null) -> 422, extras SUM query ported verbatim from bot',
+    $t13DataUserPos !== false
+    && strpos($removeRequestDecideSrc, 'catch (Throwable $e)') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13DataUserPos, 500), 'http_response_code(404)') !== false
+    && strpos($removeRequestDecideSrc, "'User not found'") !== false
+    && strpos(substr($removeRequestDecideSrc, $t13DataUserPos, 900), 'http_response_code(502)') !== false
+    && strpos($removeRequestDecideSrc, '($dataUserOut[\'status\'] ?? \'\') == "Unsuccessful"') !== false
+    && strpos($removeRequestDecideSrc, "(\$dataUserOut['data_limit'] ?? null) == null && (\$dataUserOut['expire'] ?? null) == null") !== false
+    && strpos($removeRequestDecideSrc, "SELECT SUM(price) FROM service_other WHERE username = :username AND type != 'change_location' AND type != 'extend_user' AND COALESCE(status, '') NOT IN ('unpaid', 'failed') LIMIT 1") !== false
+);
+check(
+    'Task13 pro-rata formulae ported: on_hold full price, time-only ((expire-now)/86400)*(price/Service_time+extras), volume-only and both round(...) with intval(extras) placement, negative remainder clamped via max(0,intval(...))',
+    strpos($removeRequestDecideSrc, '($dataUserOut[\'status\'] ?? \'\') == "on_hold"') !== false
+    && strpos($removeRequestDecideSrc, '$pricelast = $invoicePrice;') !== false
+    && strpos($removeRequestDecideSrc, "(\$dataUserOut['data_limit'] ?? null) == null") !== false
+    && strpos($removeRequestDecideSrc, '$pricetime = ($invoicePrice / $serviceTime) + intval($extrasSum);') !== false
+    && strpos($removeRequestDecideSrc, '$pricelast = (($dataUserOut[\'expire\'] - time()) / 86400) * $pricetime;') !== false
+    && strpos($removeRequestDecideSrc, '$pricelast = round($volumeleft * ($invoicePrice + intval($extrasSum)), 2);') !== false
+    && strpos($removeRequestDecideSrc, '$timeleft = (round(($dataUserOut[\'expire\'] - time()) / 86400, 0)) / $serviceTime;') !== false
+    && strpos($removeRequestDecideSrc, '$pricelast = round($timeleft * $volumeleft * ($invoicePrice + intval($extrasSum)), 2);') !== false
+    && strpos($removeRequestDecideSrc, '$refundAmount = max(0, intval($pricelast));') !== false
+);
+$t13BeginTxPos = strpos($removeRequestDecideSrc, '$pdo->beginTransaction();');
+$t13ClaimPos = strpos($removeRequestDecideSrc, "UPDATE cancel_service SET status = 'accept' WHERE username = ? AND status = 'waiting'");
+$t13RemoveUserPos = strpos($removeRequestDecideSrc, '$removeResult = $ManagePanel->RemoveUser($panelName, $invoiceUsername);');
+$t13InvoiceUpdatePos = strpos($removeRequestDecideSrc, "UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ?");
+$t13AddBalancePos = strpos($removeRequestDecideSrc, 'addBalance($payerId, $refundAmount);');
+$t13ClaimRowCountPos = strpos($removeRequestDecideSrc, '$claim->rowCount() !== 1', $t13ClaimPos === false ? 0 : $t13ClaimPos);
+$t13RemoveUnsuccessfulPos = strpos($removeRequestDecideSrc, '($removeResult[\'status\'] ?? \'\') == "Unsuccessful"');
+$t13CatchPos = strpos($removeRequestDecideSrc, 'catch (Throwable $decideError)');
+check(
+    'Task13 approve atomic order: beginTransaction < waiting->accept claim by username < locked credit addBalance (bot pro-rata credits before panel removal; overflow/missing-payer abort before any panel side effect) < RemoveUser < invoice removebyadmin pinned by id_invoice; claim rowCount!==1 rollback+409, RemoveUser Unsuccessful rollback+502 (credit undone), throwable catch rollback+502, commit',
+    $t13BeginTxPos !== false && $t13ClaimPos !== false && $t13RemoveUserPos !== false && $t13InvoiceUpdatePos !== false && $t13AddBalancePos !== false
+    && $t13BeginTxPos < $t13ClaimPos && $t13ClaimPos < $t13AddBalancePos && $t13AddBalancePos < $t13RemoveUserPos && $t13RemoveUserPos < $t13InvoiceUpdatePos
+    && $t13ClaimRowCountPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13ClaimRowCountPos, 500), '$pdo->rollBack();') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13ClaimRowCountPos, 500), 'http_response_code(409)') !== false
+    && $t13RemoveUnsuccessfulPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13RemoveUnsuccessfulPos, 500), '$pdo->rollBack();') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13RemoveUnsuccessfulPos, 500), 'http_response_code(502)') !== false
+    && $t13CatchPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13CatchPos, 700), '$pdo->rollBack();') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13CatchPos, 700), 'http_response_code(502)') !== false
+    && strpos($removeRequestDecideSrc, '$pdo->commit();') !== false
+);
+$t13RefundGuardPos = strpos($removeRequestDecideSrc, 'if ($refundAmount > 0) {');
+$t13CommitPos = strpos($removeRequestDecideSrc, '$pdo->commit();');
+$t13BustPos = strpos($removeRequestDecideSrc, 'bustPanelDataCache($panelName, $invoiceUsername)');
+check(
+    'Task13 approve credit path (bot direct Balance amount via addBalance+log per money rules): locked payer FOR UPDATE + overflow guard, log_balance_change refund with actor+id_invoice ref only when >0, bust cache after commit, frozen {status:accept, refunded, amount}',
+    $t13RefundGuardPos !== false
+    && strpos(substr($removeRequestDecideSrc, $t13RefundGuardPos, 900), 'SELECT Balance FROM user WHERE id = ? FOR UPDATE') !== false
+    && strpos(substr($removeRequestDecideSrc, $t13RefundGuardPos, 900), 'if ($balanceBefore + $refundAmount > 2147483647)') !== false
+    && strpos($removeRequestDecideSrc, "log_balance_change((string) \$payerId, \$refundAmount, \$balanceBefore, \$balanceBefore + \$refundAmount, 'refund', 'Remove request approved and refunded by administrator', \$actorId, \$idInvoice)") !== false
+    && $t13CommitPos !== false && $t13BustPos !== false && $t13CommitPos < $t13BustPos
+    && strpos($removeRequestDecideSrc, "'obj' => ['status' => 'accept', 'refunded' => \$refundAmount, 'amount' => \$refundAmount]") !== false
+);
+check(
+    'Task13 reject branch slice: conditional waiting->reject status+description write by username (optional reason, <=4096), rowCount!==1 -> 409, frozen {status:reject, refunded:0, amount:0}, and no RemoveUser/DELETE/addBalance/DataUser/log_balance_change in the slice (service untouched)',
+    $removeRequestRejectSrc !== ''
+    && strpos($removeRequestRejectSrc, "UPDATE cancel_service SET status = 'reject', description = ? WHERE username = ? AND status = 'waiting'") !== false
+    && strpos($removeRequestRejectSrc, "'reject'") !== false
+    && strpos($removeRequestRejectSrc, '$claim->rowCount() !== 1') !== false
+    && strpos(substr($removeRequestRejectSrc, strpos($removeRequestRejectSrc, '$claim->rowCount() !== 1'), 300), 'http_response_code(409)') !== false
+    && strpos($removeRequestRejectSrc, "'obj' => ['status' => 'reject', 'refunded' => 0, 'amount' => 0]") !== false
+    && strpos($removeRequestRejectSrc, "array_key_exists('reason', \$data)") !== false
+    && strpos($removeRequestRejectSrc, '> 4096') !== false
+    && strpos($removeRequestRejectSrc, 'RemoveUser') === false
+    && strpos($removeRequestRejectSrc, 'DELETE') === false
+    && strpos($removeRequestRejectSrc, 'addBalance') === false
+    && strpos($removeRequestRejectSrc, 'DataUser') === false
+    && strpos($removeRequestRejectSrc, 'log_balance_change') === false
+);
+check(
+    'Task13 no Task 12 full-price claim reuse (R3 genuinely different semantics): no normalize(price_product) full-price refund and no refundable-set invoice claim in decide slice',
+    $removeRequestDecideSrc !== ''
+    && strpos($removeRequestDecideSrc, "normalize_non_negative_amount(\$invoiceRow['price_product']") === false
+    && strpos($removeRequestDecideSrc, "UPDATE invoice SET Status = 'removebyadmin' WHERE id_invoice = ? AND Status IN") === false
+    && strpos($removeRequestDecideSrc, "'Service removed and refunded by administrator'") === false
+);
+
+// --- Task 14: admin receipts list/confirm/reject/override (root clone) ---
+// Amendment 7: override is the DEPOSIT variant only, frozen
+// {receipt_id, amount>0} -> manual balance credit to the payer via
+// admin_manual_balance_add with override_deposit semantics (reason /
+// manual_override BalanceLog / actor); the deliver-duplicate variant
+// (dup_override_ DirectPayment) is Phase 2 deferred and not implemented.
+$receiptSummarySrc = between($miniapp, 'function mini_admin_receipt_summary', 'function mini_admin_balance_log_item');
+$receiptsListSrc = between($miniapp, 'function mini_admin_receipts_list', 'function mini_admin_receipt_confirm');
+$receiptConfirmSrc = between($miniapp, 'function mini_admin_receipt_confirm', 'function mini_admin_receipt_reject');
+$receiptRejectSrc = between($miniapp, 'function mini_admin_receipt_reject', 'function mini_admin_receipt_override');
+$receiptOverrideSrc = between($miniapp, 'function mini_admin_receipt_override', 'function mini_admin_receipt_refund_held');
+$receiptRefundHeldSrc = between($miniapp, 'function mini_admin_receipt_refund_held', 'function mini_agent_overview');
+$t14MethodPos = strpos($receiptsListSrc, "if (\$method !== 'GET')");
+$t14CtxPos = strpos($receiptsListSrc, '$ctx = mini_admin_context();');
+$t14ForbiddenPos = strpos($receiptsListSrc, 'http_response_code(403)');
+$t14BlockedPos = strpos($receiptsListSrc, "\$ctx['user']['User_Status']");
+$t14LimitPos = strpos($receiptsListSrc, 'http_response_code(402)');
+check(
+    'Task14 mini_admin_receipts_list GET-first gate (method -> 403 not_admin -> 402 fresh-blocked, obj envelopes), dispatch registered, not public',
+    $receiptsListSrc !== ''
+    && $t14MethodPos !== false && $t14MethodPos < $t14CtxPos
+    && strpos($receiptsListSrc, "'Method invalid; must be GET', 'obj' => []") !== false
+    && strpos($receiptsListSrc, 'if (!$ctx)') !== false
+    && strpos($receiptsListSrc, "'not_admin'") !== false
+    && $t14CtxPos < $t14ForbiddenPos && $t14ForbiddenPos < $t14LimitPos && $t14BlockedPos !== false && $t14BlockedPos < $t14LimitPos
+    && strpos($receiptsListSrc, "'user blocked'") !== false
+    && strpos($miniapp, "'admin_receipts_list' => mini_admin_receipts_list(\$data, \$method)") !== false
+    && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, 'admin_receipts_list') === false
+);
+check(
+    'Task14 receipts list: waiting cart-to-cart main-bot predicate (bot pending list), optional receipt_id scalar-string filter PARAM_STR, paging via DTO builder, explicit columns (no SELECT *)',
+    strpos($receiptsListSrc, "Payment_Method = 'cart to cart' AND payment_Status = 'waiting' AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($receiptsListSrc, "\$receiptIdFilter = trim(mini_scalar_str(\$data, 'receipt_id'));") !== false
+    && strpos($receiptsListSrc, "mini_scalar_int(\$data, 'receipt_id'") === false
+    && strpos($receiptsListSrc, "AND id_order = :receipt_id") !== false
+    && strpos($receiptsListSrc, "bindValue(':receipt_id', \$receiptIdFilter, PDO::PARAM_STR)") !== false
+    && strpos($receiptsListSrc, 'mini_history_pagination($data, 10, 50)') !== false
+    && strpos($receiptsListSrc, 'mini_admin_receipt_summary($row)') !== false
+    && strpos($receiptsListSrc, 'SELECT *') === false
+    && strpos($receiptsListSrc, "'items' => \$items") !== false
+    && strpos($receiptsListSrc, "'total' => \$total") !== false
+    && strpos($receiptsListSrc, "'pages' => \$pages") !== false
+);
+check(
+    'FinalFix receipts list held filter: optional scalar status param reuses GET status, default (absent) keeps waiting cart-to-cart predicate unchanged, held lists paid held_limit main-bot rows, unknown status -> 422, receipt_id filter composes',
+    strpos($receiptsListSrc, "\$statusFilter = trim(mini_scalar_str(\$data, 'status'));") !== false
+    && strpos($receiptsListSrc, "\$statusFilter === 'held'") !== false
+    && strpos($receiptsListSrc, "payment_Status = 'paid' AND reconciled = 'held_limit' AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($receiptsListSrc, "!in_array(\$statusFilter, ['', 'held'], true)") !== false
+);
+check(
+    'Task14 AdminReceiptSummary DTO allow-list (id_order, id_user, price, status, method, time, id_invoice), no banned keys',
+    $receiptSummarySrc !== ''
+    && strpos($receiptSummarySrc, "'id_order' => (string) (\$row['id_order'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'id_user' => (string) (\$row['id_user'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'price' => (int) (\$row['price'] ?? 0)") !== false
+    && strpos($receiptSummarySrc, "'status' => (string) (\$row['payment_Status'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'method' => (string) (\$row['Payment_Method'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'time' => (string) (\$row['time'] ?? '')") !== false
+    && strpos($receiptSummarySrc, "'id_invoice' =>") !== false
+    && strpos($receiptSummarySrc, "'token'") === false
+    && strpos($receiptSummarySrc, "'token_expires_at'") === false
+    && strpos($receiptSummarySrc, "'password_panel'") === false
+    && strpos($receiptSummarySrc, "'url_panel'") === false
+    && strpos($receiptSummarySrc, "'bot_token'") === false
+    && strpos($receiptSummarySrc, "'webhook_secret'") === false
+    && strpos($receiptSummarySrc, "'bottype'") === false
+);
+foreach ([
+    ['mini_admin_receipt_confirm', 'admin_receipt_confirm', $receiptConfirmSrc],
+    ['mini_admin_receipt_reject', 'admin_receipt_reject', $receiptRejectSrc],
+    ['mini_admin_receipt_override', 'admin_receipt_override', $receiptOverrideSrc],
+    ['mini_admin_receipt_refund_held', 'admin_receipt_refund_held', $receiptRefundHeldSrc],
+] as [$t14Handler, $t14Action, $t14Src]) {
+    $t14M = strpos($t14Src, "if (\$method !== 'POST')");
+    $t14C = strpos($t14Src, '$ctx = mini_admin_context();');
+    $t14F = strpos($t14Src, 'http_response_code(403)');
+    $t14B = strpos($t14Src, "(\$ctx['user']['User_Status'] ?? '') == 'block'");
+    $t14L = strpos($t14Src, 'http_response_code(402)');
+    check(
+        "Task14 {$t14Handler} POST-first gate (method -> 403 not_admin -> 402 fresh-blocked, obj envelopes)",
+        $t14Src !== ''
+        && $t14M !== false && $t14C !== false && $t14M < $t14C
+        && strpos($t14Src, "'Method invalid; must be POST', 'obj' => []") !== false
+        && strpos($t14Src, 'if (!$ctx)') !== false
+        && strpos($t14Src, "'not_admin'") !== false
+        && $t14F !== false && $t14L !== false && $t14C < $t14F && $t14F < $t14L && $t14B !== false && $t14B < $t14L
+        && strpos($t14Src, "'user blocked'") !== false
+    );
+    check(
+        "Task14 {$t14Handler} M7 empty idempotency key 422 (idempotency-required, R10), claim replays stored response, dispatch registered, not public",
+        strpos($t14Src, '$idemKey = mini_idempotency_key($data);') !== false
+        && strpos($t14Src, "if (\$idemKey === '')") !== false
+        && strpos($t14Src, "'idempotency_key_required'") !== false
+        && strpos($t14Src, "mini_idempotency_claim(\$pdo, \$actorId, '{$t14Action}', \$idemKey)") !== false
+        && strpos($t14Src, "if (\$idem['state'] === 'replay')") !== false
+        && strpos($t14Src, 'echo $idem[\'response\'];') !== false
+        && strpos($miniapp, "'{$t14Action}' => {$t14Handler}(\$data, \$method)") !== false
+        && $publicActionsSrc !== '' && strpos($publicActionsSrc, 'admin_') === false && strpos($publicActionsSrc, $t14Action) === false
+    );
+    check(
+        "Task14 {$t14Handler} idempotency store only on success envelope (single store before echo; 502-hold/409/422 paths store nothing), supplemental logApiRequest audit with actor/target/amount (R10)",
+        substr_count($t14Src, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($t14Src)
+        && strpos($t14Src, "mini_idempotency_store(\$pdo, \$actorId, '{$t14Action}', \$idemKey, \$responseJson)") !== false
+        && strpos($t14Src, "logApiRequest(\$headers,") !== false
+        && strpos($t14Src, "'{$t14Action}')") !== false
+        && strpos($t14Src, "'actor_id' => \$actorId") !== false
+        && strpos($t14Src, "'receipt_id' => \$receiptId") !== false
+    );
+    $t14AddrPos = strpos($t14Src, "if (\$receiptId === '')");
+    check(
+        "Task14 {$t14Handler} addressing: receipt_id trim(mini_scalar_str) 32-hex token, '' -> 422 invalid, never mini_scalar_int cast, fresh load cache=>false by id_order, absent -> 404 not_found",
+        strpos($t14Src, "\$receiptId = trim(mini_scalar_str(\$data, 'receipt_id'));") !== false
+        && $t14AddrPos !== false
+        && strpos(substr($t14Src, $t14AddrPos, 260), 'http_response_code(422)') !== false
+        && strpos($t14Src, "mini_scalar_int(\$data, 'receipt_id'") === false
+        && strpos($t14Src, 'select("Payment_report", "*", "id_order", $receiptId, "select", [\'cache\' => false])') !== false
+        && strpos($t14Src, 'http_response_code(404)') !== false
+        && strpos($t14Src, "'not_found'") !== false
+    );
+    $t14MainBotPos = strpos($t14Src, 'if (!admin_payment_is_main_bot($payment))');
+    $t14LockPos = strpos($t14Src, "receipt_lock_acquire('mirza_receipt_gate', 5)");
+    check(
+        "Task14 {$t14Handler} main-bot predicate admin_payment_is_main_bot present and fails -> 422 invalid before the receipt lock",
+        $t14MainBotPos !== false
+        && strpos(substr($t14Src, $t14MainBotPos, 320), 'http_response_code(422)') !== false
+        && strpos(substr($t14Src, $t14MainBotPos, 320), "'invalid'") !== false
+        && ($t14LockPos === false || $t14MainBotPos < $t14LockPos)
+    );
+}
+$t14LockPos = strpos($receiptConfirmSrc, "receipt_lock_acquire('mirza_receipt_gate', 5)");
+$t14GatePos = strpos($receiptConfirmSrc, "receipt_paid_gate(\$receiptId, false, '')");
+$t14ClaimPos = strpos($receiptConfirmSrc, 'claimPaymentPaid($receiptId)');
+$t14DirectPos = strpos($receiptConfirmSrc, 'DirectPayment($receiptId)');
+check(
+    'Task14 confirm root-clone order: lock mirza_receipt_gate(5) < receipt_paid_gate(false) < claimPaymentPaid < DirectPayment',
+    $t14LockPos !== false && $t14GatePos !== false && $t14ClaimPos !== false && $t14DirectPos !== false
+    && $t14LockPos < $t14GatePos && $t14GatePos < $t14ClaimPos && $t14ClaimPos < $t14DirectPos
+);
+check(
+    'Task14 confirm pending-order + terminal guards (bot Confirm_pay_): paymentOrder reviewReceiptsFirst open-linked-payment block and paid/reject/rejected/expire-or-refunded abort before the lock',
+    strpos($receiptConfirmSrc, 'paymentOrder($receiptId)') !== false
+    && strpos($receiptConfirmSrc, "p.payment_Status NOT IN ('paid', 'Unpaid', 'expire', 'reject')") !== false
+    && strpos($receiptConfirmSrc, "['paid', 'reject', 'rejected', 'expire']") !== false
+    && strpos($receiptConfirmSrc, "trim((string) (\$payment['refunded_at'] ?? '')) !== ''") !== false
+    && strpos($receiptConfirmSrc, "paymentOrder(\$receiptId)") < strpos($receiptConfirmSrc, "receipt_lock_acquire('mirza_receipt_gate', 5)")
+);
+$t14GateBlockSrc = between($receiptConfirmSrc, "receipt_paid_gate(\$receiptId, false, '')", 'claimPaymentPaid($receiptId)');
+check(
+    'Task14 confirm duplicate-gate-blocked (allowed===false) -> 422 duplicate with return before any claim/DirectPayment calls',
+    $t14GateBlockSrc !== ''
+    && strpos($t14GateBlockSrc, "if (!(\$receiptGate['allowed'] ?? false))") !== false
+    && strpos($t14GateBlockSrc, 'http_response_code(422)') !== false
+    && strpos($t14GateBlockSrc, "'duplicate'") !== false
+    && strpos($t14GateBlockSrc, 'return;') !== false
+    && strpos($t14GateBlockSrc, 'claimPaymentPaid(') === false
+    && strpos($t14GateBlockSrc, 'DirectPayment(') === false
+);
+$t14ClaimFalsePos = strpos($receiptConfirmSrc, 'if (!claimPaymentPaid($receiptId))');
+check(
+    'Task14 confirm claim false -> 409 (already claimed/held; retry with same key re-enters, no second credit); lock released in finally only when held (bot proceed-anyway, no invented lock 409)',
+    $t14ClaimFalsePos !== false
+    && strpos(substr($receiptConfirmSrc, $t14ClaimFalsePos, 340), 'http_response_code(409)') !== false
+    && strpos($receiptConfirmSrc, '} finally {') !== false
+    && strpos($receiptConfirmSrc, "if (\$receiptGateLockHeld) {") !== false
+    && strpos($receiptConfirmSrc, "receipt_lock_release('mirza_receipt_gate')") !== false
+    && strpos($receiptConfirmSrc, 'http_response_code(409)') !== false
+);
+$t14DirectCatchPos = strpos($receiptConfirmSrc, 'catch (Throwable $directPaymentError)');
+check(
+    'Task14 confirm DirectPayment try/catch: exception -> hold_payment_for_review (unless refunded) + 502, stores nothing',
+    $t14DirectCatchPos !== false && $t14DirectCatchPos > $t14DirectPos
+    && strpos(substr($receiptConfirmSrc, $t14DirectCatchPos, 700), 'mirzaPaymentWasRefunded($receiptId)') !== false
+    && strpos(substr($receiptConfirmSrc, $t14DirectCatchPos, 700), 'hold_payment_for_review($receiptId,') !== false
+    && strpos(substr($receiptConfirmSrc, $t14DirectCatchPos, 700), 'http_response_code(502)') !== false
+);
+$t14DeliveredPos = strpos($receiptConfirmSrc, '$deliveredOk =');
+$t14CashbackPos = strpos($receiptConfirmSrc, 'if ($deliveredOk && $pricecashback != "0"');
+$t14CashbackAddPos = strpos($receiptConfirmSrc, 'addBalance($payerId, $cashbackResult);');
+check(
+    'Task14 confirm deliveredOk (result.ok && fresh reconciled!==held_limit), hold-for-review on undelivered + 502 no-store, cashback addBalance only inside deliveredOk branch (PaySetting chashbackcart, not refunded)',
+    $t14DeliveredPos !== false
+    && strpos($receiptConfirmSrc, "select(\"Payment_report\", \"reconciled\", \"id_order\", \$receiptId, \"select\", ['cache' => false])") !== false
+    && strpos($receiptConfirmSrc, "\$reconciledState !== 'held_limit'") !== false
+    && strpos($receiptConfirmSrc, 'hold_payment_for_review($receiptId,') !== false
+    && $t14CashbackPos !== false && $t14CashbackAddPos !== false && $t14DeliveredPos < $t14CashbackPos && $t14CashbackPos < $t14CashbackAddPos
+    && strpos($receiptConfirmSrc, "select(\"PaySetting\", \"ValuePay\", \"NamePay\", \"chashbackcart\"") !== false
+    && strpos($receiptConfirmSrc, '!mirzaPaymentWasRefunded($receiptId)') !== false
+);
+check(
+    'Task14 confirm post-success (delivered only): redundant payment_Status=paid write pinned id_order, user Processing_value_one/tow/four=none, frozen {delivered:true}',
+    strpos($receiptConfirmSrc, "UPDATE Payment_report SET payment_Status = 'paid' WHERE id_order = ?") !== false
+    && strpos($receiptConfirmSrc, "Processing_value_one = 'none'") !== false
+    && strpos($receiptConfirmSrc, "Processing_value_tow = 'none'") !== false
+    && strpos($receiptConfirmSrc, "Processing_value_four = 'none'") !== false
+    && strpos($receiptConfirmSrc, "'obj' => ['delivered' => true]") !== false
+    && strpos($receiptConfirmSrc, 'DirectPayment($receiptId,') === false
+);
+check(
+    'Task14 reject: bot dec_not_confirmed write in same request, conditional UPDATE pinned id_order + waiting status, rowCount!==1 -> 409, frozen {status:reject}, no DirectPayment/admin_manual_balance_add in slice',
+    strpos($receiptRejectSrc, "UPDATE Payment_report SET payment_Status = 'reject', dec_not_confirmed = ? WHERE id_order = :receipt_id AND payment_Status = 'waiting' AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($receiptRejectSrc, '$claim->rowCount() !== 1') !== false
+    && strpos(substr($receiptRejectSrc, strpos($receiptRejectSrc, '$claim->rowCount() !== 1'), 340), 'http_response_code(409)') !== false
+    && strpos($receiptRejectSrc, "'obj' => ['status' => 'reject']") !== false
+    && strpos($receiptRejectSrc, 'DirectPayment(') === false
+    && strpos($receiptRejectSrc, 'admin_manual_balance_add(') === false
+    && strpos($receiptRejectSrc, 'claimPaymentPaid(') === false
+);
+check(
+    'Task14 reject reason handling (bot reject-dec): optional reason scalar trimmed, absent reason writes empty dec, bot source pins status/dec writes',
+    strpos($receiptRejectSrc, "\$reason = trim(mini_scalar_str(\$data, 'reason'));") !== false
+    && strpos($adminBotSrc, 'update("Payment_report", "payment_Status", "reject", "id_order", $id_order)') !== false
+    && strpos($adminBotSrc, 'update("Payment_report", "dec_not_confirmed", $text, "id_order", $user[\'Processing_value_one\'])') !== false
+);
+$t14OvGatePos = strpos($receiptOverrideSrc, "receipt_paid_gate(\$receiptId, true, '')");
+$t14OvCreditPos = strpos($receiptOverrideSrc, 'admin_manual_payment_credit($receiptId, $receiptAmount, $reason, $actorId, true)');
+check(
+    'FinalFix override single-row (reverses amendment 7): receipt_paid_gate(true) < admin_manual_payment_credit(receiptId, receiptAmount, reason, actor, true) existing-row claim path; slice no longer calls admin_manual_balance_add (no second paid Payment_report row), no DirectPayment/credit_topup deliver variant',
+    $t14OvGatePos !== false && $t14OvCreditPos !== false && $t14OvGatePos < $t14OvCreditPos
+    && strpos($receiptOverrideSrc, 'admin_manual_balance_add(') === false
+    && strpos($receiptOverrideSrc, 'DirectPayment(') === false
+    && strpos($receiptOverrideSrc, 'credit_topup(') === false
+    && strpos($receiptOverrideSrc, "normalize_non_negative_amount(\$payment['price'] ?? null)") !== false
+    && strpos($adminBotSrc, 'credit_topup($id_order, true)') !== false
+);
+$t14OvAmountPos = strpos($receiptOverrideSrc, 'if ($amount <= 0)');
+$t14OvReasonPos = strpos($receiptOverrideSrc, "if (\$reason === '')");
+check(
+    'Task14 override validation: amount>0 (422) and reason required (422, <=255 clamp) before lock/credit; bot override_deposit_reason required+255 pin',
+    $t14OvAmountPos !== false && strpos(substr($receiptOverrideSrc, $t14OvAmountPos, 300), 'http_response_code(422)') !== false
+    && $t14OvReasonPos !== false && strpos(substr($receiptOverrideSrc, $t14OvReasonPos, 300), 'http_response_code(422)') !== false
+    && strpos($receiptOverrideSrc, 'mb_substr($reason, 0, 255)') !== false
+    && strpos($adminBotSrc, "'override_deposit_reason'") !== false
+);
+check(
+    'Task14 override deposit guards (bot override_deposit recoverable+topup, inlined): manual-method, fingerprint, flagged/receipt_type, refunded/terminal/reconciled, purpose!==topup -> 422 before lock',
+    strpos($receiptOverrideSrc, "'add balance by admin'") !== false
+    && strpos($receiptOverrideSrc, 'receipt_row_has_fingerprint($payment)') !== false
+    && strpos($receiptOverrideSrc, 'receipt_row_is_flagged($payment)') !== false
+    && strpos($receiptOverrideSrc, "['delivered', 'manual', 'refunded', 'orphan']") !== false
+    && strpos($receiptOverrideSrc, "\$purpose !== 'topup'") !== false
+    && strpos($receiptOverrideSrc, "in_array(\$status, ['reject', 'rejected', 'expire'], true)") !== false
+);
+check(
+    'FinalFix override duplicate handling via helper: outer receipt_paid_gate(true) blocked -> 422 duplicate before credit; helper (allowDuplicateOverride=true) owns gate/claim/receipt_record_override internally, handler maps helper duplicate -> 422 duplicate and already -> 409 already_reviewed',
+    strpos($receiptOverrideSrc, "if (!(\$receiptGate['allowed'] ?? false))") !== false
+    && strpos($receiptOverrideSrc, "'duplicate'") !== false
+    && strpos($receiptOverrideSrc, "\$overrideCode = (string) (\$overrideResult['code'] ?? 'error')") !== false
+    && strpos($receiptOverrideSrc, "=== 'duplicate'") !== false
+    && strpos($receiptOverrideSrc, "=== 'already'") !== false
+    && strpos($receiptOverrideSrc, 'receipt_record_override($receiptId') === false
+);
+check(
+    'FinalFix override deposit log semantics (bot rewrite): BalanceLog latest by ref_id=receipt -> source=manual_override, actor_id, reason (bot UPDATE without ref repoint, helper ref already receipt), 0-amount manual_override fallback, frozen {delivered:true}',
+    strpos($receiptOverrideSrc, "SELECT id FROM BalanceLog WHERE ref_id = ? ORDER BY id DESC LIMIT 1") !== false
+    && strpos($receiptOverrideSrc, "UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ? WHERE id = ?") !== false
+    && strpos($receiptOverrideSrc, "'manual_override'") !== false
+    && strpos($receiptOverrideSrc, "'obj' => ['delivered' => true]") !== false
+    && strpos($adminBotSrc, "UPDATE BalanceLog SET source = 'manual_override', actor_id = ?, reason = ? WHERE id = ?") !== false
+);
+$t14OvFailPos = strpos($receiptOverrideSrc, "if (!(\$overrideResult['ok'] ?? false))");
+check(
+    'Task14 override credit failure: tx rollback (claim undone) + hold_payment_for_review unless refunded + 502, stores nothing; lock released in finally when held',
+    $t14OvFailPos !== false
+    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 900), '$pdo->rollBack();') !== false
+    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 1800), 'hold_payment_for_review($receiptId,') !== false
+    && strpos(substr($receiptOverrideSrc, $t14OvFailPos, 1800), 'http_response_code(502)') !== false
+    && strpos($receiptOverrideSrc, '} finally {') !== false
+    && strpos($receiptOverrideSrc, "receipt_lock_release('mirza_receipt_gate')") !== false
+);
+check(
+    'FinalFix refund_held bot clone (admin.php refund_held_order_): load 404, main-bot 422, inlined admin_payment_refundable guards (order purpose, held_limit, paid, not refunded/terminal, linked invoice not active / service not paid) -> 409 refund_unavailable, amount = normalize_amount_input(price) with null -> 422 before tx',
+    $receiptRefundHeldSrc !== ''
+    && strpos($receiptRefundHeldSrc, "paymentOrder(\$receiptId)") !== false
+    && strpos($receiptRefundHeldSrc, "\$purpose !== 'order'") !== false
+    && strpos($receiptRefundHeldSrc, "\$reconciled !== 'held_limit'") !== false
+    && strpos($receiptRefundHeldSrc, "\$status !== 'paid'") !== false
+    && strpos($receiptRefundHeldSrc, "=== 'active'") !== false
+    && strpos($receiptRefundHeldSrc, "=== 'paid'") !== false
+    && strpos($receiptRefundHeldSrc, "'refund_unavailable'") !== false
+    && strpos($receiptRefundHeldSrc, "normalize_amount_input(\$payment['price'] ?? null)") !== false
+    && strpos($receiptRefundHeldSrc, 'receipt_lock_acquire(') === false
+    && strpos($adminBotSrc, "'refund_held_order_'") !== false
+);
+$t14RefundClaimPos = strpos($receiptRefundHeldSrc, "UPDATE Payment_report SET reconciled = 'refunded', refunded_at = ?");
+$t14RefundCreditPos = strpos($receiptRefundHeldSrc, 'addBalance($payerId, $amount);');
+check(
+    'FinalFix refund_held claim+credit: atomic held_limit->refunded claim (main-bot bottype, refunded_at empty, payment_Status paid) rowCount===1 gate before FOR UPDATE payer lock, overflow rollback 422, addBalance price + log_balance_change refund/Held order payment refunded by administrator/actor/ref=receipt, commit, frozen {receipt_id, refunded:amount}',
+    $t14RefundClaimPos !== false && $t14RefundCreditPos !== false && $t14RefundClaimPos < $t14RefundCreditPos
+    && strpos($receiptRefundHeldSrc, "AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($receiptRefundHeldSrc, "AND reconciled = 'held_limit'") !== false
+    && strpos($receiptRefundHeldSrc, "AND (refunded_at IS NULL OR refunded_at = '')") !== false
+    && strpos($receiptRefundHeldSrc, "AND payment_Status = 'paid'") !== false
+    && strpos($receiptRefundHeldSrc, '$claim->rowCount() !== 1') !== false
+    && strpos($receiptRefundHeldSrc, 'SELECT Balance FROM user WHERE id = ? FOR UPDATE') !== false
+    && strpos($receiptRefundHeldSrc, '$before + $amount > 2147483647') !== false
+    && strpos($receiptRefundHeldSrc, "log_balance_change(\$payerId, \$amount, \$before, \$before + \$amount, 'refund', 'Held order payment refunded by administrator', \$actorId, \$receiptId)") !== false
+    && strpos($receiptRefundHeldSrc, "'obj' => ['receipt_id' => \$receiptId, 'refunded' => \$amount]") !== false
+    && strpos($receiptRefundHeldSrc, "new DateTimeZone('Asia/Tehran')") !== false
+);
+$t14MovedMainBotSrc = between($functions, 'function admin_payment_is_main_bot', 'function admin_manual_payment_credit');
+$t14MovedCreditSrc = between($functions, 'function admin_manual_payment_credit', 'function admin_order_price');
+check(
+    'Task14/R2 single-copy extraction: admin_payment_is_main_bot + admin_manual_payment_credit defined once in function.php, definitions absent from admin.php, bot call sites intact',
+    substr_count($functions, 'function admin_payment_is_main_bot(') === 1
+    && substr_count($functions, 'function admin_manual_payment_credit(') === 1
+    && strpos($adminBotSrc, 'function admin_payment_is_main_bot(') === false
+    && strpos($adminBotSrc, 'function admin_manual_payment_credit(') === false
+    && strpos($adminBotSrc, 'admin_manual_payment_credit($paymentId, $amount, $logReason, (string) $from_id, $allowDup)') !== false
+    && strpos($adminBotSrc, 'admin_payment_is_main_bot($Payment_report)') !== false
+    && $t14MovedMainBotSrc !== '' && strpos($t14MovedMainBotSrc, "trim((string) (\$payment['bottype'] ?? '')) === ''") !== false
+);
+check(
+    'Task14/R2 moved admin_manual_payment_credit keeps gate->claim->record->lock/overflow/addBalance/log manual semantics verbatim',
+    $t14MovedCreditSrc !== ''
+    && strpos($t14MovedCreditSrc, 'receipt_paid_gate($paymentId, $allowDuplicateOverride, \'\')') !== false
+    && strpos($t14MovedCreditSrc, "SET payment_Status='paid', reconciled='manual'") !== false
+    && strpos($t14MovedCreditSrc, "AND (bottype IS NULL OR bottype = '')") !== false
+    && strpos($t14MovedCreditSrc, "receipt_record_override(\$paymentId, \$actorId, '', true)") !== false
+    && strpos($t14MovedCreditSrc, "log_balance_change(\$userId, \$amount, \$before, \$after, 'manual', \$reason, \$actorId, \$paymentId)") !== false
+    && strpos($t14MovedCreditSrc, '$before + $amount > 2147483647') !== false
+);
+check(
+    'Task14 bot source pins (root clone): Confirm_pay_ lock/gate/claim/DirectPayment/deliveredOk/cashback/post-success writes present in admin.php',
+    strpos($adminBotSrc, "preg_match('/Confirm_pay_(\\w+)/'") !== false
+    && strpos($adminBotSrc, "receipt_lock_acquire('mirza_receipt_gate', 5)") !== false
+    && strpos($adminBotSrc, "receipt_paid_gate(\$order_id, false, '')") !== false
+    && strpos($adminBotSrc, 'claimPaymentPaid($order_id)') !== false
+    && strpos($adminBotSrc, 'DirectPayment($order_id)') !== false
+    && strpos($adminBotSrc, "\$deliveredOk = (\$directPaymentResult['ok'] ?? false) && \$reconciledState !== 'held_limit';") !== false
+);
+
+// --- Task 15: frontend admin DTO types + read hooks (source-shape mirrors) ---
+$types15 = src($root . '/app-src/src/lib/types.ts');
+$queries15 = src($root . '/app-src/src/lib/queries.ts');
+$t15UserInfoSrc = between($types15, 'export interface UserInfo', 'export interface Country');
+check('Task15 UserInfo adds is_admin?: boolean and admin_rule?: string | null beside is_agent',
+    strpos($t15UserInfoSrc, 'is_agent?: boolean') !== false
+    && strpos($t15UserInfoSrc, 'is_admin?: boolean') !== false
+    && strpos($t15UserInfoSrc, 'admin_rule?: string | null') !== false
+);
+foreach (['AdminStatsOverview', 'AdminUserSummary', 'AdminUserDetail', 'AdminUserPaymentsPage', 'AdminBalanceLogPage', 'AdminBalanceLogItem', 'AdminServiceSummary', 'AdminServiceDetail', 'AdminReceiptSummary', 'AdminRemoveRequestSummary', 'AdminRemoveRequestDecideResult'] as $t15Dto) {
+    check("Task15 types.ts defines {$t15Dto}", strpos($types15, "interface {$t15Dto}") !== false || strpos($types15, "type {$t15Dto} =") !== false || strpos($types15, "type {$t15Dto}=") !== false);
+}
+check('Task15 types.ts defines AdminPage<T> envelope', strpos($types15, 'interface AdminPage<T>') !== false);
+$t15PageSrc = between($types15, 'interface AdminPage<T>', 'interface AdminStatsOverview');
+check('Task15 AdminPage fields items/total/page/pages as numbers (pages can be 0 on empty)',
+    strpos($t15PageSrc, 'items: T[]') !== false
+    && strpos($t15PageSrc, 'total: number') !== false
+    && strpos($t15PageSrc, 'page: number') !== false
+    && strpos($t15PageSrc, 'pages: number') !== false
+);
+$t15StatsSrc = between($types15, 'interface AdminStatsOverview', 'interface AdminUserSummary');
+check('Task15 AdminStatsOverview frozen int fields mirror mini_admin_stats_overview obj',
+    strpos($t15StatsSrc, 'users: number') !== false
+    && strpos($t15StatsSrc, 'orders: number') !== false
+    && strpos($t15StatsSrc, 'revenue: number') !== false
+    && strpos($t15StatsSrc, 'pending_receipts: number') !== false
+    && strpos($t15StatsSrc, 'services_active: number') !== false
+);
+$t15UserSummarySrc = between($types15, 'interface AdminUserSummary', 'interface AdminUserDetail');
+check('Task15 AdminUserSummary field-for-field from mini_admin_user_summary (id string, balance/register number)',
+    strpos($t15UserSummarySrc, 'id: string') !== false
+    && strpos($t15UserSummarySrc, 'username: string') !== false
+    && strpos($t15UserSummarySrc, 'balance: number') !== false
+    && strpos($t15UserSummarySrc, 'agent: string') !== false
+    && strpos($t15UserSummarySrc, 'user_status: string') !== false
+    && strpos($t15UserSummarySrc, 'phone: string') !== false
+    && strpos($t15UserSummarySrc, 'register: number') !== false
+    && strpos($t15UserSummarySrc, 'token') === false
+);
+$t15UserDetailSrc = between($types15, 'interface AdminUserDetail', 'interface AdminReceiptSummary');
+check('Task15 AdminUserDetail extends summary + affiliatescount/limitchangeloc numbers, hide_panel is null NOT boolean',
+    strpos($t15UserDetailSrc, 'extends AdminUserSummary') !== false
+    && strpos($t15UserDetailSrc, 'affiliatescount: number') !== false
+    && strpos($t15UserDetailSrc, 'limitchangeloc: number') !== false
+    && strpos($t15UserDetailSrc, 'hide_panel: null') !== false
+    && strpos($t15UserDetailSrc, 'hide_panel: boolean') === false
+);
+$t15ReceiptSrc = between($types15, 'interface AdminReceiptSummary', 'interface AdminBalanceLogItem');
+check('Task15 AdminReceiptSummary from mini_admin_receipt_summary (id_order/id_invoice strings never number, id_invoice string|null)',
+    strpos($t15ReceiptSrc, 'id_order: string') !== false
+    && strpos($t15ReceiptSrc, 'id_user: string') !== false
+    && strpos($t15ReceiptSrc, 'price: number') !== false
+    && strpos($t15ReceiptSrc, 'status: string') !== false
+    && strpos($t15ReceiptSrc, 'method: string') !== false
+    && strpos($t15ReceiptSrc, 'time: string') !== false
+    && strpos($t15ReceiptSrc, 'id_invoice: string | null') !== false
+    && strpos($t15ReceiptSrc, 'id_invoice: number') === false
+    && strpos($t15ReceiptSrc, 'id_order: number') === false
+);
+$t15BalanceItemSrc = between($types15, 'interface AdminBalanceLogItem', 'type AdminUserPaymentsPage');
+check('Task15 AdminBalanceLogItem from mini_admin_balance_log_item (reason/ref_id string|null)',
+    strpos($t15BalanceItemSrc, 'time: string') !== false
+    && strpos($t15BalanceItemSrc, 'amount: number') !== false
+    && strpos($t15BalanceItemSrc, 'before: number') !== false
+    && strpos($t15BalanceItemSrc, 'after: number') !== false
+    && strpos($t15BalanceItemSrc, 'source: string') !== false
+    && strpos($t15BalanceItemSrc, 'reason: string | null') !== false
+    && strpos($t15BalanceItemSrc, 'actor_id: string') !== false
+    && strpos($t15BalanceItemSrc, 'ref_id: string | null') !== false
+);
+check('Task15 AdminUserPaymentsPage/AdminBalanceLogPage aliases over AdminPage',
+    strpos($types15, 'type AdminUserPaymentsPage = AdminPage<AdminReceiptSummary>') !== false
+    && strpos($types15, 'type AdminBalanceLogPage = AdminPage<AdminBalanceLogItem>') !== false
+);
+$t15ServiceSummarySrc = between($types15, 'interface AdminServiceSummary', 'interface AdminServiceDetail');
+check('Task15 AdminServiceSummary from mini_admin_service_summary (id_invoice/id_user strings, price number, no bottype)',
+    strpos($t15ServiceSummarySrc, 'id_invoice: string') !== false
+    && strpos($t15ServiceSummarySrc, 'username: string') !== false
+    && strpos($t15ServiceSummarySrc, 'id_user: string') !== false
+    && strpos($t15ServiceSummarySrc, 'status: string') !== false
+    && strpos($t15ServiceSummarySrc, 'location: string') !== false
+    && strpos($t15ServiceSummarySrc, 'product: string') !== false
+    && strpos($t15ServiceSummarySrc, 'price: number') !== false
+    && strpos($t15ServiceSummarySrc, 'time_sell: string') !== false
+    && strpos($t15ServiceSummarySrc, 'note: string') !== false
+    && strpos($t15ServiceSummarySrc, 'bottype') === false
+    && strpos($t15ServiceSummarySrc, 'id_invoice: number') === false
+);
+$t15ServiceDetailSrc = between($types15, 'interface AdminServiceDetail', 'interface AdminRemoveRequestSummary');
+check('Task15 AdminServiceDetail extends summary + volume/service_time strings',
+    strpos($t15ServiceDetailSrc, 'extends AdminServiceSummary') !== false
+    && strpos($t15ServiceDetailSrc, 'volume: string') !== false
+    && strpos($t15ServiceDetailSrc, 'service_time: string') !== false
+);
+$t15RemoveReqSrc = between($types15, 'interface AdminRemoveRequestSummary', 'interface AdminRemoveRequestDecideResult');
+check('Task15 AdminRemoveRequestSummary from mini_admin_remove_request_summary (id_invoice string, time is null)',
+    strpos($t15RemoveReqSrc, 'id_invoice: string') !== false
+    && strpos($t15RemoveReqSrc, 'username: string') !== false
+    && strpos($t15RemoveReqSrc, 'id_user: string') !== false
+    && strpos($t15RemoveReqSrc, 'description: string') !== false
+    && strpos($t15RemoveReqSrc, 'status: string') !== false
+    && strpos($t15RemoveReqSrc, 'time: null') !== false
+);
+check('Task15 AdminRemoveRequestDecideResult carries status + refunded/amount numbers (decide response, reason is an optional call input not a DTO field)',
+    strpos($types15, 'interface AdminRemoveRequestDecideResult') !== false
+    && strpos($types15, 'refunded: number') !== false
+    && strpos($types15, 'amount: number') !== false
+);
+$t15AdminTypesSrc = between($types15, '// Administrator console', 'interface AdminStatsOverview');
+$t15AdminTypesAllSrc = substr($types15, strpos($types15, '// Administrator console'));
+check('Task15 admin DTO section carries no secret fields (no token/password_panel/url_panel/bot_token/webhook_secret)',
+    strpos($types15, '// Administrator console') !== false && $t15AdminTypesAllSrc !== ''
+    && strpos($t15AdminTypesAllSrc, 'password_panel') === false
+    && strpos($t15AdminTypesAllSrc, 'url_panel') === false
+    && strpos($t15AdminTypesAllSrc, 'bot_token') === false
+    && strpos($t15AdminTypesAllSrc, 'webhook_secret') === false
+);
+foreach (['useAdminStats', 'useAdminUsers', 'useAdminUserDetail', 'useAdminUserPayments', 'useAdminUserBalanceLog', 'useAdminServices', 'useAdminServiceDetail', 'useAdminReceipts', 'useAdminRemoveRequests'] as $t15Hook) {
+    check("Task15 queries.ts defines {$t15Hook}", strpos($queries15, "function {$t15Hook}(") !== false);
+}
+$t15AdminQueriesSrc = substr($queries15, strpos($queries15, '// Administrator console'));
+foreach (['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_services_list', 'admin_service_detail', 'admin_receipts_list', 'admin_remove_requests'] as $t15ActionName) {
+    check("Task15 queries.ts admin hook calls {$t15ActionName} via action()", strpos($t15AdminQueriesSrc, "'{$t15ActionName}'") !== false);
+}
+check('Task15 admin query keys live under [\'admin\', ...]',
+    strpos($queries15, "['admin', 'stats']") !== false
+    && strpos($queries15, "['admin', 'users'") !== false
+    && strpos($queries15, "['admin', 'user'") !== false
+    && strpos($queries15, "['admin', 'services'") !== false
+    && strpos($queries15, "['admin', 'service'") !== false
+    && strpos($queries15, "['admin', 'receipts'") !== false
+    && strpos($queries15, "['admin', 'remove-requests'") !== false
+);
+check('Task15 admin read hooks are GET via action() with M11 param names and no mutations',
+    substr_count($t15AdminQueriesSrc, "{ method: 'GET' }") >= 9
+    && strpos($t15AdminQueriesSrc, 'target_user_id:') !== false
+    && strpos($t15AdminQueriesSrc, 'id_invoice:') !== false
+    && strpos($t15AdminQueriesSrc, "'POST'") === false
+    && strpos($t15AdminQueriesSrc, 'useMutation') === false
+    && strpos($t15AdminQueriesSrc, 'admin_user_balance_adjust') === false
+    && strpos($t15AdminQueriesSrc, 'admin_receipt_confirm') === false
+);
+check('FinalFix useAdminReceipts carries optional status filter into query key and GET params (held view), default omits status',
+    strpos($queries15, "adminReceipts: (page: number, limit: number, status: string = '') => ['admin', 'receipts', status, page, limit]") !== false
+    && strpos($queries15, 'export function useAdminReceipts(enabled: boolean, page = 1, limit = 10, status: string = \'\')') !== false
+    && strpos($queries15, "queryKeys.adminReceipts(page, limit, status)") !== false
+    && strpos($queries15, 'status: status || undefined') !== false
+);
+check('Task15 useAdminUsers params include q/page/limit/phone/uuid/targetUserId and useAdminServices q/status/page/limit',
+    strpos($t15AdminQueriesSrc, 'phone?: string') !== false
+    && strpos($t15AdminQueriesSrc, 'uuid?: string') !== false
+    && strpos($t15AdminQueriesSrc, 'targetUserId?: string') !== false
+    && strpos($t15AdminQueriesSrc, 'status?: string') !== false
+    && strpos($t15AdminQueriesSrc, 'target_user_id: targetUserId') !== false
+);
+
+// --- Task 16: admin-actions.ts mutations (source-shape mirrors) ---
+$adminActions16 = src($root . '/app-src/src/lib/admin-actions.ts');
+check('Task16 admin-actions.ts exists', $adminActions16 !== '');
+foreach (['adminUserBalanceAdjust', 'adminBalanceManualCredit', 'adminUserBlock', 'adminUserVerify', 'adminUserConfirmPhone', 'adminUserAffiliatesRemove', 'adminUserLocationLimit', 'adminUserHidePanel', 'adminUserSendMessage', 'adminServiceExtend', 'adminServiceDisable', 'adminServiceRemove', 'adminServiceRemoveRefund', 'adminServiceHardDelete', 'adminRemoveRequestDecide', 'adminReceiptConfirm', 'adminReceiptReject', 'adminReceiptOverride', 'adminReceiptRefundHeld'] as $t16Fn) {
+    check("Task16 admin-actions.ts defines {$t16Fn}", strpos($adminActions16, "export async function {$t16Fn}(") !== false);
+}
+foreach (['admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_request_decide', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held'] as $t16Action) {
+    check("Task16 admin-actions.ts dispatch literal {$t16Action} present exactly once", substr_count($adminActions16, "'{$t16Action}'") === 1);
+}
+check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never calls crypto.randomUUID directly',
+    strpos($adminActions16, "import { newIdempotencyKey } from './buying'") !== false
+    && strpos($adminActions16, 'crypto.randomUUID') === false
+);
+check('Task16 admin-actions.ts sends idempotency_key in every mutation body and returns response.obj',
+    substr_count($adminActions16, 'idempotency_key:') === 19
+    && substr_count($adminActions16, 'return response.obj') === 19
+);
+check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
+    strpos($adminActions16, 'panel_name') !== false
+    && strpos($adminActions16, 'AdminRemoveRequestDecideResult') !== false
+    && strpos($adminActions16, "from './types'") !== false
+);
+check('Task16 admin-actions.ts keeps id_invoice/receipt_id as string tokens (never numeric-cast) with safe-int guards',
+    strpos($adminActions16, 'id_invoice: invoiceId') !== false
+    && strpos($adminActions16, 'receipt_id: receiptId') !== false
+    && strpos($adminActions16, 'Number.isSafeInteger') !== false
+);
+
+// --- Task 17: /admin route + gated admin screen shell (agent-pattern gating) ---
+$adminScreen17 = src($root . '/app-src/src/screens/admin.tsx');
+$app17 = src($root . '/app-src/src/app.tsx');
+$i18n17 = src($root . '/app-src/src/lib/i18n.tsx');
+check('Task17 admin.tsx exists and exports named AdminScreen', $adminScreen17 !== '' && strpos($adminScreen17, 'export function AdminScreen(') !== false);
+check('Task17 admin.tsx gates on is_admin === true (never truthy-only) with ShieldAlert not-admin state',
+    strpos($adminScreen17, 'userInfo.data?.is_admin === true') !== false
+    && strpos($adminScreen17, 'ShieldAlert') !== false
+    && strpos($adminScreen17, "t('admin.notAdminTitle')") !== false
+    && strpos($adminScreen17, "t('admin.notAdminDesc')") !== false
+);
+check('Task17 admin.tsx gating branches mirror agent.tsx (SessionNotice/ListSkeleton/ErrorState+retry/EmptyState)',
+    strpos($adminScreen17, 'SessionNotice') !== false
+    && strpos($adminScreen17, 'userInfo.isPending') !== false
+    && strpos($adminScreen17, 'ListSkeleton') !== false
+    && strpos($adminScreen17, 'userInfo.isError') !== false
+    && strpos($adminScreen17, 'ErrorState') !== false
+    && strpos($adminScreen17, 'userInfo.refetch()') !== false
+    && strpos($adminScreen17, 'EmptyState') !== false
+);
+// Non-admin must be evaluated before any tab/section UI renders.
+$t17GatePos = strpos($adminScreen17, '!isAdmin');
+$t17TablistPos = strpos($adminScreen17, 'role="tablist"');
+check('Task17 not-admin branch precedes tablist so direct navigation never renders admin sections or their data',
+    $t17GatePos !== false && $t17TablistPos !== false && $t17GatePos < $t17TablistPos
+);
+check('Task17 admin.tsx tabs are overview|users|orders|payments with admin.* label keys and per-tab mount points',
+    strpos($adminScreen17, "type AdminTab = 'overview' | 'users' | 'orders' | 'payments'") !== false
+    && strpos($adminScreen17, "'admin.tabOverview'") !== false
+    && strpos($adminScreen17, "'admin.tabUsers'") !== false
+    && strpos($adminScreen17, "'admin.tabOrders'") !== false
+    && strpos($adminScreen17, "'admin.tabPayments'") !== false
+    && strpos($adminScreen17, "tab === 'overview'") !== false
+    && strpos($adminScreen17, "tab === 'users'") !== false
+    && strpos($adminScreen17, "tab === 'orders'") !== false
+    && strpos($adminScreen17, "tab === 'payments'") !== false
+    && strpos($adminScreen17, "t('admin.title')") !== false
+    && strpos($adminScreen17, "t('admin.subtitle')") !== false
+);
+check('Task17 app.tsx lazy-loads screens/admin as AdminScreen beside agent and registers path="admin"',
+    strpos($app17, "import('./screens/admin')") !== false
+    && strpos($app17, 'module.AdminScreen') !== false
+    && strpos($app17, 'path="admin"') !== false
+    && strpos($app17, '<AdminScreen />') !== false
+);
+foreach (['admin.title', 'admin.subtitle', 'admin.notAdminTitle', 'admin.notAdminDesc', 'admin.tabOverview', 'admin.tabUsers', 'admin.tabOrders', 'admin.tabPayments'] as $t17Key) {
+    // fa+en are the dictionaries this codebase ships (Lang='fa'|'en'); Task 5 set the >=2 precedent.
+    check("Task17 i18n defines {$t17Key} in every shipped dictionary", substr_count($i18n17, "'{$t17Key}'") >= 2);
+}
+
+// --- Task 18: admin section components (Phase 1 domains) ---
+$adminOverview18 = src($root . '/app-src/src/components/admin/admin-overview.tsx');
+$adminUsers18 = src($root . '/app-src/src/components/admin/admin-users.tsx');
+$adminUserDetail18 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+$adminServices18 = src($root . '/app-src/src/components/admin/admin-services.tsx');
+$adminServiceDetail18 = src($root . '/app-src/src/components/admin/admin-service-detail.tsx');
+$adminReceipts18 = src($root . '/app-src/src/components/admin/admin-receipts.tsx');
+$adminRemoveRequests18 = src($root . '/app-src/src/components/admin/admin-remove-requests.tsx');
+$adminScreen18 = src($root . '/app-src/src/screens/admin.tsx');
+$i18n18 = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['admin-overview.tsx' => $adminOverview18, 'admin-users.tsx' => $adminUsers18, 'admin-user-detail.tsx' => $adminUserDetail18, 'admin-services.tsx' => $adminServices18, 'admin-service-detail.tsx' => $adminServiceDetail18, 'admin-receipts.tsx' => $adminReceipts18, 'admin-remove-requests.tsx' => $adminRemoveRequests18] as $t18File => $t18Src) {
+    check("Task18 component {$t18File} exists", $t18Src !== '');
+}
+check('Task18 admin-overview uses useAdminStats with pending_receipts card linking to Payments tab',
+    strpos($adminOverview18, 'useAdminStats') !== false
+    && strpos($adminOverview18, 'pending_receipts') !== false
+    && strpos($adminOverview18, 'onOpenPayments') !== false
+    && strpos($adminOverview18, 'export function AdminOverview') !== false
+);
+check('Task18 admin-users searches q/phone/uuid via useAdminUsers, pages handle pages === 0, opens detail sheet',
+    strpos($adminUsers18, 'useAdminUsers') !== false
+    && strpos($adminUsers18, 'phone') !== false
+    && strpos($adminUsers18, 'uuid') !== false
+    && strpos($adminUsers18, 'pages === 0') !== false
+    && strpos($adminUsers18, 'AdminUserDetailSheet') !== false
+    && strpos($adminUsers18, 'export function AdminUsers') !== false
+);
+foreach (['adminUserBalanceAdjust', 'adminBalanceManualCredit', 'adminUserBlock', 'adminUserVerify', 'adminUserConfirmPhone', 'adminUserAffiliatesRemove', 'adminUserLocationLimit', 'adminUserHidePanel', 'adminUserSendMessage'] as $t18UserFn) {
+    check("Task18 admin-user-detail imports {$t18UserFn}", strpos($adminUserDetail18, $t18UserFn) !== false);
+}
+check('Task18 admin-user-detail gates ops behind ConfirmSheet, displays hide_panel null without a boolean toggle, collects panel_name',
+    strpos($adminUserDetail18, 'ConfirmSheet') !== false
+    && strpos($adminUserDetail18, 'hide_panel ??') !== false
+    && strpos($adminUserDetail18, '!!detail.data.hide_panel') === false
+    && strpos($adminUserDetail18, 'Boolean(detail.data.hide_panel)') === false
+    && strpos($adminUserDetail18, 'admin-hide-panel-name') !== false
+    && strpos($adminUserDetail18, 'export function AdminUserDetailSheet') !== false
+);
+check('Task18 admin-user-detail passes positional placeholders plus the stored attempt key to balance adjust',
+    strpos($adminUserDetail18, 'adminUserBalanceAdjust(v.targetUserId, v.direction, v.amount, v.reason, keys.attemptKey(') !== false
+);
+foreach (['adminServiceExtend', 'adminServiceDisable', 'adminServiceRemove', 'adminServiceRemoveRefund', 'adminServiceHardDelete'] as $t18SvcFn) {
+    check("Task18 admin-service-detail imports {$t18SvcFn}", strpos($adminServiceDetail18, $t18SvcFn) !== false);
+}
+check('Task18 admin-service-detail destructive ops use ConfirmSheet destructive with refund amount from detail price',
+    substr_count($adminServiceDetail18, 'destructive') >= 3
+    && strpos($adminServiceDetail18, 'admin.removeRefundDesc') !== false
+    && strpos($adminServiceDetail18, 'detail.data.price') !== false
+    && strpos($adminServiceDetail18, 'export function AdminServiceDetailSheet') !== false
+);
+check('Task18 admin-services searches via useAdminServices, handles pages === 0, mounts remove-requests sub-section',
+    strpos($adminServices18, 'useAdminServices') !== false
+    && strpos($adminServices18, 'pages === 0') !== false
+    && strpos($adminServices18, 'AdminRemoveRequestsSection') !== false
+    && strpos($adminServices18, 'export function AdminServices') !== false
+);
+check('Task18 admin-receipts uses confirm/reject/override mutations with positional reject reason plus attempt key',
+    strpos($adminReceipts18, 'adminReceiptConfirm') !== false
+    && strpos($adminReceipts18, 'adminReceiptReject(v.receiptId, v.reason, keys.attemptKey(') !== false
+    && strpos($adminReceipts18, 'adminReceiptOverride') !== false
+    && strpos($adminReceipts18, 'ConfirmSheet') !== false
+    && strpos($adminReceipts18, 'pages === 0') !== false
+    && strpos($adminReceipts18, 'export function AdminReceipts') !== false
+);
+check('FinalFix admin-receipts held view: status toggle fetches held list, held rows offer destructive refund-held ConfirmSheet (amount shown) via adminReceiptRefundHeld with stored attempt key',
+    strpos($adminReceipts18, "useState<'waiting' | 'held'>('waiting')") !== false
+    && strpos($adminReceipts18, "useAdminReceipts(true, page, PAGE_LIMIT, view === 'held' ? 'held' : '')") !== false
+    && strpos($adminReceipts18, 'adminReceiptRefundHeld') !== false
+    && strpos($adminReceipts18, "keys.attemptKey('receipt-refund-held'") !== false
+    && strpos($adminReceipts18, "t('admin.refundHeldReceipt')") !== false
+    && strpos($adminReceipts18, 'refundHeldReceiptDesc') !== false
+    && substr_count($adminReceipts18, 'destructive') >= 2
+);
+check('Task18 admin-remove-requests decides via adminRemoveRequestDecide with options placeholder plus attempt key and refund-amount copy',
+    strpos($adminRemoveRequests18, 'adminRemoveRequestDecide(v.idInvoice, v.decision, v.options, keys.attemptKey(') !== false
+    && strpos($adminRemoveRequests18, 'ConfirmSheet') !== false
+    && strpos($adminRemoveRequests18, 'admin.decideDescApproveRefund') !== false
+    && strpos($adminRemoveRequests18, 'pages === 0') !== false
+    && strpos($adminRemoveRequests18, 'export function AdminRemoveRequestsSection') !== false
+);
+foreach (['user-detail' => $adminUserDetail18, 'service-detail' => $adminServiceDetail18, 'receipts' => $adminReceipts18, 'remove-requests' => $adminRemoveRequests18] as $t18Name => $t18Src) {
+    check("Task18 {$t18Name} stores one attempt key via persistentIdempotencyKey (never newIdempotencyKey in components) and invalidates admin + userInfo",
+        strpos($t18Src, 'persistentIdempotencyKey(') !== false
+        && strpos($t18Src, 'clearIdempotencyKey(') !== false
+        && strpos($t18Src, 'beginAttempt(') !== false
+        && strpos($t18Src, 'attemptKey(') !== false
+        && strpos($t18Src, 'newIdempotencyKey') === false
+        && strpos($t18Src, "queryKey: ['admin']") !== false
+        && strpos($t18Src, 'queryKeys.userInfo') !== false
+    );
+}
+check('Task18 admin.tsx mounts the four real sections per tab with overview pending-receipts link to payments',
+    strpos($adminScreen18, '<AdminOverview') !== false
+    && strpos($adminScreen18, '<AdminUsers') !== false
+    && strpos($adminScreen18, '<AdminServices') !== false
+    && strpos($adminScreen18, '<AdminReceipts') !== false
+    && strpos($adminScreen18, "onOpenPayments={() => setTab('payments')}") !== false
+);
+foreach (['admin.revenue', 'admin.servicesActive', 'admin.pendingReceipts', 'admin.searchUsers', 'admin.searchPhone', 'admin.searchUuid', 'admin.usersEmpty', 'admin.usersEmptyDesc', 'admin.userTitle', 'admin.affiliatesCount', 'admin.locationLimit', 'admin.hidePanel', 'admin.panelName', 'admin.hideAction', 'admin.showAction', 'admin.balanceAdjust', 'admin.directionAdd', 'admin.directionDeduct', 'admin.directionZero', 'admin.amount', 'admin.reason', 'admin.reasonOptional', 'admin.manualCredit', 'admin.blockUser', 'admin.unblockUser', 'admin.verifyUser', 'admin.unverifyUser', 'admin.confirmPhone', 'admin.removeAffiliates', 'admin.sendMessage', 'admin.messageText', 'admin.messagePlaceholder', 'admin.operationDone', 'admin.balanceAdjustDesc', 'admin.manualCreditDesc', 'admin.blockDesc', 'admin.unblockDesc', 'admin.verifyDesc', 'admin.unverifyDesc', 'admin.confirmPhoneDesc', 'admin.removeAffiliatesDesc', 'admin.hidePanelDesc', 'admin.serviceExtend', 'admin.days', 'admin.extendInvalid', 'admin.disableService', 'admin.enableService', 'admin.disableDesc', 'admin.enableDesc', 'admin.removeService', 'admin.removeDesc', 'admin.removeRefund', 'admin.removeRefundDesc', 'admin.hardDelete', 'admin.hardDeleteDesc', 'admin.serviceTitle', 'admin.searchServices', 'admin.statusFilter', 'admin.servicesEmpty', 'admin.servicesEmptyDesc', 'admin.removeRequests', 'admin.removeRequestsEmpty', 'admin.removeRequestsEmptyDesc', 'admin.decide', 'admin.decideApprove', 'admin.decideReject', 'admin.refundWithCredit', 'admin.manualRefundAmount', 'admin.decideDescApproveRefund', 'admin.decideDescApprove', 'admin.decideDescApproveRefundGeneric', 'admin.decideDescReject', 'admin.receiptsEmpty', 'admin.receiptsEmptyDesc', 'admin.confirmReceipt', 'admin.rejectReceipt', 'admin.overrideReceipt', 'admin.confirmReceiptDesc', 'admin.rejectReceiptDesc', 'admin.overrideReceiptDesc', 'admin.reasonRequired', 'admin.panelNameRequired', 'admin.userPayments', 'admin.balanceLog', 'admin.paymentsEmpty', 'admin.balanceLogEmpty', 'admin.soldAt', 'admin.location', 'admin.pendingReceiptsView', 'admin.heldReceipts', 'admin.refundHeldReceipt', 'admin.refundHeldReceiptDesc', 'admin.heldReceiptsEmpty', 'admin.heldReceiptsEmptyDesc'] as $t18Key) {
+    check("Task18 i18n defines {$t18Key} in every shipped dictionary", substr_count($i18n18, "'{$t18Key}'") >= 2);
+}
+
+// --- Task 18 fix round 1: scoped decide validity, extend either-field, decide destructive, receipts delivered branch ---
+check('Task18R1 decide amountValid scoped to approve+refund only, strict parse preserved',
+    strpos($adminRemoveRequests18, "!(decision === 'approve' && refund)") !== false
+    && strpos($adminRemoveRequests18, 'parseIntegerInput(amountInput)') !== false
+);
+check('Task18R1 decide ConfirmSheet destructive on both poles (approve also removes the service)',
+    strpos($adminRemoveRequests18, "destructive={confirm.decision === 'reject' || (confirm.decision === 'approve')}") !== false
+);
+check('Task18R1 extend either-field: empty counts as 0, garbage text still invalid, at least one > 0',
+    strpos($adminServiceDetail18, "extendVolume.trim() === '' ? 0 : parseIntegerInput(extendVolume)") !== false
+    && strpos($adminServiceDetail18, "extendDays.trim() === '' ? 0 : parseIntegerInput(extendDays)") !== false
+    && strpos($adminServiceDetail18, 'parsedVolume > 0 || parsedDays > 0') !== false
+);
+check('Task18R1 receipt confirm branches on delivered === true; hold keeps sheet+key with existing held copy',
+    strpos($adminReceipts18, 'data?.delivered === true') !== false
+    && strpos($adminReceipts18, "t('checkout.cardHeldDesc')") !== false
+);
+
+// --- Task 19: admin entry points on home/account (is_admin strictly gated) ---
+$home19 = src($root . '/app-src/src/screens/home.tsx');
+$account19 = src($root . '/app-src/src/screens/account.tsx');
+$adminEntry19 = src($root . '/app-src/src/components/admin/admin-entry.tsx');
+$bottomNav19 = src($root . '/app-src/src/components/layout/bottom-nav.tsx');
+$i18n19 = src($root . '/app-src/src/lib/i18n.tsx');
+check('Task19 admin-entry.tsx exists, exports AdminEntry mirroring AgentEntry className prop, and carries data-testid="admin-entry"',
+    $adminEntry19 !== ''
+    && strpos($adminEntry19, 'export function AdminEntry({ className }: { className?: string })') !== false
+    && strpos($adminEntry19, 'data-testid="admin-entry"') !== false
+);
+check('Task19 admin-entry.tsx links to="/admin" with admin.entry/admin.entryHint copy',
+    strpos($adminEntry19, 'to="/admin"') !== false
+    && strpos($adminEntry19, "t('admin.entry')") !== false
+    && strpos($adminEntry19, "t('admin.entryHint')") !== false
+);
+check('Task19 admin-entry.tsx fires no admin queries (presentational only: no queries import, no useAdmin hook, no admin_* action)',
+    strpos($adminEntry19, 'lib/queries') === false
+    && strpos($adminEntry19, 'useAdmin') === false
+    && strpos($adminEntry19, 'admin_') === false
+    && strpos($adminEntry19, 'useQuery') === false
+);
+check('Task19 home.tsx gates AdminEntry on userInfo.data?.is_admin === true after the AgentEntry JSX, never on admin_rule',
+    strpos($home19, "userInfo.data?.is_admin === true ? <AdminEntry") !== false
+    && strpos($home19, '<AgentEntry') !== false
+    && strpos($home19, '<AdminEntry') !== false
+    && strpos($home19, '<AgentEntry') < strpos($home19, '<AdminEntry')
+    && strpos($home19, 'from \'../components/admin/admin-entry\'') !== false
+    && strpos($home19, 'admin_rule') === false
+);
+check('Task19 account.tsx gates AdminEntry on userInfo.data?.is_admin === true inside data-testid="account-section-admin" wrapper beside the agent section, never on admin_rule',
+    strpos($account19, 'userInfo.data?.is_admin === true') !== false
+    && strpos($account19, 'data-testid="account-section-admin"') !== false
+    && strpos($account19, '<AdminEntry />') !== false
+    && strpos($account19, 'userInfo.data?.is_admin === true') < strpos($account19, '<AdminEntry')
+    && strpos($account19, 'data-testid="account-section-agent"') < strpos($account19, 'data-testid="account-section-admin"')
+    && strpos($account19, 'from \'../components/admin/admin-entry\'') !== false
+    && strpos($account19, 'admin_rule') === false
+);
+check('Task19 bottom nav is unchanged: no /admin entry added to bottom-nav.tsx',
+    strpos($bottomNav19, '/admin') === false
+    && strpos($bottomNav19, 'admin.entry') === false
+    && strpos($bottomNav19, "to: '/account'") !== false
+);
+foreach (['admin.entry', 'admin.entryHint'] as $t19Key) {
+    // fa+en are the dictionaries this codebase ships (Lang='fa'|'en'); Task 17/18 precedent.
+    check("Task19 i18n defines {$t19Key} in every shipped dictionary", substr_count($i18n19, "'{$t19Key}'") >= 2);
+}
+
+// --- Task 20: cross-cutting regression sweep over Tasks 1-19 ---
+// Frozen Phase 1 sets (plan action table). R10 ruled idempotency set = every
+// POST mutation (Tasks 3, 9, 10, 11, 12, 13, 14 frozen payloads all carry
+// idempotency_key) and no GET read; R10 supplemental-audit set = the 12
+// money/destructive admin handlers below (Task 10 report: affiliates-remove
+// only among its seven; Task 11 extend/disable, Task 12 all three, Task 13
+// decide, Task 14 all three receipts, Task 9 both balance ops).
+$t20AdminActions = ['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_services_list', 'admin_service_detail', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_requests', 'admin_remove_request_decide', 'admin_receipts_list', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held'];
+$t20ReadActions = ['admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_services_list', 'admin_service_detail', 'admin_remove_requests', 'admin_receipts_list'];
+$t20MutationActions = array_values(array_diff($t20AdminActions, $t20ReadActions));
+$t20AllPhase1Actions = array_merge($t20AdminActions, ['delete_service']);
+$t20IdempotencyRequired = array_merge($t20MutationActions, ['delete_service']);
+$t20SupplementalAudit = ['admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_affiliates_remove', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_request_decide', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held'];
+$t20SliceFor = static function (string $functionName) use ($miniapp): string {
+    $start = strpos($miniapp, 'function ' . $functionName . '(');
+    if ($start === false) {
+        return '';
+    }
+    $next = strpos($miniapp, "\nfunction ", $start + 1);
+    return $next === false ? substr($miniapp, $start) : substr($miniapp, $start, $next - $start);
+};
+$t20PublicSrc = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$t20DispatchSrc = between($miniapp, 'match ($action) {', 'default =>');
+$t20DispatchAdmin = [];
+if (preg_match_all("/'(admin_[a-z_]+)'\\s*=>/", $t20DispatchSrc, $t20DispatchMatches)) {
+    $t20DispatchAdmin = $t20DispatchMatches[1];
+}
+$t20Sorted = static function (array $values): array {
+    sort($values);
+    return $values;
+};
+check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
+    $t20Sorted($t20DispatchAdmin) === $t20Sorted($t20AdminActions));
+check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
+    $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
+foreach ($t20AllPhase1Actions as $t20Action) {
+    $t20Handler = 'mini_' . $t20Action;
+    check("Task20 {$t20Action} dispatch-registered and absent from MINIAPP_PUBLIC_ACTIONS",
+        strpos($t20DispatchSrc, "'{$t20Action}' => {$t20Handler}(\$data, \$method)") !== false
+        && strpos($t20PublicSrc, "'{$t20Action}'") === false);
+}
+$t20IdempotencyActual = [];
+$t20SupplementalActual = [];
+foreach ($t20AllPhase1Actions as $t20Action) {
+    $t20HandlerSrc = $t20SliceFor('mini_' . $t20Action);
+    if (strpos($t20HandlerSrc, 'mini_idempotency_claim($pdo,') !== false && strpos($t20HandlerSrc, "'idempotency_key_required'") !== false) {
+        $t20IdempotencyActual[] = $t20Action;
+    }
+    if (strpos($t20HandlerSrc, 'logApiRequest($headers,') !== false) {
+        $t20SupplementalActual[] = $t20Action;
+    }
+    if ($t20Action === 'delete_service') {
+        // Round 1: probe the verbatim POST-check string, not bare '$method'
+        // (whose first hit is the signature param and would always pass).
+        $t20DeletePostPos = strpos($t20HandlerSrc, 'if ($method !== "POST")');
+        $t20DeleteKeyPos = strpos($t20HandlerSrc, 'mini_idempotency_key($data)');
+        check('Task20 delete_service POST-first, empty-key 422 before claim',
+            $t20HandlerSrc !== ''
+            && $t20DeletePostPos !== false && $t20DeleteKeyPos !== false && $t20DeletePostPos < $t20DeleteKeyPos
+            && strpos($t20HandlerSrc, "'idempotency_key_required'") !== false
+            && strpos($t20HandlerSrc, "'idempotency_key_required'") < strpos($t20HandlerSrc, 'mini_idempotency_claim'));
+        continue;
+    }
+    $t20IsRead = in_array($t20Action, $t20ReadActions, true);
+    $t20MethodOk = $t20IsRead
+        ? (strpos($t20HandlerSrc, '$method !== "GET"') !== false || strpos($t20HandlerSrc, "\$method !== 'GET'") !== false)
+        : (strpos($t20HandlerSrc, "\$method !== 'POST'") !== false || strpos($t20HandlerSrc, '$method !== "POST"') !== false);
+    // Round 1: position the verbatim method-check string (body), not bare
+    // '$method' (signature param at offset ~51-63, always < ctx — vacuous).
+    $t20MethodPos = strpos($t20HandlerSrc, $t20IsRead ? "if (\$method !== 'GET')" : "if (\$method !== 'POST')");
+    if ($t20MethodPos === false) {
+        $t20MethodPos = strpos($t20HandlerSrc, $t20IsRead ? 'if ($method !== "GET")' : 'if ($method !== "POST")');
+    }
+    $t20CtxPos = strpos($t20HandlerSrc, 'mini_admin_context()');
+    $t20NotAdminPos = strpos($t20HandlerSrc, "'not_admin'");
+    $t20Code402Pos = strpos($t20HandlerSrc, '402');
+    $t20BlockedPos = strpos($t20HandlerSrc, "'user blocked'");
+    check("Task20 {$t20Action} RF1/RF2 gate order method -> mini_admin_context 403 not_admin -> fresh-blocked 402",
+        $t20HandlerSrc !== '' && $t20MethodOk
+        && $t20MethodPos !== false && $t20CtxPos !== false && $t20NotAdminPos !== false && $t20Code402Pos !== false && $t20BlockedPos !== false
+        && $t20MethodPos < $t20CtxPos && $t20CtxPos < $t20NotAdminPos && $t20NotAdminPos < $t20Code402Pos && $t20Code402Pos < $t20BlockedPos
+        && strpos($t20HandlerSrc, 'http_response_code(403)') !== false);
+    if (!$t20IsRead) {
+        $t20StorePositions = [];
+        $t20StoreOffset = 0;
+        while (($t20StoreAt = strpos($t20HandlerSrc, 'mini_idempotency_store($pdo,', $t20StoreOffset)) !== false) {
+            $t20StorePositions[] = $t20StoreAt;
+            $t20StoreOffset = $t20StoreAt + 1;
+        }
+        $t20EchoPositions = [];
+        $t20EchoOffset = 0;
+        while (($t20EchoAt = strpos($t20HandlerSrc, 'echo $responseJson;', $t20EchoOffset)) !== false) {
+            $t20EchoPositions[] = $t20EchoAt;
+            $t20EchoOffset = $t20EchoAt + 1;
+        }
+        $t20Paired = count($t20StorePositions) > 0 && count($t20StorePositions) === count($t20EchoPositions);
+        if ($t20Paired) {
+            foreach ($t20StorePositions as $t20Index => $t20StoreAt) {
+                if ($t20StoreAt >= $t20EchoPositions[$t20Index]) {
+                    $t20Paired = false;
+                }
+            }
+        }
+        check("Task20 {$t20Action} M7 empty-key 422 before claim, store paired before each success echo",
+            $t20BlockedPos !== false && strpos($t20HandlerSrc, 'mini_idempotency_key($data)') !== false && $t20BlockedPos < strpos($t20HandlerSrc, 'mini_idempotency_key($data)')
+            && strpos($t20HandlerSrc, "'idempotency_key_required'") !== false && strpos($t20HandlerSrc, "'idempotency_key_required'") < strpos($t20HandlerSrc, 'mini_idempotency_claim')
+            && strpos($t20HandlerSrc, "'{$t20Action}', \$idemKey") !== false
+            && $t20Paired);
+    }
+}
+check('Task20 idempotency-required set equals R10 ruled POST set exactly (18 admin mutations + delete_service, no reads)',
+    $t20Sorted($t20IdempotencyActual) === $t20Sorted($t20IdempotencyRequired));
+check('Task20 supplemental logApiRequest audit set equals R10 ruled list exactly (12 admin handlers)',
+    $t20Sorted($t20SupplementalActual) === $t20Sorted($t20SupplementalAudit));
+foreach (['mini_admin_user_summary', 'mini_admin_user_detail_dto', 'mini_admin_receipt_summary', 'mini_admin_balance_log_item', 'mini_admin_service_summary', 'mini_admin_service_detail_dto', 'mini_admin_remove_request_summary'] as $t20Builder) {
+    $t20BuilderSrc = $t20SliceFor($t20Builder);
+    $t20BannedPresent = false;
+    foreach (["'token'", "'token_expires_at'", "'url_panel'", "'password_panel'", "'bot_token'", "'webhook_secret'", "'bottype'", "'password'"] as $t20BannedKey) {
+        if (strpos($t20BuilderSrc, $t20BannedKey) !== false) {
+            $t20BannedPresent = true;
+        }
+    }
+    check("Task20 {$t20Builder} DTO banned-key absence (RF5)",
+        $t20BuilderSrc !== '' && !$t20BannedPresent && strpos($t20BuilderSrc, 'SELECT *') === false);
+}
+$t20PanelSettings20 = src($root . '/panel/settings.php');
+$t20T1DefsSrc = between($t20PanelSettings20, '$miniappFeatureDefinitions = [', '];');
+$t20T1Keys = [];
+if (preg_match_all("/'([a-z_]+)'\\s*=>\\s*\\['default'/", $t20T1DefsSrc, $t20T1Matches)) {
+    $t20T1Keys = $t20T1Matches[1];
+}
+$t20DefaultsInner20 = between($t20SliceFor('mini_feature_status'), '$defaults = [', '];');
+$t20DefaultKeys = [];
+if (preg_match_all("/'([a-z_]+)'\\s*=>/", $t20DefaultsInner20, $t20DefaultMatches)) {
+    $t20DefaultKeys = $t20DefaultMatches[1];
+}
+$t20SettingsHandler20 = between($t20PanelSettings20, "'save_miniapp_features'", "'save_cleanup'");
+check('Task20 T1 allow-list keys are a subset of mini_feature_status defaults keys',
+    $t20T1Keys !== [] && $t20DefaultKeys !== [] && array_diff($t20T1Keys, $t20DefaultKeys) === []
+    && in_array('delete_service', $t20T1Keys, true));
+check('Task20 settings writer uses prepared UPDATE setting SET miniapp_features and per-key isset loop, never generic update()',
+    $t20SettingsHandler20 !== ''
+    && strpos($t20SettingsHandler20, '$features[$key] = isset($_POST[$key]);') !== false
+    && strpos($t20SettingsHandler20, 'UPDATE setting SET miniapp_features = ?') !== false
+    && strpos($t20PanelSettings20, 'update("setting", "miniapp_features"') === false
+    && strpos($t20PanelSettings20, "update('setting', 'miniapp_features'") === false);
+$t20AdminSettingWriter = false;
+foreach ($t20AdminActions as $t20Action) {
+    $t20HandlerSrc = $t20SliceFor('mini_' . $t20Action);
+    if (strpos($t20HandlerSrc, 'update("setting"') !== false || strpos($t20HandlerSrc, "update('setting'") !== false) {
+        $t20AdminSettingWriter = true;
+    }
+}
+check('Task20 admin_* handlers contain no generic update("setting" writer', !$t20AdminSettingWriter);
+$t20AdminActionsTs20 = src($root . '/app-src/src/lib/admin-actions.ts');
+$t20QueriesTs20 = src($root . '/app-src/src/lib/queries.ts');
+$t20ServiceActionsTs20 = src($root . '/app-src/src/lib/service-actions.ts');
+$t20FrontendMutations = [];
+if (preg_match_all("/'(admin_[a-z_]+)'/", $t20AdminActionsTs20, $t20FrontendMutationMatches)) {
+    $t20FrontendMutations = $t20FrontendMutationMatches[1];
+}
+$t20FrontendReads = [];
+if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatches)) {
+    $t20FrontendReads = $t20FrontendReadMatches[1];
+}
+check('Task20 frontend parity: admin-actions.ts literals equal dispatch POST mutation set exactly',
+    $t20Sorted($t20FrontendMutations) === $t20Sorted($t20MutationActions));
+check('Task20 frontend parity: queries.ts literals equal dispatch GET read set exactly',
+    $t20Sorted($t20FrontendReads) === $t20Sorted($t20ReadActions));
+check('Task20 frontend parity: admin-actions + queries union equals dispatch admin set, delete_service once in service-actions.ts',
+    $t20Sorted(array_merge($t20FrontendMutations, $t20FrontendReads)) === $t20Sorted($t20DispatchAdmin)
+    && substr_count($t20ServiceActionsTs20, "'delete_service'") === 1);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

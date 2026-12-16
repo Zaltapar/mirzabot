@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
+import { AdminEntry } from '../components/admin/admin-entry'
 import { AgentEntry } from '../components/agent/agent-entry'
 import { BrandMark } from '../components/brand/BrandMark'
 import { EmptyServiceArt } from '../components/brand/EmptyServiceArt'
@@ -403,6 +404,8 @@ export function HomeScreen() {
           </div>
 
           {userInfo.data?.is_agent === true ? <AgentEntry className="mt-3" /> : null}
+
+          {userInfo.data?.is_admin === true ? <AdminEntry className="mt-3" /> : null}
 
           <Link
             to="/support"

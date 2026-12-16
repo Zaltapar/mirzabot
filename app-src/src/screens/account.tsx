@@ -25,6 +25,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
+import { AdminEntry } from '../components/admin/admin-entry'
 import { AgentEntry } from '../components/agent/agent-entry'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
@@ -703,6 +704,12 @@ export function AccountScreen() {
           {userInfo.data?.is_agent === true ? (
             <div data-testid="account-section-agent">
               <AgentEntry />
+            </div>
+          ) : null}
+
+          {userInfo.data?.is_admin === true ? (
+            <div data-testid="account-section-admin">
+              <AdminEntry />
             </div>
           ) : null}
 

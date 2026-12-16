@@ -45,10 +45,12 @@ async function loadPlaywright() {
 // ---------------------------------------------------------------------------
 // Mock API state (mutated by the mutation actions, like the PHP handlers).
 // ---------------------------------------------------------------------------
+// id_invoice is a 32-char hex token (bin2hex(random_bytes(16))), not a number:
+// alpha is letter-first, gamma is digit-prefix, beta is a third hex shape.
 const INVOICES = {
-  alpha: { username: 'alpha', status: 'active', expire: '1403/12/29', note: null, cached: false },
-  beta: { username: 'beta', status: 'end_of_time', expire: '1403/01/02', note: 'old note', cached: false },
-  gamma: { username: 'gamma', status: 'active', expire: '1404/02/10', note: null, cached: false },
+  alpha: { username: 'alpha', id_invoice: 'abcdef0123456789abcdef0123456789', status: 'active', expire: '1403/12/29', note: null, cached: false },
+  beta: { username: 'beta', id_invoice: 'beefbeefbeefbeefbeefbeefbeefbeef', status: 'end_of_time', expire: '1403/01/02', note: 'old note', cached: false },
+  gamma: { username: 'gamma', id_invoice: '1234567890abcdef1234567890abcdef', status: 'active', expire: '1404/02/10', note: null, cached: false },
 }
 
 const state = {
@@ -59,6 +61,12 @@ const state = {
   requests: [],
   reports: [],
   trialCreated: false,
+  // feature_status is cached client-side for 60s, so the delete_service step
+  // runs in its own fresh context with this flipped on (see below); the
+  // first (en) context keeps it off so beta still covers delete_expired.
+  deleteServiceEnabled: false,
+  deleteServiceRequests: [],
+  deleteServiceMismatches: [],
 }
 
 /** Simulated server page size (the real handler caps at 10). */
@@ -92,6 +100,7 @@ function servicePayload(username) {
   return {
     status,
     username,
+    id_invoice: INVOICES[username]?.id_invoice ?? '',
     product_name: isBeta ? 'Expired Plan' : 'Plan 30GB',
     total_traffic_gb: isBeta ? 10 : 30,
     used_traffic_gb: isBeta ? 10 : 12.5,
@@ -152,6 +161,7 @@ function handleAction(action, params) {
           edit_note: true,
           report_issue: true,
           delete_expired: true,
+          delete_service: state.deleteServiceEnabled,
           change_link: true,
           ticket_status: true,
           channel_check: true,
@@ -197,6 +207,28 @@ function handleAction(action, params) {
     }
     case 'delete_expired': {
       const username = String(params.username)
+      state.usernames = state.usernames.filter((item) => item !== username)
+      return { status: true, msg: 'Successful', obj: { panel_removed: true } }
+    }
+    case 'delete_service': {
+      const username = String(params.username)
+      // The handler asserts the verbatim hex token + idempotency key arrive;
+      // mismatches are recorded (not thrown, so the route still fulfills)
+      // and asserted empty by the delete_service step below.
+      const expected = INVOICES[username]?.id_invoice ?? ''
+      if (String(params.id_invoice ?? '') !== expected) {
+        state.deleteServiceMismatches.push(
+          `${username}: id_invoice ${JSON.stringify(params.id_invoice)} !== ${JSON.stringify(expected)}`,
+        )
+      }
+      if (typeof params.idempotency_key !== 'string' || !params.idempotency_key.trim()) {
+        state.deleteServiceMismatches.push(`${username}: idempotency_key missing or empty`)
+      }
+      state.deleteServiceRequests.push({
+        username,
+        id_invoice: params.id_invoice,
+        idempotency_key: params.idempotency_key,
+      })
       state.usernames = state.usernames.filter((item) => item !== username)
       return { status: true, msg: 'Successful', obj: { panel_removed: true } }
     }
@@ -677,6 +709,70 @@ async function run() {
       await snap(fa, 'detail-fa')
     })
     await faContext.close()
+
+    // ------------------------------------------------------------------
+    // delete_service (feature flag on): verbatim hex id_invoice token
+    // Fresh context because useFeatureStatus caches for 60s; the en context
+    // above kept the flag off so beta covered delete_expired there.
+    // ------------------------------------------------------------------
+    state.deleteServiceEnabled = true
+    const { context: dsContext, page: ds } = await openContext('en')
+    await ds.goto(`${BASE_URL}/services`)
+
+    await step('active detail: delete_service posts verbatim hex id_invoice with idempotency key', async () => {
+      await ds.locator('a[href*="/services/alpha"]').first().waitFor()
+      await ds.locator('a[href*="/services/alpha"]').first().click()
+      await ds.getByRole('heading', { name: 'Service details' }).waitFor()
+      await ds.getByRole('button', { name: 'Delete expired service' }).click()
+      await ds.getByRole('button', { name: 'Delete permanently' }).click()
+      await ds.waitForURL('**/services')
+      await ds.locator('a[href*="/services/alpha"]').waitFor({ state: 'detached' })
+      assert.deepEqual(state.deleteServiceMismatches, [], 'delete_service mock handler recorded mismatches')
+      const sent = state.deleteServiceRequests.find((request) => request.username === 'alpha')
+      assert.ok(sent, 'delete_service was not called for alpha')
+      assert.equal(sent.id_invoice, INVOICES.alpha.id_invoice, 'id_invoice must arrive verbatim (letter-first hex)')
+      assert.ok(
+        typeof sent.idempotency_key === 'string' && sent.idempotency_key.trim(),
+        'delete_service must send a non-empty idempotency_key',
+      )
+      assert.ok(
+        state.requests.some((request) => request.action === 'delete_service'),
+        'delete_service request not recorded',
+      )
+      await snap(ds, 'delete-service-en')
+    })
+
+    await step('active detail: delete_service posts verbatim digit-prefix hex id_invoice', async () => {
+      // gamma carries a digit-prefix 32-hex token; a numeric-coercing guard
+      // would truncate or reject it where the letter-first alpha token passes.
+      await ds.locator('a[href*="/services/gamma"]').first().waitFor()
+      await ds.locator('a[href*="/services/gamma"]').first().click()
+      await ds.getByRole('heading', { name: 'Service details' }).waitFor()
+      await ds.getByRole('button', { name: 'Delete expired service' }).click()
+      await ds.getByRole('button', { name: 'Delete permanently' }).click()
+      await ds.waitForURL('**/services')
+      await ds.locator('a[href*="/services/gamma"]').waitFor({ state: 'detached' })
+      assert.deepEqual(state.deleteServiceMismatches, [], 'delete_service mock handler recorded mismatches')
+      const sent = state.deleteServiceRequests.find((request) => request.username === 'gamma')
+      assert.ok(sent, 'delete_service was not called for gamma')
+      assert.equal(sent.id_invoice, INVOICES.gamma.id_invoice, 'id_invoice must arrive verbatim (digit-prefix hex)')
+      assert.ok(
+        typeof sent.idempotency_key === 'string' && sent.idempotency_key.trim(),
+        'delete_service must send a non-empty idempotency_key',
+      )
+      // Both-flags coverage: the en context above exercised delete_expired,
+      // this fresh context exercised delete_service (alpha + gamma).
+      assert.ok(
+        state.requests.some((request) => request.action === 'delete_expired'),
+        'delete_expired request not recorded',
+      )
+      assert.ok(
+        state.requests.some((request) => request.action === 'delete_service'),
+        'delete_service request not recorded',
+      )
+      await snap(ds, 'delete-service-gamma-en')
+    })
+    await dsContext.close()
 
     // ------------------------------------------------------------------
     // Empty state -> free trial (idempotent usertest)

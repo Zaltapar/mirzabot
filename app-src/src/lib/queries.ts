@@ -2,6 +2,16 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { action, type ActionParams } from './api'
 import type {
+  AdminBalanceLogPage,
+  AdminPage,
+  AdminReceiptSummary,
+  AdminRemoveRequestSummary,
+  AdminServiceDetail,
+  AdminServiceSummary,
+  AdminStatsOverview,
+  AdminUserDetail,
+  AdminUserPaymentsPage,
+  AdminUserSummary,
   AgentCustomerDetail,
   AgentCustomersPage,
   AgentDepositsPage,
@@ -55,6 +65,20 @@ export const queryKeys = {
   agentDepositsInfinite: ['agent', 'deposits', 'infinite'] as const,
   agentNaming: ['agent', 'naming'] as const,
   agentPrices: ['agent', 'prices'] as const,
+  adminStats: ['admin', 'stats'] as const,
+  adminUsers: (q: string, page: number, limit: number, phone: string, uuid: string, targetUserId: string) =>
+    ['admin', 'users', q, page, limit, phone, uuid, targetUserId] as const,
+  adminUserDetail: (targetUserId: string) => ['admin', 'user', targetUserId] as const,
+  adminUserPayments: (targetUserId: string, page: number, limit: number) =>
+    ['admin', 'user-payments', targetUserId, page, limit] as const,
+  adminUserBalanceLog: (targetUserId: string, page: number, limit: number) =>
+    ['admin', 'user-balance-log', targetUserId, page, limit] as const,
+  adminServices: (q: string, status: string, page: number, limit: number) =>
+    ['admin', 'services', q, status, page, limit] as const,
+  adminServiceDetail: (idInvoice: string) => ['admin', 'service', idInvoice] as const,
+  adminReceipts: (page: number, limit: number, status: string = '') => ['admin', 'receipts', status, page, limit] as const,
+  adminRemoveRequests: (page: number, limit: number) =>
+    ['admin', 'remove-requests', page, limit] as const,
 }
 
 export interface InvoicesData {
@@ -423,5 +447,196 @@ export function useAgentPrices(enabled: boolean) {
     queryFn: async () => (await action<AgentPrices>('agent_prices_get')).obj,
     enabled,
     staleTime: 60_000,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Administrator console (admin_* read actions in api/miniapp.php)
+// Read hooks only; mutations live in admin-actions.ts (Task 16).
+// ---------------------------------------------------------------------------
+
+export interface AdminUsersParams {
+  q?: string
+  page?: number
+  limit?: number
+  phone?: string
+  uuid?: string
+  targetUserId?: string
+}
+
+export interface AdminServicesParams {
+  q?: string
+  status?: string
+  page?: number
+  limit?: number
+}
+
+/** Platform-wide counts for the admin overview tab. */
+export function useAdminStats(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminStats,
+    queryFn: async () =>
+      (await action<AdminStatsOverview>('admin_stats_overview', {}, { method: 'GET' })).obj,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin user list with q/phone/uuid/target lookups folded in (M11 param names). */
+export function useAdminUsers(enabled: boolean, params: AdminUsersParams = {}) {
+  const q = params.q ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  const phone = params.phone ?? ''
+  const uuid = params.uuid ?? ''
+  const targetUserId = params.targetUserId ?? ''
+  return useQuery({
+    queryKey: queryKeys.adminUsers(q, page, limit, phone, uuid, targetUserId),
+    queryFn: async () =>
+      (
+        await action<AdminPage<AdminUserSummary>>(
+          'admin_users_list',
+          {
+            q: q || undefined,
+            page,
+            limit,
+            phone: phone || undefined,
+            uuid: uuid || undefined,
+            target_user_id: targetUserId || undefined,
+          },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** One admin user detail DTO (hide_panel is null on the read side). */
+export function useAdminUserDetail(enabled: boolean, targetUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.adminUserDetail(targetUserId),
+    queryFn: async () =>
+      (
+        await action<AdminUserDetail>(
+          'admin_user_detail',
+          { target_user_id: targetUserId },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && targetUserId.length > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Main-bot payments of one user, paged. */
+export function useAdminUserPayments(enabled: boolean, targetUserId: string, page = 1, limit = 10) {
+  return useQuery({
+    queryKey: queryKeys.adminUserPayments(targetUserId, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminUserPaymentsPage>(
+          'admin_user_payments',
+          { target_user_id: targetUserId, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && targetUserId.length > 0,
+    staleTime: 30_000,
+  })
+}
+
+/** Balance-log entries of one user, paged. */
+export function useAdminUserBalanceLog(enabled: boolean, targetUserId: string, page = 1, limit = 10) {
+  return useQuery({
+    queryKey: queryKeys.adminUserBalanceLog(targetUserId, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminBalanceLogPage>(
+          'admin_user_balance_log',
+          { target_user_id: targetUserId, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && targetUserId.length > 0,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin service (invoice) list filtered by q/status, paged. */
+export function useAdminServices(enabled: boolean, params: AdminServicesParams = {}) {
+  const q = params.q ?? ''
+  const status = params.status ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  return useQuery({
+    queryKey: queryKeys.adminServices(q, status, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminPage<AdminServiceSummary>>(
+          'admin_services_list',
+          { q: q || undefined, status: status || undefined, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** One admin service detail by its string id_invoice token (never a number). */
+export function useAdminServiceDetail(enabled: boolean, idInvoice: string) {
+  return useQuery({
+    queryKey: queryKeys.adminServiceDetail(idInvoice),
+    queryFn: async () =>
+      (
+        await action<AdminServiceDetail>(
+          'admin_service_detail',
+          { id_invoice: idInvoice },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && idInvoice.length > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/**
+ * Receipts list, paged (admin_receipts_list). Default (status omitted)
+ * keeps the waiting cart-to-cart list; status 'held' lists paid
+ * held_limit receipts for the refund-held action.
+ */
+export function useAdminReceipts(enabled: boolean, page = 1, limit = 10, status: string = '') {
+  return useQuery({
+    queryKey: queryKeys.adminReceipts(page, limit, status),
+    queryFn: async () =>
+      (
+        await action<AdminPage<AdminReceiptSummary>>(
+          'admin_receipts_list',
+          { page, limit, status: status || undefined },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** Waiting subscription remove-requests, paged. */
+export function useAdminRemoveRequests(enabled: boolean, page = 1, limit = 10) {
+  return useQuery({
+    queryKey: queryKeys.adminRemoveRequests(page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminPage<AdminRemoveRequestSummary>>(
+          'admin_remove_requests',
+          { page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    staleTime: 30_000,
   })
 }

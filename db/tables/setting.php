@@ -23,6 +23,7 @@ $miniappFeatures = json_encode([
     'ticket_status' => true,
     'channel_check' => true,
     'usertest' => true,
+    'delete_service' => false,
 ]);
 
 return [

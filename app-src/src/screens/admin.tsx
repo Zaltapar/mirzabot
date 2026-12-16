@@ -1,0 +1,114 @@
+import {
+  LayoutDashboard,
+  Package,
+  ShieldAlert,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react'
+import { useState } from 'react'
+
+import { AdminOverview } from '../components/admin/admin-overview'
+import { AdminReceipts } from '../components/admin/admin-receipts'
+import { AdminServices } from '../components/admin/admin-services'
+import { AdminUsers } from '../components/admin/admin-users'
+import { Page } from '../components/layout/page'
+import { SessionNotice } from '../components/layout/session-notice'
+import { EmptyState, ErrorState, ListSkeleton } from '../components/ui/state'
+import { cn } from '../lib/cn'
+import { apiErrorMessage } from '../lib/error-message'
+import { useI18n, type TranslationKey } from '../lib/i18n'
+import { useUserInfo } from '../lib/queries'
+import { useSession } from '../lib/session'
+import { haptic } from '../lib/telegram'
+
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments'
+
+const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
+  { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
+  { id: 'users', labelKey: 'admin.tabUsers', icon: Users },
+  { id: 'orders', labelKey: 'admin.tabOrders', icon: Package },
+  { id: 'payments', labelKey: 'admin.tabPayments', icon: Wallet },
+]
+
+/**
+ * Administrator console, reached directly at /admin. Visibility is gated on
+ * the raw `user_info.is_admin` flag (exactly `true`), never on a truthy
+ * stand-in, and every admin_* action is gated again server-side. Direct
+ * navigation by a non-admin renders only the not-admin state below — the
+ * tab sections (filled by Task 18) are never mounted for them.
+ */
+export function AdminScreen() {
+  const { t } = useI18n()
+  const session = useSession()
+  const ready = session.status === 'ready'
+  const userInfo = useUserInfo(ready)
+  const [tab, setTab] = useState<AdminTab>('overview')
+
+  const isAdmin = userInfo.data?.is_admin === true
+
+  return (
+    <Page title={t('admin.title')} subtitle={t('admin.subtitle')}>
+      {!ready ? (
+        <SessionNotice rows={2} icon={ShieldAlert} />
+      ) : userInfo.isPending ? (
+        <ListSkeleton rows={2} />
+      ) : userInfo.isError ? (
+        <ErrorState
+          title={t('errors.title')}
+          message={apiErrorMessage(userInfo.error, t)}
+          retryLabel={t('common.retry')}
+          onRetry={() => void userInfo.refetch()}
+        />
+      ) : !isAdmin ? (
+        <EmptyState
+          icon={ShieldAlert}
+          title={t('admin.notAdminTitle')}
+          description={t('admin.notAdminDesc')}
+        />
+      ) : (
+        <>
+          <div
+            role="tablist"
+            aria-label={t('admin.title')}
+            className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
+          >
+            {TABS.map(({ id, labelKey, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                onClick={() => {
+                  haptic.selection()
+                  setTab(id)
+                }}
+                className={cn(
+                  'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 py-2.5 text-xs font-medium transition-colors',
+                  tab === id
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border bg-card text-foreground hover:bg-muted',
+                )}
+              >
+                <Icon className="size-3.5" aria-hidden />
+                {t(labelKey)}
+              </button>
+            ))}
+          </div>
+
+          <div role="tabpanel" className="mt-3">
+            {tab === 'overview' ? (
+              <AdminOverview onOpenPayments={() => setTab('payments')} />
+            ) : tab === 'users' ? (
+              <AdminUsers />
+            ) : tab === 'orders' ? (
+              <AdminServices />
+            ) : tab === 'payments' ? (
+              <AdminReceipts />
+            ) : null}
+          </div>
+        </>
+      )}
+    </Page>
+  )
+}

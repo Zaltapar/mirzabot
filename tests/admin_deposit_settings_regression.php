@@ -12,6 +12,8 @@
 
 $root = dirname(__DIR__);
 $admin = file_get_contents($root . '/admin.php');
+$sharedFunctions = file_get_contents($root . '/function.php');
+$sharedFunctions = $sharedFunctions === false ? '' : $sharedFunctions;
 $keyboard = file_get_contents($root . '/keyboard.php');
 $fa = file_get_contents($root . '/lang/fa.php');
 $en = file_get_contents($root . '/lang/en.php');
@@ -100,9 +102,9 @@ $manualCreditBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addb
 $manualReasonBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "manual_balance_reason"', 12000);
 $manualAddBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceusercurrent"', 1800);
 $manualDeductBranch = branch_segment($admin, '} elseif ($user[\'step\'] == "addbalanceuser"', 1800);
-$manualAddHelper = branch_segment($admin, 'function admin_manual_balance_add', 3500);
-$manualDeductHelper = branch_segment($admin, 'function admin_manual_balance_deduct', 3500);
-$manualCreditHelper = branch_segment($admin, 'function admin_manual_payment_credit', 6000);
+$manualAddHelper = branch_segment($sharedFunctions, 'function admin_manual_balance_add', 3500);
+$manualDeductHelper = branch_segment($sharedFunctions, 'function admin_manual_balance_deduct', 3500);
+$manualCreditHelper = branch_segment($sharedFunctions, 'function admin_manual_payment_credit', 6000);
 check(
     'manual payment credit asks for a mandatory reason before applying',
     strpos($manualCreditBranch, "manualReasonPrompt") !== false

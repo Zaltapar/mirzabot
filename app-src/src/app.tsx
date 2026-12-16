@@ -29,6 +29,9 @@ const WalletScreen = lazy(() =>
 const AgentScreen = lazy(() =>
   import('./screens/agent').then((module) => ({ default: module.AgentScreen })),
 )
+const AdminScreen = lazy(() =>
+  import('./screens/admin').then((module) => ({ default: module.AdminScreen })),
+)
 const HistoryScreen = lazy(() =>
   import('./screens/history').then((module) => ({ default: module.HistoryScreen })),
 )
@@ -105,6 +108,14 @@ export function App() {
                     element={
                       <Suspense fallback={<RouteFallback />}>
                         <AgentScreen />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="admin"
+                    element={
+                      <Suspense fallback={<RouteFallback />}>
+                        <AdminScreen />
                       </Suspense>
                     }
                   />
