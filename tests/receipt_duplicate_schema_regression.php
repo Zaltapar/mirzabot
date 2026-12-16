@@ -110,8 +110,8 @@ check(
         && strpos($migration, 'ALTER TABLE Payment_report ADD') !== false
 );
 check(
-    'version file is 1.12.3',
-    trim(src('version')) === '1.12.3',
+    'version file is 1.13.0',
+    trim(src('version')) === '1.13.0',
     trim(src('version'))
 );
 check('migration 029 skips cleanly when Payment_report is absent', strpos($migration, "\$schema->tableExists('Payment_report')") !== false);
