@@ -2594,6 +2594,7 @@ function mini_feature_defaults(): array
         'toggle_service' => true, 'edit_note' => true, 'report_issue' => true,
         'delete_expired' => true, 'change_link' => true, 'ticket_status' => true,
         'channel_check' => true, 'usertest' => true, 'delete_service' => false,
+        'auto_renew' => false,
     ];
 }
 

@@ -1131,7 +1131,7 @@ $saveMiniappFeaturesSrc = between($panelSettings, 'save_miniapp_features', 'save
 check('T1 panel handler exists beside save_switches', $saveMiniappFeaturesSrc !== '');
 check('T1 panel file is guarded by require_auth', strpos($panelSettings, 'require_auth();') !== false);
 check('T1 handler checks CSRF', strpos($saveMiniappFeaturesSrc, 'csrf_check_post()') !== false);
-foreach (['toggle_service', 'edit_note', 'report_issue', 'delete_expired', 'change_link', 'ticket_status', 'channel_check', 'usertest', 'delete_service'] as $t1Key) {
+foreach (['toggle_service', 'edit_note', 'report_issue', 'delete_expired', 'change_link', 'ticket_status', 'channel_check', 'usertest', 'delete_service', 'auto_renew'] as $t1Key) {
     check('T1 handler allow-lists key ' . $t1Key, strpos($saveMiniappFeaturesSrc, "'" . $t1Key . "'") !== false);
 }
 check(
@@ -3780,6 +3780,11 @@ check('P2T6 bot plan price uses the shared formula', substr_count($index, 'autoE
 check('P2T6 bot inline discount blocks are gone from the wizard',
     strpos(between($index, "preg_match('/^autoexttime_(\\d+)_(\\w+)/'", "preg_match('/^autoextprice_([01])_(\\w+)/'"), '($planPriceValue * intval($user[\'pricediscount\'])) / 100') === false
     && strpos(between($index, "preg_match('/^autoextprod_(\\w+)_(\\w+)/'", "preg_match('/^autoextprice_([01])_(\\w+)/'"), '($specPrice * intval($user[\'pricediscount\'])) / 100') === false);
+
+// --- Plan 2 Task 7: auto_renew feature flag ---
+check('P2T7 auto_renew default false', strpos(between($miniapp, 'function mini_feature_defaults', 'function mini_feature_values'), "'auto_renew' => false") !== false);
+check('P2T7 auto_renew seed false', strpos(src($root . '/db/tables/setting.php'), "'auto_renew' => false") !== false);
+check('P2T7 panel defines auto_renew', strpos(src($root . '/panel/settings.php'), "'auto_renew' => ['default' => false") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

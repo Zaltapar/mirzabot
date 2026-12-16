@@ -132,6 +132,7 @@ $miniappFeatureDefinitions = [
     'channel_check' => ['default' => true, 'label' => 'Allow checking required-channel membership'],
     'usertest' => ['default' => true, 'label' => 'Allow creating a test subscription'],
     'delete_service' => ['default' => false, 'label' => 'Allow permanently deleting any own subscription (remaining days lost, no refund)'],
+    'auto_renew' => ['default' => false, 'label' => 'Allow auto-renew setup and management for subscriptions'],
 ];
 $miniappFeatureKeys = array_keys($miniappFeatureDefinitions);
 $miniappFeatureDefaults = [];
@@ -732,7 +733,7 @@ include __DIR__ . '/inc/layout_head.php';
                     </label>
                 </div>
             <?php endforeach; ?>
-            <span class="field-hint">delete_service is off by default. When on, users can permanently delete any of their own subscriptions; remaining days are lost and no refund is issued. It also covers expired subscriptions.</span>
+            <span class="field-hint">delete_service and auto_renew are off by default. delete_service lets users permanently delete any of their own subscriptions (remaining days are lost, no refund, expired included). auto_renew lets users set up and manage automatic renewal of their subscriptions.</span>
             <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save mini app features</button>
         </form>
     </div>
