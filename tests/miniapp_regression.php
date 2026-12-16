@@ -3845,7 +3845,19 @@ check('P2T9 set writes the spec through saveAutoExtendSpec only',
     && substr_count($miniapp, 'update("invoice", "auto_extend_spec"') === 1
     && strpos($offSrc, 'update("invoice", "auto_extend_spec"') !== false);
 check('P2T9 resolver prices via the shared helper', strpos($resolveSrc, 'autoExtendEffectivePrice(') !== false && strpos($resolveSrc, 'autoExtendCustomPriceFromPanel(') !== false);
-check('P2T9 set requires a boolean price policy and retries 0..2', strpos($setSrc, 'is_bool(') !== false && strpos($setSrc, 'renew_at_any_price') !== false && strpos($setSrc, '[0, 1, 2]') !== false);
+check('P2T9 set requires a boolean price policy', strpos($setSrc, 'is_bool(') !== false && strpos($setSrc, 'renew_at_any_price') !== false);
+// sanitize_recursive() (function.php:5177-5178) turns JSON integers into
+// strings, so the old is_int($retries) gate could never pass. The handler must
+// accept the canonical digit strings {0,1,2} (or real ints) and cast to int.
+check('P2T9 sanitizer stringifies JSON integers', filter_var(1, FILTER_SANITIZE_NUMBER_INT) === '1' && is_int(filter_var(1, FILTER_SANITIZE_NUMBER_INT)) === false);
+check('P2T9 set retries accepts canonical strings and casts them',
+    strpos($setSrc, 'ctype_digit($retriesRaw)') !== false
+    && strpos($setSrc, "['0', '1', '2']") !== false
+    && strpos($setSrc, 'in_array($retriesRaw, [0, 1, 2], true)') !== false
+    && strpos($setSrc, '(int) $retriesRaw') !== false
+    && strpos($setSrc, 'is_int($retries)') === false);
+check('P2T9 set sufficient uses the same rounded price', strpos($setSrc, "\$price = (int) round(\$resolved['price']);") !== false && strpos($setSrc, '$balance >= $price') !== false && strpos($setSrc, "\$balance >= \$resolved['price']") === false);
+check('P2T9 set re-read failure falls back to the saved spec', strpos($setSrc, '$fresh === []') !== false && strpos($setSrc, "'auto_extend' => '1'") !== false && strpos($setSrc, "'auto_extend_spec' => json_encode(") !== false);
 check('P2T9 both plan branches build one spec shape', substr_count($resolveSrc, "'code_product' =>") === 1 && strpos($resolveSrc, "'volume' => (int) \$row['Volume_constraint']") !== false && strpos($resolveSrc, "'days' => (int) \$row['Service_time']") !== false);
 check('P2T9 set writes through saveAutoExtendSpec and returns the set envelope', strpos($setSrc, 'saveAutoExtendSpec(') !== false && strpos($setSrc, "'sufficient' =>") !== false);
 check('P2T9 set claims an optional idempotency key', strpos($setSrc, 'mini_idempotency_claim(') !== false && strpos($setSrc, 'mini_idempotency_store(') !== false);

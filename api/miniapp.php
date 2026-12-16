@@ -2553,15 +2553,36 @@ function mini_auto_extend_set(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
     }
-    $retries = $data['retries'] ?? null;
-    if (!is_int($retries) || !in_array($retries, [0, 1, 2], true)) {
+    // sanitize_recursive() stringifies JSON integers, so retries arrives as
+    // "0"/"1"/"2" on the normal path: accept those canonical strings (and real
+    // ints from internal callers), then normalize to int for the spec.
+    $retriesRaw = $data['retries'] ?? null;
+    if (is_string($retriesRaw) && ctype_digit($retriesRaw) && in_array($retriesRaw, ['0', '1', '2'], true)) {
+        $retries = (int) $retriesRaw;
+    } elseif (is_int($retriesRaw) && in_array($retriesRaw, [0, 1, 2], true)) {
+        $retries = $retriesRaw;
+    } else {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
     }
-    saveAutoExtendSpec($resolved['invoiceId'], $resolved['spec'], (int) round($resolved['price']), $renewAtAnyPrice, $retries);
+    $price = (int) round($resolved['price']);
+    saveAutoExtendSpec($resolved['invoiceId'], $resolved['spec'], $price, $renewAtAnyPrice, $retries);
     $fresh = select("invoice", "*", "id_invoice", $resolved['invoiceId'], "select");
-    $fresh = is_array($fresh) ? $fresh : [];
+    if (!is_array($fresh) || $fresh === []) {
+        // The reservation is written even when the re-read fails: synthesize
+        // the saved row so a successful set never reports enabled:false.
+        $fallbackSpec = $resolved['spec'];
+        $fallbackSpec['price_lock'] = $renewAtAnyPrice ? 1 : 0;
+        $fallbackSpec['price'] = $price;
+        $fresh = [
+            'id_invoice' => $resolved['invoiceId'],
+            'auto_extend' => '1',
+            'auto_extend_spec' => json_encode($fallbackSpec, JSON_UNESCAPED_UNICODE),
+            'auto_extend_retries' => (string) $retries,
+            'auto_extend_attempts' => '0',
+        ];
+    }
     $dto = mini_auto_renew_dto($fresh, $resolved['panel'], $usercheck, $userId, $features, $labels);
     $balance = (int) ($usercheck['Balance'] ?? 0);
     $responseJson = json_encode([
@@ -2569,9 +2590,9 @@ function mini_auto_extend_set(array $data, string $method): void
         'msg' => 'Successful',
         'obj' => [
             'auto_renew' => $dto,
-            'price' => (int) round($resolved['price']),
+            'price' => $price,
             'balance' => $balance,
-            'sufficient' => $balance >= $resolved['price'],
+            'sufficient' => $balance >= $price,
         ],
     ]);
     if ($responseJson !== false) {
