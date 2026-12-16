@@ -3862,5 +3862,77 @@ check('P2T9 both plan branches build one spec shape', substr_count($resolveSrc, 
 check('P2T9 set writes through saveAutoExtendSpec and returns the set envelope', strpos($setSrc, 'saveAutoExtendSpec(') !== false && strpos($setSrc, "'sufficient' =>") !== false);
 check('P2T9 set claims an optional idempotency key', strpos($setSrc, 'mini_idempotency_claim(') !== false && strpos($setSrc, 'mini_idempotency_store(') !== false);
 
+// --- Plan 2 Task 10: frontend auto-renew lib (types, queries, actions, i18n) ---
+$p2t10Types = src($root . '/app-src/src/lib/types.ts');
+$p2t10Queries = src($root . '/app-src/src/lib/queries.ts');
+$p2t10Actions = src($root . '/app-src/src/lib/service-actions.ts');
+$p2t10I18n = src($root . '/app-src/src/lib/i18n.tsx');
+// Each TS name must exist: the DTO, its enums and the spec/preview/set shapes.
+foreach (['AutoRenewMode', 'AutoRenewReason', 'AutoRenewState', 'AutoRenewSpec', 'AutoRenewPreview', 'AutoRenewSetResult'] as $p2t10TypeName) {
+    check('P2T10 types.ts declares ' . $p2t10TypeName, strpos($p2t10Types, $p2t10TypeName) !== false);
+}
+// The service detail carries the panel id and the 17-field DTO; the flag is
+// on FeatureStatus so screens can gate the setup controls.
+$p2t10ServiceDetail = between($p2t10Types, 'export interface ServiceDetail', 'export interface FeatureStatus');
+$p2t10FeatureStatus = between($p2t10Types, 'export interface FeatureStatus', 'export interface ChannelCheck');
+check('P2T10 ServiceDetail carries auto_renew', strpos($p2t10ServiceDetail, 'auto_renew: AutoRenewState') !== false);
+check('P2T10 ServiceDetail carries panel_id', strpos($p2t10ServiceDetail, 'panel_id: string') !== false);
+check('P2T10 FeatureStatus carries auto_renew', strpos($p2t10FeatureStatus, 'auto_renew: boolean') !== false);
+// One call site per action in service-actions.ts (no duplicated literals).
+foreach (['auto_extend_preview', 'auto_extend_set', 'auto_extend_off'] as $p2t10ActionName) {
+    check(
+        'P2T10 service-actions.ts calls ' . $p2t10ActionName . ' exactly once',
+        substr_count($p2t10Actions, "'" . $p2t10ActionName . "'") === 1
+    );
+}
+check('P2T10 set uses a persistent idempotency key', strpos($p2t10Actions, "persistentIdempotencyKey('auto-renew-set'") !== false);
+check('P2T10 off uses a persistent idempotency key', strpos($p2t10Actions, "persistentIdempotencyKey('auto-renew-off'") !== false);
+check('P2T10 queries.ts exposes useAutoRenewPreview', strpos($p2t10Queries, 'useAutoRenewPreview') !== false);
+check('P2T10 queries.ts has the auto_renew_preview query key', strpos($p2t10Queries, "'auto_renew_preview'") !== false);
+// The shipped dictionaries are exactly {fa, en} (R-10: Task 12 adds none), so
+// every key must appear exactly twice: once per dictionary.
+check(
+    'P2T10 i18n ships exactly the fa and en dictionaries',
+    strpos($p2t10I18n, 'const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }') !== false
+);
+$p2t10I18nKeys = [
+    'service.autoRenewTitle',
+    'service.autoRenewCurrentSpec',
+    'service.autoRenewRetries',
+    'service.autoRenewWallet',
+    'service.autoRenewShortWallet',
+    'service.autoRenewOff',
+    'service.autoRenewOnToast',
+    'service.autoRenewOffToast',
+    'service.autoRenewSheetTitle',
+    'service.autoRenewStepSpec',
+    'service.autoRenewStepPolicy',
+    'service.autoRenewStepConfirm',
+    'service.autoRenewTabVolume',
+    'service.autoRenewTabPlans',
+    'service.autoRenewVolume',
+    'service.autoRenewDays',
+    'service.autoRenewBounds',
+    'service.autoRenewMonths',
+    'service.autoRenewPriceNow',
+    'service.autoRenewAnyPrice',
+    'service.autoRenewAnyPriceHint',
+    'service.autoRenewRetryBudget',
+    'service.autoRenewBack',
+    'service.autoRenewNext',
+    'service.autoRenewCancel',
+    'service.autoRenewEnable',
+    'service.autoRenewConfirmLine',
+    'service.autoRenewPolicyLine',
+    'service.autoRenewRetriesLine',
+    'service.autoRenewChargeNote',
+];
+foreach ($p2t10I18nKeys as $p2t10I18nKey) {
+    check(
+        'P2T10 i18n key ' . $p2t10I18nKey . ' appears in fa and en only',
+        substr_count($p2t10I18n, "'" . $p2t10I18nKey . "'") === 2
+    );
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

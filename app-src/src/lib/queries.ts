@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { action, type ActionParams } from './api'
+import { autoRenewSpecParams } from './service-actions'
 import type {
   AdminBalanceLogPage,
   AdminPage,
@@ -19,6 +20,8 @@ import type {
   AgentOverview,
   AgentPrices,
   AgentStats,
+  AutoRenewPreview,
+  AutoRenewSpec,
   Category,
   ChannelCheck,
   Country,
@@ -45,6 +48,8 @@ export const queryKeys = {
   featureStatus: ['feature_status'] as const,
   countries: ['countries'] as const,
   service: (username: string) => ['service', username] as const,
+  autoRenewPreview: (username: string, idInvoice: string, spec: string) =>
+    ['auto_renew_preview', username, idInvoice, spec] as const,
   extraOptions: (username: string) => ['extra_options', username] as const,
   categories: (countryId: string) => ['categories', countryId] as const,
   timeRanges: (countryId: string) => ['time_ranges', countryId] as const,
@@ -265,6 +270,31 @@ export function useService(username: string, enabled: boolean) {
   return useQuery({
     ...serviceQueryOptions(username),
     enabled: enabled && username.length > 0,
+  })
+}
+
+/**
+ * Price/sufficiency preview of a pending auto-renew spec. The spec is part of
+ * the key (serialized), so every field edit is a fresh read; the hook only
+ * runs with a complete spec and stays inert on the first sheet step.
+ */
+export function useAutoRenewPreview(
+  username: string,
+  idInvoice: string,
+  spec: AutoRenewSpec | null,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.autoRenewPreview(username, idInvoice, spec ? JSON.stringify(spec) : ''),
+    queryFn: async () =>
+      (await action<AutoRenewPreview>('auto_extend_preview', {
+        username,
+        id_invoice: idInvoice,
+        ...autoRenewSpecParams(spec as AutoRenewSpec),
+      })).obj,
+    enabled: enabled && username.length > 0 && idInvoice.length > 0 && spec !== null,
+    retry: false,
+    staleTime: 0,
   })
 }
 
