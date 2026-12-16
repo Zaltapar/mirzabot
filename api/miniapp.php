@@ -2418,31 +2418,53 @@ function mini_delete_expired(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Method invalid; must be POST", 'obj' => []]);
         return;
     }
-    $username = (string) ($data['username'] ?? '');
+    $username = mini_scalar_str($data, 'username');
     $invoice = mini_owns_service((string) $data['user_id'], $username);
     if (!$invoice) {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
         return;
     }
-    if (!in_array((string) ($invoice['Status'] ?? ''), ['end_of_time', 'end_of_volume'], true)) {
+    $features = mini_feature_values();
+    if (($features['delete_expired'] ?? false) !== true) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
+        return;
+    }
+    $norm = strtolower(trim((string) ($invoice['Status'] ?? '')));
+    if (!in_array($norm, ['end_of_time', 'end_of_volume'], true)) {
         echo json_encode(['status' => false, 'msg' => "Only expired services can be deleted", 'obj' => []]);
         return;
     }
     $panelName = (string) $invoice['Service_location'];
-    $res = $ManagePanel->RemoveUser($panelName, $username);
-    $removedPanel = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
-    $notFoundOnPanel = is_array($res) && (stripos((string) ($res['msg'] ?? ''), 'not found') !== false);
-    if (!$removedPanel && !$notFoundOnPanel) {
-        // Keep the local record so the user can retry; do not lie about deletion.
-        http_response_code(502);
-        echo json_encode(['status' => false, 'msg' => is_array($res) ? ($res['msg'] ?? 'Panel removal failed') : 'Panel removal failed', 'obj' => ['panel_removed' => false]]);
+    $siblings = liveSiblingInvoiceCount($pdo, $username, $panelName, (string) $invoice['id_invoice']);
+    if ($siblings === null) {
+        http_response_code(503);
+        echo json_encode(['status' => false, 'msg' => 'service_check_failed', 'obj' => []]);
         return;
     }
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ?");
-    $stmt->execute([$invoice['id_invoice']]);
+    if ($siblings > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'service_shared', 'obj' => []]);
+        return;
+    }
+    $res = $ManagePanel->RemoveUser($panelName, $username);
+    $outcome = panelRemovalOutcome($res);
+    if (!$outcome['proceed']) {
+        http_response_code(502);
+        $panelMsg = $outcome['msg'] !== '' ? $outcome['msg'] : 'Panel removal failed';
+        echo json_encode(['status' => false, 'msg' => $panelMsg, 'obj' => ['panel_removed' => false]]);
+        return;
+    }
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
+    $stmt->execute([$invoice['id_invoice'], (string) $data['user_id']]);
+    if ($stmt->rowCount() !== 1) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'Service changed; try again', 'obj' => []]);
+        return;
+    }
     bustPanelDataCache($panelName, $username);
-    echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => ['panel_removed' => $removedPanel]]);
+    echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => ['panel_removed' => $outcome['removed']]]);
 }
 
 function mini_delete_service(array $data, string $method): void
@@ -2464,22 +2486,7 @@ function mini_delete_service(array $data, string $method): void
         echo $idem['response'];
         return;
     }
-    $features = json_decode((string) ($setting['miniapp_features'] ?? ''), true);
-    if (!is_array($features)) {
-        $features = [];
-    }
-    $defaults = [
-        'toggle_service' => true,
-        'edit_note' => true,
-        'report_issue' => true,
-        'delete_expired' => true,
-        'change_link' => true,
-        'ticket_status' => true,
-        'channel_check' => true,
-        'usertest' => true,
-        'delete_service' => false,
-    ];
-    $features = array_merge($defaults, $features);
+    $features = mini_feature_values();
     if (($features['delete_service'] ?? false) !== true) {
         http_response_code(403);
         echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
@@ -2517,15 +2524,23 @@ function mini_delete_service(array $data, string $method): void
         return;
     }
     $panelName = (string) $invoice['Service_location'];
+    $siblings = liveSiblingInvoiceCount($pdo, $username, $panelName, $idInvoice);
+    if ($siblings === null) {
+        http_response_code(503);
+        echo json_encode(['status' => false, 'msg' => 'service_check_failed', 'obj' => []]);
+        return;
+    }
+    if ($siblings > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'service_shared', 'obj' => []]);
+        return;
+    }
     $res = $ManagePanel->RemoveUser($panelName, $username);
-    $removedPanel = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
-    $notFoundOnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), 'not found') !== false;
-    $status404OnPanel = is_array($res) && stripos((string) ($res['msg'] ?? ''), '404') !== false;
-    if (!$removedPanel && !$notFoundOnPanel && !$status404OnPanel) {
-        // Keep the local record so the user can retry; do not claim success.
+    $outcome = panelRemovalOutcome($res);
+    if (!$outcome['proceed']) {
         http_response_code(502);
-        $panelMsg = is_array($res) ? (string) ($res['msg'] ?? '') : '';
-        echo json_encode(['status' => false, 'msg' => $panelMsg !== '' ? $panelMsg : 'Panel removal failed', 'obj' => ['panel_removed' => false]]);
+        $panelMsg = $outcome['msg'] !== '' ? $outcome['msg'] : 'Panel removal failed';
+        echo json_encode(['status' => false, 'msg' => $panelMsg, 'obj' => ['panel_removed' => false]]);
         return;
     }
     $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
@@ -2536,7 +2551,7 @@ function mini_delete_service(array $data, string $method): void
         return;
     }
     bustPanelDataCache($panelName, $username);
-    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['panel_removed' => $removedPanel]]);
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['panel_removed' => $outcome['removed']]]);
     mini_idempotency_store($pdo, (string) $data['user_id'], 'delete_service', $idemKey, $responseJson);
     echo $responseJson;
 }
@@ -2573,6 +2588,22 @@ function mini_change_link(array $data, string $method): void
     ]);
 }
 
+function mini_feature_defaults(): array
+{
+    return [
+        'toggle_service' => true, 'edit_note' => true, 'report_issue' => true,
+        'delete_expired' => true, 'change_link' => true, 'ticket_status' => true,
+        'channel_check' => true, 'usertest' => true, 'delete_service' => false,
+    ];
+}
+
+function mini_feature_values(): array
+{
+    global $setting;
+    $stored = json_decode((string) ($setting['miniapp_features'] ?? ''), true);
+    return array_merge(mini_feature_defaults(), is_array($stored) ? $stored : []);
+}
+
 function mini_feature_status(array $data, string $method): void
 {
     global $setting, $usercheck, $usernamebot;
@@ -2580,23 +2611,7 @@ function mini_feature_status(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Method invalid; must be GET", 'obj' => []]);
         return;
     }
-    $raw = $setting['miniapp_features'] ?? '';
-    $features = json_decode((string) $raw, true);
-    if (!is_array($features)) {
-        $features = [];
-    }
-    $defaults = [
-        'toggle_service' => true,
-        'edit_note' => true,
-        'report_issue' => true,
-        'delete_expired' => true,
-        'change_link' => true,
-        'ticket_status' => true,
-        'channel_check' => true,
-        'usertest' => true,
-        'delete_service' => false,
-    ];
-    $features = array_merge($defaults, $features);
+    $features = mini_feature_values();
     $features['terms_required'] = strlen((string) ($setting['terms_text'] ?? '')) > 0;
     $features['terms_accepted'] = ((string) ($usercheck['terms_accepted'] ?? '0')) === '1';
     $features['test_account_available'] = ((int) ($usercheck['limit_usertest'] ?? 0)) > 0;

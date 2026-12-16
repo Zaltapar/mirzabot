@@ -6,6 +6,8 @@ type Translate = (key: TranslationKey) => string
 /** Maps typed API failures to user-facing dictionary strings. */
 export function apiErrorMessage(error: unknown, t: Translate): string {
   if (error instanceof ApiError) {
+    if (error.message === 'service_shared') return t('service.deleteShared')
+    if (error.message === 'service_check_failed') return t('service.deleteCheckFailed')
     switch (error.code) {
       case 'blocked':
         return t('errors.blocked')

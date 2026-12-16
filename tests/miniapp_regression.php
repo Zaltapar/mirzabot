@@ -943,8 +943,8 @@ if ($walletFn === '' || !function_exists('mini_agent_customer_id')) {
 }
 
 // --- Task 1: delete_service flag defaults + seed (fail-closed) ---
-check('delete_service default false fail-closed', strpos(between($miniapp,'function mini_feature_status','function mini_ticket_status'), "'delete_service' => false") !== false);
-check('delete_service merge order defaults-base', strpos($miniapp, 'array_merge($defaults, $features)') !== false);
+check('delete_service default false fail-closed', strpos(between($miniapp,'function mini_feature_defaults','function mini_feature_values'), "'delete_service' => false") !== false);
+check('delete_service merge order defaults-base', strpos($miniapp, 'array_merge(mini_feature_defaults(), is_array($stored) ? $stored : [])') !== false);
 check('delete_service seed false', strpos(src($root.'/db/tables/setting.php'), "'delete_service' => false") !== false);
 
 // --- Task 2: id_invoice in payloads + types (M3) ---
@@ -1005,9 +1005,10 @@ check(
 );
 check(
     'delete_service flag enforcement is 403 feature_disabled with Task 1 defaults merge',
-    strpos($deleteServiceSrc, "\$setting['miniapp_features']") !== false
-    && strpos($deleteServiceSrc, "'delete_service' => false") !== false
-    && strpos($deleteServiceSrc, 'array_merge($defaults, $features)') !== false
+    strpos($deleteServiceSrc, 'mini_feature_values()') !== false
+    && strpos($deleteServiceSrc, "\$setting['miniapp_features']") === false
+    && strpos($deleteServiceSrc, "'delete_service' => false") === false
+    && strpos($deleteServiceSrc, 'array_merge($defaults, $features)') === false
     && strpos($deleteServiceSrc, "(\$features['delete_service'] ?? false) !== true") !== false
     && strpos($deleteServiceSrc, "'feature_disabled'") !== false
     && strpos($deleteServiceSrc, 'http_response_code(403)') !== false
@@ -1057,14 +1058,18 @@ check(
     && strpos($deleteServiceSrc, 'Manualsale') === false
 );
 check(
-    'delete_service M4 proceed predicate is success OR not-found OR 404 in msg',
-    strpos($deleteServiceSrc, "!empty(\$res['status'])") !== false
-    && strpos($deleteServiceSrc, "\$res['status'] !== 'Unsuccessful'") !== false
-    && strpos($deleteServiceSrc, "\$res['status'] !== false") !== false
-    && strpos($deleteServiceSrc, "stripos((string) (\$res['msg'] ?? ''), 'not found') !== false") !== false
-    && strpos($deleteServiceSrc, "stripos((string) (\$res['msg'] ?? ''), '404') !== false") !== false
-    && strpos($deleteServiceSrc, '!$removedPanel && !$notFoundOnPanel && !$status404OnPanel') !== false
+    'delete_service and delete_expired use panelRemovalOutcome (success/not-found/404 proceed)',
+    strpos($deleteServiceSrc, 'panelRemovalOutcome(') !== false
+    && strpos(between($miniapp, 'function mini_delete_expired', 'function mini_delete_service'), 'panelRemovalOutcome(') !== false
 );
+eval(between($functions, 'function panelRemovalOutcome', 'function liveSiblingInvoiceCount'));
+check('panelRemovalOutcome proceeds on success', panelRemovalOutcome(['status' => true, 'msg' => 'ok'])['proceed'] === true);
+check('panelRemovalOutcome proceeds on not found', panelRemovalOutcome(['status' => 'Unsuccessful', 'msg' => 'User not found'])['proceed'] === true);
+check('panelRemovalOutcome proceeds on numeric 404 msg', panelRemovalOutcome(['status' => false, 'msg' => '404'])['proceed'] === true);
+check('panelRemovalOutcome refuses any other failure', panelRemovalOutcome(['status' => 'Unsuccessful', 'msg' => 'timeout'])['proceed'] === false);
+check('panelRemovalOutcome removed only on real success',
+    panelRemovalOutcome(['status' => true, 'msg' => 'ok'])['removed'] === true
+    && panelRemovalOutcome(['status' => 'Unsuccessful', 'msg' => 'User not found'])['removed'] === false);
 check(
     'delete_service panel failure is 502 panel_removed false with no DELETE before it',
     $dsRemovePos !== false && $ds502Pos !== false && $dsDeletePos !== false
@@ -1086,7 +1091,7 @@ check(
     'delete_service success envelope carries panel_removed',
     strpos($deleteServiceSrc, "'status' => true") !== false
     && strpos($deleteServiceSrc, "'Successful'") !== false
-    && strpos($deleteServiceSrc, "'panel_removed' => \$removedPanel") !== false
+    && strpos($deleteServiceSrc, "'panel_removed' => \$outcome['removed']") !== false
 );
 $driverMsgShapes = [
     'Hiddify' => 'user not found on panel',
@@ -3442,6 +3447,92 @@ check('P2T1 sibling returns null on query error',
 require_once $root . '/panels/PanelMigrator.php';
 check('P2T1 sibling default matches PanelMigrator::CLAIM_TTL', 600 === PanelMigrator::CLAIM_TTL);
 
+// --- Plan 2 Task 2: delete_expired hardening + shared-panel refusal ---
+$deleteExpiredSrc = between($miniapp, 'function mini_delete_expired', 'function mini_delete_service');
+$featureStatusSrc = between($miniapp, 'function mini_feature_status', 'function mini_ticket_status');
+$deMethodPos = strpos($deleteExpiredSrc, 'if ($method !== "POST")');
+$deOwnsPos = strpos($deleteExpiredSrc, 'mini_owns_service(');
+$deFlagPos = strpos($deleteExpiredSrc, 'mini_feature_values()');
+$deStatusPos = strpos($deleteExpiredSrc, 'strtolower(trim(');
+$deSiblingPos = strpos($deleteExpiredSrc, 'liveSiblingInvoiceCount(');
+$deRemovePos = strpos($deleteExpiredSrc, '$ManagePanel->RemoveUser(');
+$deDeletePos = strpos($deleteExpiredSrc, 'DELETE FROM invoice');
+$deBustPos = strpos($deleteExpiredSrc, 'bustPanelDataCache(');
+$deSuccessEchoPos = strpos($deleteExpiredSrc, "'status' => true");
+check(
+    'P2T2 delete_expired check order method -> ownership -> flag -> status -> sibling -> panel -> local delete',
+    $deMethodPos !== false && $deOwnsPos !== false && $deFlagPos !== false && $deStatusPos !== false
+    && $deSiblingPos !== false && $deRemovePos !== false && $deDeletePos !== false
+    && $deMethodPos < $deOwnsPos && $deOwnsPos < $deFlagPos && $deFlagPos < $deStatusPos
+    && $deStatusPos < $deSiblingPos && $deSiblingPos < $deRemovePos && $deRemovePos < $deDeletePos
+);
+$deFlagSlice = between($deleteExpiredSrc, 'mini_feature_values()', '$norm = strtolower');
+check(
+    'P2T2 delete_expired flag gate uses merged values, only literal true enabled, 403 feature_disabled',
+    $deFlagSlice !== ''
+    && strpos($deFlagSlice, "(\$features['delete_expired'] ?? false) !== true") !== false
+    && strpos($deFlagSlice, "'feature_disabled'") !== false
+    && strpos($deFlagSlice, 'http_response_code(403)') !== false
+);
+check(
+    'P2T2 delete_expired normalizes status before the expired-only check',
+    $deStatusPos !== false && strpos($deleteExpiredSrc, "['end_of_time', 'end_of_volume']") !== false
+    && $deStatusPos < strpos($deleteExpiredSrc, "['end_of_time', 'end_of_volume']")
+);
+check(
+    'P2T2 delete_expired sibling refusal 409 service_shared / 503 service_check_failed before RemoveUser',
+    $deSiblingPos !== false && $deRemovePos !== false && $deSiblingPos < $deRemovePos
+    && strpos($deleteExpiredSrc, "'service_shared'") !== false
+    && strpos($deleteExpiredSrc, "'service_check_failed'") !== false
+    && strpos($deleteExpiredSrc, 'http_response_code(409)') !== false
+    && strpos($deleteExpiredSrc, 'http_response_code(503)') !== false
+);
+check(
+    'P2T2 delete_expired owner-pinned DELETE id_invoice + id_user, rowCount 409, no bare id-only DELETE',
+    strpos($deleteExpiredSrc, 'DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?') !== false
+    && strpos($deleteExpiredSrc, "\$stmt->rowCount() !== 1") !== false
+    && strpos($deleteExpiredSrc, 'http_response_code(409)') !== false
+    && strpos($deleteExpiredSrc, 'DELETE FROM invoice WHERE id_invoice = ?"') === false
+);
+check(
+    'P2T2 delete_expired BC20 delete < cache-bust < success echo',
+    $deDeletePos !== false && $deBustPos !== false && $deSuccessEchoPos !== false
+    && $deDeletePos < $deBustPos && $deBustPos < $deSuccessEchoPos
+);
+check(
+    'P2T2 delete_service sibling refusal before RemoveUser with 409/503 envelopes',
+    strpos($deleteServiceSrc, 'liveSiblingInvoiceCount(') !== false
+    && strpos($deleteServiceSrc, 'liveSiblingInvoiceCount(') < $dsRemovePos
+    && strpos($deleteServiceSrc, "'service_shared'") !== false
+    && strpos($deleteServiceSrc, "'service_check_failed'") !== false
+);
+check(
+    'P2T2 delete_service resolves panel name before the sibling check (R-01)',
+    strpos($deleteServiceSrc, "\$panelName = (string) \$invoice['Service_location'];") !== false
+    && strpos($deleteServiceSrc, "\$panelName = (string) \$invoice['Service_location'];") < strpos($deleteServiceSrc, 'liveSiblingInvoiceCount(')
+);
+check(
+    'P2T2 feature defaults shared by status and both delete handlers',
+    substr_count($miniapp, 'function mini_feature_defaults(') === 1
+    && strpos($featureStatusSrc, 'mini_feature_values()') !== false
+    && strpos($deleteExpiredSrc, 'mini_feature_values()') !== false
+    && strpos($deleteServiceSrc, 'mini_feature_values()') !== false
+);
+$i18nT2 = src($root . '/app-src/src/lib/i18n.tsx');
+$errorMessageT2 = src($root . '/app-src/src/lib/error-message.ts');
+check(
+    'P2T2 frontend copy for shared-panel and check-failed in fa+en',
+    substr_count($i18nT2, "'service.deleteShared'") === 2
+    && substr_count($i18nT2, "'service.deleteCheckFailed'") === 2
+);
+check(
+    'P2T2 frontend maps service_shared / service_check_failed API messages',
+    strpos($errorMessageT2, "error.message === 'service_shared'") !== false
+    && strpos($errorMessageT2, "t('service.deleteShared')") !== false
+    && strpos($errorMessageT2, "error.message === 'service_check_failed'") !== false
+    && strpos($errorMessageT2, "t('service.deleteCheckFailed')") !== false
+);
+
 // --- Task 20: cross-cutting regression sweep over Tasks 1-19 ---
 // Frozen Phase 1 sets (plan action table). R10 ruled idempotency set = every
 // POST mutation (Tasks 3, 9, 10, 11, 12, 13, 14 frozen payloads all carry
@@ -3573,7 +3664,7 @@ $t20T1Keys = [];
 if (preg_match_all("/'([a-z_]+)'\\s*=>\\s*\\['default'/", $t20T1DefsSrc, $t20T1Matches)) {
     $t20T1Keys = $t20T1Matches[1];
 }
-$t20DefaultsInner20 = between($t20SliceFor('mini_feature_status'), '$defaults = [', '];');
+$t20DefaultsInner20 = between($t20SliceFor('mini_feature_defaults'), 'return [', '];');
 $t20DefaultKeys = [];
 if (preg_match_all("/'([a-z_]+)'\\s*=>/", $t20DefaultsInner20, $t20DefaultMatches)) {
     $t20DefaultKeys = $t20DefaultMatches[1];
