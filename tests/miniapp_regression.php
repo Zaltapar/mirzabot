@@ -2115,7 +2115,7 @@ check(
 );
 check(
     'Task11 admin_service_detail explicit columns incl Volume/Service_time, scalar non-empty id_invoice 422 (varchar token id, not int), 404 not_found, detail DTO builder',
-    strpos($serviceDetailSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
+    strpos($serviceDetailSrc, 'SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time, auto_extend, auto_extend_spec, auto_extend_retries, auto_extend_attempts, auto_extend_last_attempt FROM invoice WHERE id_invoice = :id_invoice LIMIT 1') !== false
     && strpos($serviceDetailSrc, 'SELECT * FROM invoice') === false
     && strpos($serviceDetailSrc, "\$idInvoice = trim(mini_scalar_str(\$data, 'id_invoice'));") !== false
     && strpos($serviceDetailSrc, "if (\$idInvoice === '')") !== false
@@ -4089,6 +4089,54 @@ check(
     && strpos($p2t12Detail, 'auto_renew: state') !== false
     && strpos($p2t12Detail, 'queryKeys.userInfo') !== false
 );
+
+// --- Plan 2 Task 13: admin service detail read-only auto-renew section ---
+// The admin DTO is a separate allow-list from the user-facing one: it must
+// expose the stored auto-renew state without any panel secret.
+$p2t13AdminDto = between($miniapp, 'function mini_admin_service_detail_dto', 'function mini_admin_services_list');
+$p2t13AdminDetailSrc = between($miniapp, 'function mini_admin_service_detail(', 'function mini_admin_service_extend');
+check('P2T13 admin detail DTO builds the auto_extend allow-list', strpos($p2t13AdminDto, "\$dto['auto_extend'] = [") !== false);
+foreach (['enabled', 'volume_gb', 'days', 'product_id', 'product_name', 'price', 'renew_at_any_price', 'retries', 'attempts', 'last_attempt_at'] as $p2t13Field) {
+    check('P2T13 DTO emits ' . $p2t13Field, strpos($p2t13AdminDto, "'" . $p2t13Field . "' =>") !== false);
+}
+check('P2T13 DTO retries use the shared limit', strpos($p2t13AdminDto, 'autoExtendRetryLimit(') !== false);
+check('P2T13 DTO has no secret fields', strpos($p2t13AdminDto, "'token'") === false && strpos($p2t13AdminDto, "'url_panel'") === false && strpos($p2t13AdminDto, "'password_panel'") === false);
+// R-08: the detail SELECT must carry the auto-extend columns or the DTO
+// would always read defaults and the section would be disabled/empty.
+$p2t13Select = between($p2t13AdminDetailSrc, 'SELECT ', ' FROM invoice');
+foreach (['auto_extend,', 'auto_extend_spec', 'auto_extend_retries', 'auto_extend_attempts', 'auto_extend_last_attempt'] as $p2t13Column) {
+    check('P2T13 admin detail SELECT reads ' . rtrim($p2t13Column, ','), $p2t13Select !== '' && strpos($p2t13Select, $p2t13Column) !== false);
+}
+$p2t13Types = src($root . '/app-src/src/lib/types.ts');
+$p2t13DetailType = between($p2t13Types, 'export interface AdminServiceDetail', 'export interface AdminRemoveRequestSummary');
+check('P2T13 AdminServiceDetail carries auto_extend', strpos($p2t13DetailType, 'auto_extend:') !== false);
+$p2t13Component = src($root . '/app-src/src/components/admin/admin-service-detail.tsx');
+check('P2T13 admin detail renders the auto_extend section', strpos($p2t13Component, 'detail.data.auto_extend') !== false && strpos($p2t13Component, 'Badge') !== false);
+// The shipped dictionaries are exactly {fa, en}: every admin key appears
+// exactly twice, once per dictionary.
+$p2t13I18n = src($root . '/app-src/src/lib/i18n.tsx');
+$p2t13I18nKeys = [
+    'admin.autoRenewTitle',
+    'admin.autoRenewEnabled',
+    'admin.autoRenewDisabled',
+    'admin.autoRenewSpec',
+    'admin.autoRenewVolume',
+    'admin.autoRenewDays',
+    'admin.autoRenewProduct',
+    'admin.autoRenewPrice',
+    'admin.autoRenewPricePolicy',
+    'admin.autoRenewAnyPrice',
+    'admin.autoRenewCurrentPriceOnly',
+    'admin.autoRenewRetries',
+    'admin.autoRenewAttempts',
+    'admin.autoRenewLastAttempt',
+];
+foreach ($p2t13I18nKeys as $p2t13I18nKey) {
+    check(
+        'P2T13 i18n key ' . $p2t13I18nKey . ' appears in fa and en only',
+        substr_count($p2t13I18n, "'" . $p2t13I18nKey . "'") === 2
+    );
+}
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

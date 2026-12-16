@@ -595,9 +595,29 @@ export interface AdminServiceSummary {
   note: string
 }
 
+/**
+ * Read-only auto-renew state on the admin service detail: an explicit
+ * allow-list mirror of mini_admin_service_detail_dto() (no panel secrets).
+ */
+export interface AdminServiceAutoExtend {
+  enabled: boolean
+  spec: {
+    volume_gb: number | null
+    days: number | null
+    product_id: string
+    product_name: string
+    price: number | null
+    renew_at_any_price: boolean
+  }
+  retries: number
+  attempts: number
+  last_attempt_at: number
+}
+
 export interface AdminServiceDetail extends AdminServiceSummary {
   volume: string
   service_time: string
+  auto_extend: AdminServiceAutoExtend
 }
 
 export interface AdminRemoveRequestSummary {

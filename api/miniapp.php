@@ -5134,6 +5134,23 @@ function mini_admin_service_detail_dto(array $row): array
     $dto = mini_admin_service_summary($row);
     $dto['volume'] = (string) ($row['Volume'] ?? '');
     $dto['service_time'] = (string) ($row['Service_time'] ?? '');
+    // Read-only auto-renew state: display fields only, never panel credentials.
+    $spec = json_decode((string) ($row['auto_extend_spec'] ?? ''), true);
+    $spec = is_array($spec) ? $spec : [];
+    $dto['auto_extend'] = [
+        'enabled' => (string) ($row['auto_extend'] ?? '0') === '1',
+        'spec' => [
+            'volume_gb' => isset($spec['volume']) ? (int) $spec['volume'] : null,
+            'days' => isset($spec['days']) ? (int) $spec['days'] : null,
+            'product_id' => (string) ($spec['code_product'] ?? ''),
+            'product_name' => (string) ($spec['name_product'] ?? ''),
+            'price' => isset($spec['price']) ? (int) $spec['price'] : null,
+            'renew_at_any_price' => !isset($spec['price_lock']) || (int) $spec['price_lock'] === 1,
+        ],
+        'retries' => autoExtendRetryLimit($row),
+        'attempts' => (int) ($row['auto_extend_attempts'] ?? 0),
+        'last_attempt_at' => (int) ($row['auto_extend_last_attempt'] ?? 0),
+    ];
     return $dto;
 }
 
@@ -5239,7 +5256,8 @@ function mini_admin_service_detail(array $data, string $method): void
         return;
     }
 
-    $stmt = $pdo->prepare('SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
+    // R-08: the auto-extend columns feed the read-only DTO section.
+    $stmt = $pdo->prepare('SELECT id_invoice, username, id_user, Status, Service_location, name_product, price_product, time_sell, note, Volume, Service_time, auto_extend, auto_extend_spec, auto_extend_retries, auto_extend_attempts, auto_extend_last_attempt FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
     $stmt->bindValue(':id_invoice', $idInvoice, PDO::PARAM_STR);
     $stmt->execute();
     $row = $stmt->fetch(PDO::FETCH_ASSOC);

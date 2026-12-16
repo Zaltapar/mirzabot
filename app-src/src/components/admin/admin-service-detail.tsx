@@ -9,7 +9,7 @@ import {
   adminServiceRemove,
   adminServiceRemoveRefund,
 } from '../../lib/admin-actions'
-import { formatHistoryDate } from '../../lib/dates'
+import { formatHistoryDate, formatUnixDate } from '../../lib/dates'
 import { apiErrorMessage } from '../../lib/error-message'
 import { formatToman, parseIntegerInput } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
@@ -17,6 +17,7 @@ import { clearIdempotencyKey, persistentIdempotencyKey } from '../../lib/idempot
 import { queryKeys, useAdminServiceDetail } from '../../lib/queries'
 import { statusLabelKey } from '../../lib/status'
 import { haptic } from '../../lib/telegram'
+import type { AdminServiceAutoExtend } from '../../lib/types'
 import { Amount } from '../ui/amount'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -66,6 +67,52 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <span className="min-w-0 truncate text-end font-medium">{children}</span>
     </div>
+  )
+}
+
+/**
+ * Read-only auto-renew state of the service. Display only: this section has
+ * no mutation controls (admin mutations are out of scope in this phase).
+ */
+function AutoRenewSection({ state }: { state: AdminServiceAutoExtend }) {
+  const { t, lang } = useI18n()
+  return (
+    <>
+      <p className="mt-4 mb-2 text-xs font-medium text-muted-foreground">
+        {t('admin.autoRenewTitle')}
+      </p>
+      <InfoRow label={t('admin.autoRenewSpec')}>
+        <Badge variant={state.enabled ? 'success' : 'muted'}>
+          {state.enabled ? t('admin.autoRenewEnabled') : t('admin.autoRenewDisabled')}
+        </Badge>
+      </InfoRow>
+      <InfoRow label={t('admin.autoRenewVolume')}>
+        <bdi dir="ltr">{state.spec.volume_gb ?? '—'}</bdi>
+      </InfoRow>
+      <InfoRow label={t('admin.autoRenewDays')}>
+        <bdi dir="ltr">{state.spec.days ?? '—'}</bdi>
+      </InfoRow>
+      <InfoRow label={t('admin.autoRenewProduct')}>
+        {state.spec.product_name || state.spec.product_id || '—'}
+      </InfoRow>
+      <InfoRow label={t('admin.autoRenewPrice')}>
+        {state.spec.price !== null ? <Amount value={state.spec.price} /> : '—'}
+      </InfoRow>
+      <InfoRow label={t('admin.autoRenewPricePolicy')}>
+        {state.spec.renew_at_any_price
+          ? t('admin.autoRenewAnyPrice')
+          : t('admin.autoRenewCurrentPriceOnly')}
+      </InfoRow>
+      <InfoRow label={t('admin.autoRenewRetries')}>
+        <bdi dir="ltr">{state.retries}</bdi>
+      </InfoRow>
+      <InfoRow label={t('admin.autoRenewAttempts')}>
+        <bdi dir="ltr">{state.attempts}</bdi>
+      </InfoRow>
+      <InfoRow label={t('admin.autoRenewLastAttempt')}>
+        {formatUnixDate(state.last_attempt_at, lang) || '—'}
+      </InfoRow>
+    </>
   )
 }
 
@@ -262,6 +309,8 @@ export function AdminServiceDetailSheet({
             <bdi dir="ltr">{detail.data.service_time || '—'}</bdi>
           </InfoRow>
           <InfoRow label={t('service.note')}>{detail.data.note || '—'}</InfoRow>
+
+          <AutoRenewSection state={detail.data.auto_extend} />
 
           <p className="mt-4 mb-2 text-xs font-medium text-muted-foreground">
             {t('service.moreActions')}
