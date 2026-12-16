@@ -326,9 +326,67 @@ function mini_invoices(array $data, string $method): void
     ]);
 }
 
+/**
+ * Auto-renew state for the mini app service detail, as an explicit
+ * allow-list: no panel credentials, tokens or URLs ever reach the client.
+ * $userId is part of the contract so callers pass the authenticated user id
+ * explicitly; the DTO itself reads only the given invoice/panel/user rows.
+ */
+function mini_auto_renew_dto(array $invoice, ?array $panel, array $usercheck, string $userId, array $features, array $labels = []): array
+{
+    global $pdo;
+    $spec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
+    $spec = is_array($spec) ? $spec : [];
+    $enabled = (string) ($invoice['auto_extend'] ?? '0') === '1';
+    $reason = autoExtendUnsupportedReason($invoice, $panel, $labels);
+    $reason = in_array($reason, ['unsupported_type', 'extend_off', 'test_service'], true) ? $reason : null;
+    $code = trim((string) ($spec['code_product'] ?? ''));
+    $isCustomCode = in_array($code, ['customvolume', 'custom_volume'], true);
+    // Mode mirrors the cron's resolution order (autoExtendResolveProduct): a
+    // resolvable stored product wins, then stored volume/days. When the stored
+    // product no longer resolves the cron falls back to volume/days, so the
+    // product mode reported here is an approximation for that edge case.
+    $agent = (string) ($usercheck['agent'] ?? 'f');
+    $panelName = (string) ($panel['name_panel'] ?? '');
+    $codeResolves = false;
+    if ($code !== '' && !$isCustomCode && $panelName !== '') {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM product WHERE code_product = ? AND (Location = ? OR Location = '/all') AND (agent = ? OR agent = 'all') AND one_buy_status != '1' AND status_product != 'disable'");
+        $stmt->execute([$code, $panelName, $agent]);
+        $codeResolves = (int) $stmt->fetchColumn() > 0;
+    }
+    if ($codeResolves) {
+        $mode = 'product';
+    } elseif (isset($spec['volume'])) {
+        $mode = 'volume_days';
+    } elseif ($code !== '' && !$isCustomCode) {
+        $mode = 'product'; // approximation: the cron may fall back to volume/days
+    } else {
+        $mode = null;
+    }
+    return [
+        'flag' => ($features['auto_renew'] ?? false) === true,
+        'eligible' => $reason === null,
+        'reason' => $reason,
+        'enabled' => $enabled,
+        'mode' => $mode,
+        'custom_volume' => autoExtendCustomVolumeService($invoice, $labels),
+        'volume_gb' => isset($spec['volume']) ? (int) $spec['volume'] : null,
+        'days' => isset($spec['days']) ? (int) $spec['days'] : null,
+        'product_id' => isset($spec['code_product']) ? (string) $spec['code_product'] : null,
+        'product_name' => isset($spec['name_product']) ? (string) $spec['name_product'] : null,
+        'price' => isset($spec['price']) ? (int) $spec['price'] : null,
+        'renew_at_any_price' => !isset($spec['price_lock']) || (int) $spec['price_lock'] === 1,
+        'retries' => autoExtendRetryLimit($invoice),
+        'attempts' => (int) ($invoice['auto_extend_attempts'] ?? 0),
+        'last_attempt_at' => (int) ($invoice['auto_extend_last_attempt'] ?? 0),
+        'max_retries' => AUTOEXTEND_MAX_RETRIES,
+        'default_retries' => AUTOEXTEND_DEFAULT_RETRIES,
+    ];
+}
+
 function mini_service(array $data, string $method): void
 {
-    global $pdo, $textbotlang, $ManagePanel;
+    global $pdo, $textbotlang, $ManagePanel, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -338,6 +396,7 @@ function mini_service(array $data, string $method): void
         return;
     }
     $user_id = $data['user_id'];
+    $features = mini_feature_values();
     $username = mini_scalar_str($data, 'username');
     $stmt = $pdo->prepare("SELECT * FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') AND username = :username");
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_INT);
@@ -436,6 +495,8 @@ function mini_service(array $data, string $method): void
                 'expiration_time' => $expirationDate,
                 'last_subscription_update' => $lastupdate,
                 'online_at' => $lastonline,
+                'panel_id' => (string) $panel['code_panel'],
+                'auto_renew' => mini_auto_renew_dto($invoice, $panel, $usercheck, (string) $data['user_id'], $features, $textbotlang),
                 'service_output' => $config
             ),
         ]);

@@ -3786,5 +3786,25 @@ check('P2T7 auto_renew default false', strpos(between($miniapp, 'function mini_f
 check('P2T7 auto_renew seed false', strpos(src($root . '/db/tables/setting.php'), "'auto_renew' => false") !== false);
 check('P2T7 panel defines auto_renew', strpos(src($root . '/panel/settings.php'), "'auto_renew' => ['default' => false") !== false);
 
+// --- Plan 2 Task 8: mini_service auto-renew DTO ---
+$autoRenewDtoSrc = between($miniapp, 'function mini_auto_renew_dto', 'function mini_service');
+$serviceFnSrc = between($miniapp, 'function mini_service', 'function mini_user_info');
+$servicePayloadSrc = between($serviceFnSrc, "'obj' => array(", "'service_output' => \$config");
+check('P2T8 DTO signature is explicit', strpos($miniapp, 'function mini_auto_renew_dto(array $invoice, ?array $panel, array $usercheck, string $userId, array $features, array $labels = []): array') !== false);
+check('P2T8 DTO never reads the user id from globals or $data', strpos($autoRenewDtoSrc, 'global $usercheck') === false && strpos($autoRenewDtoSrc, "\$data['user_id']") === false);
+foreach (['flag', 'eligible', 'reason', 'enabled', 'mode', 'custom_volume', 'volume_gb', 'days', 'product_id', 'product_name', 'price', 'renew_at_any_price', 'retries', 'attempts', 'last_attempt_at', 'max_retries', 'default_retries'] as $p2DtoKey) {
+    check('P2T8 DTO emits ' . $p2DtoKey, strpos($autoRenewDtoSrc, "'" . $p2DtoKey . "' =>") !== false);
+}
+check('P2T8 DTO has no secret fields', strpos($autoRenewDtoSrc, "'token'") === false && strpos($autoRenewDtoSrc, "'url_panel'") === false && strpos($autoRenewDtoSrc, "'password_panel'") === false);
+check('P2T8 DTO reason enum excludes panel_missing/status',
+    strpos($autoRenewDtoSrc, "in_array(\$reason, ['unsupported_type', 'extend_off', 'test_service'], true)") !== false);
+check('P2T8 DTO mode follows the cron resolution order',
+    strpos($autoRenewDtoSrc, 'code_product') !== false
+    && strpos($autoRenewDtoSrc, "isset(\$spec['volume'])") !== false
+    && strpos($autoRenewDtoSrc, '$mode = ') !== false);
+check('P2T8 DTO custom_volume uses the shared detector', strpos($autoRenewDtoSrc, 'autoExtendCustomVolumeService(') !== false);
+check('P2T8 DTO retries use the shared limit', strpos($autoRenewDtoSrc, 'autoExtendRetryLimit($invoice)') !== false);
+check('P2T8 service payload exposes panel_id and auto_renew', strpos($servicePayloadSrc, "'panel_id' =>") !== false && strpos($servicePayloadSrc, "'auto_renew' => mini_auto_renew_dto(") !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
