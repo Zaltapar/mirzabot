@@ -4022,5 +4022,73 @@ check(
     && preg_match('/disabled=\{[^}]*sufficient/', $p2t11Sheet) === 0
 );
 
+// --- Plan 2 Task 12: service-detail auto-renew card + switch/summary/off flow ---
+$p2t12CardPath = $root . '/app-src/src/components/service/auto-renew-card.tsx';
+$p2t12Card = src($p2t12CardPath);
+$p2t12Detail = src($root . '/app-src/src/screens/service-detail.tsx');
+check('P2T12 card file exists', file_exists($p2t12CardPath));
+check(
+    'P2T12 card exports AutoRenewCard with the brief props',
+    strpos($p2t12Card, 'export function AutoRenewCard(') !== false
+    && strpos($p2t12Card, 'state: AutoRenewState') !== false
+    && strpos($p2t12Card, 'balance: number') !== false
+    && strpos($p2t12Card, 'offPending: boolean') !== false
+    && strpos($p2t12Card, 'onEnable: () => void') !== false
+    && strpos($p2t12Card, 'onEdit: () => void') !== false
+    && strpos($p2t12Card, 'onDisable: () => void') !== false
+);
+// BC8: the card renders whenever the DTO says enabled (even with the flag
+// off) or when setup is allowed; Off stays reachable for an enabled service.
+check(
+    'P2T12 screen gate renders enabled-any-flag or flag-and-eligible',
+    strpos($p2t12Detail, 'data.auto_renew?.enabled || (data.auto_renew?.flag && data.auto_renew?.eligible)') !== false
+);
+check('P2T12 screen loads the wallet for the card', strpos($p2t12Detail, 'useUserInfo(ready)') !== false);
+// BC16: the switch never writes the on direction - it opens the setup sheet;
+// the off direction calls the off mutation immediately (bot parity).
+check(
+    'P2T12 switch opens the sheet when checked and disables when unchecked',
+    preg_match('/onCheckedChange=\{\(next\) => \{.*?if \(next\) onEnable\(\).*?else onDisable\(\)/s', $p2t12Card) === 1
+);
+// BC16/BC8: the summary row is the only edit entry and exists only when the
+// flag is on and the service is eligible.
+check(
+    'P2T12 summary row opens the sheet only when flag and eligible',
+    strpos($p2t12Card, 'const canSetup = state.flag && state.eligible') !== false
+    && preg_match('/\{canSetup \? \(\s*<button\b[^>]*onClick=\{onEdit\}/s', $p2t12Card) === 1
+);
+// BC8: with the flag off (or an ineligible service) the card exposes only an
+// Off control and no setup entry.
+check(
+    'P2T12 card exposes only Off without setup',
+    preg_match("/\\) : \\(\\s*<Button\\b[^>]*onClick=\\{onDisable\\}[^>]*>\\s*\\{t\\('service\\.autoRenewOff'\\)\\}/s", $p2t12Card) === 1
+);
+$p2t12Off = between($p2t12Detail, 'const autoRenewOff = useMutation({', 'const report = useMutation({');
+check(
+    'P2T12 off mutation calls disableAutoRenew with the invoice fallback',
+    strpos($p2t12Off, 'disableAutoRenew(username, invoice?.id_invoice ?? data?.id_invoice)') !== false
+);
+check(
+    'P2T12 off mutation toasts and invalidates service + user info',
+    strpos($p2t12Off, "t('service.autoRenewOffToast')") !== false
+    && strpos($p2t12Off, 'queryKeys.service(username)') !== false
+    && strpos($p2t12Off, 'queryKeys.userInfo') !== false
+    && strpos($p2t12Off, 'showError') !== false
+);
+// Ruling (Task 12 hand-off): the sheet initializes state once, so it is
+// conditionally mounted (unmounted while closed): every reopen starts at step 1
+// from the fresh DTO and a closed sheet runs no queries.
+check(
+    'P2T12 sheet is mounted only while open with panel id and DTO prefill',
+    substr_count($p2t12Detail, '<AutoRenewSheet') === 1
+    && preg_match('/autoRenewOpen && data \? \(\s*<AutoRenewSheet\b.*?panelId=\{data\.panel_id\}.*?initial=\{data\.auto_renew\}/s', $p2t12Detail) === 1
+);
+check(
+    'P2T12 saved state updates the service query, toasts and invalidates the wallet',
+    strpos($p2t12Detail, "t('service.autoRenewOnToast')") !== false
+    && strpos($p2t12Detail, 'auto_renew: state') !== false
+    && strpos($p2t12Detail, 'queryKeys.userInfo') !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
