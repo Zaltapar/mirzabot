@@ -1014,6 +1014,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         } else {
             $namestatus = $textbotlang['users']['status']['btnTurnOn'];
         }
+        // A waiting cancel/refund request hides direct delete; a decided one
+        // no longer blocks it. The broad count is the cheap cached pre-check;
+        // the waiting count is authoritative (same SQL as the confirm handler).
+        $pendingCancelRequest = select("cancel_service", "*", "username", $nameloc['username'], "count");
+        if ($pendingCancelRequest != 0) {
+            $waitStmt = $pdo->prepare("SELECT COUNT(*) FROM cancel_service WHERE username = ? AND status = 'waiting'");
+            $waitStmt->execute([(string) $nameloc['username']]);
+            $pendingCancelRequest = (int) $waitStmt->fetchColumn();
+        }
         $keyboarddate = array(
             'updateinfo' => array(
                 'text' => $textbotlang['keyboard']['refreshInfo'],
@@ -1048,6 +1057,10 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             'removeservice' => array(
                 'text' => $textbotlang['users']['status']['removeservice'],
                 'callback_data' => "removeserviceuser_"
+            ),
+            'deleteservice' => array(
+                'text' => $textbotlang['keyboard']['deleteService'],
+                'callback_data' => 'removeauto-'
             ),
             'changenameconfig' => array(
                 'text' => $textbotlang['users']['status']['btnEditNote'],
@@ -1139,6 +1152,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             unset($keyboarddate['Extra_time']);
         if ($marzbanstatusextra == "offextra")
             unset($keyboarddate['Extra_volume']);
+        if ($pendingCancelRequest != 0) unset($keyboarddate['deleteservice']);
         $favoriteRow = null;
         $favoriteServiceAction = favoriteActionValue($from_id, 'service');
         if ($favoriteServiceAction !== null && isset($keyboarddate[$favoriteServiceAction])) {

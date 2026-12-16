@@ -3739,5 +3739,17 @@ foreach (['fa', 'en', 'ru', 'zh'] as $p2LangFile) {
     }
 }
 
+// --- Plan 2 Task 4: bot delete entry on the active keyboard ---
+$activeKeyboardSrc = between($index, '$pendingCancelRequest = select(', '        $keyboardsetting = json_encode($keyboardsetting);');
+check('P2T4 active keyboard has the delete row', strpos($activeKeyboardSrc, "'deleteservice' => array(") !== false);
+check('P2T4 delete row callback is exactly removeauto-', strpos($activeKeyboardSrc, "'callback_data' => 'removeauto-'") !== false && strpos($activeKeyboardSrc, "'removeauto-' . \$username") === false);
+check('P2T4 delete row is hidden while a cancel request waits',
+    strpos($activeKeyboardSrc, 'cancel_service') !== false
+    && strpos($activeKeyboardSrc, "unset(\$keyboarddate['deleteservice'])") !== false);
+check('P2T4 hide rule only counts a waiting request', strpos($activeKeyboardSrc, "status = 'waiting'") !== false);
+$testServiceUnsetSrc = between($index, "if (\$nameloc['name_product'] == \$textbotlang['common']['labels']['testService1']) {", "if (\$marzban['type'] == \"ibsng\"");
+check('P2T4 test services keep direct delete', strpos($testServiceUnsetSrc, 'deleteservice') === false);
+check('P2T4 backserviecstatus off does not hide direct delete', strpos(between($index, 'if ($statusremoveserveice == "off")', 'if ($statusshowconfig'), 'deleteservice') === false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
