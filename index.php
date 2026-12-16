@@ -1260,16 +1260,58 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ]);
         @unlink($urlimage);
     }
-} elseif (preg_match('/removeauto-(\w+)/', $datain, $dataget)) {
+} elseif (preg_match('/rmvconf-(\w+)/', $datain, $dataget)) {
     $id_invoice = $dataget[1];
     $nameloc = select("invoice", "*", "id_invoice", $id_invoice, "select");
-    if (!$nameloc || $nameloc['id_user'] != $from_id) {
+    if (!$nameloc || !invoiceBelongsToUser($nameloc, $from_id)) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        return;
+    }
+    $normStatus = strtolower(trim((string) ($nameloc['Status'] ?? '')));
+    if (in_array($normStatus, ['removebyuser', 'removebyadmin'], true)) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        Editmessagetext($from_id, $message_id, $textbotlang['users']['status']['deleteServiceAlready'], null);
+        return;
+    }
+    if ($normStatus === 'unpaid') {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServiceUnpaid'], 'show_alert' => true]);
         return;
     }
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-    $ManagePanel->RemoveUser($nameloc['Service_location'], $nameloc['username']);
+    if (!$marzban_list_get) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServicePanelFailed'], 'show_alert' => true]);
+        return;
+    }
+    $siblings = liveSiblingInvoiceCount($pdo, (string) $nameloc['username'], (string) $nameloc['Service_location'], (string) $id_invoice);
+    if ($siblings === null) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServiceCheckFailed'], 'show_alert' => true]);
+        return;
+    }
+    if ($siblings > 0) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServiceShared'], 'show_alert' => true]);
+        return;
+    }
+    $waitStmt = $pdo->prepare("SELECT COUNT(*) FROM cancel_service WHERE username = ? AND status = 'waiting'");
+    $waitStmt->execute([(string) $nameloc['username']]);
+    if ((int) $waitStmt->fetchColumn() > 0) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServicePendingRequest'], 'show_alert' => true]);
+        return;
+    }
+    $res = $ManagePanel->RemoveUser($nameloc['Service_location'], $nameloc['username']);
+    $outcome = panelRemovalOutcome($res);
+    if (!$outcome['proceed']) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServicePanelFailed'], 'show_alert' => true]);
+        return;
+    }
+    $casStmt = $pdo->prepare("UPDATE invoice SET Status='removebyuser' WHERE id_invoice=? AND id_user=? AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyuser','removebyadmin'))");
+    $casStmt->execute([$id_invoice, $from_id]);
+    if ($casStmt->rowCount() !== 1) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $textbotlang['users']['status']['deleteServiceAlready']]);
+        return;
+    }
+    clearSelectCache('invoice');
+    telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
     bustPanelDataCache($nameloc['Service_location'], $nameloc['username']);
-    update('invoice', 'status', 'removebyuser', 'id_invoice', $id_invoice);
     $tetremove = sprintf($textbotlang['Admin']['reportgroup']['userDeletedService'], $nameloc['username']);
     if (strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [
@@ -1279,7 +1321,22 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             'parse_mode' => "HTML"
         ]);
     }
-    sendmessage($from_id, $textbotlang['users']['status']['deletedSuccess'], null, 'html');
+    Editmessagetext($from_id, $message_id, $textbotlang['users']['status']['deletedSuccess'], null);
+} elseif (preg_match('/removeauto-(\w+)/', $datain, $dataget)) {
+    $id_invoice = $dataget[1];
+    $nameloc = select("invoice", "*", "id_invoice", $id_invoice, "select");
+    if (!$nameloc || !invoiceBelongsToUser($nameloc, $from_id)) {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        return;
+    }
+    $confirmKeyboard = json_encode([
+        'inline_keyboard' => [
+            [['text' => $textbotlang['users']['status']['deleteServiceYes'], 'callback_data' => 'rmvconf-' . $id_invoice]],
+            [['text' => $textbotlang['users']['status']['backservice'], 'callback_data' => 'product_' . $id_invoice]],
+        ]
+    ]);
+    Editmessagetext($from_id, $message_id, $textbotlang['users']['status']['deleteServiceConfirm'], $confirmKeyboard);
+    telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
 } elseif (preg_match('/config_(\w+)/', $datain, $dataget) || strpos($text, "/link ") !== false) {
     trackUserAction($from_id, 'service', 'config');
     if (!empty($text) && $text[0] == "/") {

@@ -3706,5 +3706,38 @@ check('Task20 frontend parity: admin-actions + queries union equals dispatch adm
     $t20Sorted(array_merge($t20FrontendMutations, $t20FrontendReads)) === $t20Sorted($t20DispatchAdmin)
     && substr_count($t20ServiceActionsTs20, "'delete_service'") === 1);
 
+// --- Plan 2 Task 3: bot delete confirm + hardened removal ---
+$botConfirmSrc = between($index, "preg_match('/rmvconf-(\\w+)/'", "preg_match('/removeauto-(\\w+)/'");
+$botRemoveEntrySrc = between($index, "} elseif (preg_match('/removeauto-(\\w+)/'", "} elseif (preg_match('/config_(\\w+)/'");
+check('P2T3 removeauto entry only shows the confirm', $botRemoveEntrySrc !== '' && strpos($botRemoveEntrySrc, 'RemoveUser(') === false);
+check('P2T3 removeauto entry builds rmvconf callback', strpos($botRemoveEntrySrc, "'rmvconf-' . \$id_invoice") !== false);
+check('P2T3 removeauto entry answers the callback', strpos($botRemoveEntrySrc, "telegram('answerCallbackQuery'") !== false);
+check('P2T3 rmvconf answers every alert exit', substr_count($botConfirmSrc, "telegram('answerCallbackQuery'") >= 8);
+foreach (['deleteServiceAlready', 'deleteServicePanelFailed', 'deleteServiceShared', 'deleteServiceCheckFailed', 'deleteServicePendingRequest', 'deleteServiceUnpaid'] as $p2BotKey) {
+    check('P2T3 rmvconf uses ' . $p2BotKey, strpos($botConfirmSrc, $p2BotKey) !== false);
+}
+check('P2T3 rmvconf re-checks normalized invoice status',
+    strpos($botConfirmSrc, 'strtolower(trim((string) ($nameloc[\'Status\'] ?? \'\')))') !== false);
+check('P2T3 rmvconf refuses while a cancel request waits',
+    strpos($botConfirmSrc, "cancel_service") !== false && strpos($botConfirmSrc, "status = 'waiting'") !== false);
+check('P2T3 rmvconf checks siblings before the panel', ($p2SibPos = strpos($botConfirmSrc, 'liveSiblingInvoiceCount(')) !== false && $p2SibPos < strpos($botConfirmSrc, 'RemoveUser('));
+check('P2T3 rmvconf uses the shared panel outcome', strpos($botConfirmSrc, 'panelRemovalOutcome(') !== false);
+check('P2T3 rmvconf CAS update excludes removed statuses',
+    strpos($botConfirmSrc, "UPDATE invoice SET Status='removebyuser' WHERE id_invoice=? AND id_user=? AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyuser','removebyadmin'))") !== false);
+check('P2T3 rmvconf CAS rowCount decides the report', strpos($botConfirmSrc, 'rowCount()') !== false);
+check('P2T3 rmvconf is panel-first and reports only after the CAS',
+    ($p2BotRemovePos = strpos($botConfirmSrc, 'RemoveUser(')) !== false
+    && ($p2BotCasPos = strpos($botConfirmSrc, "UPDATE invoice SET Status='removebyuser'")) !== false
+    && ($p2BotReportPos = strpos($botConfirmSrc, 'Channel_Report')) !== false
+    && $p2BotRemovePos < $p2BotCasPos && $p2BotCasPos < $p2BotReportPos);
+check('P2T3 rmvconf keeps the channel report', strpos($botConfirmSrc, 'Channel_Report') !== false && strpos($botConfirmSrc, 'userDeletedService') !== false);
+check('P2T3 old unconditional status write is gone', strpos($botConfirmSrc, "update('invoice', 'status', 'removebyuser'") === false);
+foreach (['fa', 'en', 'ru', 'zh'] as $p2LangFile) {
+    $p2LangSrc = src($root . '/lang/' . $p2LangFile . '.php');
+    foreach (['deleteServiceConfirm', 'deleteServiceYes', 'deleteServiceAlready', 'deleteServicePanelFailed', 'deleteServiceShared', 'deleteServiceCheckFailed', 'deleteServicePendingRequest', 'deleteServiceUnpaid'] as $p2LangKey) {
+        check('P2T3 ' . $p2LangFile . ' defines ' . $p2LangKey, strpos($p2LangSrc, "'" . $p2LangKey . "' =>") !== false);
+    }
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
