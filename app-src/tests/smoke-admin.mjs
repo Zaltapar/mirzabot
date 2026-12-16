@@ -86,6 +86,7 @@ const OWN_INVOICES = {
 const state = {
   isAdmin: false,
   deleteServiceEnabled: false,
+  autoRenewEnabled: true,
   balanceConflictOnce: true,
   heldReceiptHeldOnce: true,
   users: [
@@ -109,6 +110,49 @@ const state = {
 
 function ok(obj) {
   return { status: true, msg: 'Successful', obj }
+}
+
+/** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
+function autoRenewPayload(overrides = {}) {
+  return {
+    flag: state.autoRenewEnabled,
+    eligible: true,
+    reason: null,
+    enabled: false,
+    mode: null,
+    custom_volume: true,
+    volume_gb: null,
+    days: null,
+    product_id: null,
+    product_name: null,
+    price: null,
+    renew_at_any_price: true,
+    retries: 1,
+    attempts: 0,
+    last_attempt_at: 0,
+    max_retries: 2,
+    default_retries: 1,
+    ...overrides,
+  }
+}
+
+/** Read-only auto-renew section of the admin service detail. */
+function adminAutoExtend(overrides = {}) {
+  return {
+    enabled: true,
+    spec: {
+      volume_gb: 25,
+      days: 60,
+      product_id: 'p-ar',
+      product_name: 'AR Plan 25G',
+      price: 33000,
+      renew_at_any_price: true,
+    },
+    retries: 2,
+    attempts: 3,
+    last_attempt_at: 1765000000,
+    ...overrides,
+  }
 }
 
 function pageOf(items, params) {
@@ -145,6 +189,8 @@ function ownServicePayload(username) {
     last_subscription_update: isBeta ? null : '1403/09/01 12:00:00',
     online_at: isBeta ? 'offline' : 'online',
     service_output: output,
+    panel_id: 'panel-1',
+    auto_renew: autoRenewPayload(),
   }
 }
 
@@ -172,6 +218,7 @@ function handleAction(action, params) {
         report_issue: true,
         delete_expired: true,
         delete_service: state.deleteServiceEnabled,
+        auto_renew: state.autoRenewEnabled,
         change_link: true,
         ticket_status: true,
         channel_check: false,
@@ -264,7 +311,7 @@ function handleAction(action, params) {
     }
     case 'admin_service_detail': {
       const svc = state.services.find((item) => item.id_invoice === String(params.id_invoice))
-      return svc ? ok({ ...svc }) : { status: false, msg: 'Service not found', obj: {} }
+      return svc ? ok({ ...svc, auto_extend: adminAutoExtend() }) : { status: false, msg: 'Service not found', obj: {} }
     }
     case 'admin_receipts_list':
       if (String(params.status ?? '') === 'held') return pageOf(state.heldReceipts, params)
@@ -812,6 +859,19 @@ async function run() {
       await services.locator('li', { hasText: username }).getByRole('button').first().click()
       await en.locator('[data-testid="admin-service-detail"]').waitFor()
     }
+
+    await step('service detail renders the read-only auto-renew section', async () => {
+      await openService('extsvc')
+      const detail = en.locator('[data-testid="admin-service-detail"]')
+      await detail.getByText('Auto-renew', { exact: true }).waitFor()
+      await detail.getByText('Auto-renew status').waitFor()
+      await detail.getByText('Enabled', { exact: true }).waitFor()
+      await detail.getByText('AR Plan 25G').waitFor()
+      await detail.getByText('Renew at any price').waitFor()
+      await snap(en, 'task-15-admin-auto-renew')
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
+    })
 
     await step('service extend posts verbatim id_invoice with volume/days', async () => {
       await openService('extsvc')
