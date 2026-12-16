@@ -1651,12 +1651,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     $marzban = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-    $isTestService = $nameloc['name_product'] == $textbotlang['common']['labels']['testServiceName'] || $nameloc['name_product'] == $textbotlang['common']['labels']['testServiceFn'];
-    $unsupported = !$marzban
-        || in_array($marzban['type'], ['ibsng', 'mikrotik', 'Manualsale'], true)
-        || $marzban['status_extend'] == "off_extend"
-        || $isTestService;
-    if ($unsupported) {
+    $unsupportedReason = autoExtendUnsupportedReason($nameloc, is_array($marzban) ? $marzban : null, $textbotlang);
+    if ($unsupportedReason !== null) {
         sendmessage($from_id, $textbotlang['users']['extend']['autoExtendUnsupported'], $backuser, 'html');
         return;
     }
@@ -1747,7 +1743,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         'volume' => intval($userdate['volume']),
         'days' => intval($text),
     ];
-    $specPrice = applyGlobalSale($spec['volume'] * $volumePrice + $spec['days'] * $timePrice);
+    $specPrice = autoExtendEffectivePrice($spec['volume'] * $volumePrice + $spec['days'] * $timePrice, false, $user['pricediscount'] ?? 0);
     promptAutoExtendPricePolicy($from_id, $nameloc, $user, $spec, $specPrice, $textbotlang);
     return;
 } elseif (preg_match('/^autoexttime_(\d+)_(\w+)/', $datain, $dataget)) {
@@ -1769,10 +1765,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
         $planLabel = $row['name_product'];
         if ($statusshowprice != "offshowprice") {
-            $planPriceValue = applyGlobalSale($row['price_product']);
-            if (intval($user['pricediscount']) != 0) {
-                $planPriceValue = $planPriceValue - ($planPriceValue * intval($user['pricediscount'])) / 100;
-            }
+            $planPriceValue = autoExtendEffectivePrice((float) $row['price_product'], false, $user['pricediscount'] ?? 0);
             $planPrice = number_format($planPriceValue);
             $planLabel .= " - " . $planPrice . $textbotlang['common']['labels']['tomanUnit'];
         }
@@ -1804,10 +1797,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, $textbotlang['users']['extend']['planNotAvailable'], $backuser, 'HTML');
         return;
     }
-    $specPrice = applyGlobalSale($product['price_product']);
-    if (intval($user['pricediscount']) != 0) {
-        $specPrice = $specPrice - ($specPrice * intval($user['pricediscount'])) / 100;
-    }
+    $specPrice = autoExtendEffectivePrice((float) $product['price_product'], false, $user['pricediscount'] ?? 0);
     $spec = [
         'code_product' => $product['code_product'],
         'name_product' => $product['name_product'],

@@ -155,7 +155,7 @@ check('mini renew applies the sale', strpos(between($miniapp, 'function mini_ren
 check('mini product list applies the sale', strpos(between($miniapp, 'function mini_services', 'function mini_custom_price'), "applyGlobalSale(\$result['price_product'])") !== false);
 check('mini extra purchase passes the sale into the shared price helper', strpos(between($miniapp, 'function mini_extra_purchase', 'function mini_renew'), 'mini_extra_price($unitPrice, $amount, (int) ($usercheck[\'pricediscount\'] ?? 0), globalSalePercent()') !== false);
 check('mini extra price helper accepts sale/code percentages', strpos($miniapp, 'function mini_extra_price(int $unitPrice, int $amount, int $discountPercent, int $salePercent = 0, int $codePercent = 0): int') !== false);
-check('auto-renew custom volume picker applies the global sale', strpos($index, '$specPrice = applyGlobalSale($spec[\'volume\'] * $volumePrice + $spec[\'days\'] * $timePrice);') !== false);
+check('auto-renew custom volume picker uses the shared price helper (sale inside)', strpos($index, '$specPrice = autoExtendEffectivePrice($spec[\'volume\'] * $volumePrice + $spec[\'days\'] * $timePrice, false, $user[\'pricediscount\'] ?? 0);') !== false);
 
 /* ------------------------------------------------------------------ *
  * 2b. Auto-renew charges the sale-adjusted price

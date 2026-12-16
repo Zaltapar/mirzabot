@@ -3761,5 +3761,25 @@ check('P2T5 function.php requires lib', preg_match('~require_once __DIR__ \. \'/
 check('P2T5 cron requires lib before the test-mode return', ($p2CronReq = strpos($cronAutoextendSrc, "lib/autoextend.php")) !== false && $p2CronReq < strpos($cronAutoextendSrc, "if (defined('AUTOEXTEND_TEST_MODE'))"));
 check('P2T5 custom price moved out of cron', strpos($cronAutoextendSrc, 'function autoExtendCustomPrice(') === false && strpos($libAutoextend, 'function autoExtendCustomPriceFromPanel(') !== false);
 
+// --- Plan 2 Task 6: single-source auto-renew helpers + bot refactor ---
+check('P2T6 saveAutoExtendSpec defined once', substr_count($functions, 'function saveAutoExtendSpec(') === 1);
+check('P2T6 unsupported reason defined once', substr_count($functions, 'function autoExtendUnsupportedReason(') === 1);
+check('P2T6 custom-volume detector defined once', substr_count($functions, 'function autoExtendCustomVolumeService(') === 1);
+check('P2T6 forced-removal guard defined once', substr_count($functions, 'function autoRenewBlocksForcedRemoval(') === 1);
+// R-04: narrowed to the wizard slices; the autoextoff branch (out of Task 6
+// scope) keeps its direct auto_extend_spec writes.
+$p2t6WizardHandlerSrc = between($index, "preg_match('/^autoextend_(\\w+)/'", "preg_match('/^autoextoff_(\\w+)/'");
+$p2t6WizardFlowSrc = between($index, '} elseif ($user[\'step\'] == "autoext_volume") {', '} elseif ($user[\'step\'] == "gettimecustomvolomforextend") {');
+check('P2T6 spec is written only through saveAutoExtendSpec in the bot wizard',
+    $p2t6WizardHandlerSrc !== '' && $p2t6WizardFlowSrc !== ''
+    && strpos($p2t6WizardHandlerSrc . $p2t6WizardFlowSrc, "update(\"invoice\", \"auto_extend_spec\"") === false
+    && strpos($p2t6WizardHandlerSrc . $p2t6WizardFlowSrc, "update('invoice', 'auto_extend_spec'") === false);
+check('P2T6 finalize uses the shared writer', strpos(between($functions, 'function finalizeAutoExtendSpec', 'function resetAutoExtendRetryBudget'), 'saveAutoExtendSpec(') !== false);
+check('P2T6 bot unsupported check uses the shared reason', strpos(between($index, '} elseif (preg_match(\'/^autoextend_(\\w+)/\'', '} elseif (preg_match(\'/^autoexttime_'), 'autoExtendUnsupportedReason(') !== false);
+check('P2T6 bot plan price uses the shared formula', substr_count($index, 'autoExtendEffectivePrice(') >= 3);
+check('P2T6 bot inline discount blocks are gone from the wizard',
+    strpos(between($index, "preg_match('/^autoexttime_(\\d+)_(\\w+)/'", "preg_match('/^autoextprice_([01])_(\\w+)/'"), '($planPriceValue * intval($user[\'pricediscount\'])) / 100') === false
+    && strpos(between($index, "preg_match('/^autoextprod_(\\w+)_(\\w+)/'", "preg_match('/^autoextprice_([01])_(\\w+)/'"), '($specPrice * intval($user[\'pricediscount\'])) / 100') === false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
