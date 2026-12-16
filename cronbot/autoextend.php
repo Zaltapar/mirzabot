@@ -7,9 +7,8 @@
 // attempts (they consume the budget too), but the 24h window bounds them.
 require_once __DIR__ . '/guard.php';
 mirza_cron_guard_or_exit();
+require_once __DIR__ . '/../lib/autoextend.php';
 
-const AUTOEXTEND_MAX_RETRIES = 2;
-const AUTOEXTEND_DEFAULT_RETRIES = 1;
 const AUTOEXTEND_ATTEMPT_WINDOW = 86400; // 24h
 const AUTOEXTEND_VOLUME_THRESHOLD_BYTES = 104857600; // 100MB of traffic left
 const AUTOEXTEND_TIME_THRESHOLD_SECONDS = 3600; // 1 hour to expiry
@@ -381,7 +380,7 @@ function autoExtendResolveProduct($invoice, $user, $panel)
         // A stale reserved code_product must not block the volume/days
         // fallback: this was an elseif, so the fallback never ran.
         if (isset($reserved['volume'])) {
-            $price = autoExtendCustomPrice($panel, $agent, (int) $reserved['volume'], (int) ($reserved['days'] ?? 0));
+            $price = autoExtendCustomPriceFromPanel($panel, $agent, (int) $reserved['volume'], (int) ($reserved['days'] ?? 0));
             if ($price !== null) {
                 return [
                     'code_product' => 'custom_volume',
@@ -396,7 +395,7 @@ function autoExtendResolveProduct($invoice, $user, $panel)
     }
     $code = trim((string) ($invoice['code_product'] ?? ''));
     if ($code === 'customvolume' || $code === 'custom_volume') {
-        $price = autoExtendCustomPrice($panel, $agent, (int) $invoice['Volume'], (int) $invoice['Service_time']);
+        $price = autoExtendCustomPriceFromPanel($panel, $agent, (int) $invoice['Volume'], (int) $invoice['Service_time']);
         if ($price === null) {
             return 'gone';
         }
@@ -430,18 +429,6 @@ function autoExtendResolveProduct($invoice, $user, $panel)
     return 'gone';
 }
 
-function autoExtendCustomPrice($panel, $agent, int $volumeGb, int $days)
-{
-    $priceper = json_decode((string) ($panel['pricecustomvolume'] ?? ''), true);
-    $timeper = json_decode((string) ($panel['pricecustomtime'] ?? ''), true);
-    if (!is_array($priceper) || !isset($priceper[$agent]) || !is_array($timeper) || !isset($timeper[$agent])) {
-        return null;
-    }
-    $price = ($volumeGb * (float) $priceper[$agent]) + ($days * (float) $timeper[$agent]);
-
-    return (float) applyGlobalSale($price);
-}
-
 function autoExtendUserTexts($invoice)
 {
     $user = select("user", "lang", "id", $invoice['id_user'], "select");
@@ -467,20 +454,6 @@ function autoExtendMeta($invoice): array
 function autoExtendSaveMeta($invoice, array $meta): void
 {
     update("invoice", "auto_extend_spec", json_encode($meta, JSON_UNESCAPED_UNICODE), "id_invoice", $invoice['id_invoice']);
-}
-
-/**
- * Effective retry budget for an invoice. Missing/legacy values fall back to the
- * default (1) and the stored value is always clamped to the hard cap (2), so a
- * manually edited or corrupted row can never retry indefinitely.
- */
-function autoExtendRetryLimit($invoice): int
-{
-    $stored = $invoice['auto_extend_retries'] ?? null;
-    if ($stored === null || $stored === '') {
-        return AUTOEXTEND_DEFAULT_RETRIES;
-    }
-    return max(0, min(AUTOEXTEND_MAX_RETRIES, (int) $stored));
 }
 
 /**

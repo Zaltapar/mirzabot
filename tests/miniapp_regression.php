@@ -3751,5 +3751,15 @@ $testServiceUnsetSrc = between($index, "if (\$nameloc['name_product'] == \$textb
 check('P2T4 test services keep direct delete', strpos($testServiceUnsetSrc, 'deleteservice') === false);
 check('P2T4 backserviecstatus off does not hide direct delete', strpos(between($index, 'if ($statusremoveserveice == "off")', 'if ($statusshowconfig'), 'deleteservice') === false);
 
+// --- Plan 2 Task 5: lib/autoextend extraction ---
+$libAutoextend = src($root . '/lib/autoextend.php');
+$cronAutoextendSrc = src($root . '/cronbot/autoextend.php');
+check('P2T5 lib/autoextend defines the retry constants', strpos($libAutoextend, 'const AUTOEXTEND_MAX_RETRIES = 2;') !== false && strpos($libAutoextend, 'const AUTOEXTEND_DEFAULT_RETRIES = 1;') !== false);
+check('P2T5 retry constants are not duplicated', substr_count($libAutoextend, 'const AUTOEXTEND_MAX_RETRIES') === 1 && strpos($cronAutoextendSrc, 'const AUTOEXTEND_MAX_RETRIES') === false && strpos($functions, 'const AUTOEXTEND_MAX_RETRIES') === false);
+check('P2T5 retry limit lives only in lib', strpos($libAutoextend, 'function autoExtendRetryLimit(') !== false && strpos($cronAutoextendSrc, 'function autoExtendRetryLimit(') === false);
+check('P2T5 function.php requires lib', preg_match('~require_once __DIR__ \. \'/lib/autoextend\.php\';~', $functions) === 1);
+check('P2T5 cron requires lib before the test-mode return', ($p2CronReq = strpos($cronAutoextendSrc, "lib/autoextend.php")) !== false && $p2CronReq < strpos($cronAutoextendSrc, "if (defined('AUTOEXTEND_TEST_MODE'))"));
+check('P2T5 custom price moved out of cron', strpos($cronAutoextendSrc, 'function autoExtendCustomPrice(') === false && strpos($libAutoextend, 'function autoExtendCustomPriceFromPanel(') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

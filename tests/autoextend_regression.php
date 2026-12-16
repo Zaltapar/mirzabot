@@ -221,6 +221,19 @@ function applyGlobalSale($price)
     return (int) max(0, round((float) $price - ((float) $price * $percent) / 100));
 }
 
+// function.php is not loaded in this harness; mirror the shared percentage
+// discount helper so lib/autoextend price helpers use the same formula
+// (function.php:762-777).
+function applyDiscountPercent($price, $percent)
+{
+    $price = (float) $price;
+    $percent = (float) $percent;
+    if ($price <= 0) { return 0; }
+    if ($percent <= 0) { return (int) round($price); }
+    if ($percent > 100) { $percent = 100; }
+    return (int) max(0, round($price - ($price * $percent) / 100));
+}
+
 function addBalance($id, $price)
 {
     $GLOBALS['TEST']['adds'][] = [$id, $price];
@@ -778,6 +791,16 @@ check(
     && autoExtendRetryLimit(['auto_extend_retries' => '1']) === 1
     && autoExtendRetryLimit(['auto_extend_retries' => '2']) === 2
 );
+
+// Shared price helpers moved to lib/autoextend.php: the effective price
+// applies the global sale only once, then the percentage discount.
+$GLOBALS['TEST']['global_sale_percent'] = 0;
+check('effective price without sale or discount', autoExtendEffectivePrice(100000, false, 0) === 100000.0);
+$GLOBALS['TEST']['global_sale_percent'] = 25;
+check('effective price applies the sale once', autoExtendEffectivePrice(100000, false, 0) === 75000.0);
+check('effective price applies the discount after the sale', autoExtendEffectivePrice(100000, false, 10) === 67500.0);
+check('effective price skips the sale when already applied', autoExtendEffectivePrice(100000, true, 10) === 90000.0);
+$GLOBALS['TEST']['global_sale_percent'] = 0;
 
 // One retry: the second failure exhausts the budget.
 setupWorking(['auto_extend_retries' => 1]);

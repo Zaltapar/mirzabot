@@ -163,7 +163,9 @@ check('auto-renew custom volume picker applies the global sale', strpos($index, 
 
 echo "\n== 2b. Auto-renew charge ==\n";
 $autoextend = src('cronbot/autoextend.php');
-$autoextendCustom = between($autoextend, 'function autoExtendCustomPrice', 'function autoExtendUserTexts');
+$autoextendLib = src('lib/autoextend.php');
+$autoextendCustomPos = strpos($autoextendLib, 'function autoExtendCustomPriceFromPanel');
+$autoextendCustom = $autoextendCustomPos === false ? '' : substr($autoextendLib, $autoextendCustomPos);
 check('auto-renew charge applies the global sale', strpos($autoextend, '$price = (float) applyGlobalSale($price);') !== false);
 check('auto-renew custom price applies the global sale', strpos($autoextendCustom, 'applyGlobalSale($price)') !== false);
 check('auto-renew does not double-apply the sale to custom prices', strpos($autoextend, "empty(\$product['sale_applied'])") !== false);
