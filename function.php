@@ -1397,6 +1397,47 @@ function invoiceBelongsToUser($invoice, $userId)
 {
     return is_array($invoice) && isset($invoice['id_user']) && (string) $invoice['id_user'] === (string) $userId;
 }
+/**
+ * Normalized outcome of a ManagePanel::RemoveUser() result.
+ * proceed: the panel user is absent afterwards (success, "not found" or "404").
+ * removed: the panel reported an actual success (for the user-facing flag).
+ */
+function panelRemovalOutcome($res): array
+{
+    $msg = is_array($res) && is_scalar($res['msg'] ?? null) ? (string) $res['msg'] : '';
+    $removed = is_array($res) && !empty($res['status']) && $res['status'] !== 'Unsuccessful' && $res['status'] !== false;
+    return [
+        'proceed' => $removed || stripos($msg, 'not found') !== false || stripos($msg, '404') !== false,
+        'removed' => $removed,
+        'msg' => $msg,
+    ];
+}
+
+/**
+ * Count invoices that still share a panel user with the invoice being deleted.
+ * Non-terminal statuses (and any status outside the terminal set) block, as
+ * does a fresh panel_migrate claim. null = the check itself failed (refuse).
+ */
+function liveSiblingInvoiceCount(PDO $pdo, string $username, string $panelName, string $excludeIdInvoice, int $now = 0, int $claimTtl = 600): ?int
+{
+    if ($now <= 0) {
+        $now = time();
+    }
+    $terminal = ['removebyuser', 'removebyadmin', 'removetime', 'removevolume', 'failed', 'unsuccessful'];
+    $placeholders = implode(',', array_fill(0, count($terminal), '?'));
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM invoice WHERE username = ? AND Service_location = ? AND id_invoice != ?"
+            . " AND (LOWER(TRIM(COALESCE(Status, ''))) NOT IN ($placeholders)"
+            . " OR (migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= ?))"
+        );
+        $stmt->execute(array_merge([$username, $panelName, $excludeIdInvoice], $terminal, [$now - $claimTtl]));
+        return (int) $stmt->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('mirza live sibling check failed: ' . $e->getMessage());
+        return null;
+    }
+}
 function cubepayFeeValue()
 {
     $raw = select("PaySetting", "ValuePay", "NamePay", "feeternado", "select")['ValuePay'] ?? '0';

@@ -3423,6 +3423,25 @@ foreach (['admin.entry', 'admin.entryHint'] as $t19Key) {
     check("Task19 i18n defines {$t19Key} in every shipped dictionary", substr_count($i18n19, "'{$t19Key}'") >= 2);
 }
 
+// --- Plan 2 Task 1: shared deletion helpers ---
+$panelRemovalFnSrc = between($functions, 'function panelRemovalOutcome', 'function liveSiblingInvoiceCount');
+$liveSiblingFnSrc = between($functions, 'function liveSiblingInvoiceCount', 'function cubepayFeeValue');
+check('P2T1 panelRemovalOutcome defined once', substr_count($functions, 'function panelRemovalOutcome(') === 1);
+check('P2T1 liveSiblingInvoiceCount defined once', substr_count($functions, 'function liveSiblingInvoiceCount(') === 1);
+check('P2T1 sibling SQL normalizes Status with TRIM', strpos($liveSiblingFnSrc, "LOWER(TRIM(COALESCE(Status, ''))) NOT IN (\$placeholders)") !== false);
+foreach (['removebyuser', 'removebyadmin', 'removetime', 'removevolume', 'failed', 'unsuccessful'] as $p2TerminalStatus) {
+    check('P2T1 sibling terminal status ' . $p2TerminalStatus, strpos($liveSiblingFnSrc, "'" . $p2TerminalStatus . "'") !== false);
+}
+check('P2T1 sibling scopes username + panel and excludes self',
+    strpos($liveSiblingFnSrc, 'username = ? AND Service_location = ? AND id_invoice != ?') !== false);
+check('P2T1 sibling fresh-claim predicate',
+    strpos($liveSiblingFnSrc, 'migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= ?') !== false);
+check('P2T1 sibling claim ttl default is 600', strpos($liveSiblingFnSrc, 'int $claimTtl = 600') !== false);
+check('P2T1 sibling returns null on query error',
+    strpos($liveSiblingFnSrc, 'catch (Throwable $e)') !== false && strpos($liveSiblingFnSrc, 'return null;') !== false);
+require_once $root . '/panels/PanelMigrator.php';
+check('P2T1 sibling default matches PanelMigrator::CLAIM_TTL', 600 === PanelMigrator::CLAIM_TTL);
+
 // --- Task 20: cross-cutting regression sweep over Tasks 1-19 ---
 // Frozen Phase 1 sets (plan action table). R10 ruled idempotency set = every
 // POST mutation (Tasks 3, 9, 10, 11, 12, 13, 14 frozen payloads all carry
