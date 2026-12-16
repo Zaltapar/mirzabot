@@ -166,12 +166,12 @@ $autoextend = src('cronbot/autoextend.php');
 $autoextendLib = src('lib/autoextend.php');
 $autoextendCustomPos = strpos($autoextendLib, 'function autoExtendCustomPriceFromPanel');
 $autoextendCustom = $autoextendCustomPos === false ? '' : substr($autoextendLib, $autoextendCustomPos);
-check('auto-renew charge applies the global sale', strpos($autoextend, '$price = (float) applyGlobalSale($price);') !== false);
+check('auto-renew charge uses the shared effective price (sale then discount)', strpos($autoextend, 'autoExtendEffectivePrice((float) $product[\'price_product\'], !empty($product[\'sale_applied\']), $user[\'pricediscount\'] ?? 0)') !== false);
 check('auto-renew custom price applies the global sale', strpos($autoextendCustom, 'applyGlobalSale($price)') !== false);
 check('auto-renew does not double-apply the sale to custom prices', strpos($autoextend, "empty(\$product['sale_applied'])") !== false);
-$autoextendPricePos = strpos($autoextend, '$price = (float) applyGlobalSale($price);');
+$autoextendPricePos = strpos($autoextend, 'autoExtendEffectivePrice((float) $product[\'price_product\']');
 $autoextendLockPos = strpos($autoextend, '$oldPrice = (float) $invoice[\'price_product\'];');
-check('the price lock compares the sale-adjusted price', $autoextendPricePos !== false && $autoextendLockPos !== false && $autoextendPricePos < $autoextendLockPos);
+check('the price lock compares the discounted price (base unchanged)', $autoextendPricePos !== false && $autoextendLockPos !== false && $autoextendPricePos < $autoextendLockPos);
 
 /* ------------------------------------------------------------------ *
  * 3. Discount code entry toggle

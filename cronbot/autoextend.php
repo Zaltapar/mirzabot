@@ -214,13 +214,11 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             autoExtendHandleFailure($invoice, 'could not resolve product', true, $throttleSeconds, $panel['name_panel'], 'config');
             return;
         }
-        // Charge the same sale-adjusted price the auto-renew picker showed. The
-        // custom-volume resolver already applied the sale (and marks the
-        // result), so it must not be applied a second time here.
-        $price = (float) $product['price_product'];
-        if (empty($product['sale_applied'])) {
-            $price = (float) applyGlobalSale($price);
-        }
+        // Charge the same effective price the auto-renew picker showed: the
+        // shared helper applies the global sale (unless the custom-volume
+        // resolver already applied it and marked the result) and then the
+        // per-user pricediscount, exactly like the picker and manual renew.
+        $price = autoExtendEffectivePrice((float) $product['price_product'], !empty($product['sale_applied']), $user['pricediscount'] ?? 0);
         $reservedSpec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
         $renewAtAnyPrice = is_array($reservedSpec) ? (int) ($reservedSpec['price_lock'] ?? 1) === 1 : true;
         $oldPrice = (float) $invoice['price_product'];
@@ -330,6 +328,12 @@ function autoExtendFinishRenewal(array $invoice, array $panel, array $product, f
         $priceChangedLine = strtr($texts['users']['extend']['autoRenewPriceNote'], ['{old}' => number_format((float) $invoice['price_product'], 0)]);
     }
     update("invoice", "price_product", (string) $price, "id_invoice", $invoice['id_invoice']);
+    // A successful renewal restores the invoice to active so the row is no
+    // longer selected for removal (end_of_time/end_of_volume). The guard keeps
+    // a concurrently deleted or user-cancelled row from being resurrected.
+    $statusStmt = $pdo->prepare("UPDATE invoice SET Status='active' WHERE id_invoice=? AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyuser','removebyadmin'))");
+    $statusStmt->execute([$invoice['id_invoice']]);
+    clearSelectCache('invoice');
     $reservedSpec = json_decode((string) ($invoice['auto_extend_spec'] ?? ''), true);
     if (is_array($reservedSpec) && (isset($reservedSpec['volume']) || !empty($reservedSpec['code_product']))) {
         update("invoice", "Volume", (string) ($product['Volume_constraint'] ?? ''), "id_invoice", $invoice['id_invoice']);

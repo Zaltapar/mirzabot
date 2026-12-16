@@ -4138,5 +4138,20 @@ foreach ($p2t13I18nKeys as $p2t13I18nKey) {
     );
 }
 
+// --- Plan 2 Task 14: cron safety ---
+$notifSrc = src($root . '/cronbot/NoticationsService.php');
+$cronAutoextendSrc = src($root . '/cronbot/autoextend.php');
+$finishSrc = between($cronAutoextendSrc, 'function autoExtendFinishRenewal', 'function autoExtendResolveProduct');
+$chargeSrc = between($cronAutoextendSrc, '$product = autoExtendResolveProduct', 'autoExtendMaybeRechargeHint');
+check('P2T14 time removal guards auto-renew first',
+    preg_match('/private function shouldRemoveService\([^)]*\)\s*\{\s*if \(autoRenewBlocksForcedRemoval\(\$invoice\)\) \{\s*return;/', $notifSrc) === 1);
+check('P2T14 volume removal guards auto-renew first',
+    preg_match('/private function shouldRemoveServiceـvolume\([^)]*\)\s*\{\s*if \(autoRenewBlocksForcedRemoval\(\$invoice\)\) \{\s*return;/', $notifSrc) === 1);
+check('P2T14 finish renewal writes the guarded active status',
+    strpos($finishSrc, "UPDATE invoice SET Status='active' WHERE id_invoice=? AND (Status IS NULL OR LOWER(Status) NOT IN ('removebyuser','removebyadmin'))") !== false
+    && strpos($finishSrc, "clearSelectCache('invoice')") !== false);
+check('P2T14 charge uses the shared effective price',
+    strpos($chargeSrc, 'autoExtendEffectivePrice(') !== false && strpos($chargeSrc, 'applyGlobalSale($price)') === false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

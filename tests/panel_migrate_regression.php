@@ -690,6 +690,12 @@ if (!function_exists('applyGlobalSale')) {
         return (float) $price;
     }
 }
+if (!function_exists('applyDiscountPercent')) {
+    function applyDiscountPercent($price, $percent)
+    {
+        return (float) $price;
+    }
+}
 if (!function_exists('deductBalance')) {
     function deductBalance($user, $price)
     {
