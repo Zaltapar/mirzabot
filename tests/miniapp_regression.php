@@ -37,7 +37,10 @@ $functions = src($root . '/function.php');
 $rate = src($root . '/lib/rate_limit.php');
 
 $purchaseSrc = between($miniapp, 'function mini_purchase', 'function mini_owns_service');
-$renewSrc = between($miniapp, 'function mini_renew', 'function mini_service_toggle');
+// R-06: the auto-renew actions sit between mini_renew and mini_service_toggle,
+// so the renew slice ends at the new resolver (the store-count pin at :109
+// depends on this anchor).
+$renewSrc = between($miniapp, 'function mini_renew', 'function mini_auto_extend_resolve');
 $toggleSrc = between($miniapp, 'function mini_service_toggle', 'function mini_edit_note');
 $channelSrc = between($miniapp, 'function mini_channel_check', 'function mini_terms(');
 $usertestSrc = between($miniapp, 'function mini_usertest', 'function mini_logout');
@@ -3805,6 +3808,47 @@ check('P2T8 DTO mode follows the cron resolution order',
 check('P2T8 DTO custom_volume uses the shared detector', strpos($autoRenewDtoSrc, 'autoExtendCustomVolumeService(') !== false);
 check('P2T8 DTO retries use the shared limit', strpos($autoRenewDtoSrc, 'autoExtendRetryLimit($invoice)') !== false);
 check('P2T8 service payload exposes panel_id and auto_renew', strpos($servicePayloadSrc, "'panel_id' =>") !== false && strpos($servicePayloadSrc, "'auto_renew' => mini_auto_renew_dto(") !== false);
+
+// --- Plan 2 Task 9: auto-renew actions ---
+$previewSrc = between($miniapp, 'function mini_auto_extend_preview', 'function mini_auto_extend_set');
+$setSrc = between($miniapp, 'function mini_auto_extend_set', 'function mini_auto_extend_off');
+$offSrc = between($miniapp, 'function mini_auto_extend_off', 'function mini_service_toggle');
+$resolveSrc = between($miniapp, 'function mini_auto_extend_resolve', 'function mini_auto_extend_preview');
+foreach (['auto_extend_preview' => 'mini_auto_extend_preview', 'auto_extend_set' => 'mini_auto_extend_set', 'auto_extend_off' => 'mini_auto_extend_off'] as $p2Action => $p2Fn) {
+    check('P2T9 ' . $p2Action . ' dispatch registered', strpos($miniapp, "'" . $p2Action . "' => " . $p2Fn . '($data, $method)') !== false);
+    check('P2T9 ' . $p2Action . ' absent from MINIAPP_PUBLIC_ACTIONS', strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), $p2Action) === false);
+}
+check('P2T9 preview is GET-only', strpos($previewSrc, '$method !== "GET"') !== false);
+check('P2T9 set and off are POST-only', strpos($setSrc, '$method !== "POST"') !== false && strpos($offSrc, '$method !== "POST"') !== false);
+check('P2T9 preview/set require the flag', strpos($previewSrc, 'feature_disabled') !== false && strpos($setSrc, 'feature_disabled') !== false);
+// R-05: off builds the returned DTO, so mini_feature_values() is allowed;
+// only the flag gate (and the panel 404) must be absent.
+check('P2T9 off has no flag gate', strpos($offSrc, 'feature_disabled') === false);
+check('P2T9 off has no panel check', strpos($offSrc, 'Panel Not Found') === false);
+check('P2T9 off writes the three bot-parity columns',
+    substr_count($offSrc, 'update("invoice"') === 3
+    && strpos($offSrc, '"auto_extend"') !== false
+    && strpos($offSrc, '"auto_extend_spec"') !== false
+    && strpos($offSrc, '"auto_extend_attempts"') !== false
+    && strpos($offSrc, "clearSelectCache('invoice')") !== false);
+check('P2T9 off pins id_invoice and ownership', strpos($offSrc, 'mini_owns_service(') !== false && strpos($offSrc, "['id_invoice']") !== false);
+check('P2T9 off supports the optional idempotency replay', strpos($offSrc, 'mini_idempotency_claim(') !== false && strpos($offSrc, 'mini_idempotency_store(') !== false);
+check('P2T9 preview writes nothing', strpos($previewSrc, 'saveAutoExtendSpec(') === false && strpos($previewSrc, 'mini_idempotency_store(') === false && strpos($previewSrc, 'update(') === false);
+check('P2T9 preview ignores policy fields', strpos($previewSrc, "\$data['renew_at_any_price']") === false && strpos($previewSrc, "\$data['retries']") === false);
+check('P2T9 resolver normalizes status and uses the renew allow-list', strpos($resolveSrc, 'strtolower(trim(') !== false && strpos($resolveSrc, "['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold']") !== false);
+check('P2T9 resolver checks panel visibility', strpos($resolveSrc, 'mini_panel_visible(') !== false);
+check('P2T9 resolver uses the shared unsupported reason', strpos($resolveSrc, 'autoExtendUnsupportedReason(') !== false);
+check('P2T9 resolver product filters match the cron', strpos($resolveSrc, "one_buy_status != '1'") !== false && strpos($resolveSrc, "status_product != 'disable'") !== false && strpos($resolveSrc, "Location = '/all'") !== false && strpos($resolveSrc, "agent = 'all'") !== false);
+check('P2T9 resolver months is a filter only', strpos($resolveSrc, "Service_time") !== false && strpos($resolveSrc, "mini_scalar_int(\$data, 'months')") !== false && strpos($resolveSrc, "'months' =>") === false);
+check('P2T9 set writes the spec through saveAutoExtendSpec only',
+    strpos($setSrc, 'saveAutoExtendSpec(') !== false
+    && substr_count($miniapp, 'update("invoice", "auto_extend_spec"') === 1
+    && strpos($offSrc, 'update("invoice", "auto_extend_spec"') !== false);
+check('P2T9 resolver prices via the shared helper', strpos($resolveSrc, 'autoExtendEffectivePrice(') !== false && strpos($resolveSrc, 'autoExtendCustomPriceFromPanel(') !== false);
+check('P2T9 set requires a boolean price policy and retries 0..2', strpos($setSrc, 'is_bool(') !== false && strpos($setSrc, 'renew_at_any_price') !== false && strpos($setSrc, '[0, 1, 2]') !== false);
+check('P2T9 both plan branches build one spec shape', substr_count($resolveSrc, "'code_product' =>") === 1 && strpos($resolveSrc, "'volume' => (int) \$row['Volume_constraint']") !== false && strpos($resolveSrc, "'days' => (int) \$row['Service_time']") !== false);
+check('P2T9 set writes through saveAutoExtendSpec and returns the set envelope', strpos($setSrc, 'saveAutoExtendSpec(') !== false && strpos($setSrc, "'sufficient' =>") !== false);
+check('P2T9 set claims an optional idempotency key', strpos($setSrc, 'mini_idempotency_claim(') !== false && strpos($setSrc, 'mini_idempotency_store(') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
