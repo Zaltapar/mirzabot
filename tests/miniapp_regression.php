@@ -692,7 +692,10 @@ function extractFunction(string $source, string $name): string
             continue;
         }
         $j = $i + 1;
-        while ($j < $count && is_array($tokens[$j]) && in_array($tokens[$j][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+        while ($j < $count && (
+            (is_array($tokens[$j]) && in_array($tokens[$j][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true))
+            || (is_array($tokens[$j]) ? $tokens[$j][1] === '&' : $tokens[$j] === '&')
+        )) {
             $j++;
         }
         if ($j >= $count || !is_array($tokens[$j]) || $tokens[$j][1] !== $name) {
@@ -767,6 +770,26 @@ if ($targetFn === '' || $errorFn === '' || $checkFn === '' || $normalizeFn === '
     if (!function_exists('select')) {
         function select($table, $field, $whereField = null, $whereValue = null, $type = "select", $options = [])
         {
+            if ($table === 'topicid' && isset($GLOBALS['reportTopicRows']) && function_exists('getSelectCacheStore')) {
+                $useCache = !(is_array($options) && array_key_exists('cache', $options) && !$options['cache']);
+                $cacheKey = hash('sha256', json_encode([$table, $field, $whereField, $whereValue, $type], JSON_UNESCAPED_UNICODE));
+                if ($useCache) {
+                    $store = &getSelectCacheStore();
+                    if (isset($store['results'][$cacheKey])) {
+                        return $store['results'][$cacheKey];
+                    }
+                }
+                $report = (string) $whereValue;
+                $result = array_key_exists($report, $GLOBALS['reportTopicRows'])
+                    ? ['idreport' => $GLOBALS['reportTopicRows'][$report]]
+                    : null;
+                if ($useCache) {
+                    $store = &getSelectCacheStore();
+                    $store['results'][$cacheKey] = $result;
+                    $store['tableIndex'][$table][$cacheKey] = true;
+                }
+                return $result;
+            }
             return $GLOBALS['channelRows'];
         }
     }
@@ -3198,8 +3221,8 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
 check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 24
-    && substr_count($adminActions16, 'return response.obj') === 34
+    substr_count($adminActions16, 'idempotency_key:') === 27
+    && substr_count($adminActions16, 'return response.obj') === 45
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3567,15 +3590,19 @@ $t20Sorted = static function (array $values): array {
     sort($values);
     return $values;
 };
-// Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
-// Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
+// Phase 2A/2B append their own admin_* actions; keep the Phase 1 freeze scoped
+// to Phase 1 and pin the current Phase 2A/2B deltas explicitly so stray entries fail.
 $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
+$t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_buttons_list', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channels_list', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2a) === $t20Sorted($t20Phase2aAdmin));
+check('Task20 dispatch Phase 2B delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2b) === $t20Sorted($t20Phase2bAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -3708,19 +3735,25 @@ $t20FrontendReads = [];
 if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatches)) {
     $t20FrontendReads = $t20FrontendReadMatches[1];
 }
-// Phase 2A frontend literals land in later tasks; split the parity checks
-// into explicit Phase 1 and Phase 2A lists so neither set can drift or hide
-// stray literals.
+// Phase 2A/2B frontend literals land in later tasks; split the parity checks
+// into explicit Phase 1, Phase 2A, and Phase 2B lists so no set can drift
+// or hide stray literals.
 $t20Phase2aFrontendReads = ['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'];
 $t20Phase2aFrontendMutations = ['admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_ticket_reply', 'admin_ticket_close'];
-$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads));
+$t20Phase2bFrontendReads = ['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'];
+$t20Phase2bFrontendMutations = ['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
 check('Task20 frontend parity: queries.ts Phase 1 literals equal dispatch GET read set exactly',
     $t20Sorted($t20FrontendPhase1Reads) === $t20Sorted($t20ReadActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 2B literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2bAdmin))) === $t20Sorted($t20Phase2bFrontendMutations));
+check('Task20 frontend parity: queries.ts Phase 2B literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2bAdmin))) === $t20Sorted($t20Phase2bFrontendReads));
 $t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
 $t20FrontendPhase2aUnion = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20Phase2aAdmin));
 check('Task20 frontend parity: admin-actions + queries union equals frozen Phase 1 admin set, delete_service once in service-actions.ts',
@@ -4793,7 +4826,441 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 68 authed / 75 token-less', strpos($browserSrc2, 'all 68 authed actions') !== false && strpos($browserSrc2, 'all 75 actions') !== false);
+check('2A browser count labels refreshed to 74 authed / 81 token-less', strpos($browserSrc2, 'all 74 authed actions') !== false && strpos($browserSrc2, 'all 81 actions') !== false);
+
+// --- Phase 2B: settings & content ---
+$settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
+$settingsSet = fnSlice($miniapp, 'mini_admin_settings_set');
+$switchMap = fnSlice($miniapp, 'mini_admin_feature_switch_map');
+$settingsDto = fnSlice($miniapp, 'mini_admin_settings_dto');
+checkAdminGate($miniapp, 'mini_admin_settings_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_settings_set', 'POST');
+check('2B settings get: explicit-row DTO + mini_feature_defaults reuse', $settingsGet !== '' && strpos($settingsGet, 'mini_admin_settings_dto(') !== false && strpos($settingsGet, 'SELECT ') !== false && strpos($settingsGet, 'SELECT *') === false);
+check('2B settings DTO: three allow-listed groups only and no secrets', $settingsDto !== '' && strpos($settingsDto, "'miniapp_features' =>") !== false && strpos($settingsDto, "'feature_switches' =>") !== false && strpos($settingsDto, "'cron_features' =>") !== false && strpos($settingsDto, 'mini_feature_defaults()') !== false && strpos($settingsDto, 'SELECT *') === false && strpos($settingsDto, 'token') === false && strpos($settingsDto, 'password') === false && strpos($settingsDto, 'secret') === false);
+check('2B settings switch map: 24 explicit column/on/off entries', $switchMap !== '' && substr_count($switchMap, "['column' =>") === 24 && strpos($switchMap, "'statusbot' => ['column' => 'Bot_Status', 'on' => 'botstatuson', 'off' => 'botstatusoff']") !== false && strpos($switchMap, "'customtime_zero_approval' => ['column' => 'customtime_zero_approval', 'on' => '1', 'off' => '0']") !== false);
+$settingSchema2b = src($root . '/db/tables/setting.php');
+check('2B settings schema has miniapp_features/cron_status columns', strpos($settingSchema2b, "'miniapp_features'") !== false && strpos($settingSchema2b, "'cron_status'") !== false);
+$switchColumns2b = ['Bot_Status','roll_Status','statusnewuser','NotUser','inlinebtnmain','modern_buttons','rich_messages','status_keyboard_config','statussupportpv','categoryhelp','linkappstatus','get_number','iran_number','verifystart','verifybucodeuser','bulkbuy','statuscopycart','cardprotect','Debtsettlement','alert_balance','statuslimitchangeloc','statusnamecustom','statusnoteforf','customtime_zero_approval'];
+foreach ($switchColumns2b as $switchColumn2b) {
+    check("2B settings switch column is a setting schema subset: {$switchColumn2b}", strpos($settingSchema2b, $switchColumn2b) !== false && strpos($switchMap, "'{$switchColumn2b}'") !== false);
+}
+foreach (['webhook_secret','oidc_client_id','oidc_client_secret','browser_login_enabled','browser_login_bot_username','owner_inactive_days','panel_allowed_ips','panel_migrate_status','keyboardmain','text_edit','password_panel','url_panel','secret_code'] as $bannedSetting2b) {
+    check("2B settings map excludes credential column: {$bannedSetting2b}", strpos($switchMap, "'{$bannedSetting2b}'") === false && strpos($settingsDto, "'{$bannedSetting2b}'") === false);
+}
+check('2B settings set: per-group allow-lists and prepared UPDATEs (no generic writer)', $settingsSet !== '' && strpos($settingsSet, "in_array(\$group, ['miniapp_features', 'feature_switch', 'cron_feature'], true)") !== false && strpos($settingsSet, 'UPDATE setting SET miniapp_features = :value') !== false && strpos($settingsSet, 'UPDATE setting SET cron_status = :value') !== false && strpos($settingsSet, 'UPDATE setting SET {$column} = :value') !== false && strpos($settingsSet, 'information_schema') === false && strpos($settingsSet, 'update("setting"') === false && strpos($settingsSet, '$data[\'column\']') === false);
+check('2B settings set: booleans via product-toggle filter pattern', strpos($settingsSet, "!array_key_exists('enabled', \$data) || !is_scalar(\$data['enabled'])") !== false && strpos($settingsSet, 'filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($settingsSet, 'FILTER_VALIDATE_BOOLEAN |') === false);
+check('2B settings set: preserves unknown JSON keys, clears cache, logs metadata', strpos($settingsSet, '$map[$key] = $enabled') !== false && strpos($settingsSet, 'clearSelectCache(\'setting\')') !== false && strpos($settingsSet, 'logApiRequest($headers,') !== false && strpos($settingsSet, "'admin_settings_set'") !== false && strpos($settingsSet, "'actor_id' => \$actorId") !== false);
+
+$botTextsGet = fnSlice($miniapp, 'mini_admin_bot_texts_get');
+$botTextsSet = fnSlice($miniapp, 'mini_admin_bot_texts_set');
+checkAdminGate($miniapp, 'mini_admin_bot_texts_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_bot_texts_set', 'POST');
+check('2B bot texts get: explicit text_edit read, 4-language allow-list, lang catalog path', $botTextsGet !== '' && strpos($botTextsGet, 'SELECT text_edit FROM setting LIMIT 1') !== false && strpos($botTextsGet, "['fa', 'en', 'ru', 'zh']") !== false && strpos($botTextsGet, "'/../lang/' . \$lang . '.php'") !== false && strpos($botTextsGet, 'bottext') !== false && strpos($botTextsGet, 'SELECT *') === false);
+check('2B bot texts get: enumerates catalog items, resolves nested overrides, filters q', $botTextsGet !== '' && strpos($botTextsGet, "\$item['key']") !== false && strpos($botTextsGet, 'json_decode(') !== false && strpos($botTextsGet, "'default' =>") !== false && strpos($botTextsGet, "'value' =>") !== false && strpos($botTextsGet, "'overridden' =>") !== false && strpos($botTextsGet, 'mb_stripos(') !== false);
+check('2B bot texts set: validates lang/key/text, resets on 0 and prunes empty nodes', $botTextsSet !== '' && strpos($botTextsSet, "['fa', 'en', 'ru', 'zh']") !== false && strpos($botTextsSet, "\$newText === '0'") !== false && strpos($botTextsSet, 'unset($map[$lang][$p0][$p1])') !== false && strpos($botTextsSet, 'unset($map[$lang][$p0])') !== false && strpos($botTextsSet, 'unset($map[$lang])') !== false && strpos($botTextsSet, 'mb_strlen($newText) > 4096') !== false);
+check('2B bot texts set: catalog key membership required per language', $botTextsSet !== '' && strpos($botTextsSet, "(\$item['key'] ?? '') === \$key") !== false && strpos($botTextsSet, '422') !== false);
+check('2B bot texts set: prepared text_edit update, null when empty, cache clear', $botTextsSet !== '' && strpos($botTextsSet, 'UPDATE setting SET text_edit = :text_edit') !== false && strpos($botTextsSet, 'json_encode($map, JSON_UNESCAPED_UNICODE)') !== false && strpos($botTextsSet, 'PDO::PARAM_NULL') !== false && strpos($botTextsSet, "clearSelectCache('setting')") !== false && strpos($botTextsSet, 'SELECT *') === false && strpos($botTextsSet, 'update("setting"') === false);
+$botTextsAudit = between($botTextsSet, 'logApiRequest($headers,', "'admin_bot_texts_set'");
+check('2B bot texts set: audit logs lang/key/reset only, never text body', $botTextsAudit !== '' && strpos($botTextsAudit, '$newText') === false && strpos($botTextsAudit, '$text') === false && strpos($botTextsAudit, "'lang' => \$lang") !== false && strpos($botTextsAudit, "'key' => \$key") !== false && strpos($botTextsAudit, "'reset' => \$reset") !== false && strpos($botTextsSet, "'actor_id' => \$actorId") !== false);
+
+$articlesList = fnSlice($miniapp, 'mini_admin_articles_list');
+$articleDetail = fnSlice($miniapp, 'mini_admin_article_detail');
+$articleCreate = fnSlice($miniapp, 'mini_admin_article_create');
+$articleUpdate = fnSlice($miniapp, 'mini_admin_article_update');
+$articleDelete = fnSlice($miniapp, 'mini_admin_article_delete');
+$articleDto = fnSlice($miniapp, 'mini_admin_article_dto');
+foreach (['mini_admin_articles_list' => 'GET', 'mini_admin_article_detail' => 'GET', 'mini_admin_article_create' => 'POST', 'mini_admin_article_update' => 'POST', 'mini_admin_article_delete' => 'POST'] as $articleFn2b => $articleMethod2b) {
+    checkAdminGate($miniapp, $articleFn2b, $articleMethod2b);
+}
+check('2B articles list: explicit help columns, paging and escaped q/category', $articlesList !== '' && strpos($articlesList, 'SELECT id, name_os, Media_os, type_Media_os, category, Description_os FROM help') !== false && strpos($articlesList, 'mini_history_pagination(') !== false && strpos($articlesList, "ESCAPE '!'") !== false && strpos($articlesList, 'category = :category') !== false && strpos($articlesList, 'mini_admin_article_dto(') !== false && strpos($articlesList, 'SELECT *') === false);
+check('2B article detail: explicit select, 404 absent, DTO obj', $articleDetail !== '' && strpos($articleDetail, 'SELECT id, name_os, Media_os, type_Media_os, category, Description_os FROM help WHERE id = :article_id LIMIT 1') !== false && strpos($articleDetail, 'http_response_code(404)') !== false && strpos($articleDetail, 'mini_admin_article_dto($row)') !== false);
+check('2B article create: unique name 409, media/type allow-list, explicit INSERT', $articleCreate !== '' && strpos($articleCreate, 'SELECT COUNT(*) FROM help WHERE name_os = :name') !== false && strpos($articleCreate, "'name_exists'") !== false && strpos($articleCreate, "['text', 'photo', 'video', 'document']") !== false && strpos($articleCreate, 'INSERT INTO help (name_os, Media_os, type_Media_os, category, Description_os) VALUES (:name_os, :Media_os, :type_Media_os, :category, :Description_os)') !== false && strpos($articleCreate, "clearSelectCache('help')") !== false && strpos($articleCreate, 'mb_strlen($name) > 150') !== false);
+check('2B article update: partial fields, unique excluding self, explicit UPDATE', $articleUpdate !== '' && strpos($articleUpdate, "array_key_exists('name', \$data)") !== false && strpos($articleUpdate, 'AND id <> :article_id') !== false && strpos($articleUpdate, 'UPDATE help SET name_os = :name_os, Media_os = :Media_os, type_Media_os = :type_Media_os, category = :category, Description_os = :Description_os WHERE id = :article_id') !== false && strpos($articleUpdate, "clearSelectCache('help')") !== false);
+check('2B article delete: keyed single-store, pinned DELETE, cache clear + non-secret audit', $articleDelete !== '' && strpos($articleDelete, 'idempotency_key_required') !== false && strpos($articleDelete, 'mini_idempotency_claim($pdo,') !== false && strpos($articleDelete, 'DELETE FROM help WHERE id = :article_id') !== false && strpos($articleDelete, 'rowCount() !== 1') !== false && strpos($articleDelete, "'already_deleted'") !== false && strpos($articleDelete, "clearSelectCache('help')") !== false && strpos($articleDelete, 'logApiRequest($headers,') !== false && strpos($articleDelete, "'admin_article_delete'") !== false && stores_before_echo($articleDelete));
+check('2B article DTO: explicit allow-list, no secrets, legacy empty type reads text', $articleDto !== '' && strpos($articleDto, "'type_media' =>") !== false && strpos($articleDto, ": 'text'") !== false && strpos($articleDto, 'token') === false && strpos($articleDto, 'password') === false && strpos($articleDto, 'secret') === false);
+$getParser2b = between($miniapp, '$data = array(', '} elseif ($method == "POST")');
+check('2B GET parser: article_id key', strpos($getParser2b, "'article_id' => isset(\$_GET['article_id']) && is_numeric(\$_GET['article_id']) ? (int) \$_GET['article_id'] : 0") !== false);
+
+$appButtonsList = fnSlice($miniapp, 'mini_admin_app_buttons_list');
+$appButtonCreate = fnSlice($miniapp, 'mini_admin_app_button_create');
+$appButtonUpdate = fnSlice($miniapp, 'mini_admin_app_button_update');
+$appButtonDelete = fnSlice($miniapp, 'mini_admin_app_button_delete');
+$appButtonDto = fnSlice($miniapp, 'mini_admin_app_button_dto');
+foreach (['mini_admin_app_buttons_list' => 'GET', 'mini_admin_app_button_create' => 'POST', 'mini_admin_app_button_update' => 'POST', 'mini_admin_app_button_delete' => 'POST'] as $appBtnFn2b => $appBtnMethod2b) {
+    checkAdminGate($miniapp, $appBtnFn2b, $appBtnMethod2b);
+}
+check('2B app buttons list: explicit app columns, paging, escaped q, DTO', $appButtonsList !== '' && strpos($appButtonsList, 'SELECT id, name, link FROM app') !== false && strpos($appButtonsList, 'mini_history_pagination(') !== false && strpos($appButtonsList, "ESCAPE '!'") !== false && strpos($appButtonsList, 'mini_admin_app_button_dto(') !== false && strpos($appButtonsList, 'SELECT *') === false);
+check('2B app button create: unique name 409, URL validation http/https, explicit INSERT', $appButtonCreate !== '' && strpos($appButtonCreate, 'SELECT COUNT(*) FROM app WHERE name = :name') !== false && strpos($appButtonCreate, "'name_exists'") !== false && strpos($appButtonCreate, 'FILTER_VALIDATE_URL') !== false && strpos($appButtonCreate, "['http', 'https']") !== false && strpos($appButtonCreate, 'INSERT INTO app (name, link) VALUES (:name, :link)') !== false && strpos($appButtonCreate, "clearSelectCache('app')") !== false);
+check('2B app button update: partial fields, unique excluding self, explicit UPDATE', $appButtonUpdate !== '' && strpos($appButtonUpdate, "array_key_exists('link', \$data)") !== false && strpos($appButtonUpdate, 'AND id <> :button_id') !== false && strpos($appButtonUpdate, 'UPDATE app SET name = :name, link = :link WHERE id = :button_id') !== false && strpos($appButtonUpdate, "clearSelectCache('app')") !== false);
+check('2B app button delete: keyed single-store, pinned DELETE + non-secret audit', $appButtonDelete !== '' && strpos($appButtonDelete, 'idempotency_key_required') !== false && strpos($appButtonDelete, 'mini_idempotency_claim($pdo,') !== false && strpos($appButtonDelete, 'DELETE FROM app WHERE id = :button_id') !== false && strpos($appButtonDelete, "'already_deleted'") !== false && strpos($appButtonDelete, 'logApiRequest($headers,') !== false && strpos($appButtonDelete, "'admin_app_button_delete'") !== false && stores_before_echo($appButtonDelete));
+check('2B app button DTO: id/name/link only, no secrets', $appButtonDto !== '' && strpos($appButtonDto, "'name' =>") !== false && strpos($appButtonDto, "'link' =>") !== false && strpos($appButtonDto, 'token') === false && strpos($appButtonDto, 'password') === false && strpos($appButtonDto, 'secret') === false);
+
+$channelsList = fnSlice($miniapp, 'mini_admin_channels_list');
+$channelCreate = fnSlice($miniapp, 'mini_admin_channel_create');
+$channelDelete = fnSlice($miniapp, 'mini_admin_channel_delete');
+$reportSet = fnSlice($miniapp, 'mini_admin_report_channel_set');
+$channelDto = fnSlice($miniapp, 'mini_admin_channel_dto');
+foreach (['mini_admin_channels_list' => 'GET', 'mini_admin_channel_create' => 'POST', 'mini_admin_channel_delete' => 'POST', 'mini_admin_report_channel_set' => 'POST'] as $channelFn2b => $channelMethod2b) {
+    checkAdminGate($miniapp, $channelFn2b, $channelMethod2b);
+}
+check('2B channels list: explicit channels columns + report channel setting', $channelsList !== '' && strpos($channelsList, 'SELECT remark, link, linkjoin FROM channels ORDER BY remark, link') !== false && strpos($channelsList, 'SELECT Channel_Report FROM setting LIMIT 1') !== false && strpos($channelsList, 'mini_admin_channel_dto(') !== false && strpos($channelsList, "'report_channel' =>") !== false && strpos($channelsList, 'SELECT *') === false);
+check('2B channel create: duplicate link 409, URL linkjoin, explicit INSERT', $channelCreate !== '' && strpos($channelCreate, 'SELECT COUNT(*) FROM channels WHERE link = :link') !== false && strpos($channelCreate, "'channel_exists'") !== false && strpos($channelCreate, 'FILTER_VALIDATE_URL') !== false && strpos($channelCreate, "['http', 'https']") !== false && strpos($channelCreate, 'INSERT INTO channels (link, remark, linkjoin) VALUES (:link, :remark, :linkjoin)') !== false && strpos($channelCreate, "clearSelectCache('channels')") !== false);
+check('2B channel delete: keyed single-store, DELETE by link, non-secret audit', $channelDelete !== '' && strpos($channelDelete, 'idempotency_key_required') !== false && strpos($channelDelete, 'mini_idempotency_claim($pdo,') !== false && strpos($channelDelete, 'DELETE FROM channels WHERE link = :link') !== false && strpos($channelDelete, 'rowCount() < 1') !== false && strpos($channelDelete, "'already_deleted'") !== false && strpos($channelDelete, "clearSelectCache('channels')") !== false && strpos($channelDelete, 'logApiRequest($headers,') !== false && strpos($channelDelete, "'admin_channel_delete'") !== false && stores_before_echo($channelDelete));
+check('2B report channel set: gate before Telegram sync, sync before persist, validates id/toggles topicid', $reportSet !== '' && strpos($reportSet, 'mini_admin_context()') !== false && strpos($reportSet, 'syncReportTopics(') !== false && strpos($reportSet, 'mini_admin_context()') < strpos($reportSet, 'syncReportTopics(') && strpos($reportSet, "/^-?\\d{1,20}$/") !== false && strpos($reportSet, "UPDATE topicid SET idreport = '0'") !== false && strpos($reportSet, "'report_channel_failed'") !== false && strpos($reportSet, 'http_response_code(502)') !== false && strpos($reportSet, 'UPDATE setting SET Channel_Report = :channel_report') !== false && strpos($reportSet, 'syncReportTopics(') < strpos($reportSet, 'UPDATE setting SET Channel_Report = :channel_report') && strpos($reportSet, "clearSelectCache('setting')") !== false && strpos($reportSet, "clearSelectCache('topicid')") !== false && strpos($reportSet, 'logApiRequest($headers,') !== false && strpos($reportSet, "'admin_report_channel_set'") !== false);
+$reportChangeSrc = between($reportSet, 'if ($channelId !== $current)', 'if (!syncReportTopics(');
+$reportResetPos = strpos($reportChangeSrc, "UPDATE topicid SET idreport = '0'");
+$reportClearPos = strpos($reportChangeSrc, "clearSelectCache('topicid')");
+check(
+    '2B report channel set: clears topicid cache after reset and before sync',
+    $reportChangeSrc !== ''
+    && $reportResetPos !== false
+    && $reportClearPos !== false
+    && $reportResetPos < $reportClearPos
+);
+check('2B report channel set: loads lang file/overrides without raw update()', $reportSet !== '' && strpos($reportSet, "'/../lang/' . \$adminLang . '.php'") !== false && strpos($reportSet, 'bottext_apply_overrides(') !== false && strpos($reportSet, 'update("setting"') === false && strpos($reportSet, 'SELECT *') === false);
+check('2B channel DTO: remark/link/linkjoin only, no secrets', $channelDto !== '' && strpos($channelDto, "'remark' =>") !== false && strpos($channelDto, "'link' =>") !== false && strpos($channelDto, "'linkjoin' =>") !== false && strpos($channelDto, 'token') === false && strpos($channelDto, 'password') === false && strpos($channelDto, 'secret') === false);
+
+// Behavioral: a channel change must clear the topicid select cache that
+// api/miniapp.php preloads (errorreport/porsantreport/buyreport) before
+// syncReportTopics() reads the just-reset rows; otherwise stale thread ids
+// are edited on the new channel and topic recreation is skipped.
+$reportTopicHelpers = [
+    'getSelectCacheStore' => extractFunction($functions, 'getSelectCacheStore'),
+    'clearSelectCache' => extractFunction($functions, 'clearSelectCache'),
+    'syncReportTopics' => extractFunction($functions, 'syncReportTopics'),
+];
+$miniScalarHelper = extractFunction($miniapp, 'mini_scalar_str');
+$reportSetFn = extractFunction($miniapp, 'mini_admin_report_channel_set');
+if (in_array('', $reportTopicHelpers, true) || $miniScalarHelper === '' || $reportSetFn === '') {
+    check('2B report channel cache behavior: helpers extractable', false);
+} else {
+    foreach ($reportTopicHelpers as $reportHelperName => $reportHelperSrc) {
+        if (!function_exists($reportHelperName)) {
+            eval($reportHelperSrc);
+        }
+    }
+    if (!function_exists('mini_scalar_str')) {
+        eval($miniScalarHelper);
+    }
+    if (!function_exists('mini_admin_context')) {
+        function mini_admin_context(): ?array
+        {
+            return [
+                'user' => ['id' => '7', 'lang' => 'en', 'User_Status' => 'active'],
+                'admin' => ['rule' => 'administrator'],
+            ];
+        }
+    }
+    if (!function_exists('bottext_apply_overrides')) {
+        function bottext_apply_overrides(array &$base, $lang): void {}
+    }
+    if (!function_exists('logApiRequest')) {
+        function logApiRequest($headers, $data, $action): void
+        {
+            $GLOBALS['reportChannelAudit'][] = [$data, $action];
+        }
+    }
+    if (!function_exists('update')) {
+        function update($table, $field, $newValue, $whereField = null, $whereValue = null)
+        {
+            $GLOBALS['channelUpdates'][] = [$table, $field, $newValue, $whereField, $whereValue];
+            return true;
+        }
+    }
+    if (!function_exists('telegram')) {
+        function telegram($method, $datas = [], $token = null, $allowEmojiFallback = true)
+        {
+            $GLOBALS['telegramCalls'][] = ['method' => $method, 'data' => $datas];
+            return $GLOBALS['telegramResponse'] ?? null;
+        }
+    }
+    if (!class_exists('MiniReportTopicFakePdo')) {
+        class MiniReportTopicFakeStmt
+        {
+            private $sql;
+            private $pdo;
+            private $bound = null;
+
+            public function __construct($sql, $pdo)
+            {
+                $this->sql = (string) $sql;
+                $this->pdo = $pdo;
+            }
+
+            public function bindParam($param, &$value, $type = null): bool
+            {
+                $this->bound = &$value;
+                return true;
+            }
+
+            public function bindValue($param, $value, $type = null): bool
+            {
+                $this->pdo->boundValue = $value;
+                return true;
+            }
+
+            public function execute($params = null): bool
+            {
+                if (strpos($this->sql, "UPDATE topicid SET idreport = '0'") !== false) {
+                    foreach (array_keys($GLOBALS['reportTopicRows']) as $report) {
+                        $GLOBALS['reportTopicRows'][$report] = '0';
+                    }
+                } elseif (strpos($this->sql, 'UPDATE setting SET Channel_Report') !== false) {
+                    $GLOBALS['reportChannelCurrent'] = (string) $this->pdo->boundValue;
+                }
+                return true;
+            }
+
+            public function fetch($mode = null)
+            {
+                if (strpos($this->sql, 'SELECT Channel_Report FROM setting') !== false) {
+                    return ['Channel_Report' => $GLOBALS['reportChannelCurrent']];
+                }
+                if (strpos($this->sql, 'SELECT idreport FROM topicid') !== false) {
+                    $report = (string) $this->bound;
+                    return array_key_exists($report, $GLOBALS['reportTopicRows'])
+                        ? ['idreport' => $GLOBALS['reportTopicRows'][$report]]
+                        : false;
+                }
+                return false;
+            }
+        }
+        class MiniReportTopicFakePdo
+        {
+            public $boundValue = null;
+
+            public function prepare($sql)
+            {
+                return new MiniReportTopicFakeStmt($sql, $this);
+            }
+        }
+    }
+    if (!function_exists('mini_admin_report_channel_set')) {
+        eval($reportSetFn);
+    }
+    $GLOBALS['reportTopicRows'] = [
+        'buyreport' => '555',
+        'otherservice' => '0',
+        'reporttest' => '0',
+        'otherreport' => '0',
+        'errorreport' => '556',
+        'paymentreport' => '0',
+        'ticketreport' => '0',
+        'porsantreport' => '557',
+        'reportnight' => '0',
+        'reportcron' => '0',
+        'backupfile' => '0',
+        'importreport' => '0',
+    ];
+    $GLOBALS['reportChannelCurrent'] = '-100111';
+    $GLOBALS['pdo'] = new MiniReportTopicFakePdo();
+    // Preload the per-request cache exactly like api/miniapp.php:155-157.
+    select('topicid', 'idreport', 'report', 'errorreport', 'select');
+    select('topicid', 'idreport', 'report', 'porsantreport', 'select');
+    select('topicid', 'idreport', 'report', 'buyreport', 'select');
+    $GLOBALS['telegramCalls'] = [];
+    $GLOBALS['channelUpdates'] = [];
+    $GLOBALS['telegramResponse'] = ['ok' => true, 'result' => ['message_thread_id' => 888]];
+    ob_start();
+    mini_admin_report_channel_set(['channel_id' => '-100222'], 'POST');
+    $reportRaw = (string) ob_get_clean();
+    $reportJson = json_decode($reportRaw, true);
+    $reportCreates = 0;
+    $reportEdits = 0;
+    foreach ($GLOBALS['telegramCalls'] as $reportCall) {
+        if (($reportCall['method'] ?? '') === 'createForumTopic') {
+            $reportCreates++;
+        } elseif (($reportCall['method'] ?? '') === 'editForumTopic') {
+            $reportEdits++;
+        }
+    }
+    check(
+        '2B report channel cache behavior: recreates every topic instead of editing stale cached ids',
+        $reportJson['status'] === true
+        && $reportCreates === 12
+        && $reportEdits === 0
+        && ($GLOBALS['reportChannelCurrent'] ?? '') === '-100222'
+        && count($GLOBALS['channelUpdates']) === 12
+    );
+}
+
+// --- Phase 2B Task 6: frontend admin DTO types + read hooks ---
+$adminTypes2b = src($root . '/app-src/src/lib/types.ts');
+foreach (['AdminMiniappFeatureKey', 'AdminFeatureSwitchKey', 'AdminCronFeatureKey', 'AdminSettingsGroup', 'AdminSettings', 'AdminBotTextLang', 'AdminBotTextLanguage', 'AdminBotTextItem', 'AdminBotTextsData', 'AdminArticle', 'AdminArticlePage', 'AdminAppButton', 'AdminAppButtonPage', 'AdminChannel', 'AdminChannelsData'] as $typeName2b) {
+    check("2B types: {$typeName2b}", strpos($adminTypes2b, "export interface {$typeName2b}") !== false || strpos($adminTypes2b, "export type {$typeName2b}") !== false);
+}
+$adminQueries2b = src($root . '/app-src/src/lib/queries.ts');
+foreach (['useAdminSettings', 'useAdminBotTexts', 'useAdminArticles', 'useAdminArticleDetail', 'useAdminAppButtons', 'useAdminChannels'] as $hookName2b) {
+    check("2B queries: {$hookName2b}", strpos($adminQueries2b, "export function {$hookName2b}") !== false);
+}
+foreach (['adminSettings', 'adminBotTexts', 'adminArticles', 'adminArticleDetail', 'adminAppButtons', 'adminChannels'] as $keyName2b) {
+    check("2B queries: {$keyName2b} key array is admin-namespaced", preg_match('/' . preg_quote($keyName2b, '/') . ':\s*(?:\([^)]*\)\s*=>\s*)?\[\'admin\',/', $adminQueries2b) === 1);
+}
+$adminHook2b = static function (string $source, string $fn): string {
+    $start = strpos($source, 'export function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $next = strpos($source, "\nexport function ", $start + 1);
+    return $next === false ? substr($source, $start) : substr($source, $start, $next - $start);
+};
+$adminHookSpecs2b = [
+    'useAdminSettings' => ['admin_settings_get', []],
+    'useAdminBotTexts' => ['admin_bot_texts_get', ['lang: lang || undefined', 'q: q || undefined']],
+    'useAdminArticles' => ['admin_articles_list', ['q: q || undefined', 'category: category || undefined', 'page', 'limit']],
+    'useAdminArticleDetail' => ['admin_article_detail', ['article_id: articleId']],
+    'useAdminAppButtons' => ['admin_app_buttons_list', ['q: q || undefined', 'page', 'limit']],
+    'useAdminChannels' => ['admin_channels_list', []],
+];
+foreach ($adminHookSpecs2b as $adminHookName2b => [$adminActionName2b, $adminPayloadTokens2b]) {
+    $adminHookSrc2b = $adminHook2b($adminQueries2b, $adminHookName2b);
+    $adminPayloadOk2b = true;
+    foreach ($adminPayloadTokens2b as $adminPayloadToken2b) {
+        if (strpos($adminHookSrc2b, $adminPayloadToken2b) === false) { $adminPayloadOk2b = false; }
+    }
+    check("2B queries: {$adminHookName2b} GET payload + staleTime/retry",
+        $adminHookSrc2b !== '' && strpos($adminHookSrc2b, "'{$adminActionName2b}'") !== false
+        && strpos($adminHookSrc2b, "{ method: 'GET' }") !== false
+        && strpos($adminHookSrc2b, 'staleTime: 30_000') !== false
+        && strpos($adminHookSrc2b, 'retry: false') !== false && $adminPayloadOk2b);
+}
+check('2B queries: article detail enabled only for positive id', strpos($adminHook2b($adminQueries2b, 'useAdminArticleDetail'), 'enabled: enabled && articleId > 0') !== false);
+
+// --- Phase 2B Task 7: admin-actions.ts settings/content mutations ---
+$adminActions2b = src($root . '/app-src/src/lib/admin-actions.ts');
+foreach (['adminSettingsSet', 'adminBotTextSet', 'adminArticleCreate', 'adminArticleUpdate', 'adminArticleDelete', 'adminAppButtonCreate', 'adminAppButtonUpdate', 'adminAppButtonDelete', 'adminChannelCreate', 'adminChannelDelete', 'adminReportChannelSet'] as $fn2b) {
+    check("2B admin-actions: {$fn2b}", strpos($adminActions2b, "export async function {$fn2b}(") !== false);
+}
+foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'] as $actionLiteral2b) {
+    check("2B admin-actions: literal {$actionLiteral2b} once", substr_count($adminActions2b, "'{$actionLiteral2b}'") === 1);
+}
+check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 27 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
+check('2B admin-actions: no raw crypto.randomUUID', strpos($adminActions2b, 'crypto.randomUUID') === false);
+check('2B admin-actions: channel id validation regex', strpos($adminActions2b, '/^-?\\d{1,20}$/') !== false);
+
+// --- Phase 2B Task 8: settings + content admin screens ---
+$componentRootMap2b = [
+    'admin-settings.tsx' => 'admin-settings',
+    'admin-bot-texts.tsx' => 'admin-bot-texts',
+    'admin-articles.tsx' => 'admin-articles',
+    'admin-app-buttons.tsx' => 'admin-app-buttons',
+    'admin-channels.tsx' => 'admin-channels',
+];
+$componentSources2b = [];
+foreach ($componentRootMap2b as $componentFile2b => $testId2b) {
+    $componentSrc2b = src($root . '/app-src/src/components/admin/' . $componentFile2b);
+    $componentSources2b[$componentFile2b] = $componentSrc2b;
+    check("2B component: {$componentFile2b} exists with root testid", $componentSrc2b !== '' && strpos($componentSrc2b, 'data-testid="' . $testId2b . '"') !== false);
+}
+foreach (['admin-articles.tsx', 'admin-app-buttons.tsx', 'admin-channels.tsx'] as $keyedFile2b) {
+    $keyedSrc2b = $componentSources2b[$keyedFile2b];
+    check("2B keyed component: {$keyedFile2b} reuses persistent attempt keys", $keyedSrc2b !== '' && strpos($keyedSrc2b, 'persistentIdempotencyKey') !== false && strpos($keyedSrc2b, 'clearIdempotencyKey') !== false && strpos($keyedSrc2b, 'newIdempotencyKey') === false);
+}
+$adminScreen2b = src($root . '/app-src/src/screens/admin.tsx');
+check('2B admin screen: settings and content tabs wired', strpos($adminScreen2b, "id: 'settings'") !== false && strpos($adminScreen2b, "id: 'content'") !== false && strpos($adminScreen2b, '<AdminSettings') !== false && strpos($adminScreen2b, '<AdminBotTexts') !== false && strpos($adminScreen2b, '<AdminArticles') !== false && strpos($adminScreen2b, '<AdminAppButtons') !== false && strpos($adminScreen2b, '<AdminChannels') !== false && strpos($adminScreen2b, "'admin.tabSettings'") !== false && strpos($adminScreen2b, "'admin.tabContent'") !== false);
+$i18nSrc2b = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['admin.tabSettings', 'admin.tabContent', 'admin.settingsTitle', 'admin.botTextsTitle', 'admin.articlesTitle', 'admin.appButtonsTitle', 'admin.channelsTitle', 'admin.reportChannelTitle', 'admin.nameExists', 'admin.channelExists', 'admin.alreadyDeleted', 'admin.reportChannelFailed', 'admin.botTextsOverridden', 'admin.botTextsReset'] as $i18nKey2b) {
+    check("2B i18n {$i18nKey2b} fa+en", substr_count($i18nSrc2b, "'{$i18nKey2b}'") === 2);
+}
+$uiSources2b = $adminScreen2b;
+foreach ($componentSources2b as $componentSrc2b) { $uiSources2b .= "\n" . $componentSrc2b; }
+$usedAdminKeys2b = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $uiSources2b, $usedMatches2b)) { $usedAdminKeys2b = array_values(array_unique($usedMatches2b[1])); }
+$missingAdminKeys2b = [];
+foreach ($usedAdminKeys2b as $usedKey2b) { if (substr_count($i18nSrc2b, "'{$usedKey2b}'") !== 2) { $missingAdminKeys2b[] = $usedKey2b; } }
+check('2B i18n: every admin.* key referenced by settings/content UI exists in fa and en', $usedAdminKeys2b !== [] && $missingAdminKeys2b === []);
+
+// --- Phase 2B Task 8 fix round 1: per-key settings state, pagination clamp, report channel input ---
+$adminSettingsFix = src($root . '/app-src/src/components/admin/admin-settings.tsx');
+$settingRowStart = strpos($adminSettingsFix, 'function SettingToggle(');
+$settingRowEnd = $settingRowStart === false ? false : strpos($adminSettingsFix, 'export function AdminSettings(', $settingRowStart);
+$settingRowSrc = ($settingRowStart !== false && $settingRowEnd !== false) ? substr($adminSettingsFix, $settingRowStart, $settingRowEnd - $settingRowStart) : '';
+check('2B fix: settings toggles own per-key useMutation state with inline error',
+    $settingRowSrc !== ''
+    && strpos($settingRowSrc, 'useMutation(') !== false
+    && strpos($settingRowSrc, 'adminSettingsSet(') !== false
+    && strpos($settingRowSrc, 'role="alert"') !== false
+    && strpos($settingRowSrc, 'apiErrorMessage(error, t)') !== false
+    && strpos($adminSettingsFix, 'toggleSetting') === false
+    && substr_count($adminSettingsFix, 'useMutation(') === 1);
+$articlesFix = src($root . '/app-src/src/components/admin/admin-articles.tsx');
+$appButtonsFix = src($root . '/app-src/src/components/admin/admin-app-buttons.tsx');
+foreach (['admin-articles.tsx' => $articlesFix, 'admin-app-buttons.tsx' => $appButtonsFix] as $pagedFileFix => $pagedSrcFix) {
+    check("2B fix: {$pagedFileFix} clamps stale page when server pages shrink",
+        $pagedSrcFix !== ''
+        && strpos($pagedSrcFix, 'data.pages === 0') !== false
+        && strpos($pagedSrcFix, 'data.pages > 0 && page > data.pages') !== false
+        && strpos($pagedSrcFix, 'setPage(data.pages)') !== false
+        && strpos($pagedSrcFix, 'rows.length === 0 && total === 0') !== false);
+}
+$channelsFix = src($root . '/app-src/src/components/admin/admin-channels.tsx');
+$reportInputStart = strpos($channelsFix, 'id="admin-report-channel-id"');
+$reportInputSlice = '';
+if ($reportInputStart !== false) {
+    $reportInputOpen = strrpos(substr($channelsFix, 0, $reportInputStart), '<Input');
+    $reportInputEnd = strpos($channelsFix, '/>', $reportInputStart);
+    if ($reportInputOpen !== false && $reportInputEnd !== false) {
+        $reportInputSlice = substr($channelsFix, $reportInputOpen, $reportInputEnd - $reportInputOpen);
+    }
+}
+check('2B fix: report channel id input accepts negative IDs (no numeric-only keyboard)',
+    $reportInputSlice !== ''
+    && strpos($reportInputSlice, 'inputMode="numeric"') === false
+    && strpos($reportInputSlice, 'id="admin-report-channel-id"') !== false
+    && strpos($reportInputSlice, 'dir="ltr"') !== false);
+
+// --- Phase 2B Task 10: cross-cutting regression sweep ---
+$phase2bHandlers = [
+    'admin_settings_get' => ['mini_admin_settings_get', 'GET'],
+    'admin_settings_set' => ['mini_admin_settings_set', 'POST'],
+    'admin_bot_texts_get' => ['mini_admin_bot_texts_get', 'GET'],
+    'admin_bot_texts_set' => ['mini_admin_bot_texts_set', 'POST'],
+    'admin_articles_list' => ['mini_admin_articles_list', 'GET'],
+    'admin_article_detail' => ['mini_admin_article_detail', 'GET'],
+    'admin_article_create' => ['mini_admin_article_create', 'POST'],
+    'admin_article_update' => ['mini_admin_article_update', 'POST'],
+    'admin_article_delete' => ['mini_admin_article_delete', 'POST'],
+    'admin_app_buttons_list' => ['mini_admin_app_buttons_list', 'GET'],
+    'admin_app_button_create' => ['mini_admin_app_button_create', 'POST'],
+    'admin_app_button_update' => ['mini_admin_app_button_update', 'POST'],
+    'admin_app_button_delete' => ['mini_admin_app_button_delete', 'POST'],
+    'admin_channels_list' => ['mini_admin_channels_list', 'GET'],
+    'admin_channel_create' => ['mini_admin_channel_create', 'POST'],
+    'admin_channel_delete' => ['mini_admin_channel_delete', 'POST'],
+    'admin_report_channel_set' => ['mini_admin_report_channel_set', 'POST'],
+];
+$phase2bPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2bDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2bHandlers as $phase2bAction => [$phase2bFn, $phase2bMethod]) {
+    $phase2bSlice = fnSlice($miniapp, $phase2bFn);
+    check("2B sweep: {$phase2bAction} dispatched once", substr_count($phase2bDispatch, "'{$phase2bAction}' =>") === 1);
+    check("2B sweep: {$phase2bAction} not public", strpos($phase2bPublic, $phase2bAction) === false);
+    check("2B sweep: {$phase2bAction} method-first {$phase2bMethod}", $phase2bSlice !== '' && strpos($phase2bSlice, "if (\$method !== '{$phase2bMethod}')") !== false && strpos($phase2bSlice, "if (\$method !== '{$phase2bMethod}')") < strpos($phase2bSlice, 'mini_admin_context()'));
+    check("2B sweep: {$phase2bAction} 403 not_admin then 402 fresh blocked", $phase2bSlice !== '' && strpos($phase2bSlice, "'msg' => 'not_admin'") !== false && strpos($phase2bSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase2bSlice, 'http_response_code(402)') !== false);
+    check("2B sweep: {$phase2bAction} never reads client-supplied user_id", $phase2bSlice !== '' && strpos($phase2bSlice, "\$data['user_id']") === false);
+}
+foreach (['admin_article_delete', 'admin_app_button_delete', 'admin_channel_delete'] as $phase2bKeyedAction) {
+    $phase2bSlice = fnSlice($miniapp, $phase2bHandlers[$phase2bKeyedAction][0]);
+    $phase2bKeyPos = strpos($phase2bSlice, 'idempotency_key_required');
+    $phase2bClaimPos = strpos($phase2bSlice, 'mini_idempotency_claim');
+    check("2B sweep: {$phase2bKeyedAction} empty-key 422 before claim, single store, store before echo, audit", $phase2bSlice !== '' && $phase2bKeyPos !== false && $phase2bClaimPos !== false && $phase2bKeyPos < $phase2bClaimPos && substr_count($phase2bSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2bSlice) && strpos($phase2bSlice, 'logApiRequest($headers,') !== false && strpos($phase2bSlice, "'{$phase2bKeyedAction}'") !== false && strpos($phase2bSlice, "'actor_id' => \$actorId") !== false);
+}
+foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_delete', 'admin_app_button_delete', 'admin_channel_delete', 'admin_report_channel_set'] as $phase2bActorAction) {
+    $phase2bActorSlice = fnSlice($miniapp, $phase2bHandlers[$phase2bActorAction][0]);
+    check("2B sweep: {$phase2bActorAction} actor id from fresh context only", $phase2bActorSlice !== '' && strpos($phase2bActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+}
+$phase2bRegion = between($miniapp, 'function mini_admin_feature_switch_map', 'match ($action)');
+check('2B sweep: no legacy update() writer in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'update("') === false);
+check('2B sweep: no SELECT * in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'SELECT *') === false);
+check('2B sweep: no generic settings/column discovery or credential columns in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'information_schema') === false && strpos($phase2bRegion, 'webhook_secret') === false && strpos($phase2bRegion, 'oidc_client_secret') === false && strpos($phase2bRegion, 'oidc_client_id') === false && strpos($phase2bRegion, 'password_panel') === false && strpos($phase2bRegion, 'url_panel') === false && strpos($phase2bRegion, 'bot_token') === false);
+foreach (['mini_admin_settings_dto', 'mini_admin_article_dto', 'mini_admin_app_button_dto', 'mini_admin_channel_dto'] as $phase2bDtoFn) {
+    $phase2bDto = fnSlice($miniapp, $phase2bDtoFn);
+    check("2B sweep: {$phase2bDtoFn} hides secrets", $phase2bDto !== '' && strpos($phase2bDto, 'token') === false && strpos($phase2bDto, 'password') === false && strpos($phase2bDto, 'secret') === false && strpos($phase2bDto, 'url_panel') === false);
+}
+$browserSrc2b = src($root . '/tests/browser_mode_regression.php');
+$authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
+foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
+    check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
+}
+check('2B browser count labels refreshed to 74 authed / 81 token-less', strpos($browserSrc2b, 'all 74 authed actions') !== false && strpos($browserSrc2b, 'all 81 actions') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

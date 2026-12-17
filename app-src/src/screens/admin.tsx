@@ -1,7 +1,9 @@
 import {
+  BookOpen,
   LayoutDashboard,
   LifeBuoy,
   Package,
+  Settings,
   ShieldAlert,
   Store,
   Users,
@@ -10,13 +12,18 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 
+import { AdminAppButtons } from '../components/admin/admin-app-buttons'
+import { AdminArticles } from '../components/admin/admin-articles'
+import { AdminBotTexts } from '../components/admin/admin-bot-texts'
 import { AdminCategories } from '../components/admin/admin-categories'
+import { AdminChannels } from '../components/admin/admin-channels'
 import { AdminDiscounts } from '../components/admin/admin-discounts'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminOverview } from '../components/admin/admin-overview'
 import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
 import { AdminServices } from '../components/admin/admin-services'
+import { AdminSettings } from '../components/admin/admin-settings'
 import { AdminTickets } from '../components/admin/admin-tickets'
 import { AdminUsers } from '../components/admin/admin-users'
 import { Page } from '../components/layout/page'
@@ -29,7 +36,7 @@ import { useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support'
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support' | 'settings' | 'content'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
@@ -38,6 +45,8 @@ const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> 
   { id: 'payments', labelKey: 'admin.tabPayments', icon: Wallet },
   { id: 'catalog', labelKey: 'admin.tabCatalog', icon: Store },
   { id: 'support', labelKey: 'admin.tabSupport', icon: LifeBuoy },
+  { id: 'settings', labelKey: 'admin.tabSettings', icon: Settings },
+  { id: 'content', labelKey: 'admin.tabContent', icon: BookOpen },
 ]
 
 /**
@@ -123,6 +132,15 @@ export function AdminScreen() {
               </div>
             ) : tab === 'support' ? (
               <AdminTickets />
+            ) : tab === 'settings' ? (
+              <AdminSettings />
+            ) : tab === 'content' ? (
+              <div className="space-y-6">
+                <AdminBotTexts />
+                <AdminArticles />
+                <AdminAppButtons />
+                <AdminChannels />
+              </div>
             ) : null}
           </div>
         </>

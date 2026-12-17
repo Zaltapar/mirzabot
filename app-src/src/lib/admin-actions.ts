@@ -1,6 +1,10 @@
 import { ApiError, action } from './api'
 import { newIdempotencyKey } from './buying'
-import type { AdminRemoveRequestDecideResult } from './types'
+import type {
+  AdminBotTextLang,
+  AdminRemoveRequestDecideResult,
+  AdminSettingsGroup,
+} from './types'
 
 /**
  * Administrator mutations for the admin section. Every value coming from a
@@ -1113,6 +1117,322 @@ export async function adminTicketClose(
   const response = await action<AdminTicketCloseResult>(
     'admin_ticket_close',
     { tracking: cleanTracking },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminSettingsSetResult {
+  group: AdminSettingsGroup
+  key: string
+  enabled: boolean
+}
+
+export async function adminSettingsSet(
+  group: unknown,
+  key: unknown,
+  enabled: unknown,
+): Promise<AdminSettingsSetResult> {
+  const cleanGroup = guardText(group, 64)
+  const cleanKey = guardText(key, 64)
+  if (!cleanGroup || !cleanKey) fail('Invalid settings change.')
+  if (typeof enabled !== 'boolean') fail('Invalid toggle state.')
+  const response = await action<AdminSettingsSetResult>(
+    'admin_settings_set',
+    { group: cleanGroup, key: cleanKey, enabled },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminBotTextSetResult {
+  lang: AdminBotTextLang
+  key: string
+  overridden: boolean
+  value: string
+}
+
+export async function adminBotTextSet(
+  lang: unknown,
+  key: unknown,
+  text: unknown,
+): Promise<AdminBotTextSetResult> {
+  if (lang !== 'fa' && lang !== 'en' && lang !== 'ru' && lang !== 'zh') {
+    fail('Invalid language.')
+  }
+  const cleanKey = requireTokenId(key, 'Invalid bot text key.')
+  const cleanText = guardText(text, 4096)
+  if (!cleanText) fail('Text is required.')
+  const response = await action<AdminBotTextSetResult>(
+    'admin_bot_texts_set',
+    { lang, key: cleanKey, text: cleanText },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminArticleCreateInput {
+  name: unknown
+  category?: unknown
+  type_media?: unknown
+  media?: unknown
+  description?: unknown
+}
+
+export type AdminArticleUpdateInput = Partial<AdminArticleCreateInput>
+
+export interface AdminArticleCreateResult {
+  id: number
+}
+
+export interface AdminArticleUpdateResult {
+  changed: string[]
+}
+
+export interface AdminArticleDeleteResult {
+  deleted: boolean
+}
+
+export async function adminArticleCreate(
+  input: AdminArticleCreateInput,
+): Promise<AdminArticleCreateResult> {
+  const name = guardText(input.name, 150)
+  if (!name) fail('Article name is required.')
+  const payload: {
+    name: string
+    category?: string
+    type_media?: string
+    media?: string
+    description?: string
+  } = { name }
+  if (input.category !== undefined) {
+    payload.category = guardText(input.category, 150)
+  }
+  if (input.type_media !== undefined) {
+    const typeMedia = guardText(input.type_media, 16)
+    if (
+      typeMedia &&
+      !['text', 'photo', 'video', 'document'].includes(typeMedia)
+    ) {
+      fail('Invalid article media type.')
+    }
+    payload.type_media = typeMedia
+  }
+  if (input.media !== undefined) {
+    payload.media = guardText(input.media, 5000)
+  }
+  if (input.description !== undefined) {
+    payload.description = guardText(input.description, 10000)
+  }
+  const response = await action<AdminArticleCreateResult>(
+    'admin_article_create',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminArticleUpdate(
+  articleId: unknown,
+  input: AdminArticleUpdateInput,
+): Promise<AdminArticleUpdateResult> {
+  const id = requirePositiveInt(articleId, 'Invalid article id.')
+  const updates: {
+    name?: string
+    category?: string
+    type_media?: string
+    media?: string
+    description?: string
+  } = {}
+  if (input.name !== undefined) {
+    const name = guardText(input.name, 150)
+    if (!name) fail('Article name is required.')
+    updates.name = name
+  }
+  if (input.category !== undefined) {
+    updates.category = guardText(input.category, 150)
+  }
+  if (input.type_media !== undefined) {
+    const typeMedia = guardText(input.type_media, 16)
+    if (
+      typeMedia &&
+      !['text', 'photo', 'video', 'document'].includes(typeMedia)
+    ) {
+      fail('Invalid article media type.')
+    }
+    updates.type_media = typeMedia
+  }
+  if (input.media !== undefined) {
+    updates.media = guardText(input.media, 5000)
+  }
+  if (input.description !== undefined) {
+    updates.description = guardText(input.description, 10000)
+  }
+  if (Object.keys(updates).length === 0) {
+    fail('At least one article field is required.')
+  }
+  const response = await action<AdminArticleUpdateResult>(
+    'admin_article_update',
+    { article_id: id, ...updates },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminArticleDelete(
+  articleId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminArticleDeleteResult> {
+  const id = requirePositiveInt(articleId, 'Invalid article id.')
+  const response = await action<AdminArticleDeleteResult>(
+    'admin_article_delete',
+    {
+      article_id: id,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminAppButtonUpdateInput {
+  name?: unknown
+  link?: unknown
+}
+
+export interface AdminAppButtonCreateResult {
+  id: number
+}
+
+export interface AdminAppButtonUpdateResult {
+  changed: string[]
+}
+
+export interface AdminAppButtonDeleteResult {
+  deleted: boolean
+}
+
+export async function adminAppButtonCreate(
+  name: unknown,
+  link: unknown,
+): Promise<AdminAppButtonCreateResult> {
+  const cleanName = guardText(name, 200)
+  const cleanLink = guardText(link, 200)
+  if (!cleanName) fail('Button name is required.')
+  if (!cleanLink) fail('Button link is required.')
+  const response = await action<AdminAppButtonCreateResult>(
+    'admin_app_button_create',
+    { name: cleanName, link: cleanLink },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminAppButtonUpdate(
+  buttonId: unknown,
+  input: AdminAppButtonUpdateInput,
+): Promise<AdminAppButtonUpdateResult> {
+  const id = requirePositiveInt(buttonId, 'Invalid button id.')
+  const updates: { name?: string; link?: string } = {}
+  if (input.name !== undefined) {
+    const cleanName = guardText(input.name, 200)
+    if (!cleanName) fail('Button name is required.')
+    updates.name = cleanName
+  }
+  if (input.link !== undefined) {
+    const cleanLink = guardText(input.link, 200)
+    if (!cleanLink) fail('Button link is required.')
+    updates.link = cleanLink
+  }
+  if (Object.keys(updates).length === 0) {
+    fail('At least one button field is required.')
+  }
+  const response = await action<AdminAppButtonUpdateResult>(
+    'admin_app_button_update',
+    { button_id: id, ...updates },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminAppButtonDelete(
+  buttonId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminAppButtonDeleteResult> {
+  const id = requirePositiveInt(buttonId, 'Invalid button id.')
+  const response = await action<AdminAppButtonDeleteResult>(
+    'admin_app_button_delete',
+    {
+      button_id: id,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminChannelCreateInput {
+  link: unknown
+  remark: unknown
+  linkjoin: unknown
+}
+
+export interface AdminChannelCreateResult {
+  link: string
+}
+
+export interface AdminChannelDeleteResult {
+  deleted: boolean
+}
+
+export async function adminChannelCreate(
+  input: AdminChannelCreateInput,
+): Promise<AdminChannelCreateResult> {
+  const cleanLink = guardText(input.link, 200)
+  const cleanRemark = guardText(input.remark, 200)
+  const cleanLinkjoin = guardText(input.linkjoin, 200)
+  if (!cleanLink) fail('Channel link is required.')
+  if (!cleanRemark) fail('Channel remark is required.')
+  if (!cleanLinkjoin) fail('Channel join link is required.')
+  const response = await action<AdminChannelCreateResult>(
+    'admin_channel_create',
+    { link: cleanLink, remark: cleanRemark, linkjoin: cleanLinkjoin },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminChannelDelete(
+  link: unknown,
+  idempotencyKey?: string,
+): Promise<AdminChannelDeleteResult> {
+  const cleanLink = requireTokenId(link, 'Invalid channel link.')
+  const response = await action<AdminChannelDeleteResult>(
+    'admin_channel_delete',
+    {
+      link: cleanLink,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminReportChannelSetResult {
+  channel_id: string
+  topics_synced: boolean
+}
+
+export async function adminReportChannelSet(
+  channelId: unknown,
+): Promise<AdminReportChannelSetResult> {
+  const clean = typeof channelId === 'string' ? channelId.trim() : ''
+  if (!/^-?\d{1,20}$/.test(clean) || clean === '0') {
+    fail('Invalid report channel id.')
+  }
+  const response = await action<AdminReportChannelSetResult>(
+    'admin_report_channel_set',
+    { channel_id: clean },
     { method: 'POST' },
   )
   return response.obj

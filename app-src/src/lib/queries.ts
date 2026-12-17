@@ -3,8 +3,13 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { action, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
 import type {
+  AdminAppButtonPage,
+  AdminArticle,
+  AdminArticlePage,
   AdminBalanceLogPage,
+  AdminBotTextsData,
   AdminCategoryPage,
+  AdminChannelsData,
   AdminDiscount,
   AdminDiscountPage,
   AdminGiftCode,
@@ -16,6 +21,7 @@ import type {
   AdminRemoveRequestSummary,
   AdminServiceDetail,
   AdminServiceSummary,
+  AdminSettings,
   AdminStatsOverview,
   AdminTicketPage,
   AdminTicketSummary,
@@ -107,6 +113,12 @@ export const queryKeys = {
   adminTickets: (q: string, status: string, page: number, limit: number) =>
     ['admin', 'tickets', q, status, page, limit] as const,
   adminTicketDetail: (tracking: string) => ['admin', 'ticket', tracking] as const,
+  adminSettings: () => ['admin', 'settings'] as const,
+  adminBotTexts: (lang: string, q: string) => ['admin', 'bot-texts', lang, q] as const,
+  adminArticles: (q: string, category: string, page: number, limit: number) => ['admin', 'articles', q, category, page, limit] as const,
+  adminArticleDetail: (articleId: number) => ['admin', 'article', articleId] as const,
+  adminAppButtons: (q: string, page: number, limit: number) => ['admin', 'app-buttons', q, page, limit] as const,
+  adminChannels: () => ['admin', 'channels'] as const,
 }
 
 export interface InvoicesData {
@@ -911,6 +923,141 @@ export function useAdminTicketDetail(enabled: boolean, tracking: string) {
         )
       ).obj,
     enabled: enabled && tracking.length > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export interface AdminBotTextsParams {
+  lang?: string
+  q?: string
+}
+
+export interface AdminArticlesParams {
+  q?: string
+  category?: string
+  page?: number
+  limit?: number
+}
+
+export interface AdminAppButtonsParams {
+  q?: string
+  page?: number
+  limit?: number
+}
+
+/** Admin settings feature toggles (three allow-listed boolean maps). */
+export function useAdminSettings(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminSettings(),
+    queryFn: async () =>
+      (
+        await action<AdminSettings>(
+          'admin_settings_get',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin bot text overrides, filtered by language and query. */
+export function useAdminBotTexts(enabled: boolean, params: AdminBotTextsParams = {}) {
+  const lang = params.lang ?? ''
+  const q = params.q ?? ''
+  return useQuery({
+    queryKey: queryKeys.adminBotTexts(lang, q),
+    queryFn: async () =>
+      (
+        await action<AdminBotTextsData>(
+          'admin_bot_texts_get',
+          { lang: lang || undefined, q: q || undefined },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin education articles, paged and filterable by q/category. */
+export function useAdminArticles(enabled: boolean, params: AdminArticlesParams = {}) {
+  const q = params.q ?? ''
+  const category = params.category ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  return useQuery({
+    queryKey: queryKeys.adminArticles(q, category, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminArticlePage>(
+          'admin_articles_list',
+          { q: q || undefined, category: category || undefined, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** One admin education article detail (positive numeric id). */
+export function useAdminArticleDetail(enabled: boolean, articleId: number) {
+  return useQuery({
+    queryKey: queryKeys.adminArticleDetail(articleId),
+    queryFn: async () =>
+      (
+        await action<AdminArticle>(
+          'admin_article_detail',
+          { article_id: articleId },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && articleId > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin app buttons, paged and filterable by q. */
+export function useAdminAppButtons(enabled: boolean, params: AdminAppButtonsParams = {}) {
+  const q = params.q ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  return useQuery({
+    queryKey: queryKeys.adminAppButtons(q, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminAppButtonPage>(
+          'admin_app_buttons_list',
+          { q: q || undefined, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin forced-join channels plus the report channel setting. */
+export function useAdminChannels(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminChannels(),
+    queryFn: async () =>
+      (
+        await action<AdminChannelsData>(
+          'admin_channels_list',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
     retry: false,
     staleTime: 30_000,
   })
