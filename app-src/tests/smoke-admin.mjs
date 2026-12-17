@@ -101,6 +101,79 @@ const ADMIN_TICKETS = [
   { id: 501, tracking: '9f8e7d6c5b4a39281706f5e4d3c2b1a0', id_user: '7001', username: 'alice', department: 'Technical', text: 'My connection drops every hour', result: '', time: '1403/09/10 12:30:00', status: 'Unseen' },
   { id: 502, tracking: '0123456789abcdef0123456789abcdef', id_user: '7002', username: 'bob', department: 'Billing', text: 'Invoice question about last payment', result: 'Checked invoice and replied.', time: '1403/09/09 08:15:00', status: 'Answered' },
 ]
+// Settings/content fixtures (integer row ids, numeric string report channel).
+const ADMIN_SETTINGS = {
+  miniapp_features: {
+    toggle_service: true,
+    edit_note: true,
+    report_issue: true,
+    delete_expired: true,
+    change_link: true,
+    ticket_status: true,
+    channel_check: true,
+    usertest: true,
+    delete_service: false,
+    auto_renew: false,
+  },
+  feature_switches: {
+    statusbot: false,
+    role: false,
+    notifnew: false,
+    usernamebtn: false,
+    inlinebtnmain: false,
+    modern_buttons: false,
+    rich_messages: false,
+    keyconfig: false,
+    statussupportpv: false,
+    btn_status_category: false,
+    linkappstatus: false,
+    Authenticationphone: false,
+    Authenticationiran: false,
+    verifystart: false,
+    verifybyuser: false,
+    bulkbuy: false,
+    compycart: false,
+    cardprotect: false,
+    Debtsettlement: false,
+    alert_balance: false,
+    changeloc: false,
+    statusnamecustom: false,
+    statusnamecustomf: false,
+    customtime_zero_approval: false,
+  },
+  cron_features: {
+    test: false,
+    day: false,
+    volume: false,
+    remove: false,
+    remove_volume: false,
+    on_hold: false,
+    autoextend: false,
+    uptime_node: false,
+    uptime_panel: false,
+  },
+}
+const ADMIN_BOT_TEXT_LANGS = [
+  { code: 'fa', label: 'Persian' },
+  { code: 'en', label: 'English' },
+  { code: 'ru', label: 'Russian' },
+  { code: 'zh', label: 'Chinese' },
+]
+const ADMIN_BOT_TEXT_CATALOG = [
+  { key: 'users.text_start', label: 'Welcome message', defaults: { fa: 'Default welcome text', en: 'Welcome to the bot', ru: 'Welcome (ru)', zh: 'Welcome (zh)' } },
+  { key: 'textbot.sell', label: 'Buy subscription', defaults: { fa: 'Default buy subscription', en: 'Buy subscription', ru: 'Buy (ru)', zh: 'Buy (zh)' } },
+  { key: 'textbot.help', label: 'Help button', defaults: { fa: 'Default help', en: 'Help', ru: 'Help (ru)', zh: 'Help (zh)' } },
+]
+const ADMIN_ARTICLES = [
+  { id: 601, name: 'Getting started', category: 'Guides', type_media: 'text', media: '', description: 'How to connect on your first day.' },
+  { id: 602, name: 'Router setup', category: 'Guides', type_media: 'photo', media: 'media-602', description: 'Photo walkthrough of the router setup.' },
+]
+const ADMIN_APP_BUTTONS = [
+  { id: 701, name: 'Website', link: 'https://example.com' },
+]
+const ADMIN_CHANNELS = [
+  { remark: 'Main', link: '@main', linkjoin: 'https://t.me/main' },
+]
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -138,6 +211,20 @@ const state = {
   giftcodes: ADMIN_GIFTCODES.map((row) => ({ ...row })),
   discounts: ADMIN_DISCOUNTS.map((row) => ({ ...row })),
   tickets: ADMIN_TICKETS.map((row) => ({ ...row })),
+  settings: {
+    miniapp_features: { ...ADMIN_SETTINGS.miniapp_features },
+    feature_switches: { ...ADMIN_SETTINGS.feature_switches },
+    cron_features: { ...ADMIN_SETTINGS.cron_features },
+  },
+  botTextOverrides: {},
+  articles: ADMIN_ARTICLES.map((row) => ({ ...row })),
+  appButtons: ADMIN_APP_BUTTONS.map((row) => ({ ...row })),
+  channels: ADMIN_CHANNELS.map((row) => ({ ...row })),
+  reportChannel: '',
+  articleDeleteConflictOnce: true,
+  appButtonDeleteConflictOnce: true,
+  channelDeleteConflictOnce: true,
+  reportChannelFailOnce: true,
   giftcodeDeleteConflictOnce: true,
 }
 
@@ -154,6 +241,9 @@ const SLOW_ACTIONS = new Set([
   'admin_giftcodes_delete',
   'admin_discounts_delete',
   'admin_ticket_close',
+  'admin_article_delete',
+  'admin_app_button_delete',
+  'admin_channel_delete',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -213,6 +303,26 @@ function pageOf(items, params) {
     page,
     pages: total === 0 ? 0 : Math.ceil(total / limit),
   })
+}
+
+function isHttpUrl(value) {
+  try {
+    const parsed = new URL(String(value))
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function botTextDefault(lang, key) {
+  const item = ADMIN_BOT_TEXT_CATALOG.find((entry) => entry.key === key)
+  return item?.defaults?.[lang] ?? ''
+}
+
+function botTextOverride(lang, key) {
+  const [section, field] = key.split('.')
+  const value = state.botTextOverrides?.[lang]?.[section]?.[field]
+  return typeof value === 'string' ? value : null
 }
 
 function ownServicePayload(username) {
@@ -1069,6 +1179,400 @@ function handleAction(action, params) {
       ticket.status = 'close'
       return ok({ tracking, status: 'close' })
     }
+
+    // --- admin settings & content -------------------------------------------
+    case 'admin_settings_get':
+      return ok({
+        miniapp_features: { ...state.settings.miniapp_features },
+        feature_switches: { ...state.settings.feature_switches },
+        cron_features: { ...state.settings.cron_features },
+      })
+    case 'admin_settings_set': {
+      const group = String(params.group ?? '').trim()
+      const key = String(params.key ?? '').trim()
+      const field =
+        group === 'miniapp_features'
+          ? 'miniapp_features'
+          : group === 'feature_switch'
+            ? 'feature_switches'
+            : group === 'cron_feature'
+              ? 'cron_features'
+              : ''
+      if (!field || !Object.prototype.hasOwnProperty.call(state.settings[field], key)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (
+        !Object.prototype.hasOwnProperty.call(params, 'enabled') ||
+        typeof params.enabled !== 'boolean'
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      state.settings[field][key] = params.enabled
+      return ok({ group, key, enabled: params.enabled })
+    }
+    case 'admin_bot_texts_get': {
+      const lang = String(params.lang ?? '').trim() || 'fa'
+      if (!ADMIN_BOT_TEXT_LANGS.some((entry) => entry.code === lang)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const q = String(params.q ?? '').trim().toLowerCase()
+      const items = ADMIN_BOT_TEXT_CATALOG.map((entry) => {
+        const fallback = botTextDefault(lang, entry.key)
+        const override = botTextOverride(lang, entry.key)
+        const value = override ?? fallback
+        return {
+          key: entry.key,
+          label: entry.label,
+          default: fallback,
+          value,
+          overridden: override !== null,
+        }
+      }).filter(
+        (item) =>
+          !q ||
+          `${item.key}\n${item.label}\n${item.default}\n${item.value}`.toLowerCase().includes(q),
+      )
+      return ok({ lang, langs: ADMIN_BOT_TEXT_LANGS, items })
+    }
+    case 'admin_bot_texts_set': {
+      const lang = String(params.lang ?? '').trim()
+      if (!ADMIN_BOT_TEXT_LANGS.some((entry) => entry.code === lang)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const key = String(params.key ?? '').trim()
+      if (!ADMIN_BOT_TEXT_CATALOG.some((entry) => entry.key === key)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const text = String(params.text ?? '').trim()
+      if (!text || text.length > 4096) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const reset = text === '0'
+      const [section, field] = key.split('.')
+      if (!state.botTextOverrides[lang]) state.botTextOverrides[lang] = {}
+      if (!state.botTextOverrides[lang][section]) state.botTextOverrides[lang][section] = {}
+      if (reset) {
+        delete state.botTextOverrides[lang][section][field]
+        if (Object.keys(state.botTextOverrides[lang][section]).length === 0) {
+          delete state.botTextOverrides[lang][section]
+        }
+        if (Object.keys(state.botTextOverrides[lang]).length === 0) {
+          delete state.botTextOverrides[lang]
+        }
+      } else {
+        state.botTextOverrides[lang][section][field] = text
+      }
+      const fallback = botTextDefault(lang, key)
+      return ok({
+        lang,
+        key,
+        overridden: !reset,
+        value: reset ? fallback : text,
+      })
+    }
+    case 'admin_articles_list': {
+      const q = String(params.q ?? '').trim().toLowerCase()
+      const category = String(params.category ?? '').trim()
+      const rows = state.articles
+        .filter(
+          (article) =>
+            (!q ||
+              article.name.toLowerCase().includes(q) ||
+              article.description.toLowerCase().includes(q) ||
+              article.category.toLowerCase().includes(q)) &&
+            (!category || article.category === category),
+        )
+        .sort((a, b) => a.id - b.id)
+      return pageOf(rows, params)
+    }
+    case 'admin_article_detail': {
+      const articleId = Number(params.article_id)
+      if (!Number.isInteger(articleId) || articleId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const article = state.articles.find((item) => item.id === articleId)
+      if (!article) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      return ok({ ...article })
+    }
+    case 'admin_article_create': {
+      const name = String(params.name ?? '').trim()
+      if (!name || name.length > 150) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.articles.some((article) => article.name === name)) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_exists', obj: [] } }
+      }
+      let category = String(params.category ?? '').trim()
+      if (category === '') category = '0'
+      if (category.length > 150) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      let type = String(params.type_media ?? '').trim()
+      if (type === '') type = 'text'
+      if (!['text', 'photo', 'video', 'document'].includes(type)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      let media = String(params.media ?? '').trim()
+      const description = String(params.description ?? '')
+      if (description.length > 10000 || media.length > 5000) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (type === 'text') {
+        if (media !== '') {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        media = ''
+      } else if (media === '') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const id = nextId(state.articles)
+      state.articles.push({ id, name, category, type_media: type, media, description })
+      return ok({ id })
+    }
+    case 'admin_article_update': {
+      const articleId = Number(params.article_id)
+      if (!Number.isInteger(articleId) || articleId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const article = state.articles.find((item) => item.id === articleId)
+      if (!article) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const hasName = Object.prototype.hasOwnProperty.call(params, 'name')
+      const hasCategory = Object.prototype.hasOwnProperty.call(params, 'category')
+      const hasType = Object.prototype.hasOwnProperty.call(params, 'type_media')
+      const hasMedia = Object.prototype.hasOwnProperty.call(params, 'media')
+      const hasDescription = Object.prototype.hasOwnProperty.call(params, 'description')
+      if (!hasName && !hasCategory && !hasType && !hasMedia && !hasDescription) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const name = hasName ? String(params.name ?? '').trim() : article.name
+      if (!name || name.length > 150) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (
+        hasName &&
+        name !== article.name &&
+        state.articles.some((item) => item.id !== articleId && item.name === name)
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_exists', obj: [] } }
+      }
+      let category = article.category
+      if (hasCategory) {
+        category = String(params.category ?? '').trim()
+        if (category === '') category = '0'
+      }
+      if (category.length > 150) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const existingType = article.type_media || 'text'
+      let type = existingType
+      if (hasType) {
+        type = String(params.type_media ?? '').trim()
+        if (type === '') type = 'text'
+        if (!['text', 'photo', 'video', 'document'].includes(type)) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+      }
+      let media
+      if (type === 'text') {
+        if (hasMedia && String(params.media ?? '').trim() !== '') {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        media = ''
+      } else {
+        media = hasMedia ? String(params.media ?? '').trim() : article.media
+        if (!media || media.length > 5000) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+      }
+      const description = hasDescription
+        ? String(params.description ?? '')
+        : article.description
+      if (description.length > 10000) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const changed = []
+      if (hasName && name !== article.name) changed.push('name')
+      if (hasCategory && category !== article.category) changed.push('category')
+      if (hasType && type !== existingType) changed.push('type_media')
+      if (media !== article.media) changed.push('media')
+      if (hasDescription && description !== article.description) changed.push('description')
+      article.name = name
+      article.category = category
+      article.type_media = type
+      article.media = media
+      article.description = description
+      return ok({ changed })
+    }
+    case 'admin_article_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const articleId = Number(params.article_id)
+      if (!Number.isInteger(articleId) || articleId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.articleDeleteConflictOnce) {
+        state.articleDeleteConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'already_deleted', obj: [] } }
+      }
+      const index = state.articles.findIndex((item) => item.id === articleId)
+      if (index === -1) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      state.articles.splice(index, 1)
+      return ok({ deleted: true })
+    }
+    case 'admin_app_buttons_list': {
+      const q = String(params.q ?? '').trim().toLowerCase()
+      const rows = state.appButtons
+        .filter(
+          (button) =>
+            !q || button.name.toLowerCase().includes(q) || button.link.toLowerCase().includes(q),
+        )
+        .sort((a, b) => a.id - b.id)
+      return pageOf(rows, params)
+    }
+    case 'admin_app_button_create': {
+      const name = String(params.name ?? '').trim()
+      if (!name || name.length > 200) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.appButtons.some((button) => button.name === name)) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_exists', obj: [] } }
+      }
+      const link = String(params.link ?? '').trim()
+      if (!link || link.length > 200 || !isHttpUrl(link)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const id = nextId(state.appButtons)
+      state.appButtons.push({ id, name, link })
+      return ok({ id })
+    }
+    case 'admin_app_button_update': {
+      const buttonId = Number(params.button_id)
+      if (!Number.isInteger(buttonId) || buttonId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const button = state.appButtons.find((item) => item.id === buttonId)
+      if (!button) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const hasName = Object.prototype.hasOwnProperty.call(params, 'name')
+      const hasLink = Object.prototype.hasOwnProperty.call(params, 'link')
+      if (!hasName && !hasLink) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const existingName = button.name
+      const existingLink = button.link
+      const name = hasName ? String(params.name ?? '').trim() : existingName
+      if (!name || name.length > 200) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (
+        hasName &&
+        name !== existingName &&
+        state.appButtons.some((item) => item.id !== buttonId && item.name === name)
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_exists', obj: [] } }
+      }
+      const link = hasLink ? String(params.link ?? '').trim() : existingLink
+      if (hasLink && (!link || link.length > 200 || !isHttpUrl(link))) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const changed = []
+      if (hasName && name !== existingName) changed.push('name')
+      if (hasLink && link !== existingLink) changed.push('link')
+      button.name = name
+      button.link = link
+      return ok({ changed })
+    }
+    case 'admin_app_button_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const buttonId = Number(params.button_id)
+      if (!Number.isInteger(buttonId) || buttonId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.appButtonDeleteConflictOnce) {
+        state.appButtonDeleteConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'already_deleted', obj: [] } }
+      }
+      const index = state.appButtons.findIndex((item) => item.id === buttonId)
+      if (index === -1) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      state.appButtons.splice(index, 1)
+      return ok({ deleted: true })
+    }
+    case 'admin_channels_list': {
+      const items = [...state.channels].sort(
+        (a, b) => a.remark.localeCompare(b.remark) || a.link.localeCompare(b.link),
+      )
+      return ok({ items, report_channel: state.reportChannel })
+    }
+    case 'admin_channel_create': {
+      const link = String(params.link ?? '').trim()
+      const remark = String(params.remark ?? '').trim()
+      const linkjoin = String(params.linkjoin ?? '').trim()
+      if (
+        !link ||
+        link.length > 200 ||
+        !remark ||
+        remark.length > 200 ||
+        !linkjoin ||
+        linkjoin.length > 200 ||
+        !isHttpUrl(linkjoin)
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.channels.some((channel) => channel.link === link)) {
+        return { __httpStatus: 409, body: { status: false, msg: 'channel_exists', obj: [] } }
+      }
+      state.channels.push({ remark, link, linkjoin })
+      return ok({ link })
+    }
+    case 'admin_channel_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const link = String(params.link ?? '').trim()
+      if (!link || link.length > 200) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.channelDeleteConflictOnce) {
+        state.channelDeleteConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'already_deleted', obj: [] } }
+      }
+      const index = state.channels.findIndex((item) => item.link === link)
+      if (index === -1) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      state.channels.splice(index, 1)
+      return ok({ deleted: true })
+    }
+    case 'admin_report_channel_set': {
+      const channelId = String(params.channel_id ?? '').trim()
+      if (!/^-?\d{1,20}$/.test(channelId) || channelId === '0') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.reportChannelFailOnce) {
+        state.reportChannelFailOnce = false
+        return {
+          __httpStatus: 502,
+          body: { status: false, msg: 'report_channel_failed', obj: [] },
+        }
+      }
+      state.reportChannel = channelId
+      return ok({ channel_id: channelId, topics_synced: true })
+    }
     default:
       return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
   }
@@ -1325,6 +1829,12 @@ async function run() {
         if (!sawDisabled) await delay(50)
       }
       assert.ok(sawDisabled, message)
+    }
+    // POST bodies and GET query strings both include the `actions` discriminator.
+    const payloadOf = (request) => {
+      const payload = { ...request.params }
+      delete payload.actions
+      return payload
     }
 
     // ------------------------------------------------------------------
@@ -2184,6 +2694,533 @@ async function run() {
       await snap(en, 'task-11-admin-support-closed')
       await en.keyboard.press('Escape')
       await waitDialogs(en, 0)
+    })
+
+    // ------------------------------------------------------------------
+    // Settings: allow-listed feature toggle write
+    // ------------------------------------------------------------------
+    await step('settings tab loads allow-listed maps and toggles delete_service', async () => {
+      await openAdminTab('Settings')
+      const settings = en.locator('[data-testid="admin-settings"]')
+      await settings.waitFor()
+      await settings.getByText('Feature settings', { exact: true }).waitFor()
+      const deleteToggle = settings.locator(
+        '[data-testid="admin-setting-miniapp_features-delete_service"]',
+      )
+      await deleteToggle.waitFor()
+      await settings.locator('[data-testid="admin-setting-feature_switch-statusbot"]').waitFor()
+      await settings.locator('[data-testid="admin-setting-cron_feature-day"]').waitFor()
+      assert.equal(await deleteToggle.getAttribute('aria-checked'), 'false')
+      assert.equal(
+        await settings
+          .locator('[data-testid="admin-setting-miniapp_features-auto_renew"]')
+          .getAttribute('aria-checked'),
+        'false',
+      )
+      const getCall = state.requests.find(
+        (request) => request.action === 'admin_settings_get' && request.method === 'GET',
+      )
+      assert.ok(getCall, 'admin_settings_get GET not called')
+      assert.deepEqual(payloadOf(getCall), {})
+
+      await deleteToggle.click()
+      await en.waitForFunction(
+        (selector) =>
+          document.querySelector(selector)?.getAttribute('aria-checked') === 'true',
+        '[data-testid="admin-setting-miniapp_features-delete_service"]',
+      )
+      await successToast(en)
+      const setCall = state.requests.find((request) => request.action === 'admin_settings_set')
+      assert.ok(setCall, 'admin_settings_set not called')
+      assert.equal(setCall.method, 'POST')
+      assert.deepEqual(payloadOf(setCall), {
+        group: 'miniapp_features',
+        key: 'delete_service',
+        enabled: true,
+      })
+      assert.equal(state.settings.miniapp_features.delete_service, true, 'mock settings state must mutate')
+      assert.equal(await deleteToggle.getAttribute('aria-checked'), 'true')
+    })
+
+    // ------------------------------------------------------------------
+    // Content: initial reads + report channel failure/retry
+    // ------------------------------------------------------------------
+    await step('content tab loads all four sections and report channel failure retries cleanly', async () => {
+      await openAdminTab('Content')
+      const botTextsSection = en.locator('[data-testid="admin-bot-texts"]')
+      const articlesSection = en.locator('[data-testid="admin-articles"]')
+      const appButtonsSection = en.locator('[data-testid="admin-app-buttons"]')
+      const channelsSection = en.locator('[data-testid="admin-channels"]')
+      await botTextsSection.waitFor()
+      await articlesSection.waitFor()
+      await appButtonsSection.waitFor()
+      await channelsSection.waitFor()
+      await botTextsSection
+        .locator('[data-testid="admin-bot-text-row"]')
+        .first()
+        .waitFor({ timeout: 15_000 })
+      await articlesSection
+        .locator('[data-testid="admin-article-row"]', { hasText: 'Getting started' })
+        .waitFor()
+      await appButtonsSection
+        .locator('[data-testid="admin-app-button-row"]', { hasText: 'Website' })
+        .waitFor()
+      await channelsSection
+        .locator('[data-testid="admin-channel-row"]', { hasText: 'Main' })
+        .waitFor()
+      for (const [action, expectedPayload] of [
+        ['admin_bot_texts_get', { lang: 'fa' }],
+        ['admin_articles_list', { page: '1', limit: '10' }],
+        ['admin_app_buttons_list', { page: '1', limit: '10' }],
+        ['admin_channels_list', {}],
+      ]) {
+        const call = state.requests.find(
+          (request) => request.action === action && request.method === 'GET',
+        )
+        assert.ok(call, `${action} GET not called`)
+        assert.deepEqual(payloadOf(call), expectedPayload, `${action} GET params mismatch`)
+      }
+
+      const report = en.locator('[data-testid="admin-report-channel"]')
+      const reportInput = en.locator('#admin-report-channel-id')
+      await reportInput.waitFor()
+      await reportInput.fill('-1001234567890')
+      const saveReport = report.getByRole('button', { name: 'Save report channel', exact: true })
+      await saveReport.click()
+      const reportError = report.getByRole('alert')
+      await reportError.waitFor()
+      assert.equal(
+        (await reportError.textContent())?.trim(),
+        'Could not sync the report channel with Telegram; the report channel was not changed.',
+      )
+      assert.equal(
+        await en.getByText('Operation complete', { exact: true }).count(),
+        0,
+        'report channel 502 must not show a success toast',
+      )
+      assert.equal(state.reportChannel, '', 'failed report channel sync must not change the stored value')
+      let reportCalls = state.requests.filter((request) => request.action === 'admin_report_channel_set')
+      assert.equal(reportCalls.length, 1, 'expected first report channel attempt')
+      assert.equal(reportCalls[0].method, 'POST')
+      assert.deepEqual(payloadOf(reportCalls[0]), { channel_id: '-1001234567890' })
+
+      await saveReport.click()
+      await successToast(en)
+      await report.getByText('-1001234567890', { exact: true }).waitFor()
+      assert.equal(await report.locator('[role="alert"]').count(), 0, 'retry success must clear inline error')
+      reportCalls = state.requests.filter((request) => request.action === 'admin_report_channel_set')
+      assert.equal(reportCalls.length, 2, 'expected failed + retry report channel attempts')
+      for (const call of reportCalls) {
+        assert.equal(call.method, 'POST')
+        assert.deepEqual(payloadOf(call), { channel_id: '-1001234567890' })
+      }
+      assert.equal(state.reportChannel, '-1001234567890')
+    })
+
+    // ------------------------------------------------------------------
+    // Content: bot texts edit + reset
+    // ------------------------------------------------------------------
+    await step('content bot texts edit saves override then reset sends 0', async () => {
+      await openAdminTab('Content')
+      const section = en.locator('[data-testid="admin-bot-texts"]')
+      const row = section.locator('[data-testid="admin-bot-text-row"]', { hasText: 'users.text_start' })
+      await row.waitFor({ timeout: 15_000 })
+      assert.ok(
+        state.requests.some(
+          (request) => request.action === 'admin_bot_texts_get' && request.method === 'GET',
+        ),
+        'admin_bot_texts_get GET not called',
+      )
+
+      await row.getByRole('button', { name: 'Edit', exact: true }).click()
+      await en.locator('#admin-bot-text-value').waitFor()
+      assert.equal(await en.locator('#admin-bot-text-value').inputValue(), 'Default welcome text')
+      await en.locator('#admin-bot-text-value').fill('Smoke welcome override')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await row.getByText('Smoke welcome override', { exact: true }).waitFor()
+      await row.getByText('Overridden', { exact: true }).waitFor()
+      let calls = state.requests.filter((request) => request.action === 'admin_bot_texts_set')
+      assert.equal(calls.length, 1)
+      assert.equal(calls[0].method, 'POST')
+      assert.deepEqual(payloadOf(calls[0]), {
+        lang: 'fa',
+        key: 'users.text_start',
+        text: 'Smoke welcome override',
+      })
+      assert.equal(state.botTextOverrides.fa?.users?.text_start, 'Smoke welcome override')
+
+      await row.getByRole('button', { name: 'Edit', exact: true }).click()
+      await en.locator('#admin-bot-text-value').waitFor()
+      assert.equal(await en.locator('#admin-bot-text-value').inputValue(), 'Smoke welcome override')
+      await topDialog(en).getByRole('button', { name: 'Reset', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await row.getByText('Default welcome text', { exact: true }).waitFor()
+      assert.equal(
+        await row.getByText('Overridden', { exact: true }).count(),
+        0,
+        'reset must clear the override badge',
+      )
+      calls = state.requests.filter((request) => request.action === 'admin_bot_texts_set')
+      assert.equal(calls.length, 2)
+      assert.equal(calls[1].method, 'POST')
+      assert.deepEqual(payloadOf(calls[1]), {
+        lang: 'fa',
+        key: 'users.text_start',
+        text: '0',
+      })
+      assert.deepEqual(state.botTextOverrides, {}, 'reset must prune the override leaf')
+    })
+
+    // ------------------------------------------------------------------
+    // Content: articles create/edit + keyed delete retry
+    // ------------------------------------------------------------------
+    await step('content articles create, edit, and keyed delete retry reuses the same key after 409', async () => {
+      await openAdminTab('Content')
+      const section = en.locator('[data-testid="admin-articles"]')
+      await section
+        .locator('[data-testid="admin-article-row"]', { hasText: 'Getting started' })
+        .waitFor({ timeout: 15_000 })
+      await section
+        .locator('[data-testid="admin-article-row"]', { hasText: 'Router setup' })
+        .waitFor()
+      assert.ok(
+        state.requests.some(
+          (request) => request.action === 'admin_articles_list' && request.method === 'GET',
+        ),
+        'admin_articles_list GET not called',
+      )
+
+      await section.locator('[data-testid="admin-articles-create"]').click()
+      await en.locator('#admin-article-name').waitFor()
+      assert.equal(await en.locator('#admin-article-type').inputValue(), 'text')
+      await en.locator('#admin-article-name').fill('Smoke article')
+      await en.locator('#admin-article-category').fill('Guides')
+      await en.locator('#admin-article-description').fill('Created for smoke coverage')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const createdRow = section.locator('[data-testid="admin-article-row"]', {
+        hasText: 'Smoke article',
+      })
+      await createdRow.waitFor({ timeout: 10_000 })
+      const create = state.requests.find((request) => request.action === 'admin_article_create')
+      assert.ok(create, 'admin_article_create not called')
+      assert.equal(create.method, 'POST')
+      assert.deepEqual(payloadOf(create), {
+        name: 'Smoke article',
+        category: 'Guides',
+        type_media: 'text',
+        description: 'Created for smoke coverage',
+      })
+      assert.equal(
+        state.articles.some((item) => item.id === 603 && item.name === 'Smoke article'),
+        true,
+        'article create must append the new row',
+      )
+
+      await createdRow.getByRole('button', { name: 'Edit', exact: true }).click()
+      await en.locator('#admin-article-name').waitFor()
+      assert.equal(await en.locator('#admin-article-name').inputValue(), 'Smoke article')
+      await en.locator('#admin-article-name').fill('Smoke article updated')
+      await en.locator('#admin-article-description').fill('Updated for smoke coverage')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const editedRow = section.locator('[data-testid="admin-article-row"]', {
+        hasText: 'Smoke article updated',
+      })
+      await editedRow.waitFor({ timeout: 10_000 })
+      await editedRow.getByText('Guides', { exact: true }).waitFor()
+      const update = state.requests.find((request) => request.action === 'admin_article_update')
+      assert.ok(update, 'admin_article_update not called')
+      assert.equal(update.method, 'POST')
+      assert.deepEqual(payloadOf(update), {
+        article_id: 603,
+        name: 'Smoke article updated',
+        description: 'Updated for smoke coverage',
+      })
+
+      await editedRow.getByRole('button', { name: 'Delete', exact: true }).click()
+      const confirmDialog = topDialog(en)
+      await confirmDialog.getByText('Smoke article updated', { exact: false }).waitFor()
+      const confirmButton = confirmDialog.getByRole('button', { name: 'Delete', exact: true })
+      await confirmButton.click()
+      await assertDisabledWhilePending(
+        confirmButton,
+        'article delete confirm must be disabled while pending',
+      )
+      await confirmDialog.getByText('This item has already been deleted.', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'article delete confirm must stay open after 409')
+      assert.equal(
+        await confirmButton.isDisabled(),
+        false,
+        'article delete confirm must re-enable after the 409 for retry',
+      )
+      assert.equal(
+        state.articles.some((item) => item.id === 603),
+        true,
+        'first 409 attempt must not mutate the articles state',
+      )
+      let deletes = state.requests.filter((request) => request.action === 'admin_article_delete')
+      assert.equal(deletes.length, 1, 'expected first article delete attempt')
+      assert.equal(deletes[0].method, 'POST')
+      const firstDeletePayload = payloadOf(deletes[0])
+      assert.deepEqual(Object.keys(firstDeletePayload).sort(), ['article_id', 'idempotency_key'])
+      assert.equal(Number(firstDeletePayload.article_id), 603)
+      assert.ok(
+        typeof firstDeletePayload.idempotency_key === 'string' &&
+          firstDeletePayload.idempotency_key.trim(),
+        'article delete must send a non-empty string idempotency_key',
+      )
+
+      await confirmButton.click()
+      await assertDisabledWhilePending(
+        confirmButton,
+        'article delete retry confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await editedRow.waitFor({ state: 'detached' })
+      deletes = state.requests.filter((request) => request.action === 'admin_article_delete')
+      assert.equal(deletes.length, 2, 'expected exactly two article delete attempts')
+      const secondDeletePayload = payloadOf(deletes[1])
+      assert.deepEqual(secondDeletePayload, firstDeletePayload)
+      assert.equal(
+        secondDeletePayload.idempotency_key,
+        firstDeletePayload.idempotency_key,
+        'article delete retry after 409 must reuse the same idempotency_key',
+      )
+      assert.deepEqual(
+        state.articles.map((item) => item.id),
+        [601, 602],
+        'article delete must remove only the created row',
+      )
+    })
+
+    // ------------------------------------------------------------------
+    // Content: app buttons create/edit + keyed delete retry
+    // ------------------------------------------------------------------
+    await step('content app buttons create, edit, and keyed delete retry reuses the same key after 409', async () => {
+      await openAdminTab('Content')
+      const section = en.locator('[data-testid="admin-app-buttons"]')
+      await section
+        .locator('[data-testid="admin-app-button-row"]', { hasText: 'Website' })
+        .waitFor({ timeout: 15_000 })
+      await section.getByText('https://example.com', { exact: true }).waitFor()
+      assert.ok(
+        state.requests.some(
+          (request) => request.action === 'admin_app_buttons_list' && request.method === 'GET',
+        ),
+        'admin_app_buttons_list GET not called',
+      )
+
+      await section.locator('[data-testid="admin-app-buttons-create"]').click()
+      await en.locator('#admin-app-button-name').waitFor()
+      await en.locator('#admin-app-button-name').fill('Smoke button')
+      await en.locator('#admin-app-button-link').fill('https://example.org/smoke')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const createdRow = section.locator('[data-testid="admin-app-button-row"]', {
+        hasText: 'Smoke button',
+      })
+      await createdRow.waitFor({ timeout: 10_000 })
+      const create = state.requests.find((request) => request.action === 'admin_app_button_create')
+      assert.ok(create, 'admin_app_button_create not called')
+      assert.equal(create.method, 'POST')
+      assert.deepEqual(payloadOf(create), {
+        name: 'Smoke button',
+        link: 'https://example.org/smoke',
+      })
+      assert.equal(
+        state.appButtons.some((item) => item.id === 702 && item.name === 'Smoke button'),
+        true,
+        'app button create must append the new row',
+      )
+
+      await createdRow.getByRole('button', { name: 'Edit', exact: true }).click()
+      await en.locator('#admin-app-button-name').waitFor()
+      assert.equal(await en.locator('#admin-app-button-name').inputValue(), 'Smoke button')
+      assert.equal(
+        await en.locator('#admin-app-button-link').inputValue(),
+        'https://example.org/smoke',
+      )
+      await en.locator('#admin-app-button-name').fill('Smoke button updated')
+      await en.locator('#admin-app-button-link').fill('https://example.org/updated')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const editedRow = section.locator('[data-testid="admin-app-button-row"]', {
+        hasText: 'Smoke button updated',
+      })
+      await editedRow.waitFor({ timeout: 10_000 })
+      await editedRow.getByText('https://example.org/updated', { exact: true }).waitFor()
+      const update = state.requests.find((request) => request.action === 'admin_app_button_update')
+      assert.ok(update, 'admin_app_button_update not called')
+      assert.equal(update.method, 'POST')
+      assert.deepEqual(payloadOf(update), {
+        button_id: 702,
+        name: 'Smoke button updated',
+        link: 'https://example.org/updated',
+      })
+
+      await editedRow.getByRole('button', { name: 'Delete', exact: true }).click()
+      const confirmDialog = topDialog(en)
+      await confirmDialog.getByText('Smoke button updated', { exact: false }).waitFor()
+      const confirmButton = confirmDialog.getByRole('button', { name: 'Delete', exact: true })
+      await confirmButton.click()
+      await assertDisabledWhilePending(
+        confirmButton,
+        'app button delete confirm must be disabled while pending',
+      )
+      await confirmDialog.getByText('This item has already been deleted.', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'app button delete confirm must stay open after 409')
+      assert.equal(
+        await confirmButton.isDisabled(),
+        false,
+        'app button delete confirm must re-enable after the 409 for retry',
+      )
+      assert.equal(
+        state.appButtons.some((item) => item.id === 702),
+        true,
+        'first 409 attempt must not mutate the app buttons state',
+      )
+      let deletes = state.requests.filter((request) => request.action === 'admin_app_button_delete')
+      assert.equal(deletes.length, 1, 'expected first app button delete attempt')
+      assert.equal(deletes[0].method, 'POST')
+      const firstDeletePayload = payloadOf(deletes[0])
+      assert.deepEqual(Object.keys(firstDeletePayload).sort(), ['button_id', 'idempotency_key'])
+      assert.equal(Number(firstDeletePayload.button_id), 702)
+      assert.ok(
+        typeof firstDeletePayload.idempotency_key === 'string' &&
+          firstDeletePayload.idempotency_key.trim(),
+        'app button delete must send a non-empty string idempotency_key',
+      )
+
+      await confirmButton.click()
+      await assertDisabledWhilePending(
+        confirmButton,
+        'app button delete retry confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await editedRow.waitFor({ state: 'detached' })
+      deletes = state.requests.filter((request) => request.action === 'admin_app_button_delete')
+      assert.equal(deletes.length, 2, 'expected exactly two app button delete attempts')
+      const secondDeletePayload = payloadOf(deletes[1])
+      assert.deepEqual(secondDeletePayload, firstDeletePayload)
+      assert.equal(
+        secondDeletePayload.idempotency_key,
+        firstDeletePayload.idempotency_key,
+        'app button delete retry after 409 must reuse the same idempotency_key',
+      )
+      assert.deepEqual(
+        state.appButtons.map((item) => item.id),
+        [701],
+        'app button delete must remove only the created row',
+      )
+    })
+
+    // ------------------------------------------------------------------
+    // Content: channels create + keyed delete retry
+    // ------------------------------------------------------------------
+    await step('content channels create and keyed delete retry reuses the same key after 409', async () => {
+      await openAdminTab('Content')
+      const section = en.locator('[data-testid="admin-channels"]')
+      await section.locator('[data-testid="admin-channel-row"]', { hasText: 'Main' }).waitFor({
+        timeout: 15_000,
+      })
+      await section.getByText('@main', { exact: true }).waitFor()
+      await section.getByText('https://t.me/main', { exact: true }).waitFor()
+      assert.ok(
+        state.requests.some(
+          (request) => request.action === 'admin_channels_list' && request.method === 'GET',
+        ),
+        'admin_channels_list GET not called',
+      )
+
+      await en.locator('#admin-channel-link').fill('@smoke')
+      await en.locator('#admin-channel-remark').fill('Smoke channel')
+      await en.locator('#admin-channel-linkjoin').fill('https://t.me/smoke')
+      await section.locator('[data-testid="admin-channel-create"]').click()
+      await successToast(en)
+      const createdRow = section.locator('[data-testid="admin-channel-row"]', {
+        hasText: 'Smoke channel',
+      })
+      await createdRow.waitFor({ timeout: 10_000 })
+      const create = state.requests.find((request) => request.action === 'admin_channel_create')
+      assert.ok(create, 'admin_channel_create not called')
+      assert.equal(create.method, 'POST')
+      assert.deepEqual(payloadOf(create), {
+        link: '@smoke',
+        remark: 'Smoke channel',
+        linkjoin: 'https://t.me/smoke',
+      })
+      assert.equal(await en.locator('#admin-channel-link').inputValue(), '')
+      assert.equal(
+        state.channels.some((item) => item.link === '@smoke' && item.remark === 'Smoke channel'),
+        true,
+        'channel create must append the new row',
+      )
+
+      await createdRow.getByRole('button', { name: 'Delete', exact: true }).click()
+      const confirmDialog = topDialog(en)
+      await confirmDialog.getByText('Smoke channel', { exact: false }).waitFor()
+      const confirmButton = confirmDialog.getByRole('button', { name: 'Delete', exact: true })
+      await confirmButton.click()
+      await assertDisabledWhilePending(
+        confirmButton,
+        'channel delete confirm must be disabled while pending',
+      )
+      await confirmDialog.getByText('This item has already been deleted.', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'channel delete confirm must stay open after 409')
+      assert.equal(
+        await confirmButton.isDisabled(),
+        false,
+        'channel delete confirm must re-enable after the 409 for retry',
+      )
+      assert.equal(
+        state.channels.some((item) => item.link === '@smoke'),
+        true,
+        'first 409 attempt must not mutate the channels state',
+      )
+      let deletes = state.requests.filter((request) => request.action === 'admin_channel_delete')
+      assert.equal(deletes.length, 1, 'expected first channel delete attempt')
+      assert.equal(deletes[0].method, 'POST')
+      const firstDeletePayload = payloadOf(deletes[0])
+      assert.deepEqual(Object.keys(firstDeletePayload).sort(), ['idempotency_key', 'link'])
+      assert.equal(firstDeletePayload.link, '@smoke')
+      assert.ok(
+        typeof firstDeletePayload.idempotency_key === 'string' &&
+          firstDeletePayload.idempotency_key.trim(),
+        'channel delete must send a non-empty string idempotency_key',
+      )
+
+      await confirmButton.click()
+      await assertDisabledWhilePending(
+        confirmButton,
+        'channel delete retry confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await createdRow.waitFor({ state: 'detached' })
+      deletes = state.requests.filter((request) => request.action === 'admin_channel_delete')
+      assert.equal(deletes.length, 2, 'expected exactly two channel delete attempts')
+      const secondDeletePayload = payloadOf(deletes[1])
+      assert.deepEqual(secondDeletePayload, firstDeletePayload)
+      assert.equal(
+        secondDeletePayload.idempotency_key,
+        firstDeletePayload.idempotency_key,
+        'channel delete retry after 409 must reuse the same idempotency_key',
+      )
+      assert.deepEqual(
+        state.channels.map((item) => item.link),
+        ['@main'],
+        'channel delete must remove only the created row',
+      )
     })
 
     await enContext.close()
