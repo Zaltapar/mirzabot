@@ -3712,19 +3712,25 @@ $t20FrontendReads = [];
 if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatches)) {
     $t20FrontendReads = $t20FrontendReadMatches[1];
 }
-// Phase 2A frontend literals land in later tasks; split the parity checks
-// into explicit Phase 1 and Phase 2A lists so neither set can drift or hide
-// stray literals.
+// Phase 2A/2B frontend literals land in later tasks; split the parity checks
+// into explicit Phase 1, Phase 2A, and Phase 2B lists so no set can drift
+// or hide stray literals.
 $t20Phase2aFrontendReads = ['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'];
 $t20Phase2aFrontendMutations = ['admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_ticket_reply', 'admin_ticket_close'];
-$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads));
+$t20Phase2bFrontendReads = ['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'];
+$t20Phase2bFrontendMutations = [];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
 check('Task20 frontend parity: queries.ts Phase 1 literals equal dispatch GET read set exactly',
     $t20Sorted($t20FrontendPhase1Reads) === $t20Sorted($t20ReadActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 2B literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2bAdmin))) === $t20Sorted($t20Phase2bFrontendMutations));
+check('Task20 frontend parity: queries.ts Phase 2B literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2bAdmin))) === $t20Sorted($t20Phase2bFrontendReads));
 $t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
 $t20FrontendPhase2aUnion = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20Phase2aAdmin));
 check('Task20 frontend parity: admin-actions + queries union equals frozen Phase 1 admin set, delete_service once in service-actions.ts',
@@ -4880,6 +4886,46 @@ check('2B channel delete: keyed single-store, DELETE by link, non-secret audit',
 check('2B report channel set: gate before Telegram sync, sync before persist, validates id/toggles topicid', $reportSet !== '' && strpos($reportSet, 'mini_admin_context()') !== false && strpos($reportSet, 'syncReportTopics(') !== false && strpos($reportSet, 'mini_admin_context()') < strpos($reportSet, 'syncReportTopics(') && strpos($reportSet, "/^-?\\d{1,20}$/") !== false && strpos($reportSet, "UPDATE topicid SET idreport = '0'") !== false && strpos($reportSet, "'report_channel_failed'") !== false && strpos($reportSet, 'http_response_code(502)') !== false && strpos($reportSet, 'UPDATE setting SET Channel_Report = :channel_report') !== false && strpos($reportSet, 'syncReportTopics(') < strpos($reportSet, 'UPDATE setting SET Channel_Report = :channel_report') && strpos($reportSet, "clearSelectCache('setting')") !== false && strpos($reportSet, "clearSelectCache('topicid')") !== false && strpos($reportSet, 'logApiRequest($headers,') !== false && strpos($reportSet, "'admin_report_channel_set'") !== false);
 check('2B report channel set: loads lang file/overrides without raw update()', $reportSet !== '' && strpos($reportSet, "'/../lang/' . \$adminLang . '.php'") !== false && strpos($reportSet, 'bottext_apply_overrides(') !== false && strpos($reportSet, 'update("setting"') === false && strpos($reportSet, 'SELECT *') === false);
 check('2B channel DTO: remark/link/linkjoin only, no secrets', $channelDto !== '' && strpos($channelDto, "'remark' =>") !== false && strpos($channelDto, "'link' =>") !== false && strpos($channelDto, "'linkjoin' =>") !== false && strpos($channelDto, 'token') === false && strpos($channelDto, 'password') === false && strpos($channelDto, 'secret') === false);
+
+// --- Phase 2B Task 6: frontend admin DTO types + read hooks ---
+$adminTypes2b = src($root . '/app-src/src/lib/types.ts');
+foreach (['AdminMiniappFeatureKey', 'AdminFeatureSwitchKey', 'AdminCronFeatureKey', 'AdminSettingsGroup', 'AdminSettings', 'AdminBotTextLang', 'AdminBotTextLanguage', 'AdminBotTextItem', 'AdminBotTextsData', 'AdminArticle', 'AdminArticlePage', 'AdminAppButton', 'AdminAppButtonPage', 'AdminChannel', 'AdminChannelsData'] as $typeName2b) {
+    check("2B types: {$typeName2b}", strpos($adminTypes2b, "export interface {$typeName2b}") !== false || strpos($adminTypes2b, "export type {$typeName2b}") !== false);
+}
+$adminQueries2b = src($root . '/app-src/src/lib/queries.ts');
+foreach (['useAdminSettings', 'useAdminBotTexts', 'useAdminArticles', 'useAdminArticleDetail', 'useAdminAppButtons', 'useAdminChannels'] as $hookName2b) {
+    check("2B queries: {$hookName2b}", strpos($adminQueries2b, "export function {$hookName2b}") !== false);
+}
+foreach (['adminSettings', 'adminBotTexts', 'adminArticles', 'adminArticleDetail', 'adminAppButtons', 'adminChannels'] as $keyName2b) {
+    check("2B queries: {$keyName2b} key array is admin-namespaced", preg_match('/' . preg_quote($keyName2b, '/') . ':\s*(?:\([^)]*\)\s*=>\s*)?\[\'admin\',/', $adminQueries2b) === 1);
+}
+$adminHook2b = static function (string $source, string $fn): string {
+    $start = strpos($source, 'export function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $next = strpos($source, "\nexport function ", $start + 1);
+    return $next === false ? substr($source, $start) : substr($source, $start, $next - $start);
+};
+$adminHookSpecs2b = [
+    'useAdminSettings' => ['admin_settings_get', []],
+    'useAdminBotTexts' => ['admin_bot_texts_get', ['lang: lang || undefined', 'q: q || undefined']],
+    'useAdminArticles' => ['admin_articles_list', ['q: q || undefined', 'category: category || undefined', 'page', 'limit']],
+    'useAdminArticleDetail' => ['admin_article_detail', ['article_id: articleId']],
+    'useAdminAppButtons' => ['admin_app_buttons_list', ['q: q || undefined', 'page', 'limit']],
+    'useAdminChannels' => ['admin_channels_list', []],
+];
+foreach ($adminHookSpecs2b as $adminHookName2b => [$adminActionName2b, $adminPayloadTokens2b]) {
+    $adminHookSrc2b = $adminHook2b($adminQueries2b, $adminHookName2b);
+    $adminPayloadOk2b = true;
+    foreach ($adminPayloadTokens2b as $adminPayloadToken2b) {
+        if (strpos($adminHookSrc2b, $adminPayloadToken2b) === false) { $adminPayloadOk2b = false; }
+    }
+    check("2B queries: {$adminHookName2b} GET payload + staleTime/retry",
+        $adminHookSrc2b !== '' && strpos($adminHookSrc2b, "'{$adminActionName2b}'") !== false
+        && strpos($adminHookSrc2b, "{ method: 'GET' }") !== false
+        && strpos($adminHookSrc2b, 'staleTime: 30_000') !== false
+        && strpos($adminHookSrc2b, 'retry: false') !== false && $adminPayloadOk2b);
+}
+check('2B queries: article detail enabled only for positive id', strpos($adminHook2b($adminQueries2b, 'useAdminArticleDetail'), 'enabled: enabled && articleId > 0') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
