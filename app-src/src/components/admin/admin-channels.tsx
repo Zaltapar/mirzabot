@@ -324,7 +324,6 @@ export function AdminChannels() {
           <Input
             id="admin-report-channel-id"
             dir="ltr"
-            inputMode="numeric"
             autoComplete="off"
             value={reportInput}
             onChange={(event) => {

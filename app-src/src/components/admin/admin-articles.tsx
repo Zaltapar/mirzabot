@@ -178,6 +178,16 @@ export function AdminArticles() {
   const pages = articles.data?.pages ?? 0
   const totalPages = Math.max(pages, 1)
 
+  useEffect(() => {
+    const data = articles.data
+    if (!data) return
+    if (data.pages === 0 && page !== 1) {
+      setPage(1)
+    } else if (data.pages > 0 && page > data.pages) {
+      setPage(data.pages)
+    }
+  }, [articles.data, page])
+
   const showError = (error: unknown) => {
     haptic.notification('error')
     toast.error(articleErrorText(error, t))
@@ -325,7 +335,7 @@ export function AdminArticles() {
           retryLabel={t('common.retry')}
           onRetry={() => void articles.refetch()}
         />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && total === 0 ? (
         <EmptyState
           icon={BookOpen}
           title={t('admin.articlesEmpty')}

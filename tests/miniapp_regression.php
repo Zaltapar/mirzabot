@@ -4971,5 +4971,44 @@ $missingAdminKeys2b = [];
 foreach ($usedAdminKeys2b as $usedKey2b) { if (substr_count($i18nSrc2b, "'{$usedKey2b}'") !== 2) { $missingAdminKeys2b[] = $usedKey2b; } }
 check('2B i18n: every admin.* key referenced by settings/content UI exists in fa and en', $usedAdminKeys2b !== [] && $missingAdminKeys2b === []);
 
+// --- Phase 2B Task 8 fix round 1: per-key settings state, pagination clamp, report channel input ---
+$adminSettingsFix = src($root . '/app-src/src/components/admin/admin-settings.tsx');
+$settingRowStart = strpos($adminSettingsFix, 'function SettingToggle(');
+$settingRowEnd = $settingRowStart === false ? false : strpos($adminSettingsFix, 'export function AdminSettings(', $settingRowStart);
+$settingRowSrc = ($settingRowStart !== false && $settingRowEnd !== false) ? substr($adminSettingsFix, $settingRowStart, $settingRowEnd - $settingRowStart) : '';
+check('2B fix: settings toggles own per-key useMutation state with inline error',
+    $settingRowSrc !== ''
+    && strpos($settingRowSrc, 'useMutation(') !== false
+    && strpos($settingRowSrc, 'adminSettingsSet(') !== false
+    && strpos($settingRowSrc, 'role="alert"') !== false
+    && strpos($settingRowSrc, 'apiErrorMessage(error, t)') !== false
+    && strpos($adminSettingsFix, 'toggleSetting') === false
+    && substr_count($adminSettingsFix, 'useMutation(') === 1);
+$articlesFix = src($root . '/app-src/src/components/admin/admin-articles.tsx');
+$appButtonsFix = src($root . '/app-src/src/components/admin/admin-app-buttons.tsx');
+foreach (['admin-articles.tsx' => $articlesFix, 'admin-app-buttons.tsx' => $appButtonsFix] as $pagedFileFix => $pagedSrcFix) {
+    check("2B fix: {$pagedFileFix} clamps stale page when server pages shrink",
+        $pagedSrcFix !== ''
+        && strpos($pagedSrcFix, 'data.pages === 0') !== false
+        && strpos($pagedSrcFix, 'data.pages > 0 && page > data.pages') !== false
+        && strpos($pagedSrcFix, 'setPage(data.pages)') !== false
+        && strpos($pagedSrcFix, 'rows.length === 0 && total === 0') !== false);
+}
+$channelsFix = src($root . '/app-src/src/components/admin/admin-channels.tsx');
+$reportInputStart = strpos($channelsFix, 'id="admin-report-channel-id"');
+$reportInputSlice = '';
+if ($reportInputStart !== false) {
+    $reportInputOpen = strrpos(substr($channelsFix, 0, $reportInputStart), '<Input');
+    $reportInputEnd = strpos($channelsFix, '/>', $reportInputStart);
+    if ($reportInputOpen !== false && $reportInputEnd !== false) {
+        $reportInputSlice = substr($channelsFix, $reportInputOpen, $reportInputEnd - $reportInputOpen);
+    }
+}
+check('2B fix: report channel id input accepts negative IDs (no numeric-only keyboard)',
+    $reportInputSlice !== ''
+    && strpos($reportInputSlice, 'inputMode="numeric"') === false
+    && strpos($reportInputSlice, 'id="admin-report-channel-id"') !== false
+    && strpos($reportInputSlice, 'dir="ltr"') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

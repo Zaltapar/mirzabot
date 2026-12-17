@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Settings } from 'lucide-react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { adminSettingsSet } from '../../lib/admin-actions'
@@ -97,35 +98,99 @@ const SECTIONS: readonly SettingSection[] = [
 ]
 
 /**
- * Settings tab: three explicit allow-listed boolean maps (mini app
- * features, bot feature switches, cron features). Each toggle writes only
- * its own group/key through `admin_settings_set` and refreshes the admin
- * query cache on both success and failure so the showed state always
- * matches the server.
+ * One setting switch row owning its own mutation observer, pending flag and
+ * inline error state. Independent row state means concurrent toggles never
+ * overwrite each other's pending key, and a failed write keeps its message
+ * beside the affected row while invalidating the admin query to revert.
  */
-export function AdminSettings() {
+function SettingToggle({
+  group,
+  item,
+  checked,
+}: {
+  group: AdminSettingsGroup
+  item: SettingItem
+  checked: boolean
+}) {
   const { t } = useI18n()
   const queryClient = useQueryClient()
-  const settings = useAdminSettings(true)
+  const [toggleError, setToggleError] = useState('')
 
-  const invalidateAdmin = () => {
-    void queryClient.invalidateQueries({ queryKey: ['admin'] })
-  }
-
-  const toggleSetting = useMutation({
-    mutationFn: (v: { group: AdminSettingsGroup; key: string; enabled: boolean }) =>
-      adminSettingsSet(v.group, v.key, v.enabled),
+  const saveSetting = useMutation({
+    mutationFn: (enabled: boolean) => adminSettingsSet(group, item.key, enabled),
     onSuccess: () => {
       haptic.notification('success')
       toast.success(t('admin.operationDone'))
-      invalidateAdmin()
+      setToggleError('')
+      void queryClient.invalidateQueries({ queryKey: ['admin'] })
     },
     onError: (error) => {
+      const message = apiErrorMessage(error, t)
+      setToggleError(message)
       haptic.notification('error')
-      toast.error(apiErrorMessage(error, t))
-      invalidateAdmin()
+      toast.error(message)
+      void queryClient.invalidateQueries({ queryKey: ['admin'] })
     },
   })
+
+  const pending = saveSetting.isPending
+
+  return (
+    <li className="flex flex-col gap-1 py-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="min-w-0 flex-1 text-xs">{t(item.labelKey)}</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-label={t(item.labelKey)}
+          aria-busy={pending || undefined}
+          data-testid={`admin-setting-${group}-${item.key}`}
+          disabled={pending}
+          onClick={() => {
+            haptic.selection()
+            setToggleError('')
+            saveSetting.mutate(!checked)
+          }}
+          className="inline-flex min-h-11 shrink-0 items-center disabled:opacity-50"
+        >
+          <span
+            className={cn(
+              'relative h-7 w-12 shrink-0 rounded-full transition-colors',
+              checked ? 'bg-primary' : 'bg-muted',
+            )}
+          >
+            <span
+              className={cn(
+                'absolute top-1/2 size-6 -translate-y-1/2 rounded-full shadow transition-all',
+                pending && 'animate-pulse',
+                checked
+                  ? 'bg-primary-foreground start-[calc(100%-1.75rem)]'
+                  : 'bg-white start-1',
+              )}
+            />
+          </span>
+        </button>
+      </div>
+      {toggleError ? (
+        <p role="alert" className="text-[11px] text-destructive">
+          {toggleError}
+        </p>
+      ) : null}
+    </li>
+  )
+}
+
+/**
+ * Settings tab: three explicit allow-listed boolean maps (mini app
+ * features, bot feature switches, cron features). Each row writes only its
+ * own group/key through `admin_settings_set` and refreshes the admin query
+ * cache on both success and failure so the shown state always matches the
+ * server.
+ */
+export function AdminSettings() {
+  const { t } = useI18n()
+  const settings = useAdminSettings(true)
 
   return (
     <section className="space-y-3" data-testid="admin-settings">
@@ -154,56 +219,14 @@ export function AdminSettings() {
               >
                 <h3 className="mb-1 text-xs font-semibold">{t(section.titleKey)}</h3>
                 <ul className="divide-y divide-border">
-                  {section.items.map((item) => {
-                    const current = values[item.key] === true
-                    const pending =
-                      toggleSetting.isPending &&
-                      toggleSetting.variables?.group === section.group &&
-                      toggleSetting.variables?.key === item.key
-                    return (
-                      <li
-                        key={item.key}
-                        className="flex items-center justify-between gap-3 py-2"
-                      >
-                        <span className="min-w-0 flex-1 text-xs">{t(item.labelKey)}</span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={current}
-                          aria-label={t(item.labelKey)}
-                          aria-busy={pending || undefined}
-                          data-testid={`admin-setting-${section.group}-${item.key}`}
-                          disabled={pending}
-                          onClick={() => {
-                            haptic.selection()
-                            toggleSetting.mutate({
-                              group: section.group,
-                              key: item.key,
-                              enabled: !current,
-                            })
-                          }}
-                          className="inline-flex min-h-11 shrink-0 items-center disabled:opacity-50"
-                        >
-                          <span
-                            className={cn(
-                              'relative h-7 w-12 shrink-0 rounded-full transition-colors',
-                              current ? 'bg-primary' : 'bg-muted',
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                'absolute top-1/2 size-6 -translate-y-1/2 rounded-full shadow transition-all',
-                                pending && 'animate-pulse',
-                                current
-                                  ? 'bg-primary-foreground start-[calc(100%-1.75rem)]'
-                                  : 'bg-white start-1',
-                              )}
-                            />
-                          </span>
-                        </button>
-                      </li>
-                    )
-                  })}
+                  {section.items.map((item) => (
+                    <SettingToggle
+                      key={item.key}
+                      group={section.group}
+                      item={item}
+                      checked={values[item.key] === true}
+                    />
+                  ))}
                 </ul>
               </div>
             )

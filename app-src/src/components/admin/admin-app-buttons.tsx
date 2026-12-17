@@ -113,6 +113,16 @@ export function AdminAppButtons() {
   const pages = appButtons.data?.pages ?? 0
   const totalPages = Math.max(pages, 1)
 
+  useEffect(() => {
+    const data = appButtons.data
+    if (!data) return
+    if (data.pages === 0 && page !== 1) {
+      setPage(1)
+    } else if (data.pages > 0 && page > data.pages) {
+      setPage(data.pages)
+    }
+  }, [appButtons.data, page])
+
   const showError = (error: unknown) => {
     haptic.notification('error')
     toast.error(appButtonErrorText(error, t))
@@ -233,7 +243,7 @@ export function AdminAppButtons() {
           retryLabel={t('common.retry')}
           onRetry={() => void appButtons.refetch()}
         />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && total === 0 ? (
         <EmptyState
           icon={AppWindow}
           title={t('admin.appButtonsEmpty')}
