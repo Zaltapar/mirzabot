@@ -42,6 +42,8 @@ if ($method == "GET") {
         'receipt_id' => isset($_GET['receipt_id']) && is_scalar($_GET['receipt_id']) ? (string) $_GET['receipt_id'] : '',
         'id_admin' => isset($_GET['id_admin']) && is_numeric($_GET['id_admin']) ? (int) $_GET['id_admin'] : 0,
         'panel_name' => isset($_GET['panel_name']) && is_string($_GET['panel_name']) ? $_GET['panel_name'] : '',
+        'agent' => isset($_GET['agent']) && is_string($_GET['agent']) ? $_GET['agent'] : '',
+        'category' => isset($_GET['category']) && is_string($_GET['category']) ? $_GET['category'] : '',
         'gateway_name' => isset($_GET['gateway_name']) && is_string($_GET['gateway_name']) ? $_GET['gateway_name'] : '',
         'lang' => isset($_GET['lang']) && is_string($_GET['lang']) ? $_GET['lang'] : '',
         'phone' => isset($_GET['phone']) && is_string($_GET['phone']) ? $_GET['phone'] : '',
@@ -7775,6 +7777,198 @@ function mini_agent_customer(array $data, string $method): void
     ]);
 }
 
+function mini_admin_product_summary(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'code' => (string) ($row['code_product'] ?? ''),
+        'name' => (string) ($row['name_product'] ?? ''),
+        'price' => (int) ($row['price_product'] ?? 0),
+        'volume' => (int) ($row['Volume_constraint'] ?? 0),
+        'service_time' => (int) ($row['Service_time'] ?? 0),
+        'location' => (string) ($row['Location'] ?? ''),
+        'agent' => (string) ($row['agent'] ?? ''),
+        'note' => (string) ($row['note'] ?? ''),
+        'data_limit_reset' => (string) ($row['data_limit_reset'] ?? ''),
+        'category' => isset($row['category']) ? (string) $row['category'] : null,
+        'status' => (string) ($row['status_product'] ?? ''),
+        'one_buy' => (string) ($row['one_buy_status'] ?? '') === '1',
+        'limit_ip' => (int) ($row['limit_ip'] ?? 0),
+        'display_order' => (int) ($row['display_order'] ?? 0),
+    ];
+}
+
+function mini_admin_panel_option(array $row): array
+{
+    return [
+        'name' => (string) ($row['name_panel'] ?? ''),
+        'code' => (string) ($row['code_panel'] ?? ''),
+        'status' => (string) ($row['status'] ?? ''),
+    ];
+}
+
+function mini_admin_products_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $q = trim(mini_scalar_str($data, 'q'));
+    $category = trim(mini_scalar_str($data, 'category'));
+    $panelName = trim(mini_scalar_str($data, 'panel_name'));
+    $agent = trim(mini_scalar_str($data, 'agent'));
+    if ($agent !== '' && !in_array($agent, ['f', 'n', 'n2'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $clauses = [];
+    $params = [];
+    if ($q !== '') {
+        $qPattern = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+        $clauses[] = "(name_product LIKE :q_name ESCAPE '!' OR code_product LIKE :q_code ESCAPE '!')";
+        $params[':q_name'] = $qPattern;
+        $params[':q_code'] = $qPattern;
+    }
+    if ($category !== '') {
+        $clauses[] = 'category = :category';
+        $params[':category'] = $category;
+    }
+    if ($panelName !== '') {
+        $clauses[] = 'Location = :panel_name';
+        $params[':panel_name'] = $panelName;
+    }
+    if ($agent !== '') {
+        $clauses[] = 'agent = :agent';
+        $params[':agent'] = $agent;
+    }
+    $whereSql = $clauses === [] ? '' : ' WHERE ' . implode(' AND ', $clauses);
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM product{$whereSql}");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT id, code_product, name_product, price_product, Volume_constraint, Service_time, Location, agent, note, data_limit_reset, category, status_product, one_buy_status, limit_ip, display_order FROM product{$whereSql} ORDER BY display_order, id LIMIT :limit OFFSET :offset");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_product_summary($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, status FROM marzban_panel ORDER BY display_order, id');
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $panelRow) {
+        $panels[] = mini_admin_panel_option($panelRow);
+    }
+
+    $stmt = $pdo->prepare('SELECT id, remark, display_order FROM category ORDER BY display_order, id');
+    $stmt->execute();
+    $categories = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $categoryRow) {
+        $categories[] = mini_admin_category_summary($categoryRow);
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+            'panels' => $panels,
+            'categories' => $categories,
+        ],
+    ]);
+}
+
+function mini_admin_product_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $productId = mini_scalar_int($data, 'product_id', 0);
+    if ($productId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, code_product, name_product, price_product, Volume_constraint, Service_time, Location, agent, note, data_limit_reset, category, status_product, one_buy_status, limit_ip, display_order FROM product WHERE id = :product_id');
+    $stmt->bindValue(':product_id', $productId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $nameProduct = (string) ($row['name_product'] ?? '');
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM invoice WHERE name_product = :name_product');
+    $stmt->bindValue(':name_product', $nameProduct, PDO::PARAM_STR);
+    $stmt->execute();
+    $countInvoice = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare('SELECT COALESCE(SUM(price_product), 0) FROM invoice WHERE name_product = :name_product');
+    $stmt->bindValue(':name_product', $nameProduct, PDO::PARAM_STR);
+    $stmt->execute();
+    $sumInvoice = (int) $stmt->fetchColumn();
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'product' => mini_admin_product_summary($row),
+            'count_invoice' => $countInvoice,
+            'sum_invoice' => $sumInvoice,
+        ],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -7844,6 +8038,8 @@ match ($action) {
     'admin_receipt_reject' => mini_admin_receipt_reject($data, $method),
     'admin_receipt_override' => mini_admin_receipt_override($data, $method),
     'admin_receipt_refund_held' => mini_admin_receipt_refund_held($data, $method),
+    'admin_products_list' => mini_admin_products_list($data, $method),
+    'admin_product_detail' => mini_admin_product_detail($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

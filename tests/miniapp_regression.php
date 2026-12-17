@@ -3567,8 +3567,15 @@ $t20Sorted = static function (array $values): array {
     sort($values);
     return $values;
 };
+// Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
+// Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
+$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail'];
+$t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
-    $t20Sorted($t20DispatchAdmin) === $t20Sorted($t20AdminActions));
+    $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
+check('Task20 dispatch Phase 2A delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2a) === $t20Sorted($t20Phase2aAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -3705,8 +3712,11 @@ check('Task20 frontend parity: admin-actions.ts literals equal dispatch POST mut
     $t20Sorted($t20FrontendMutations) === $t20Sorted($t20MutationActions));
 check('Task20 frontend parity: queries.ts literals equal dispatch GET read set exactly',
     $t20Sorted($t20FrontendReads) === $t20Sorted($t20ReadActions));
-check('Task20 frontend parity: admin-actions + queries union equals dispatch admin set, delete_service once in service-actions.ts',
-    $t20Sorted(array_merge($t20FrontendMutations, $t20FrontendReads)) === $t20Sorted($t20DispatchAdmin)
+// Phase 2A frontend literals land in later tasks; scope this parity check to
+// the frozen Phase 1 set until then.
+$t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
+check('Task20 frontend parity: admin-actions + queries union equals frozen Phase 1 admin set, delete_service once in service-actions.ts',
+    $t20Sorted($t20FrontendPhase1Union) === $t20Sorted($t20AdminActions)
     && substr_count($t20ServiceActionsTs20, "'delete_service'") === 1);
 
 // --- Plan 2 Task 3: bot delete confirm + hardened removal ---
@@ -4389,6 +4399,41 @@ $fixI18n = src($root . '/app-src/src/lib/i18n.tsx');
 foreach (['service.panelUnavailable', 'service.deletePending', 'service.deletePanelFailed', 'service.pendingRequestNotice'] as $fixKey) {
     check("FIXAB i18n {$fixKey} in fa+en", substr_count($fixI18n, "'" . $fixKey . "'") === 2);
 }
+
+// --- Phase 2A: catalog + support ---
+function fnSlice(string $source, string $fn): string {
+    $start = strpos($source, 'function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $end = strlen($source);
+    foreach (["\nfunction mini_", "\nmatch (\$action)"] as $marker) {
+        $pos = strpos($source, $marker, $start + 1);
+        if ($pos !== false && $pos < $end) { $end = $pos; }
+    }
+    return substr($source, $start, $end - $start);
+}
+function checkAdminGate(string $source, string $fn, string $method): void {
+    $slice = fnSlice($source, $fn);
+    $m = strpos($slice, "if (\$method !== '{$method}')");
+    $c = strpos($slice, 'mini_admin_context()');
+    check("2A {$fn} method-first {$method} + 403 not_admin + fresh blocked 402", $slice !== '' && $m !== false && $c !== false && $m < $c && strpos($slice, 'http_response_code(403)') !== false && strpos($slice, "'msg' => 'not_admin'") !== false && strpos($slice, "\$ctx['user']['User_Status']") !== false && strpos($slice, 'http_response_code(402)') !== false);
+}
+$getParser = between($miniapp, '$data = array(', '} elseif ($method == "POST")');
+$productsList = fnSlice($miniapp, 'mini_admin_products_list');
+checkAdminGate($miniapp, 'mini_admin_products_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_product_detail', 'GET');
+check('2A products list: method-first GET', strpos($productsList, "if (\$method !== 'GET')") !== false && strpos($productsList, "if (\$method !== 'GET')") < strpos($productsList, 'mini_admin_context()'));
+check('2A products list: 403 not_admin then fresh blocked 402', strpos($productsList, "'msg' => 'not_admin'") !== false && strpos($productsList, "\$ctx['user']['User_Status']") !== false && strpos($productsList, 'http_response_code(402)') !== false);
+check('2A products list: registered in dispatch', strpos($miniapp, "'admin_products_list' => mini_admin_products_list") !== false);
+check('2A products list: never public', strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_products_list') === false);
+check('2A products list: explicit columns, no SELECT *', $productsList !== '' && strpos($productsList, 'SELECT *') === false && strpos($productsList, 'display_order') !== false);
+check('2A products list: escapes LIKE input', strpos($productsList, "ESCAPE '!'") !== false);
+check('2A products list: panel rows carry no credentials', strpos($productsList, 'url_panel') === false && strpos($productsList, 'password_panel') === false && strpos($productsList, 'secret_code') === false);
+check('2A products list: options mapped through DTO builders', $productsList !== '' && strpos($productsList, 'mini_admin_panel_option(') !== false && strpos($productsList, 'mini_admin_category_summary(') !== false);
+$productDto = fnSlice($miniapp, 'mini_admin_product_summary');
+check('2A product DTO: explicit allow-list without secrets', $productDto !== '' && strpos($productDto, "'one_buy' =>") !== false && strpos($productDto, 'token') === false && strpos($productDto, 'password') === false && strpos($productDto, 'bot_token') === false);
+$panelDto = fnSlice($miniapp, 'mini_admin_panel_option');
+check('2A panel option DTO: name/code/status only', $panelDto !== '' && strpos($panelDto, "'name' =>") !== false && strpos($panelDto, "'code' =>") !== false && strpos($panelDto, 'url_panel') === false && strpos($panelDto, 'password_panel') === false && strpos($panelDto, 'secret_code') === false);
+check('2A GET parser: agent/category keys', strpos($getParser, "'agent' =>") !== false && strpos($getParser, "'category' =>") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
