@@ -4,12 +4,21 @@ import { action, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
 import type {
   AdminBalanceLogPage,
+  AdminCategoryPage,
+  AdminDiscount,
+  AdminDiscountPage,
+  AdminGiftCode,
+  AdminGiftCodePage,
   AdminPage,
+  AdminProductDetail,
+  AdminProductsPage,
   AdminReceiptSummary,
   AdminRemoveRequestSummary,
   AdminServiceDetail,
   AdminServiceSummary,
   AdminStatsOverview,
+  AdminTicketPage,
+  AdminTicketSummary,
   AdminUserDetail,
   AdminUserPaymentsPage,
   AdminUserSummary,
@@ -84,6 +93,20 @@ export const queryKeys = {
   adminReceipts: (page: number, limit: number, status: string = '') => ['admin', 'receipts', status, page, limit] as const,
   adminRemoveRequests: (page: number, limit: number) =>
     ['admin', 'remove-requests', page, limit] as const,
+  adminProducts: (q: string, category: string, panelName: string, agent: string, page: number, limit: number) =>
+    ['admin', 'products', q, category, panelName, agent, page, limit] as const,
+  adminProductDetail: (productId: number) => ['admin', 'product', productId] as const,
+  adminCategories: (q: string, page: number, limit: number) =>
+    ['admin', 'categories', q, page, limit] as const,
+  adminGiftCodes: (q: string, page: number, limit: number) =>
+    ['admin', 'giftcodes', q, page, limit] as const,
+  adminGiftCodeDetail: (giftcodeId: number) => ['admin', 'giftcode', giftcodeId] as const,
+  adminDiscounts: (q: string, page: number, limit: number) =>
+    ['admin', 'discounts', q, page, limit] as const,
+  adminDiscountDetail: (discountId: number) => ['admin', 'discount', discountId] as const,
+  adminTickets: (q: string, status: string, page: number, limit: number) =>
+    ['admin', 'tickets', q, status, page, limit] as const,
+  adminTicketDetail: (tracking: string) => ['admin', 'ticket', tracking] as const,
 }
 
 export interface InvoicesData {
@@ -667,6 +690,228 @@ export function useAdminRemoveRequests(enabled: boolean, page = 1, limit = 10) {
         )
       ).obj,
     enabled,
+    staleTime: 30_000,
+  })
+}
+
+export interface AdminProductsParams {
+  q?: string
+  category?: string
+  panelName?: string
+  agent?: string
+  page?: number
+  limit?: number
+}
+
+export interface AdminCategoriesParams {
+  q?: string
+  page?: number
+  limit?: number
+}
+
+export interface AdminGiftCodesParams {
+  q?: string
+  page?: number
+  limit?: number
+}
+
+export interface AdminDiscountsParams {
+  q?: string
+  page?: number
+  limit?: number
+}
+
+export interface AdminTicketsParams {
+  q?: string
+  status?: string
+  page?: number
+  limit?: number
+}
+
+/** Admin product catalog list with filters + panel/category options, paged. */
+export function useAdminProducts(enabled: boolean, params: AdminProductsParams = {}) {
+  const q = params.q ?? ''
+  const category = params.category ?? ''
+  const panelName = params.panelName ?? ''
+  const agent = params.agent ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  return useQuery({
+    queryKey: queryKeys.adminProducts(q, category, panelName, agent, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminProductsPage>(
+          'admin_products_list',
+          {
+            q: q || undefined,
+            category: category || undefined,
+            panel_name: panelName || undefined,
+            agent: agent || undefined,
+            page,
+            limit,
+          },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** One admin product detail with invoice counts/sums (positive numeric id). */
+export function useAdminProductDetail(enabled: boolean, productId: number) {
+  return useQuery({
+    queryKey: queryKeys.adminProductDetail(productId),
+    queryFn: async () =>
+      (
+        await action<AdminProductDetail>(
+          'admin_product_detail',
+          { product_id: productId },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && productId > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin product categories, paged. */
+export function useAdminCategories(enabled: boolean, params: AdminCategoriesParams = {}) {
+  const q = params.q ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  return useQuery({
+    queryKey: queryKeys.adminCategories(q, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminCategoryPage>(
+          'admin_categories_list',
+          { q: q || undefined, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin gift codes, paged. */
+export function useAdminGiftCodes(enabled: boolean, params: AdminGiftCodesParams = {}) {
+  const q = params.q ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  return useQuery({
+    queryKey: queryKeys.adminGiftCodes(q, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminGiftCodePage>(
+          'admin_giftcodes_list',
+          { q: q || undefined, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** One admin gift code detail (positive numeric id). */
+export function useAdminGiftCodeDetail(enabled: boolean, giftcodeId: number) {
+  return useQuery({
+    queryKey: queryKeys.adminGiftCodeDetail(giftcodeId),
+    queryFn: async () =>
+      (
+        await action<AdminGiftCode>(
+          'admin_giftcodes_detail',
+          { giftcode_id: giftcodeId },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && giftcodeId > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin discount codes, paged. */
+export function useAdminDiscounts(enabled: boolean, params: AdminDiscountsParams = {}) {
+  const q = params.q ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  return useQuery({
+    queryKey: queryKeys.adminDiscounts(q, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminDiscountPage>(
+          'admin_discounts_list',
+          { q: q || undefined, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** One admin discount code detail (positive numeric id). */
+export function useAdminDiscountDetail(enabled: boolean, discountId: number) {
+  return useQuery({
+    queryKey: queryKeys.adminDiscountDetail(discountId),
+    queryFn: async () =>
+      (
+        await action<AdminDiscount>(
+          'admin_discounts_detail',
+          { discount_id: discountId },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && discountId > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin support tickets, paged and filterable by q/status. */
+export function useAdminTickets(enabled: boolean, params: AdminTicketsParams = {}) {
+  const q = params.q ?? ''
+  const status = params.status ?? ''
+  const page = params.page ?? 1
+  const limit = params.limit ?? 10
+  return useQuery({
+    queryKey: queryKeys.adminTickets(q, status, page, limit),
+    queryFn: async () =>
+      (
+        await action<AdminTicketPage>(
+          'admin_tickets_list',
+          { q: q || undefined, status: status || undefined, page, limit },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** One admin support ticket detail by its non-empty tracking token. */
+export function useAdminTicketDetail(enabled: boolean, tracking: string) {
+  return useQuery({
+    queryKey: queryKeys.adminTicketDetail(tracking),
+    queryFn: async () =>
+      (
+        await action<AdminTicketSummary>(
+          'admin_ticket_detail',
+          { tracking },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && tracking.length > 0,
+    retry: false,
     staleTime: 30_000,
   })
 }

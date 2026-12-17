@@ -642,3 +642,95 @@ export interface AdminRemoveRequestDecideResult {
   refunded: number
   amount: number
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2A administrator catalog + support DTO mirrors (Tasks 1-7). Explicit
+// allow-lists: ids that are database ints are numbers, string tokens stay
+// strings, and resolved names/categories may be null.
+// ---------------------------------------------------------------------------
+
+export interface AdminPanelOption {
+  name: string
+  code: string
+  status: string
+}
+
+export interface AdminProductSummary {
+  id: number
+  code: string
+  name: string
+  price: number
+  volume: number
+  service_time: number
+  location: string
+  agent: string
+  note: string
+  data_limit_reset: string
+  category: string | null
+  status: string
+  one_buy: boolean
+  limit_ip: number
+  display_order: number
+}
+
+export interface AdminProductsPage extends AdminPage<AdminProductSummary> {
+  panels: AdminPanelOption[]
+  categories: AdminCategorySummary[]
+}
+
+export interface AdminProductDetail {
+  product: AdminProductSummary
+  count_invoice: number
+  sum_invoice: number
+}
+
+export interface AdminCategorySummary {
+  id: number
+  remark: string
+  display_order: number
+}
+
+export type AdminCategoryPage = AdminPage<AdminCategorySummary>
+
+export interface AdminGiftCode {
+  id: number
+  code: string
+  price: number
+  limit_use: number
+  limit_used: number
+}
+
+export type AdminGiftCodePage = AdminPage<AdminGiftCode>
+
+export interface AdminDiscount {
+  id: number
+  code: string
+  percent: number
+  limit: number
+  used: number
+  agent: string
+  use_first: string
+  use_user: string
+  product_code: string
+  product_name: string | null
+  panel_code: string
+  panel_name: string | null
+  time: string
+  type: string
+}
+
+export type AdminDiscountPage = AdminPage<AdminDiscount>
+
+export interface AdminTicketSummary {
+  id: number
+  tracking: string
+  id_user: string
+  username: string
+  department: string
+  text: string
+  result: string
+  time: string
+  status: string
+}
+
+export type AdminTicketPage = AdminPage<AdminTicketSummary>

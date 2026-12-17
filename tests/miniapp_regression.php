@@ -3708,15 +3708,24 @@ $t20FrontendReads = [];
 if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatches)) {
     $t20FrontendReads = $t20FrontendReadMatches[1];
 }
-check('Task20 frontend parity: admin-actions.ts literals equal dispatch POST mutation set exactly',
-    $t20Sorted($t20FrontendMutations) === $t20Sorted($t20MutationActions));
-check('Task20 frontend parity: queries.ts literals equal dispatch GET read set exactly',
-    $t20Sorted($t20FrontendReads) === $t20Sorted($t20ReadActions));
-// Phase 2A frontend literals land in later tasks; scope this parity check to
-// the frozen Phase 1 set until then.
+// Phase 2A frontend literals land in later tasks; split the parity checks
+// into explicit Phase 1 and Phase 2A lists so neither set can drift or hide
+// stray literals.
+$t20Phase2aFrontendReads = ['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'];
+$t20Phase2aFrontendMutations = [];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
+    $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
+    && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
+check('Task20 frontend parity: queries.ts Phase 1 literals equal dispatch GET read set exactly',
+    $t20Sorted($t20FrontendPhase1Reads) === $t20Sorted($t20ReadActions)
+    && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendReads));
 $t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
+$t20FrontendPhase2aUnion = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20Phase2aAdmin));
 check('Task20 frontend parity: admin-actions + queries union equals frozen Phase 1 admin set, delete_service once in service-actions.ts',
     $t20Sorted($t20FrontendPhase1Union) === $t20Sorted($t20AdminActions)
+    && $t20Sorted($t20FrontendPhase2aUnion) === $t20Sorted(array_merge($t20Phase2aFrontendMutations, $t20Phase2aFrontendReads))
     && substr_count($t20ServiceActionsTs20, "'delete_service'") === 1);
 
 // --- Plan 2 Task 3: bot delete confirm + hardened removal ---
@@ -4564,6 +4573,59 @@ check('2A ticket reply: notifies the ticket owner with the reply keyboard', strp
 $ticketClose = fnSlice($miniapp, 'mini_admin_ticket_close');
 check('2A ticket close: pinned status write', strpos($ticketClose, "UPDATE support_message SET status = 'close' WHERE Tracking = :tracking") !== false);
 check('2A GET parser: tracking key', strpos($getParser, "'tracking' =>") !== false);
+
+// --- Phase 2A Task 8: frontend admin DTO types + read hooks ---
+$adminTypes = src($root . '/app-src/src/lib/types.ts');
+foreach (['AdminPanelOption', 'AdminProductSummary', 'AdminProductsPage', 'AdminProductDetail', 'AdminCategorySummary', 'AdminCategoryPage', 'AdminGiftCode', 'AdminGiftCodePage', 'AdminDiscount', 'AdminDiscountPage', 'AdminTicketSummary', 'AdminTicketPage'] as $typeName) {
+    check("2A types: {$typeName}", strpos($adminTypes, "export interface {$typeName}") !== false || strpos($adminTypes, "export type {$typeName}") !== false);
+}
+$adminQueries = src($root . '/app-src/src/lib/queries.ts');
+foreach (['useAdminProducts', 'useAdminProductDetail', 'useAdminCategories', 'useAdminGiftCodes', 'useAdminGiftCodeDetail', 'useAdminDiscounts', 'useAdminDiscountDetail', 'useAdminTickets', 'useAdminTicketDetail'] as $hookName) {
+    check("2A queries: {$hookName}", strpos($adminQueries, "export function {$hookName}") !== false);
+}
+foreach (['adminProducts', 'adminProductDetail', 'adminCategories', 'adminGiftCodes', 'adminGiftCodeDetail', 'adminDiscounts', 'adminDiscountDetail', 'adminTickets', 'adminTicketDetail'] as $keyName) {
+    check("2A queries: {$keyName} key namespaced under admin", strpos($adminQueries, "{$keyName}:") !== false);
+}
+foreach (['adminProducts', 'adminProductDetail', 'adminCategories', 'adminGiftCodes', 'adminGiftCodeDetail', 'adminDiscounts', 'adminDiscountDetail', 'adminTickets', 'adminTicketDetail'] as $keyName) {
+    check("2A queries: {$keyName} key array is admin-namespaced",
+        preg_match('/' . preg_quote($keyName, '/') . ':\s*(?:\([^)]*\)\s*=>\s*)?\[\'admin\',/', $adminQueries) === 1);
+}
+$adminHookSlice = static function (string $source, string $fn): string {
+    $start = strpos($source, 'export function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $next = strpos($source, "\nexport function ", $start + 1);
+    return $next === false ? substr($source, $start) : substr($source, $start, $next - $start);
+};
+$adminHookSpecs = [
+    'useAdminProducts' => ['admin_products_list', ['panel_name: panelName', 'agent: agent', 'q: q', 'category: category', 'page', 'limit']],
+    'useAdminProductDetail' => ['admin_product_detail', ['product_id: productId']],
+    'useAdminCategories' => ['admin_categories_list', ['q: q', 'page', 'limit']],
+    'useAdminGiftCodes' => ['admin_giftcodes_list', ['q: q', 'page', 'limit']],
+    'useAdminGiftCodeDetail' => ['admin_giftcodes_detail', ['giftcode_id: giftcodeId']],
+    'useAdminDiscounts' => ['admin_discounts_list', ['q: q', 'page', 'limit']],
+    'useAdminDiscountDetail' => ['admin_discounts_detail', ['discount_id: discountId']],
+    'useAdminTickets' => ['admin_tickets_list', ['q: q', 'status: status', 'page', 'limit']],
+    'useAdminTicketDetail' => ['admin_ticket_detail', ['{ tracking }']],
+];
+foreach ($adminHookSpecs as $adminHookName => [$adminActionName, $adminPayloadTokens]) {
+    $adminHookSrc = $adminHookSlice($adminQueries, $adminHookName);
+    $adminPayloadOk = true;
+    foreach ($adminPayloadTokens as $adminPayloadToken) {
+        if (strpos($adminHookSrc, $adminPayloadToken) === false) { $adminPayloadOk = false; }
+    }
+    check("2A queries: {$adminHookName} GET payload + staleTime/retry",
+        $adminHookSrc !== ''
+        && strpos($adminHookSrc, "'{$adminActionName}'") !== false
+        && strpos($adminHookSrc, "{ method: 'GET' }") !== false
+        && strpos($adminHookSrc, 'staleTime: 30_000') !== false
+        && strpos($adminHookSrc, 'retry: false') !== false
+        && $adminPayloadOk);
+}
+check('2A queries: detail hooks enabled only for positive id or non-empty tracking',
+    strpos($adminHookSlice($adminQueries, 'useAdminProductDetail'), 'enabled: enabled && productId > 0') !== false
+    && strpos($adminHookSlice($adminQueries, 'useAdminGiftCodeDetail'), 'enabled: enabled && giftcodeId > 0') !== false
+    && strpos($adminHookSlice($adminQueries, 'useAdminDiscountDetail'), 'enabled: enabled && discountId > 0') !== false
+    && strpos($adminHookSlice($adminQueries, 'useAdminTicketDetail'), 'enabled: enabled && tracking.length > 0') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
