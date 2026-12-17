@@ -3197,9 +3197,9 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     strpos($adminActions16, "import { newIdempotencyKey } from './buying'") !== false
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
-check('Task16 admin-actions.ts sends idempotency_key in every mutation body and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 19
-    && substr_count($adminActions16, 'return response.obj') === 19
+check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
+    substr_count($adminActions16, 'idempotency_key:') === 24
+    && substr_count($adminActions16, 'return response.obj') === 34
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3712,7 +3712,7 @@ if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatch
 // into explicit Phase 1 and Phase 2A lists so neither set can drift or hide
 // stray literals.
 $t20Phase2aFrontendReads = ['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'];
-$t20Phase2aFrontendMutations = [];
+$t20Phase2aFrontendMutations = ['admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_ticket_reply', 'admin_ticket_close'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations));
 $t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
@@ -4626,6 +4626,14 @@ check('2A queries: detail hooks enabled only for positive id or non-empty tracki
     && strpos($adminHookSlice($adminQueries, 'useAdminGiftCodeDetail'), 'enabled: enabled && giftcodeId > 0') !== false
     && strpos($adminHookSlice($adminQueries, 'useAdminDiscountDetail'), 'enabled: enabled && discountId > 0') !== false
     && strpos($adminHookSlice($adminQueries, 'useAdminTicketDetail'), 'enabled: enabled && tracking.length > 0') !== false);
+
+// --- Phase 2A Task 9: admin-actions.ts catalog/support mutations ---
+$adminActionsSrc = src($root . '/app-src/src/lib/admin-actions.ts');
+foreach (['adminProductCreate', 'adminProductUpdate', 'adminProductDelete', 'adminProductToggle', 'adminProductsGroupPrice', 'adminCategoryCreate', 'adminCategoryUpdate', 'adminCategoryDelete', 'adminGiftCodeCreate', 'adminGiftCodeDelete', 'adminDiscountCreate', 'adminDiscountUpdate', 'adminDiscountDelete', 'adminTicketReply', 'adminTicketClose'] as $fnName) {
+    check("2A admin-actions: {$fnName}", strpos($adminActionsSrc, "export async function {$fnName}") !== false);
+}
+check('2A admin-actions: no raw crypto.randomUUID', strpos($adminActionsSrc, 'crypto.randomUUID') === false);
+check('2A admin-actions: one dispatch literal per new action', substr_count($adminActionsSrc, "'admin_products_group_price'") === 1 && substr_count($adminActionsSrc, "'admin_ticket_reply'") === 1);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
