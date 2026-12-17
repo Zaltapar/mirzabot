@@ -149,6 +149,7 @@ function ok(obj) {
 // observe their confirm buttons disabled while the request is in flight.
 const SLOW_ACTIONS = new Set([
   'admin_products_group_price',
+  'admin_product_delete',
   'admin_category_delete',
   'admin_giftcodes_delete',
   'admin_discounts_delete',
@@ -573,6 +574,132 @@ function handleAction(action, params) {
       })
       return ok({ id })
     }
+    case 'admin_product_update': {
+      const productId = Number(params.product_id)
+      if (!Number.isInteger(productId) || productId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const product = state.products.find((item) => item.id === productId)
+      if (!product) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const updates = {}
+      const changed = []
+      if (Object.prototype.hasOwnProperty.call(params, 'name')) {
+        const name = String(params.name ?? '').trim()
+        if (!name || name.length > 150) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        if (state.products.some((item) => item.id !== productId && item.name === name)) {
+          return { __httpStatus: 409, body: { status: false, msg: 'name_exists', obj: [] } }
+        }
+        updates.name = name
+        changed.push('name')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'price')) {
+        const price = Number(params.price)
+        if (!Number.isFinite(price) || price < 0) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.price = price
+        changed.push('price')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'volume')) {
+        const volume = Number(params.volume)
+        if (!Number.isFinite(volume) || volume < 0) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.volume = volume
+        changed.push('volume')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'service_time')) {
+        const serviceTime = Number(params.service_time)
+        if (!Number.isFinite(serviceTime) || serviceTime < 0) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.service_time = serviceTime
+        changed.push('service_time')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'location')) {
+        const location = String(params.location ?? '').trim()
+        if (
+          !location ||
+          (location !== '/all' && !state.panels.some((panel) => panel.name === location))
+        ) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.location = location
+        changed.push('location')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'agent')) {
+        let agent = String(params.agent ?? '').trim()
+        if (agent === '') agent = 'f'
+        if (!['f', 'n', 'n2'].includes(agent)) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.agent = agent
+        changed.push('agent')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'note')) {
+        const note = String(params.note ?? '').trim()
+        if (note.length > 2000) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.note = note
+        changed.push('note')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'data_limit_reset')) {
+        let dataLimitReset = String(params.data_limit_reset ?? '').trim()
+        if (dataLimitReset === '') dataLimitReset = 'no_reset'
+        if (dataLimitReset.length > 100) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.data_limit_reset = dataLimitReset
+        changed.push('data_limit_reset')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'category')) {
+        const category = String(params.category ?? '').trim()
+        if (category && !state.categories.some((item) => item.remark === category)) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.category = category || null
+        changed.push('category')
+      }
+      if (Object.prototype.hasOwnProperty.call(params, 'limit_ip')) {
+        const limitIp = Number(params.limit_ip)
+        if (!Number.isFinite(limitIp) || limitIp < 0) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        updates.limit_ip = limitIp
+        changed.push('limit_ip')
+      }
+      if (changed.length === 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      Object.assign(product, updates)
+      return ok({ changed })
+    }
+    case 'admin_product_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const productId = Number(params.product_id)
+      if (!Number.isInteger(productId) || productId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const index = state.products.findIndex((item) => item.id === productId)
+      if (index === -1) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const product = state.products[index]
+      if (state.discounts.some((discount) => discount.product_code === product.code)) {
+        return {
+          __httpStatus: 409,
+          body: { status: false, msg: 'product_in_use', obj: [] },
+        }
+      }
+      state.products.splice(index, 1)
+      return ok({ deleted: true })
+    }
     case 'admin_product_toggle': {
       const product = state.products.find((item) => item.id === Number(params.product_id))
       if (!product) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
@@ -838,6 +965,41 @@ function handleAction(action, params) {
         type,
       })
       return ok({ id })
+    }
+    case 'admin_discounts_update': {
+      const discountId = Number(params.discount_id)
+      if (!Number.isInteger(discountId) || discountId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const discount = state.discounts.find((item) => item.id === discountId)
+      if (!discount) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const hasHours = Object.prototype.hasOwnProperty.call(params, 'hours')
+      const hasLimitUse = Object.prototype.hasOwnProperty.call(params, 'limit_use')
+      if (!hasHours && !hasLimitUse) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const changed = []
+      let hours = 0
+      if (hasHours) {
+        hours = Number(params.hours)
+        if (!Number.isFinite(hours) || hours < 0) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        changed.push('hours')
+      }
+      let limit = discount.limit
+      if (hasLimitUse) {
+        limit = Number(params.limit_use)
+        if (!Number.isFinite(limit) || limit < 0) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        changed.push('limit_use')
+      }
+      if (hasHours) {
+        discount.time = hours === 0 ? '0' : String(1765000000 + hours * 3600)
+      }
+      if (hasLimitUse) discount.limit = limit
+      return ok({ changed })
     }
     case 'admin_discounts_delete': {
       if (!String(params.idempotency_key ?? '').trim()) {
@@ -1656,6 +1818,74 @@ async function run() {
     })
 
     // ------------------------------------------------------------------
+    // Catalog: product edit + keyed product delete
+    // ------------------------------------------------------------------
+    await step('catalog product edit and keyed delete flow', async () => {
+      await openAdminTab('Catalog')
+      const products = en.locator('[data-testid="admin-products"]')
+      const createdRow = products.locator('[data-testid="admin-product-row"]', {
+        hasText: 'Smoke Fiber 50GB',
+      })
+      await createdRow.waitFor({ timeout: 15_000 })
+      await createdRow.getByRole('button', { name: 'Edit', exact: true }).click()
+      await en.locator('#admin-product-name').waitFor()
+      assert.equal(await en.locator('#admin-product-name').inputValue(), 'Smoke Fiber 50GB')
+      await en.locator('#admin-product-name').fill('Smoke Fiber 60GB')
+      await en.locator('#admin-product-price').fill('180000')
+      await en.locator('#admin-product-volume').fill('60')
+      await en.locator('#admin-product-service-time').fill('45')
+      await en.locator('#admin-product-location').selectOption('panel-b')
+      await en.locator('#admin-product-agent').selectOption('n')
+      await en.locator('#admin-product-category').selectOption('VIP')
+      await en.locator('#admin-product-data-limit-reset').fill('30d')
+      await en.locator('#admin-product-note').fill('edited in smoke')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const editedRow = products.locator('[data-testid="admin-product-row"]', {
+        hasText: 'Smoke Fiber 60GB',
+      })
+      await editedRow.waitFor({ timeout: 10_000 })
+      await editedRow.getByText('180,000', { exact: false }).first().waitFor()
+      await editedRow.getByText('panel-b', { exact: false }).waitFor()
+      await editedRow.getByText('VIP', { exact: false }).waitFor()
+      const update = state.requests.find((request) => request.action === 'admin_product_update')
+      assert.ok(update, 'admin_product_update not called')
+      assert.equal(update.method, 'POST')
+      assert.equal(Number(update.params.product_id), 103)
+      assert.equal(update.params.name, 'Smoke Fiber 60GB')
+      assert.equal(Number(update.params.price), 180000)
+      assert.equal(Number(update.params.volume), 60)
+      assert.equal(Number(update.params.service_time), 45)
+      assert.equal(update.params.location, 'panel-b')
+      assert.equal(update.params.agent, 'n')
+      assert.equal(update.params.category, 'VIP')
+      assert.equal(update.params.data_limit_reset, '30d')
+      assert.equal(update.params.note, 'edited in smoke')
+
+      await editedRow.getByRole('button', { name: 'Delete', exact: true }).click()
+      const deleteDialog = topDialog(en)
+      await deleteDialog.getByText('Smoke Fiber 60GB', { exact: false }).waitFor()
+      const deleteButton = deleteDialog.getByRole('button', { name: 'Delete', exact: true })
+      await deleteButton.click()
+      await assertDisabledWhilePending(
+        deleteButton,
+        'product delete confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await editedRow.waitFor({ state: 'detached' })
+      const deleteCall = state.requests.find((request) => request.action === 'admin_product_delete')
+      assert.ok(deleteCall, 'admin_product_delete not called')
+      assert.equal(deleteCall.method, 'POST')
+      assert.equal(Number(deleteCall.params.product_id), 103)
+      assert.ok(
+        typeof deleteCall.params.idempotency_key === 'string' && deleteCall.params.idempotency_key.trim(),
+        'product delete must send a non-empty string idempotency_key',
+      )
+    })
+
+    // ------------------------------------------------------------------
     // Catalog: categories rename + in-use delete refusal
     // ------------------------------------------------------------------
     await step('catalog category rename fans out and in-use delete shows the 409 error', async () => {
@@ -1837,6 +2067,18 @@ async function run() {
         ),
         'admin_discounts_detail GET not called for the created id',
       )
+      await en.locator('#admin-discount-update-hours').fill('48')
+      await en.locator('#admin-discount-update-limit').fill('15')
+      await detail.getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await detail.getByText('15', { exact: true }).waitFor({ timeout: 10_000 })
+      const updateCall = state.requests.find((request) => request.action === 'admin_discounts_update')
+      assert.ok(updateCall, 'admin_discounts_update not called')
+      assert.equal(updateCall.method, 'POST')
+      assert.equal(Number(updateCall.params.discount_id), 403)
+      assert.equal(Number(updateCall.params.hours), 48)
+      assert.equal(Number(updateCall.params.limit_use), 15)
+
       await detail.getByRole('button', { name: 'Delete discount code', exact: true }).click()
       const confirmDialog = topDialog(en)
       await confirmDialog.getByText('SMOKE20', { exact: false }).waitFor()
