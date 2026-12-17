@@ -10723,6 +10723,295 @@ function mini_admin_article_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_app_button_dto(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'name' => (string) ($row['name'] ?? ''),
+        'link' => (string) ($row['link'] ?? ''),
+    ];
+}
+
+function mini_admin_app_buttons_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $q = trim(mini_scalar_str($data, 'q'));
+
+    $clauses = [];
+    $params = [];
+    if ($q !== '') {
+        $qPattern = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+        $clauses[] = "(name LIKE :q_name ESCAPE '!' OR link LIKE :q_link ESCAPE '!')";
+        $params[':q_name'] = $qPattern;
+        $params[':q_link'] = $qPattern;
+    }
+    $whereSql = $clauses === [] ? '' : ' WHERE ' . implode(' AND ', $clauses);
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM app{$whereSql}");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT id, name, link FROM app{$whereSql} ORDER BY id LIMIT :limit OFFSET :offset");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_app_button_dto($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
+function mini_admin_app_button_create(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $name = trim(mini_scalar_str($data, 'name'));
+    if ($name === '' || mb_strlen($name) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM app WHERE name = :name');
+    $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() !== 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'name_exists', 'obj' => []]);
+        return;
+    }
+
+    $link = trim(mini_scalar_str($data, 'link'));
+    $scheme = parse_url($link, PHP_URL_SCHEME);
+    if ($link === '' || mb_strlen($link) > 200 || !filter_var($link, FILTER_VALIDATE_URL) || !in_array($scheme, ['http', 'https'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('INSERT INTO app (name, link) VALUES (:name, :link)');
+    $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->bindValue(':link', $link, PDO::PARAM_STR);
+    $stmt->execute();
+    $id = (int) $pdo->lastInsertId();
+    clearSelectCache('app');
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['id' => $id]]);
+}
+
+function mini_admin_app_button_update(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $buttonId = mini_scalar_int($data, 'button_id', 0);
+    if ($buttonId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT id, name, link FROM app WHERE id = :button_id LIMIT 1');
+    $stmt->bindValue(':button_id', $buttonId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $existingName = (string) ($row['name'] ?? '');
+    $existingLink = (string) ($row['link'] ?? '');
+
+    $hasName = array_key_exists('name', $data);
+    $hasLink = array_key_exists('link', $data);
+    if (!$hasName && !$hasLink) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $name = $hasName ? trim(mini_scalar_str($data, 'name')) : $existingName;
+    if ($name === '' || mb_strlen($name) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if ($hasName && $name !== $existingName) {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM app WHERE name = :name AND id <> :button_id');
+        $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+        $stmt->bindValue(':button_id', $buttonId, PDO::PARAM_INT);
+        $stmt->execute();
+        if ((int) $stmt->fetchColumn() !== 0) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'name_exists', 'obj' => []]);
+            return;
+        }
+    }
+
+    $link = $hasLink ? trim(mini_scalar_str($data, 'link')) : $existingLink;
+    if ($hasLink) {
+        $scheme = parse_url($link, PHP_URL_SCHEME);
+        if ($link === '' || mb_strlen($link) > 200 || !filter_var($link, FILTER_VALIDATE_URL) || !in_array($scheme, ['http', 'https'], true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+
+    $changed = [];
+    if ($hasName && $name !== $existingName) {
+        $changed[] = 'name';
+    }
+    if ($hasLink && $link !== $existingLink) {
+        $changed[] = 'link';
+    }
+
+    $stmt = $pdo->prepare('UPDATE app SET name = :name, link = :link WHERE id = :button_id');
+    $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->bindValue(':link', $link, PDO::PARAM_STR);
+    $stmt->bindValue(':button_id', $buttonId, PDO::PARAM_INT);
+    $stmt->execute();
+    clearSelectCache('app');
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['changed' => $changed]]);
+}
+
+function mini_admin_app_button_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_app_button_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $buttonId = mini_scalar_int($data, 'button_id', 0);
+    if ($buttonId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, name FROM app WHERE id = :button_id LIMIT 1');
+    $stmt->bindValue(':button_id', $buttonId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('DELETE FROM app WHERE id = :button_id');
+    $stmt->bindValue(':button_id', $buttonId, PDO::PARAM_INT);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('app');
+    logApiRequest($headers, ['button_id' => $buttonId, 'actor_id' => $actorId], 'admin_app_button_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_app_button_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -10825,6 +11114,10 @@ match ($action) {
     'admin_article_create' => mini_admin_article_create($data, $method),
     'admin_article_update' => mini_admin_article_update($data, $method),
     'admin_article_delete' => mini_admin_article_delete($data, $method),
+    'admin_app_buttons_list' => mini_admin_app_buttons_list($data, $method),
+    'admin_app_button_create' => mini_admin_app_button_create($data, $method),
+    'admin_app_button_update' => mini_admin_app_button_update($data, $method),
+    'admin_app_button_delete' => mini_admin_app_button_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

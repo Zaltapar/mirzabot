@@ -3570,7 +3570,7 @@ $t20Sorted = static function (array $values): array {
 // Phase 2A/2B append their own admin_* actions; keep the Phase 1 freeze scoped
 // to Phase 1 and pin the current Phase 2A/2B deltas explicitly so stray entries fail.
 $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
-$t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete'];
+$t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_buttons_list', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin));
@@ -4851,6 +4851,20 @@ check('2B article delete: keyed single-store, pinned DELETE, cache clear + non-s
 check('2B article DTO: explicit allow-list, no secrets, legacy empty type reads text', $articleDto !== '' && strpos($articleDto, "'type_media' =>") !== false && strpos($articleDto, ": 'text'") !== false && strpos($articleDto, 'token') === false && strpos($articleDto, 'password') === false && strpos($articleDto, 'secret') === false);
 $getParser2b = between($miniapp, '$data = array(', '} elseif ($method == "POST")');
 check('2B GET parser: article_id key', strpos($getParser2b, "'article_id' => isset(\$_GET['article_id']) && is_numeric(\$_GET['article_id']) ? (int) \$_GET['article_id'] : 0") !== false);
+
+$appButtonsList = fnSlice($miniapp, 'mini_admin_app_buttons_list');
+$appButtonCreate = fnSlice($miniapp, 'mini_admin_app_button_create');
+$appButtonUpdate = fnSlice($miniapp, 'mini_admin_app_button_update');
+$appButtonDelete = fnSlice($miniapp, 'mini_admin_app_button_delete');
+$appButtonDto = fnSlice($miniapp, 'mini_admin_app_button_dto');
+foreach (['mini_admin_app_buttons_list' => 'GET', 'mini_admin_app_button_create' => 'POST', 'mini_admin_app_button_update' => 'POST', 'mini_admin_app_button_delete' => 'POST'] as $appBtnFn2b => $appBtnMethod2b) {
+    checkAdminGate($miniapp, $appBtnFn2b, $appBtnMethod2b);
+}
+check('2B app buttons list: explicit app columns, paging, escaped q, DTO', $appButtonsList !== '' && strpos($appButtonsList, 'SELECT id, name, link FROM app') !== false && strpos($appButtonsList, 'mini_history_pagination(') !== false && strpos($appButtonsList, "ESCAPE '!'") !== false && strpos($appButtonsList, 'mini_admin_app_button_dto(') !== false && strpos($appButtonsList, 'SELECT *') === false);
+check('2B app button create: unique name 409, URL validation http/https, explicit INSERT', $appButtonCreate !== '' && strpos($appButtonCreate, 'SELECT COUNT(*) FROM app WHERE name = :name') !== false && strpos($appButtonCreate, "'name_exists'") !== false && strpos($appButtonCreate, 'FILTER_VALIDATE_URL') !== false && strpos($appButtonCreate, "['http', 'https']") !== false && strpos($appButtonCreate, 'INSERT INTO app (name, link) VALUES (:name, :link)') !== false && strpos($appButtonCreate, "clearSelectCache('app')") !== false);
+check('2B app button update: partial fields, unique excluding self, explicit UPDATE', $appButtonUpdate !== '' && strpos($appButtonUpdate, "array_key_exists('link', \$data)") !== false && strpos($appButtonUpdate, 'AND id <> :button_id') !== false && strpos($appButtonUpdate, 'UPDATE app SET name = :name, link = :link WHERE id = :button_id') !== false && strpos($appButtonUpdate, "clearSelectCache('app')") !== false);
+check('2B app button delete: keyed single-store, pinned DELETE + non-secret audit', $appButtonDelete !== '' && strpos($appButtonDelete, 'idempotency_key_required') !== false && strpos($appButtonDelete, 'mini_idempotency_claim($pdo,') !== false && strpos($appButtonDelete, 'DELETE FROM app WHERE id = :button_id') !== false && strpos($appButtonDelete, "'already_deleted'") !== false && strpos($appButtonDelete, 'logApiRequest($headers,') !== false && strpos($appButtonDelete, "'admin_app_button_delete'") !== false && stores_before_echo($appButtonDelete));
+check('2B app button DTO: id/name/link only, no secrets', $appButtonDto !== '' && strpos($appButtonDto, "'name' =>") !== false && strpos($appButtonDto, "'link' =>") !== false && strpos($appButtonDto, 'token') === false && strpos($appButtonDto, 'password') === false && strpos($appButtonDto, 'secret') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
