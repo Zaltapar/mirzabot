@@ -4939,5 +4939,37 @@ check('2B admin-actions: keyed deletes send idempotency_key', substr_count($admi
 check('2B admin-actions: no raw crypto.randomUUID', strpos($adminActions2b, 'crypto.randomUUID') === false);
 check('2B admin-actions: channel id validation regex', strpos($adminActions2b, '/^-?\\d{1,20}$/') !== false);
 
+// --- Phase 2B Task 8: settings + content admin screens ---
+$componentRootMap2b = [
+    'admin-settings.tsx' => 'admin-settings',
+    'admin-bot-texts.tsx' => 'admin-bot-texts',
+    'admin-articles.tsx' => 'admin-articles',
+    'admin-app-buttons.tsx' => 'admin-app-buttons',
+    'admin-channels.tsx' => 'admin-channels',
+];
+$componentSources2b = [];
+foreach ($componentRootMap2b as $componentFile2b => $testId2b) {
+    $componentSrc2b = src($root . '/app-src/src/components/admin/' . $componentFile2b);
+    $componentSources2b[$componentFile2b] = $componentSrc2b;
+    check("2B component: {$componentFile2b} exists with root testid", $componentSrc2b !== '' && strpos($componentSrc2b, 'data-testid="' . $testId2b . '"') !== false);
+}
+foreach (['admin-articles.tsx', 'admin-app-buttons.tsx', 'admin-channels.tsx'] as $keyedFile2b) {
+    $keyedSrc2b = $componentSources2b[$keyedFile2b];
+    check("2B keyed component: {$keyedFile2b} reuses persistent attempt keys", $keyedSrc2b !== '' && strpos($keyedSrc2b, 'persistentIdempotencyKey') !== false && strpos($keyedSrc2b, 'clearIdempotencyKey') !== false && strpos($keyedSrc2b, 'newIdempotencyKey') === false);
+}
+$adminScreen2b = src($root . '/app-src/src/screens/admin.tsx');
+check('2B admin screen: settings and content tabs wired', strpos($adminScreen2b, "id: 'settings'") !== false && strpos($adminScreen2b, "id: 'content'") !== false && strpos($adminScreen2b, '<AdminSettings') !== false && strpos($adminScreen2b, '<AdminBotTexts') !== false && strpos($adminScreen2b, '<AdminArticles') !== false && strpos($adminScreen2b, '<AdminAppButtons') !== false && strpos($adminScreen2b, '<AdminChannels') !== false && strpos($adminScreen2b, "'admin.tabSettings'") !== false && strpos($adminScreen2b, "'admin.tabContent'") !== false);
+$i18nSrc2b = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['admin.tabSettings', 'admin.tabContent', 'admin.settingsTitle', 'admin.botTextsTitle', 'admin.articlesTitle', 'admin.appButtonsTitle', 'admin.channelsTitle', 'admin.reportChannelTitle', 'admin.nameExists', 'admin.channelExists', 'admin.alreadyDeleted', 'admin.reportChannelFailed', 'admin.botTextsOverridden', 'admin.botTextsReset'] as $i18nKey2b) {
+    check("2B i18n {$i18nKey2b} fa+en", substr_count($i18nSrc2b, "'{$i18nKey2b}'") === 2);
+}
+$uiSources2b = $adminScreen2b;
+foreach ($componentSources2b as $componentSrc2b) { $uiSources2b .= "\n" . $componentSrc2b; }
+$usedAdminKeys2b = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $uiSources2b, $usedMatches2b)) { $usedAdminKeys2b = array_values(array_unique($usedMatches2b[1])); }
+$missingAdminKeys2b = [];
+foreach ($usedAdminKeys2b as $usedKey2b) { if (substr_count($i18nSrc2b, "'{$usedKey2b}'") !== 2) { $missingAdminKeys2b[] = $usedKey2b; } }
+check('2B i18n: every admin.* key referenced by settings/content UI exists in fa and en', $usedAdminKeys2b !== [] && $missingAdminKeys2b === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
