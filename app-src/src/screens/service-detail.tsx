@@ -43,11 +43,13 @@ import { copyText } from '../lib/clipboard'
 import { apiErrorMessage } from '../lib/error-message'
 import { formatNumber, formatTraffic, localizeDigits } from '../lib/format'
 import { useI18n, type TranslationKey } from '../lib/i18n'
+import { clearIdempotencyKey } from '../lib/idempotency'
 import { daysLeftFromExpire } from '../lib/jalali'
 import { discountedPrice } from '../lib/pricing'
 import { queryKeys, useExtraOptions, useFeatureStatus, useInvoices, useInvoicesInfinite, useService, useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import {
+  autoRenewOffIntent,
   deleteExpiredService,
   deleteService,
   disableAutoRenew,
@@ -398,9 +400,14 @@ export function ServiceDetailScreen() {
   const fallbackDeletePending = useDeleteService ? removeService.isPending : remove.isPending
   const fallbackDelete = () => (useDeleteService ? removeService.mutate() : remove.mutate())
 
+  const autoRenewInvoiceId = invoice?.id_invoice ?? data?.id_invoice ?? ''
+
   const autoRenewOff = useMutation({
-    mutationFn: () => disableAutoRenew(username, invoice?.id_invoice ?? data?.id_invoice),
+    mutationFn: () => disableAutoRenew(username, autoRenewInvoiceId),
     onSuccess: () => {
+      // The server replays a stored key for 24h: forget it once delivered, or
+      // the next off intent for this service would perform no write at all.
+      clearIdempotencyKey('auto-renew-off', autoRenewOffIntent(username, autoRenewInvoiceId))
       haptic.notification('success')
       toast.success(t('service.autoRenewOffToast'))
       void queryClient.invalidateQueries({ queryKey: queryKeys.service(username) })
@@ -1013,6 +1020,9 @@ export function ServiceDetailScreen() {
             queryClient.setQueryData<ServiceDetail>(queryKeys.service(username), (old) =>
               old ? { ...old, auto_renew: state } : old,
             )
+            // §B.5: the DTO is only an optimistic echo; the server row is
+            // authoritative, so refetch the service after every set.
+            void queryClient.invalidateQueries({ queryKey: queryKeys.service(username) })
             void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
           }}
         />

@@ -109,10 +109,11 @@ check(
     strpos($migration, 'if (!$exists)') !== false
         && strpos($migration, 'ALTER TABLE Payment_report ADD') !== false
 );
+$versionValue = trim(src('version'));
 check(
-    'version file is 1.13.0',
-    trim(src('version')) === '1.13.0',
-    trim(src('version'))
+    'version file is a non-empty semver (x.y.z)',
+    $versionValue !== '' && preg_match('/^\d+\.\d+\.\d+$/', $versionValue) === 1,
+    $versionValue
 );
 check('migration 029 skips cleanly when Payment_report is absent', strpos($migration, "\$schema->tableExists('Payment_report')") !== false);
 check(

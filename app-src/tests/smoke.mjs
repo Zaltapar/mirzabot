@@ -77,6 +77,9 @@ const state = {
   pendingRemove: {},
   autoRenewEnabled: true,
   autoRenewOn: false,
+  // Stored spec echoed by the service detail after a set, like the real
+  // mini_service re-read: the summary and the reopened sheet prefill from it.
+  autoRenewSpec: null,
   autoRenewRequests: [],
 }
 
@@ -155,6 +158,7 @@ function servicePayload(username) {
     auto_renew: autoRenewPayload({
       // Only alpha's renewal is enabled in this mock, after auto_extend_set.
       enabled: state.autoRenewOn && username === 'alpha',
+      ...(state.autoRenewOn && username === 'alpha' ? state.autoRenewSpec ?? {} : {}),
     }),
   }
 }
@@ -334,6 +338,13 @@ function handleAction(action, params) {
     case 'auto_extend_set':
       state.autoRenewRequests.push({ action, ...params })
       state.autoRenewOn = true
+      state.autoRenewSpec = {
+        mode: 'volume_days',
+        volume_gb: 30,
+        days: 30,
+        price: 45000,
+        retries: 2,
+      }
       return {
         status: true,
         msg: 'Successful',
@@ -356,6 +367,7 @@ function handleAction(action, params) {
     case 'auto_extend_off':
       state.autoRenewRequests.push({ action, ...params })
       state.autoRenewOn = false
+      state.autoRenewSpec = null
       return { status: true, msg: 'Successful', obj: { auto_renew: autoRenewPayload({ enabled: false }) } }
     case 'report_issue':
       state.reports.push({ username: params.username, text: params.text })
@@ -937,6 +949,44 @@ async function run() {
         'off must send an idempotency key',
       )
       await snap(ar, 'auto-renew-off-en')
+    })
+
+    await step('auto-renew: a repeated identical set/off cycle uses fresh keys, not a replay', async () => {
+      // Same spec, policy and retry budget as the first cycle: without
+      // clearing the persistent keys both intents would replay the stored
+      // response (second off would be a no-op, second set would claim success
+      // while renewals stay off).
+      const autoSwitch = ar.getByRole('switch', { name: 'Auto-renew' })
+      await autoSwitch.click()
+      const sheet = ar.getByRole('dialog')
+      await sheet.waitFor()
+      await ar.locator('#auto-renew-volume').fill('30')
+      await ar.locator('#auto-renew-days').fill('30')
+      await sheet.getByRole('button', { name: 'Next' }).click()
+      const setResponse = ar.waitForResponse((response) => {
+        const request = response.request()
+        return request.method() === 'POST' && (request.postData() ?? '').includes('auto_extend_set')
+      })
+      await sheet.getByRole('button', { name: '2', exact: true }).click()
+      await sheet.getByRole('button', { name: 'Next' }).click()
+      await sheet.getByRole('button', { name: 'Enable auto-renew' }).click()
+      await setResponse
+      await ar.locator('button[role="switch"][aria-label="Auto-renew"][aria-checked="true"]').waitFor()
+
+      const offResponse = ar.waitForResponse((response) => {
+        const request = response.request()
+        return request.method() === 'POST' && (request.postData() ?? '').includes('auto_extend_off')
+      })
+      await autoSwitch.click()
+      await offResponse
+      await ar.locator('button[role="switch"][aria-label="Auto-renew"][aria-checked="false"]').waitFor()
+
+      const sets = state.autoRenewRequests.filter((request) => request.action === 'auto_extend_set')
+      const offs = state.autoRenewRequests.filter((request) => request.action === 'auto_extend_off')
+      assert.equal(sets.length, 2, 'the second set must issue a request')
+      assert.equal(offs.length, 2, 'the second off must issue a request instead of replaying a no-op')
+      assert.notEqual(sets[0].idempotency_key, sets[1].idempotency_key, 'set key must be cleared after success')
+      assert.notEqual(offs[0].idempotency_key, offs[1].idempotency_key, 'off key must be cleared after success')
     })
     await arContext.close()
 

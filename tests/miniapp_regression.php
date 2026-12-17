@@ -4066,7 +4066,7 @@ check(
 $p2t12Off = between($p2t12Detail, 'const autoRenewOff = useMutation({', 'const report = useMutation({');
 check(
     'P2T12 off mutation calls disableAutoRenew with the invoice fallback',
-    strpos($p2t12Off, 'disableAutoRenew(username, invoice?.id_invoice ?? data?.id_invoice)') !== false
+    strpos($p2t12Off, 'disableAutoRenew(username, autoRenewInvoiceId)') !== false
 );
 check(
     'P2T12 off mutation toasts and invalidates service + user info',
@@ -4089,6 +4089,44 @@ check(
     && strpos($p2t12Detail, 'auto_renew: state') !== false
     && strpos($p2t12Detail, 'queryKeys.userInfo') !== false
 );
+
+// --- Fix batch E: auto-renew key lifecycle, month filter, owner pins ---
+check('E1 set intent is shared by key creation and clearing',
+    strpos($p2t10Actions, 'autoRenewSetIntent(') !== false
+    && strpos($p2t10Actions, "persistentIdempotencyKey('auto-renew-set', autoRenewSetIntent(") !== false);
+check('E1 off intent is shared by key creation and clearing',
+    strpos($p2t10Actions, 'autoRenewOffIntent(') !== false
+    && strpos($p2t10Actions, "persistentIdempotencyKey('auto-renew-off', autoRenewOffIntent(") !== false);
+check('E1 set success clears its persistent key',
+    strpos($p2t11Sheet, "clearIdempotencyKey('auto-renew-set', autoRenewSetIntent(") !== false);
+check('E1 off success clears its persistent key',
+    strpos($p2t12Off, "clearIdempotencyKey('auto-renew-off', autoRenewOffIntent(") !== false);
+$p2t12Saved = between($p2t12Detail, 'onSaved={(state) => {', 'void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })');
+check('E1 set success invalidates the service query (B.5)',
+    $p2t12Saved !== ''
+    && strpos($p2t12Saved, 'invalidateQueries({ queryKey: queryKeys.service(username) })') !== false);
+check('E3 month chips label plan duration as days, not months',
+    strpos($p2t11Sheet, "{formatNumber(month, lang)} {t('plans.daysUnit')}") !== false
+    && strpos($p2t11Sheet, "{formatNumber(month, lang)} {t('service.autoRenewMonths')}") === false);
+check('E3 stored month filter only applies while a chip matches',
+    strpos($p2t11Sheet, 'const activeMonthFilter = monthFilter > 0 && monthOptions.includes(monthFilter) ? monthFilter : 0') !== false
+    && strpos($p2t11Sheet, 'aria-pressed={activeMonthFilter === month}') !== false
+    && strpos($p2t11Sheet, 'plan.time_days === activeMonthFilter') !== false);
+check('E3 off with a missing panel row is ineligible with a filtered reason',
+    strpos($offSrc, "if (!is_array(\$panelRow) || \$panelRow === []) {") !== false
+    && strpos($offSrc, "\$dto['eligible'] = false;") !== false);
+check('E3 off writes are owner-pinned', substr_count($offSrc, '"id_user", $userId') === 3);
+$saveSpecSrc = between($functions, 'function saveAutoExtendSpec', 'function autoExtendUnsupportedReason');
+check('E3 saveAutoExtendSpec writes are owner-pinned',
+    $saveSpecSrc !== '' && substr_count($saveSpecSrc, '"id_user", $ownerId') === 4);
+check('E3 shared update() appends the owner predicate',
+    strpos($functions, 'function update($table, $field, $newValue, $whereField = null, $whereValue = null, $ownerField = null, $ownerValue = null)') !== false
+    && strpos($functions, 'WHERE $whereField = ? AND $ownerField = ?') !== false);
+$p2ExtStatusKeyboard = between($index, '$textinfo = sprintf($textbotlang[\'users\'][\'status\'][\'infoDetailed\']', '$keyboardsetting = json_encode($keyboardsetting);');
+check('E3 expired-status keyboard hides delete while a waiting cancel request exists',
+    $p2ExtStatusKeyboard !== ''
+    && strpos($p2ExtStatusKeyboard, "status = 'waiting'") !== false
+    && strpos($p2ExtStatusKeyboard, "unset(\$keyboardsetting['inline_keyboard'][1][0])") !== false);
 
 // --- Plan 2 Task 13: admin service detail read-only auto-renew section ---
 // The admin DTO is a separate allow-list from the user-facing one: it must

@@ -985,6 +985,21 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             unset($keyboardsetting['inline_keyboard'][1][1]);
         if ($marzbanstatusextra == "offextra")
             unset($keyboardsetting['inline_keyboard'][0][1]);
+        // Same waiting-only rule as the status keyboard below: a pending
+        // cancel/refund request hides direct delete for expired rows too.
+        $pendingCancelExpired = select("cancel_service", "*", "username", $nameloc['username'], "count");
+        if ($pendingCancelExpired != 0) {
+            $waitStmt = $pdo->prepare("SELECT COUNT(*) FROM cancel_service WHERE username = ? AND status = 'waiting'");
+            $waitStmt->execute([(string) $nameloc['username']]);
+            $pendingCancelExpired = (int) $waitStmt->fetchColumn();
+        }
+        if ($pendingCancelExpired != 0) {
+            unset($keyboardsetting['inline_keyboard'][1][0]);
+            $keyboardsetting['inline_keyboard'][1] = array_values($keyboardsetting['inline_keyboard'][1]);
+            if ($keyboardsetting['inline_keyboard'][1] === []) {
+                unset($keyboardsetting['inline_keyboard'][1]);
+            }
+        }
         $favoriteServiceAction = favoriteActionValue($from_id, 'service');
         $favoritePrefixes = ['extend' => 'extend_', 'Extra_volume' => 'Extra_volume_', 'Extra_time' => 'Extra_time_'];
         if ($favoriteServiceAction !== null && isset($favoritePrefixes[$favoriteServiceAction])) {

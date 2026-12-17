@@ -2569,7 +2569,7 @@ function mini_auto_extend_set(array $data, string $method): void
         return;
     }
     $price = (int) round($resolved['price']);
-    saveAutoExtendSpec($resolved['invoiceId'], $resolved['spec'], $price, $renewAtAnyPrice, $retries);
+    saveAutoExtendSpec($resolved['invoiceId'], $resolved['spec'], $price, $renewAtAnyPrice, $retries, (string) $userId);
     $fresh = select("invoice", "*", "id_invoice", $resolved['invoiceId'], "select");
     if (!is_array($fresh) || $fresh === []) {
         // The reservation is written even when the re-read fails: synthesize
@@ -2631,16 +2631,23 @@ function mini_auto_extend_off(array $data, string $method): void
         echo $idem['response'];
         return;
     }
-    // Exact bot parity (index.php autoextoff handler).
-    update("invoice", "auto_extend", "0", "id_invoice", $idInvoice);
-    update("invoice", "auto_extend_spec", null, "id_invoice", $idInvoice);
-    update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice);
+    // Exact bot parity (index.php autoextoff handler), owner-pinned: the row
+    // was already verified above, this keeps a stale id from clearing another
+    // user's reservation.
+    update("invoice", "auto_extend", "0", "id_invoice", $idInvoice, "id_user", $userId);
+    update("invoice", "auto_extend_spec", null, "id_invoice", $idInvoice, "id_user", $userId);
+    update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice, "id_user", $userId);
     clearSelectCache('invoice');
     $fresh = select("invoice", "*", "id_invoice", $idInvoice, "select");
     $fresh = is_array($fresh) ? $fresh : [];
     // Best effort: a missing panel row must not block turning renewals off.
     $panelRow = select("marzban_panel", "*", "name_panel", $fresh['Service_location'] ?? '', "select");
     $dto = mini_auto_renew_dto($fresh, is_array($panelRow) ? $panelRow : null, $usercheck, $userId, $features, $labels);
+    if (!is_array($panelRow) || $panelRow === []) {
+        // A missing panel row cannot support renewals: keep the reason enum
+        // filtered (null) but never report the service as eligible.
+        $dto['eligible'] = false;
+    }
     $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['auto_renew' => $dto]]);
     if ($responseJson !== false) {
         mini_idempotency_store($pdo, $userId, 'auto_extend_off', $idemKey, $responseJson);
