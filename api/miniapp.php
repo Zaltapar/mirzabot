@@ -53,6 +53,7 @@ if ($method == "GET") {
         'months' => isset($_GET['months']) && is_numeric($_GET['months']) ? (int) $_GET['months'] : 0,
         'product_id' => isset($_GET['product_id']) && is_string($_GET['product_id']) ? $_GET['product_id'] : '',
         'giftcode_id' => isset($_GET['giftcode_id']) && is_numeric($_GET['giftcode_id']) ? (int) $_GET['giftcode_id'] : 0,
+        'discount_id' => isset($_GET['discount_id']) && is_numeric($_GET['discount_id']) ? (int) $_GET['discount_id'] : 0,
         'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : ''
     );
 } elseif ($method == "POST") {
@@ -9184,6 +9185,484 @@ function mini_admin_giftcodes_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_discount_dto(array $row): array
+{
+    global $pdo;
+
+    $productCode = (string) ($row['code_product'] ?? '');
+    $productName = null;
+    if ($productCode !== '' && $productCode !== 'all') {
+        $stmt = $pdo->prepare('SELECT name_product FROM product WHERE code_product = :code_product LIMIT 1');
+        $stmt->bindValue(':code_product', $productCode, PDO::PARAM_STR);
+        $stmt->execute();
+        $resolvedProductName = $stmt->fetchColumn();
+        $productName = is_string($resolvedProductName) ? $resolvedProductName : null;
+    }
+    $panelCode = (string) ($row['code_panel'] ?? '');
+    $panelName = null;
+    if ($panelCode !== '' && $panelCode !== '/all') {
+        $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE code_panel = :code_panel LIMIT 1');
+        $stmt->bindValue(':code_panel', $panelCode, PDO::PARAM_STR);
+        $stmt->execute();
+        $resolvedPanelName = $stmt->fetchColumn();
+        $panelName = is_string($resolvedPanelName) ? $resolvedPanelName : null;
+    }
+
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'code' => (string) ($row['codeDiscount'] ?? ''),
+        'percent' => (int) ($row['price'] ?? 0),
+        'limit' => (int) ($row['limitDiscount'] ?? 0),
+        'used' => (int) ($row['usedDiscount'] ?? 0),
+        'agent' => (string) ($row['agent'] ?? ''),
+        'use_first' => (string) ($row['usefirst'] ?? ''),
+        'use_user' => (string) ($row['useuser'] ?? ''),
+        'product_code' => $productCode,
+        'product_name' => $productName,
+        'panel_code' => $panelCode,
+        'panel_name' => $panelName,
+        'time' => (string) ($row['time'] ?? ''),
+        'type' => (string) ($row['type'] ?? ''),
+    ];
+}
+
+function mini_admin_discounts_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $q = trim(mini_scalar_str($data, 'q'));
+
+    $clauses = [];
+    $params = [];
+    if ($q !== '') {
+        $qPattern = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+        $clauses[] = "codeDiscount LIKE :q_code ESCAPE '!'";
+        $params[':q_code'] = $qPattern;
+    }
+    $whereSql = $clauses === [] ? '' : ' WHERE ' . implode(' AND ', $clauses);
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM DiscountSell{$whereSql}");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT id, codeDiscount, price, limitDiscount, usedDiscount, agent, usefirst, useuser, code_product, code_panel, time, type FROM DiscountSell{$whereSql} ORDER BY id LIMIT :limit OFFSET :offset");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_discount_dto($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    $stmt = $pdo->prepare('SELECT code_product, name_product FROM product ORDER BY display_order, id');
+    $stmt->execute();
+    $products = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $productRow) {
+        $products[] = [
+            'code' => (string) ($productRow['code_product'] ?? ''),
+            'name' => (string) ($productRow['name_product'] ?? ''),
+        ];
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, status FROM marzban_panel ORDER BY display_order, id');
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $panelRow) {
+        $panels[] = mini_admin_panel_option($panelRow);
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+            'products' => $products,
+            'panels' => $panels,
+        ],
+    ]);
+}
+
+function mini_admin_discounts_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $discountId = mini_scalar_int($data, 'discount_id', 0);
+    if ($discountId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, codeDiscount, price, limitDiscount, usedDiscount, agent, usefirst, useuser, code_product, code_panel, time, type FROM DiscountSell WHERE id = :discount_id LIMIT 1');
+    $stmt->bindValue(':discount_id', $discountId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => mini_admin_discount_dto($row),
+    ]);
+}
+
+function mini_admin_discounts_create(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $code = trim(mini_scalar_str($data, 'code'));
+    if (!preg_match('/^[A-Za-z0-9]{1,64}$/', $code)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM DiscountSell WHERE codeDiscount = :code');
+    $stmt->bindValue(':code', $code, PDO::PARAM_STR);
+    $stmt->execute();
+    $existsDiscountSell = (int) $stmt->fetchColumn() !== 0;
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM Discount WHERE code = :code');
+    $stmt->bindValue(':code', $code, PDO::PARAM_STR);
+    $stmt->execute();
+    $existsDiscount = (int) $stmt->fetchColumn() !== 0;
+    if ($existsDiscountSell || $existsDiscount) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'code_exists', 'obj' => []]);
+        return;
+    }
+
+    $percent = mini_scalar_int($data, 'percent', 0);
+    if ($percent < 1 || $percent > 100) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $limitUse = mini_scalar_int($data, 'limit_use', 0);
+    if ($limitUse < 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $agent = trim(mini_scalar_str($data, 'agent', 'allusers'));
+    if ($agent === '') {
+        $agent = 'allusers';
+    }
+    if (!in_array($agent, ['f', 'n', 'n2', 'allusers'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $useFirst = trim(mini_scalar_str($data, 'use_first', '0'));
+    if ($useFirst === '') {
+        $useFirst = '0';
+    }
+    if (!in_array($useFirst, ['0', '1'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $useUser = mini_scalar_int($data, 'use_user', 0);
+    if ($useUser < 0 || ($limitUse > 0 && $useUser > $limitUse)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $productCode = trim(mini_scalar_str($data, 'product_code', 'all'));
+    if ($productCode === '') {
+        $productCode = 'all';
+    }
+    if ($productCode !== 'all') {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM product WHERE code_product = :code_product');
+        $stmt->bindValue(':code_product', $productCode, PDO::PARAM_STR);
+        $stmt->execute();
+        if ((int) $stmt->fetchColumn() === 0) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+    $panelCode = trim(mini_scalar_str($data, 'panel_code', '/all'));
+    if ($panelCode === '') {
+        $panelCode = '/all';
+    }
+    if ($panelCode !== '/all') {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM marzban_panel WHERE code_panel = :code_panel');
+        $stmt->bindValue(':code_panel', $panelCode, PDO::PARAM_STR);
+        $stmt->execute();
+        if ((int) $stmt->fetchColumn() === 0) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+
+    $hours = mini_scalar_int($data, 'hours', 0);
+    if ($hours < 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $time = $hours === 0 ? '0' : (string) (time() + ($hours * 3600));
+
+    $type = trim(mini_scalar_str($data, 'type', 'all'));
+    if ($type === '') {
+        $type = 'all';
+    }
+    if (!in_array($type, ['buy', 'extend', 'all'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('INSERT INTO DiscountSell (codeDiscount, price, limitDiscount, usedDiscount, agent, usefirst, useuser, code_product, code_panel, time, type) VALUES (:codeDiscount, :price, :limitDiscount, :usedDiscount, :agent, :usefirst, :useuser, :code_product, :code_panel, :time, :type)');
+    $stmt->bindValue(':codeDiscount', $code, PDO::PARAM_STR);
+    $stmt->bindValue(':price', $percent, PDO::PARAM_INT);
+    $stmt->bindValue(':limitDiscount', $limitUse, PDO::PARAM_INT);
+    $stmt->bindValue(':usedDiscount', 0, PDO::PARAM_INT);
+    $stmt->bindValue(':agent', $agent, PDO::PARAM_STR);
+    $stmt->bindValue(':usefirst', $useFirst, PDO::PARAM_STR);
+    $stmt->bindValue(':useuser', (string) $useUser, PDO::PARAM_STR);
+    $stmt->bindValue(':code_product', $productCode, PDO::PARAM_STR);
+    $stmt->bindValue(':code_panel', $panelCode, PDO::PARAM_STR);
+    $stmt->bindValue(':time', $time, PDO::PARAM_STR);
+    $stmt->bindValue(':type', $type, PDO::PARAM_STR);
+    $stmt->execute();
+    $id = (int) $pdo->lastInsertId();
+
+    clearSelectCache('DiscountSell');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['id' => $id]]);
+}
+
+function mini_admin_discounts_update(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $discountId = mini_scalar_int($data, 'discount_id', 0);
+    if ($discountId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, codeDiscount, price, limitDiscount, usedDiscount, agent, usefirst, useuser, code_product, code_panel, time, type FROM DiscountSell WHERE id = :discount_id LIMIT 1');
+    $stmt->bindValue(':discount_id', $discountId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $hasHours = array_key_exists('hours', $data);
+    $hasLimitUse = array_key_exists('limit_use', $data);
+    if (!$hasHours && !$hasLimitUse) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $changed = [];
+    $hours = 0;
+    if ($hasHours) {
+        $hours = mini_scalar_int($data, 'hours', 0);
+        if ($hours < 0) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $changed[] = 'hours';
+    }
+    $limitUse = 0;
+    if ($hasLimitUse) {
+        $limitUse = mini_scalar_int($data, 'limit_use', 0);
+        if ($limitUse < 0) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $changed[] = 'limit_use';
+    }
+
+    $time = $hasHours ? ($hours === 0 ? '0' : (string) (time() + ($hours * 3600))) : (string) $row['time'];
+    $limit = $hasLimitUse ? (string) $limitUse : (string) $row['limitDiscount'];
+
+    $stmt = $pdo->prepare('UPDATE DiscountSell SET time = :time, limitDiscount = :limit WHERE id = :discount_id');
+    $stmt->bindValue(':time', $time, PDO::PARAM_STR);
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_STR);
+    $stmt->bindValue(':discount_id', $discountId, PDO::PARAM_INT);
+    $stmt->execute();
+
+    clearSelectCache('DiscountSell');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['changed' => $changed]]);
+}
+
+function mini_admin_discounts_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_discounts_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $discountId = mini_scalar_int($data, 'discount_id', 0);
+    if ($discountId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT codeDiscount FROM DiscountSell WHERE id = :discount_id LIMIT 1');
+    $stmt->bindValue(':discount_id', $discountId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $code = (string) ($row['codeDiscount'] ?? '');
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('DELETE FROM Giftcodeconsumed WHERE code = :code');
+        $stmt->bindValue(':code', $code, PDO::PARAM_STR);
+        $stmt->execute();
+        $stmt = $pdo->prepare('DELETE FROM DiscountSell WHERE id = :discount_id');
+        $stmt->bindValue(':discount_id', $discountId, PDO::PARAM_INT);
+        $stmt->execute();
+        if ($stmt->rowCount() !== 1) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+            return;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_discounts_delete: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('DiscountSell');
+    logApiRequest($headers, ['discount_id' => $discountId, 'actor_id' => $actorId], 'admin_discounts_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_discounts_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -9268,6 +9747,11 @@ match ($action) {
     'admin_giftcodes_detail' => mini_admin_giftcodes_detail($data, $method),
     'admin_giftcodes_create' => mini_admin_giftcodes_create($data, $method),
     'admin_giftcodes_delete' => mini_admin_giftcodes_delete($data, $method),
+    'admin_discounts_list' => mini_admin_discounts_list($data, $method),
+    'admin_discounts_detail' => mini_admin_discounts_detail($data, $method),
+    'admin_discounts_create' => mini_admin_discounts_create($data, $method),
+    'admin_discounts_update' => mini_admin_discounts_update($data, $method),
+    'admin_discounts_delete' => mini_admin_discounts_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

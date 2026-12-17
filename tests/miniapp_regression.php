@@ -3569,7 +3569,7 @@ $t20Sorted = static function (array $values): array {
 };
 // Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
 // Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
-$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete'];
+$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
@@ -4525,6 +4525,28 @@ $giftcodesDelete = fnSlice($miniapp, 'mini_admin_giftcodes_delete');
 check('2A giftcodes delete: pinned + idempotent', strpos($giftcodesDelete, 'DELETE FROM Discount WHERE id = :giftcode_id') !== false && strpos($giftcodesDelete, 'idempotency_key_required') !== false && stores_before_echo($giftcodesDelete));
 check('2A giftcodes delete: supplemental audit with non-secret ids only', strpos($giftcodesDelete, 'logApiRequest($headers,') !== false && strpos($giftcodesDelete, "'admin_giftcodes_delete'") !== false);
 check('2A GET parser: giftcode_id key', strpos($getParser, "'giftcode_id' =>") !== false);
+
+$discountsList = fnSlice($miniapp, 'mini_admin_discounts_list');
+checkAdminGate($miniapp, 'mini_admin_discounts_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_discounts_detail', 'GET');
+checkAdminGate($miniapp, 'mini_admin_discounts_create', 'POST');
+checkAdminGate($miniapp, 'mini_admin_discounts_update', 'POST');
+checkAdminGate($miniapp, 'mini_admin_discounts_delete', 'POST');
+check('2A discounts list: explicit DiscountSell read + options', strpos($discountsList, 'SELECT id, codeDiscount, price, limitDiscount, usedDiscount, agent, usefirst, useuser, code_product, code_panel, time, type FROM DiscountSell') !== false && strpos($discountsList, 'SELECT code_product, name_product FROM product') !== false && strpos($discountsList, 'SELECT name_panel, code_panel, status FROM marzban_panel') !== false);
+check('2A discounts list: options mapped to contract shapes', $discountsList !== '' && strpos($discountsList, 'mini_admin_panel_option(') !== false && (strpos($discountsList, "'code' =>") !== false || strpos($discountsList, 'AS code') !== false));
+$discountsDetail = fnSlice($miniapp, 'mini_admin_discounts_detail');
+check('2A discounts detail: 404 when absent and DTO obj', strpos($discountsDetail, 'http_response_code(404)') !== false && strpos($discountsDetail, 'mini_admin_discount_dto(') !== false);
+$discountsCreate = fnSlice($miniapp, 'mini_admin_discounts_create');
+check('2A discounts create: percent 1-100', strpos($discountsCreate, '$percent < 1 || $percent > 100') !== false);
+check('2A discounts create: cross-table duplicate 409', strpos($discountsCreate, 'FROM Discount WHERE code = :code') !== false && strpos($discountsCreate, 'FROM DiscountSell WHERE codeDiscount = :code') !== false && strpos($discountsCreate, "'code_exists'") !== false);
+check('2A discounts create: hours -> absolute time', strpos($discountsCreate, "time() + (\$hours * 3600)") !== false);
+check('2A discounts create: prepared INSERT', strpos($discountsCreate, 'INSERT INTO DiscountSell (codeDiscount, price, limitDiscount, usedDiscount, agent, usefirst, useuser, code_product, code_panel, time, type)') !== false);
+$discountsUpdate = fnSlice($miniapp, 'mini_admin_discounts_update');
+check('2A discounts update: only time/limit columns', strpos($discountsUpdate, 'UPDATE DiscountSell SET time = :time, limitDiscount = :limit WHERE id = :discount_id') !== false && strpos($discountsUpdate, 'price = :percent') === false);
+$discountsDelete = fnSlice($miniapp, 'mini_admin_discounts_delete');
+check('2A discounts delete: consumed rows + sell row in one transaction', strpos($discountsDelete, 'DELETE FROM Giftcodeconsumed WHERE code = :code') !== false && strpos($discountsDelete, 'DELETE FROM DiscountSell WHERE id = :discount_id') !== false && strpos($discountsDelete, 'beginTransaction()') !== false);
+check('2A discounts delete: idempotency required + store-on-success + audit', strpos($discountsDelete, 'idempotency_key_required') !== false && stores_before_echo($discountsDelete) && strpos($discountsDelete, 'logApiRequest($headers,') !== false && strpos($discountsDelete, "'admin_discounts_delete'") !== false);
+check('2A GET parser: discount_id key', strpos($getParser, "'discount_id' =>") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
