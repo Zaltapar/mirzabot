@@ -4732,6 +4732,24 @@ check('2A products fix: group price ConfirmSheet description includes mode',
 check('2A i18n admin.groupPriceDesc states mode in fa+en',
     preg_match_all("/'admin\\.groupPriceDesc': '[^']*\\{mode\\}/", $i18nSrc) === 2);
 
+// --- Phase 2A final fix round 1: group price requires a concrete panel ---
+$groupPricePanelStart = strpos($adminProducts2a, 'id="admin-group-panel"');
+$groupPricePanelEnd = $groupPricePanelStart === false ? false : strpos($adminProducts2a, '</select>', $groupPricePanelStart);
+$groupPricePanelSrc = ($groupPricePanelStart !== false && $groupPricePanelEnd !== false)
+    ? substr($adminProducts2a, $groupPricePanelStart, $groupPricePanelEnd - $groupPricePanelStart)
+    : '';
+check('2A products final fix: group-price panel selector offers only concrete panels (no /all)',
+    $groupPricePanelSrc !== ''
+    && strpos($groupPricePanelSrc, '/all') === false
+    && strpos($groupPricePanelSrc, 'allLocations') === false
+    && strpos($groupPricePanelSrc, 'panels.map') !== false);
+check('2A products final fix: group-price action requires a concrete panel',
+    $adminProducts2a !== ''
+    && strpos($adminProducts2a, "panel_name: panels[0]?.name ?? ''") !== false
+    && strpos($adminProducts2a, 'disabled={panels.length === 0}') !== false
+    && strpos($adminProducts2a, "'admin.groupPriceNoPanels'") !== false
+    && substr_count($i18nSrc, "'admin.groupPriceNoPanels'") === 2);
+
 // --- Phase 2A Task 12: cross-cutting regression sweep ---
 $phase2aHandlers = [
     'admin_products_list' => ['mini_admin_products_list', 'GET'], 'admin_product_detail' => ['mini_admin_product_detail', 'GET'],

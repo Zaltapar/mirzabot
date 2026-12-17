@@ -1761,6 +1761,11 @@ async function run() {
       await en.locator('#admin-product-volume').fill('50')
       await en.locator('#admin-product-service-time').fill('45')
       assert.equal(await en.locator('#admin-product-location').inputValue(), 'panel-a')
+      assert.equal(
+        await en.locator('#admin-product-location option[value="/all"]').count(),
+        1,
+        'product create location must still offer /all',
+      )
       await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
       await successToast(en)
       await waitDialogs(en, 0)
@@ -1788,8 +1793,22 @@ async function run() {
       assert.equal(toggle.params.enabled, false)
 
       await products.locator('[data-testid="admin-products-group-price"]').click()
-      await en.locator('#admin-group-panel').waitFor()
-      await en.locator('#admin-group-panel').selectOption('panel-a')
+      const groupPanel = en.locator('#admin-group-panel')
+      await groupPanel.waitFor()
+      assert.equal(
+        await groupPanel.locator('option[value="/all"]').count(),
+        0,
+        'group-price panel select must not offer /all',
+      )
+      assert.deepEqual(
+        await groupPanel
+          .locator('option')
+          .evaluateAll((options) => options.map((option) => option.value)),
+        ['panel-a', 'panel-b'],
+        'group-price panel select must list only concrete panels',
+      )
+      assert.equal(await groupPanel.inputValue(), 'panel-a')
+      await groupPanel.selectOption('panel-a')
       await en.locator('#admin-group-agent').selectOption('f')
       await en.locator('#admin-group-direction').selectOption('increase')
       await en.locator('#admin-group-mode').selectOption('percent')

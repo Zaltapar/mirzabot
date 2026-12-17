@@ -136,8 +136,9 @@ function productErrorText(error: unknown, t: TFunction): string {
 /**
  * Catalog products section: searchable/paged list with create/edit sheet,
  * sale/first-purchase toggles, keyed destructive delete and keyed bulk
- * group-price sheet. Panel values always submit `name_panel` (or `/all`),
- * never the panel code, and category values submit `category.remark`.
+ * group-price sheet. Panel values always submit `name_panel`, never the
+ * panel code: product location may target `/all`, while group price requires
+ * a concrete panel. Category values submit `category.remark`.
  */
 export function AdminProducts() {
   const { t, lang } = useI18n()
@@ -299,9 +300,10 @@ export function AdminProducts() {
   }
 
   const openGroupPrice = () => {
+    if (panels.length === 0) return
     haptic.selection()
     setGroupForm({
-      panel_name: panels[0]?.name ?? '/all',
+      panel_name: panels[0]?.name ?? '',
       agent: 'f',
       direction: 'increase',
       mode: 'static',
@@ -348,12 +350,19 @@ export function AdminProducts() {
     groupForm !== null && groupForm.direction === 'decrease' && groupForm.mode === 'percent'
   const groupFormValid =
     groupForm !== null &&
+    panels.some((panel) => panel.name === groupForm.panel_name) &&
     parsedGroupAmount !== null &&
     parsedGroupAmount > 0 &&
     !groupModeConflict
 
   const openGroupConfirm = () => {
-    if (!groupForm || parsedGroupAmount === null || parsedGroupAmount <= 0 || groupModeConflict) {
+    if (
+      !groupForm ||
+      !panels.some((panel) => panel.name === groupForm.panel_name) ||
+      parsedGroupAmount === null ||
+      parsedGroupAmount <= 0 ||
+      groupModeConflict
+    ) {
       return
     }
     const intent = JSON.stringify({
@@ -383,6 +392,7 @@ export function AdminProducts() {
             variant="outline"
             size="sm"
             data-testid="admin-products-group-price"
+            disabled={panels.length === 0}
             onClick={openGroupPrice}
           >
             {t('admin.groupPrice')}
@@ -393,6 +403,12 @@ export function AdminProducts() {
           </Button>
         </div>
       </div>
+
+      {!products.isPending && panels.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground" data-testid="admin-products-group-price-empty">
+          {t('admin.groupPriceNoPanels')}
+        </p>
+      ) : null}
 
       <div className="relative">
         <Search
@@ -785,7 +801,6 @@ export function AdminProducts() {
                   )
                 }
               >
-                <option value="/all">{t('admin.allLocations')}</option>
                 {panels.map((panel) => (
                   <option key={panel.name} value={panel.name}>
                     {panel.name}
