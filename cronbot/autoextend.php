@@ -1,10 +1,11 @@
 <?php
-// Retry policy: a failed renewal is retried at most this many times, no matter
-// what the per-invoice setting says (AUTOEXTEND_MAX_RETRIES is a hard cap).
-// The attempt budget is per episode, not lifetime: it resets when the last
-// attempt is older than AUTOEXTEND_ATTEMPT_WINDOW, so unrelated failures hours
-// apart cannot permanently disable auto-renew. Panel outages do count as
-// attempts (they consume the budget too), but the 24h window bounds them.
+// Retry policy: technical failures (panel/network/bot outages) are retried
+// every 3-5 cron runs for up to 24h without consuming the business attempt
+// budget. Non-technical business/config failures keep a per-episode attempt
+// budget that resets when the last attempt is older than
+// AUTOEXTEND_ATTEMPT_WINDOW; deterministic config errors disable immediately
+// and a disabled panel counts as an attempt (AUTOEXTEND_MAX_RETRIES is the
+// hard cap).
 require_once __DIR__ . '/guard.php';
 mirza_cron_guard_or_exit();
 require_once __DIR__ . '/../lib/autoextend.php';
@@ -85,10 +86,11 @@ foreach ($invoices as $invoice) {
         try {
             // Re-read the row: the snapshot may be stale if the exception was
             // thrown after a successful renewal/reset. An unexpected exception
-            // counts as a failed attempt too, so it can never retry forever.
+            // is a technical bot-side failure: it starts/continues the 24h
+            // retry episode instead of consuming a business attempt.
             $current = select("invoice", "*", "id_invoice", $invoice['id_invoice'], "select");
             if ($current && (string) ($current['auto_extend'] ?? '1') === '1') {
-                autoExtendHandleFailure($current, 'exception: ' . $e->getMessage(), false, $throttleSeconds, (string) ($current['Service_location'] ?? ''), 'panel', 'panelDown');
+                autoExtendHandleTechnicalFailure($current, 'exception: ' . $e->getMessage(), $throttleSeconds, (string) ($current['Service_location'] ?? ''), 'bot');
             }
         } catch (Throwable $e2) {
             error_log('mirza autoextend: failure bookkeeping failed: ' . $e2->getMessage());
@@ -187,10 +189,10 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
                 update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
                 update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             } else {
-                // Transient panel/network failure: counted like any other
-                // failed attempt, so it is retried only up to the invoice's
-                // retry budget.
-                autoExtendHandleFailure($invoice, $liveMsg !== '' ? $liveMsg : 'panel read failed', false, $throttleSeconds, $panel['name_panel'], 'panel', 'panelDown');
+                // Transient panel/network failure: a technical failure. It is
+                // retried for up to 24h without consuming the business
+                // attempt budget.
+                autoExtendHandleTechnicalFailure($invoice, $liveMsg !== '' ? $liveMsg : 'panel read failed', $throttleSeconds, $panel['name_panel'], 'panel');
             }
             return;
         }
@@ -261,8 +263,8 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
         try {
             $extend = $panelObj->extend($panel['Methodextend'], $product['Volume_constraint'], $product['Service_time'], $invoice['username'], $product['code_product'], $panel['code_panel'], $panel, $product);
         } catch (Throwable $e) {
-            // A panel driver exception is a failed attempt, not an uncaught
-            // crash: refund below and route it through the retry budget.
+            // A panel driver exception is a technical failure, not an uncaught
+            // crash: refund below and route it through the 24h retry episode.
             $extend = ['status' => false, 'msg' => 'exception: ' . $e->getMessage()];
         }
         if (!is_array($extend) || empty($extend['status'])) {
@@ -272,7 +274,11 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             $rawMsg = is_array($extend) ? ($extend['msg'] ?? 'unknown') : 'unknown';
             $errMsg = is_scalar($rawMsg) ? (string) $rawMsg : json_encode($rawMsg, JSON_UNESCAPED_UNICODE);
             $configError = autoExtendIsConfigError($errMsg);
-            autoExtendHandleFailure($invoice, $errMsg, $configError, $throttleSeconds, $panel['name_panel'], $configError ? 'config' : 'panel');
+            if ($configError) {
+                autoExtendHandleFailure($invoice, $errMsg, true, $throttleSeconds, $panel['name_panel'], 'config');
+            } else {
+                autoExtendHandleTechnicalFailure($invoice, $errMsg, $throttleSeconds, $panel['name_panel'], 'panel');
+            }
             return;
         }
         // The renewal itself succeeded from here on. Post-processing
