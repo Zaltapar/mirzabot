@@ -312,12 +312,15 @@ export function AdminProducts() {
   const formPrice = form ? parseOptionalNonNegative(form.price) : undefined
   const formVolume = form ? parseOptionalNonNegative(form.volume) : undefined
   const formServiceTime = form ? parseOptionalNonNegative(form.service_time) : undefined
+  const editNumbersRequired = form !== null && form.id !== null
   const formValid =
     form !== null &&
     form.name.trim().length > 0 &&
     formPrice !== null &&
     formVolume !== null &&
-    formServiceTime !== null
+    formServiceTime !== null &&
+    (!editNumbersRequired ||
+      (formPrice !== undefined && formVolume !== undefined && formServiceTime !== undefined))
 
   const submitProduct = () => {
     if (!form || !formValid) return
@@ -325,6 +328,12 @@ export function AdminProducts() {
     const volume = parseOptionalNonNegative(form.volume)
     const serviceTime = parseOptionalNonNegative(form.service_time)
     if (price === null || volume === null || serviceTime === null) return
+    if (
+      form.id !== null &&
+      (price === undefined || volume === undefined || serviceTime === undefined)
+    ) {
+      return
+    }
     setFormError('')
     saveProduct.mutate({
       form,
@@ -629,6 +638,13 @@ export function AdminProducts() {
             </div>
             {formPrice === null || formVolume === null || formServiceTime === null ? (
               <p className="text-[11px] text-destructive">{t('admin.invalidNumber')}</p>
+            ) : editNumbersRequired &&
+              (formPrice === undefined ||
+                formVolume === undefined ||
+                formServiceTime === undefined) ? (
+              <p className="text-[11px] text-destructive">
+                {t('admin.productNumbersRequired')}
+              </p>
             ) : null}
             <div className="space-y-1">
               <Label htmlFor="admin-product-location">{t('admin.location')}</Label>
@@ -880,6 +896,7 @@ export function AdminProducts() {
                 ? t('admin.directionIncrease')
                 : t('admin.directionDecrease'),
             amount: formatNumber(groupConfirm.amount, lang),
+            mode: groupConfirm.mode === 'percent' ? t('admin.modePercent') : t('admin.modeStatic'),
           })}
           confirmLabel={t('admin.groupPriceConfirm')}
           pending={groupPrice.isPending}

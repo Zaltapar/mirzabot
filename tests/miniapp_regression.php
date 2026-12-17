@@ -4717,5 +4717,20 @@ foreach ($phase2aUsedAdminKeys as $usedAdminKey) {
 }
 check('2A i18n: every admin.* key referenced by catalog/support UI exists in fa and en', $phase2aUsedAdminKeys !== [] && $phase2aMissingKeys === []);
 
+// --- Phase 2A Task 10 fix round 1: edit numeric requirements + group price mode ---
+check('2A products fix: edit mode rejects blank price/volume/service_time before update',
+    $adminProducts2a !== ''
+    && strpos($adminProducts2a, 'editNumbersRequired') !== false
+    && strpos($adminProducts2a, 'formPrice !== undefined && formVolume !== undefined && formServiceTime !== undefined') !== false
+    && strpos($adminProducts2a, "'admin.productNumbersRequired'") !== false);
+check('2A i18n admin.productNumbersRequired fa+en', substr_count($i18nSrc, "'admin.productNumbersRequired'") === 2);
+check('2A products fix: group price ConfirmSheet description includes mode',
+    $adminProducts2a !== ''
+    && strpos($adminProducts2a, "'admin.groupPriceDesc'") !== false
+    && strpos($adminProducts2a, "mode:") !== false
+    && strpos($adminProducts2a, "groupConfirm.mode === 'percent' ? t('admin.modePercent') : t('admin.modeStatic')") !== false);
+check('2A i18n admin.groupPriceDesc states mode in fa+en',
+    preg_match_all("/'admin\\.groupPriceDesc': '[^']*\\{mode\\}/", $i18nSrc) === 2);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
