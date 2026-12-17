@@ -11225,6 +11225,7 @@ function mini_admin_report_channel_set(array $data, string $method): void
     if ($channelId !== $current) {
         $stmt = $pdo->prepare("UPDATE topicid SET idreport = '0'");
         $stmt->execute();
+        clearSelectCache('topicid');
     }
     if (!syncReportTopics($channelId, $textbotlang)) {
         http_response_code(502);

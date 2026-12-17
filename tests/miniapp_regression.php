@@ -692,7 +692,10 @@ function extractFunction(string $source, string $name): string
             continue;
         }
         $j = $i + 1;
-        while ($j < $count && is_array($tokens[$j]) && in_array($tokens[$j][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+        while ($j < $count && (
+            (is_array($tokens[$j]) && in_array($tokens[$j][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true))
+            || (is_array($tokens[$j]) ? $tokens[$j][1] === '&' : $tokens[$j] === '&')
+        )) {
             $j++;
         }
         if ($j >= $count || !is_array($tokens[$j]) || $tokens[$j][1] !== $name) {
@@ -767,6 +770,26 @@ if ($targetFn === '' || $errorFn === '' || $checkFn === '' || $normalizeFn === '
     if (!function_exists('select')) {
         function select($table, $field, $whereField = null, $whereValue = null, $type = "select", $options = [])
         {
+            if ($table === 'topicid' && isset($GLOBALS['reportTopicRows']) && function_exists('getSelectCacheStore')) {
+                $useCache = !(is_array($options) && array_key_exists('cache', $options) && !$options['cache']);
+                $cacheKey = hash('sha256', json_encode([$table, $field, $whereField, $whereValue, $type], JSON_UNESCAPED_UNICODE));
+                if ($useCache) {
+                    $store = &getSelectCacheStore();
+                    if (isset($store['results'][$cacheKey])) {
+                        return $store['results'][$cacheKey];
+                    }
+                }
+                $report = (string) $whereValue;
+                $result = array_key_exists($report, $GLOBALS['reportTopicRows'])
+                    ? ['idreport' => $GLOBALS['reportTopicRows'][$report]]
+                    : null;
+                if ($useCache) {
+                    $store = &getSelectCacheStore();
+                    $store['results'][$cacheKey] = $result;
+                    $store['tableIndex'][$table][$cacheKey] = true;
+                }
+                return $result;
+            }
             return $GLOBALS['channelRows'];
         }
     }
@@ -4884,8 +4907,182 @@ check('2B channels list: explicit channels columns + report channel setting', $c
 check('2B channel create: duplicate link 409, URL linkjoin, explicit INSERT', $channelCreate !== '' && strpos($channelCreate, 'SELECT COUNT(*) FROM channels WHERE link = :link') !== false && strpos($channelCreate, "'channel_exists'") !== false && strpos($channelCreate, 'FILTER_VALIDATE_URL') !== false && strpos($channelCreate, "['http', 'https']") !== false && strpos($channelCreate, 'INSERT INTO channels (link, remark, linkjoin) VALUES (:link, :remark, :linkjoin)') !== false && strpos($channelCreate, "clearSelectCache('channels')") !== false);
 check('2B channel delete: keyed single-store, DELETE by link, non-secret audit', $channelDelete !== '' && strpos($channelDelete, 'idempotency_key_required') !== false && strpos($channelDelete, 'mini_idempotency_claim($pdo,') !== false && strpos($channelDelete, 'DELETE FROM channels WHERE link = :link') !== false && strpos($channelDelete, 'rowCount() < 1') !== false && strpos($channelDelete, "'already_deleted'") !== false && strpos($channelDelete, "clearSelectCache('channels')") !== false && strpos($channelDelete, 'logApiRequest($headers,') !== false && strpos($channelDelete, "'admin_channel_delete'") !== false && stores_before_echo($channelDelete));
 check('2B report channel set: gate before Telegram sync, sync before persist, validates id/toggles topicid', $reportSet !== '' && strpos($reportSet, 'mini_admin_context()') !== false && strpos($reportSet, 'syncReportTopics(') !== false && strpos($reportSet, 'mini_admin_context()') < strpos($reportSet, 'syncReportTopics(') && strpos($reportSet, "/^-?\\d{1,20}$/") !== false && strpos($reportSet, "UPDATE topicid SET idreport = '0'") !== false && strpos($reportSet, "'report_channel_failed'") !== false && strpos($reportSet, 'http_response_code(502)') !== false && strpos($reportSet, 'UPDATE setting SET Channel_Report = :channel_report') !== false && strpos($reportSet, 'syncReportTopics(') < strpos($reportSet, 'UPDATE setting SET Channel_Report = :channel_report') && strpos($reportSet, "clearSelectCache('setting')") !== false && strpos($reportSet, "clearSelectCache('topicid')") !== false && strpos($reportSet, 'logApiRequest($headers,') !== false && strpos($reportSet, "'admin_report_channel_set'") !== false);
+$reportChangeSrc = between($reportSet, 'if ($channelId !== $current)', 'if (!syncReportTopics(');
+$reportResetPos = strpos($reportChangeSrc, "UPDATE topicid SET idreport = '0'");
+$reportClearPos = strpos($reportChangeSrc, "clearSelectCache('topicid')");
+check(
+    '2B report channel set: clears topicid cache after reset and before sync',
+    $reportChangeSrc !== ''
+    && $reportResetPos !== false
+    && $reportClearPos !== false
+    && $reportResetPos < $reportClearPos
+);
 check('2B report channel set: loads lang file/overrides without raw update()', $reportSet !== '' && strpos($reportSet, "'/../lang/' . \$adminLang . '.php'") !== false && strpos($reportSet, 'bottext_apply_overrides(') !== false && strpos($reportSet, 'update("setting"') === false && strpos($reportSet, 'SELECT *') === false);
 check('2B channel DTO: remark/link/linkjoin only, no secrets', $channelDto !== '' && strpos($channelDto, "'remark' =>") !== false && strpos($channelDto, "'link' =>") !== false && strpos($channelDto, "'linkjoin' =>") !== false && strpos($channelDto, 'token') === false && strpos($channelDto, 'password') === false && strpos($channelDto, 'secret') === false);
+
+// Behavioral: a channel change must clear the topicid select cache that
+// api/miniapp.php preloads (errorreport/porsantreport/buyreport) before
+// syncReportTopics() reads the just-reset rows; otherwise stale thread ids
+// are edited on the new channel and topic recreation is skipped.
+$reportTopicHelpers = [
+    'getSelectCacheStore' => extractFunction($functions, 'getSelectCacheStore'),
+    'clearSelectCache' => extractFunction($functions, 'clearSelectCache'),
+    'syncReportTopics' => extractFunction($functions, 'syncReportTopics'),
+];
+$miniScalarHelper = extractFunction($miniapp, 'mini_scalar_str');
+$reportSetFn = extractFunction($miniapp, 'mini_admin_report_channel_set');
+if (in_array('', $reportTopicHelpers, true) || $miniScalarHelper === '' || $reportSetFn === '') {
+    check('2B report channel cache behavior: helpers extractable', false);
+} else {
+    foreach ($reportTopicHelpers as $reportHelperName => $reportHelperSrc) {
+        if (!function_exists($reportHelperName)) {
+            eval($reportHelperSrc);
+        }
+    }
+    if (!function_exists('mini_scalar_str')) {
+        eval($miniScalarHelper);
+    }
+    if (!function_exists('mini_admin_context')) {
+        function mini_admin_context(): ?array
+        {
+            return [
+                'user' => ['id' => '7', 'lang' => 'en', 'User_Status' => 'active'],
+                'admin' => ['rule' => 'administrator'],
+            ];
+        }
+    }
+    if (!function_exists('bottext_apply_overrides')) {
+        function bottext_apply_overrides(array &$base, $lang): void {}
+    }
+    if (!function_exists('logApiRequest')) {
+        function logApiRequest($headers, $data, $action): void
+        {
+            $GLOBALS['reportChannelAudit'][] = [$data, $action];
+        }
+    }
+    if (!function_exists('update')) {
+        function update($table, $field, $newValue, $whereField = null, $whereValue = null)
+        {
+            $GLOBALS['channelUpdates'][] = [$table, $field, $newValue, $whereField, $whereValue];
+            return true;
+        }
+    }
+    if (!function_exists('telegram')) {
+        function telegram($method, $datas = [], $token = null, $allowEmojiFallback = true)
+        {
+            $GLOBALS['telegramCalls'][] = ['method' => $method, 'data' => $datas];
+            return $GLOBALS['telegramResponse'] ?? null;
+        }
+    }
+    if (!class_exists('MiniReportTopicFakePdo')) {
+        class MiniReportTopicFakeStmt
+        {
+            private $sql;
+            private $pdo;
+            private $bound = null;
+
+            public function __construct($sql, $pdo)
+            {
+                $this->sql = (string) $sql;
+                $this->pdo = $pdo;
+            }
+
+            public function bindParam($param, &$value, $type = null): bool
+            {
+                $this->bound = &$value;
+                return true;
+            }
+
+            public function bindValue($param, $value, $type = null): bool
+            {
+                $this->pdo->boundValue = $value;
+                return true;
+            }
+
+            public function execute($params = null): bool
+            {
+                if (strpos($this->sql, "UPDATE topicid SET idreport = '0'") !== false) {
+                    foreach (array_keys($GLOBALS['reportTopicRows']) as $report) {
+                        $GLOBALS['reportTopicRows'][$report] = '0';
+                    }
+                } elseif (strpos($this->sql, 'UPDATE setting SET Channel_Report') !== false) {
+                    $GLOBALS['reportChannelCurrent'] = (string) $this->pdo->boundValue;
+                }
+                return true;
+            }
+
+            public function fetch($mode = null)
+            {
+                if (strpos($this->sql, 'SELECT Channel_Report FROM setting') !== false) {
+                    return ['Channel_Report' => $GLOBALS['reportChannelCurrent']];
+                }
+                if (strpos($this->sql, 'SELECT idreport FROM topicid') !== false) {
+                    $report = (string) $this->bound;
+                    return array_key_exists($report, $GLOBALS['reportTopicRows'])
+                        ? ['idreport' => $GLOBALS['reportTopicRows'][$report]]
+                        : false;
+                }
+                return false;
+            }
+        }
+        class MiniReportTopicFakePdo
+        {
+            public $boundValue = null;
+
+            public function prepare($sql)
+            {
+                return new MiniReportTopicFakeStmt($sql, $this);
+            }
+        }
+    }
+    if (!function_exists('mini_admin_report_channel_set')) {
+        eval($reportSetFn);
+    }
+    $GLOBALS['reportTopicRows'] = [
+        'buyreport' => '555',
+        'otherservice' => '0',
+        'reporttest' => '0',
+        'otherreport' => '0',
+        'errorreport' => '556',
+        'paymentreport' => '0',
+        'ticketreport' => '0',
+        'porsantreport' => '557',
+        'reportnight' => '0',
+        'reportcron' => '0',
+        'backupfile' => '0',
+        'importreport' => '0',
+    ];
+    $GLOBALS['reportChannelCurrent'] = '-100111';
+    $GLOBALS['pdo'] = new MiniReportTopicFakePdo();
+    // Preload the per-request cache exactly like api/miniapp.php:155-157.
+    select('topicid', 'idreport', 'report', 'errorreport', 'select');
+    select('topicid', 'idreport', 'report', 'porsantreport', 'select');
+    select('topicid', 'idreport', 'report', 'buyreport', 'select');
+    $GLOBALS['telegramCalls'] = [];
+    $GLOBALS['channelUpdates'] = [];
+    $GLOBALS['telegramResponse'] = ['ok' => true, 'result' => ['message_thread_id' => 888]];
+    ob_start();
+    mini_admin_report_channel_set(['channel_id' => '-100222'], 'POST');
+    $reportRaw = (string) ob_get_clean();
+    $reportJson = json_decode($reportRaw, true);
+    $reportCreates = 0;
+    $reportEdits = 0;
+    foreach ($GLOBALS['telegramCalls'] as $reportCall) {
+        if (($reportCall['method'] ?? '') === 'createForumTopic') {
+            $reportCreates++;
+        } elseif (($reportCall['method'] ?? '') === 'editForumTopic') {
+            $reportEdits++;
+        }
+    }
+    check(
+        '2B report channel cache behavior: recreates every topic instead of editing stale cached ids',
+        $reportJson['status'] === true
+        && $reportCreates === 12
+        && $reportEdits === 0
+        && ($GLOBALS['reportChannelCurrent'] ?? '') === '-100222'
+        && count($GLOBALS['channelUpdates']) === 12
+    );
+}
 
 // --- Phase 2B Task 6: frontend admin DTO types + read hooks ---
 $adminTypes2b = src($root . '/app-src/src/lib/types.ts');
