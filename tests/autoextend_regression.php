@@ -1099,6 +1099,27 @@ $faSrc = (string) file_get_contents(__DIR__ . '/../lang/fa.php');
 check('fa explains that renewal retries after the first wallet recharge', strpos($faSrc, 'پس از اولین شارژ کیف پول') !== false);
 
 /* ------------------------------------------------------------------ *
+ * (j) Technical retry scheduling constants/helper
+ * ------------------------------------------------------------------ */
+
+section('(j) technical retry scheduling');
+
+check('AUTOEXTEND_TECH_RETRY_WINDOW is 86400', defined('AUTOEXTEND_TECH_RETRY_WINDOW') && AUTOEXTEND_TECH_RETRY_WINDOW === 86400);
+check('AUTOEXTEND_TECH_RETRY_MIN_RUNS is 3', defined('AUTOEXTEND_TECH_RETRY_MIN_RUNS') && AUTOEXTEND_TECH_RETRY_MIN_RUNS === 3);
+check('AUTOEXTEND_TECH_RETRY_MAX_RUNS is 5', defined('AUTOEXTEND_TECH_RETRY_MAX_RUNS') && AUTOEXTEND_TECH_RETRY_MAX_RUNS === 5);
+check('AUTOEXTEND_TECH_CRON_INTERVAL is 300', defined('AUTOEXTEND_TECH_CRON_INTERVAL') && AUTOEXTEND_TECH_CRON_INTERVAL === 300);
+check('scheduler run 3 aligns to the third future cron tick', autoExtendTechNextRetryAt(1700000250, 0, 3) === 1700001000);
+check('scheduler run 4 aligns to the fourth future cron tick', autoExtendTechNextRetryAt(1700000250, 0, 4) === 1700001300);
+check('scheduler run 5 aligns to the fifth future cron tick', autoExtendTechNextRetryAt(1700000250, 0, 5) === 1700001600);
+check('scheduler treats a tick-aligned now consistently', autoExtendTechNextRetryAt(1700000100, 0, 3) === 1700001000);
+check('scheduler treats the last second of a tick consistently', autoExtendTechNextRetryAt(1700000399, 0, 3) === 1700001000);
+check('scheduler random default stays within 3..5 runs', in_array(autoExtendTechNextRetryAt(1700000250, 0, null), [1700001000, 1700001300, 1700001600], true));
+check('scheduler clamps runs above 5', autoExtendTechNextRetryAt(1700000250, 0, 99) === 1700001600);
+check('scheduler clamps runs below 3', autoExtendTechNextRetryAt(1700000250, 0, -5) === 1700001000);
+check('scheduler clamps a retry to the expiry tick', autoExtendTechNextRetryAt(1700086200, 1700000200, 3) === 1700086800);
+check('scheduler does not clamp a retry before the expiry tick', autoExtendTechNextRetryAt(1700000250, 1700000200, 3) === 1700001000);
+
+/* ------------------------------------------------------------------ *
  * Result
  * ------------------------------------------------------------------ */
 
