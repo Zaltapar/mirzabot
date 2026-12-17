@@ -3567,15 +3567,19 @@ $t20Sorted = static function (array $values): array {
     sort($values);
     return $values;
 };
-// Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
-// Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
+// Phase 2A/2B append their own admin_* actions; keep the Phase 1 freeze scoped
+// to Phase 1 and pin the current Phase 2A/2B deltas explicitly so stray entries fail.
 $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
+$t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2a) === $t20Sorted($t20Phase2aAdmin));
+check('Task20 dispatch Phase 2B delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2b) === $t20Sorted($t20Phase2bAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -4794,6 +4798,29 @@ foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list'
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
 check('2A browser count labels refreshed to 68 authed / 75 token-less', strpos($browserSrc2, 'all 68 authed actions') !== false && strpos($browserSrc2, 'all 75 actions') !== false);
+
+// --- Phase 2B: settings & content ---
+$settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
+$settingsSet = fnSlice($miniapp, 'mini_admin_settings_set');
+$switchMap = fnSlice($miniapp, 'mini_admin_feature_switch_map');
+$settingsDto = fnSlice($miniapp, 'mini_admin_settings_dto');
+checkAdminGate($miniapp, 'mini_admin_settings_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_settings_set', 'POST');
+check('2B settings get: explicit-row DTO + mini_feature_defaults reuse', $settingsGet !== '' && strpos($settingsGet, 'mini_admin_settings_dto(') !== false && strpos($settingsGet, 'SELECT ') !== false && strpos($settingsGet, 'SELECT *') === false);
+check('2B settings DTO: three allow-listed groups only and no secrets', $settingsDto !== '' && strpos($settingsDto, "'miniapp_features' =>") !== false && strpos($settingsDto, "'feature_switches' =>") !== false && strpos($settingsDto, "'cron_features' =>") !== false && strpos($settingsDto, 'mini_feature_defaults()') !== false && strpos($settingsDto, 'SELECT *') === false && strpos($settingsDto, 'token') === false && strpos($settingsDto, 'password') === false && strpos($settingsDto, 'secret') === false);
+check('2B settings switch map: 24 explicit column/on/off entries', $switchMap !== '' && substr_count($switchMap, "['column' =>") === 24 && strpos($switchMap, "'statusbot' => ['column' => 'Bot_Status', 'on' => 'botstatuson', 'off' => 'botstatusoff']") !== false && strpos($switchMap, "'customtime_zero_approval' => ['column' => 'customtime_zero_approval', 'on' => '1', 'off' => '0']") !== false);
+$settingSchema2b = src($root . '/db/tables/setting.php');
+check('2B settings schema has miniapp_features/cron_status columns', strpos($settingSchema2b, "'miniapp_features'") !== false && strpos($settingSchema2b, "'cron_status'") !== false);
+$switchColumns2b = ['Bot_Status','roll_Status','statusnewuser','NotUser','inlinebtnmain','modern_buttons','rich_messages','status_keyboard_config','statussupportpv','categoryhelp','linkappstatus','get_number','iran_number','verifystart','verifybucodeuser','bulkbuy','statuscopycart','cardprotect','Debtsettlement','alert_balance','statuslimitchangeloc','statusnamecustom','statusnoteforf','customtime_zero_approval'];
+foreach ($switchColumns2b as $switchColumn2b) {
+    check("2B settings switch column is a setting schema subset: {$switchColumn2b}", strpos($settingSchema2b, $switchColumn2b) !== false && strpos($switchMap, "'{$switchColumn2b}'") !== false);
+}
+foreach (['webhook_secret','oidc_client_id','oidc_client_secret','browser_login_enabled','browser_login_bot_username','owner_inactive_days','panel_allowed_ips','panel_migrate_status','keyboardmain','text_edit','password_panel','url_panel','secret_code'] as $bannedSetting2b) {
+    check("2B settings map excludes credential column: {$bannedSetting2b}", strpos($switchMap, "'{$bannedSetting2b}'") === false && strpos($settingsDto, "'{$bannedSetting2b}'") === false);
+}
+check('2B settings set: per-group allow-lists and prepared UPDATEs (no generic writer)', $settingsSet !== '' && strpos($settingsSet, "in_array(\$group, ['miniapp_features', 'feature_switch', 'cron_feature'], true)") !== false && strpos($settingsSet, 'UPDATE setting SET miniapp_features = :value') !== false && strpos($settingsSet, 'UPDATE setting SET cron_status = :value') !== false && strpos($settingsSet, 'UPDATE setting SET {$column} = :value') !== false && strpos($settingsSet, 'information_schema') === false && strpos($settingsSet, 'update("setting"') === false && strpos($settingsSet, '$data[\'column\']') === false);
+check('2B settings set: booleans via product-toggle filter pattern', strpos($settingsSet, "!array_key_exists('enabled', \$data) || !is_scalar(\$data['enabled'])") !== false && strpos($settingsSet, 'filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($settingsSet, 'FILTER_VALIDATE_BOOLEAN |') === false);
+check('2B settings set: preserves unknown JSON keys, clears cache, logs metadata', strpos($settingsSet, '$map[$key] = $enabled') !== false && strpos($settingsSet, 'clearSelectCache(\'setting\')') !== false && strpos($settingsSet, 'logApiRequest($headers,') !== false && strpos($settingsSet, "'admin_settings_set'") !== false && strpos($settingsSet, "'actor_id' => \$actorId") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

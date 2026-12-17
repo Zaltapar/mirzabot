@@ -9917,6 +9917,201 @@ function mini_admin_ticket_close(array $data, string $method): void
     ]);
 }
 
+function mini_admin_feature_switch_map(): array
+{
+    return [
+        'statusbot' => ['column' => 'Bot_Status', 'on' => 'botstatuson', 'off' => 'botstatusoff'],
+        'role' => ['column' => 'roll_Status', 'on' => 'rolleon', 'off' => 'rolleoff'],
+        'notifnew' => ['column' => 'statusnewuser', 'on' => 'onnewuser', 'off' => 'offnewuser'],
+        'usernamebtn' => ['column' => 'NotUser', 'on' => 'onnotuser', 'off' => 'offnotuser'],
+        'inlinebtnmain' => ['column' => 'inlinebtnmain', 'on' => 'oninline', 'off' => 'offinline'],
+        'modern_buttons' => ['column' => 'modern_buttons', 'on' => '1', 'off' => '0'],
+        'rich_messages' => ['column' => 'rich_messages', 'on' => '1', 'off' => '0'],
+        'keyconfig' => ['column' => 'status_keyboard_config', 'on' => '1', 'off' => '0'],
+        'statussupportpv' => ['column' => 'statussupportpv', 'on' => 'onpvsupport', 'off' => 'offpvsupport'],
+        'btn_status_category' => ['column' => 'categoryhelp', 'on' => '1', 'off' => '0'],
+        'linkappstatus' => ['column' => 'linkappstatus', 'on' => '1', 'off' => '0'],
+        'Authenticationphone' => ['column' => 'get_number', 'on' => 'onAuthenticationphone', 'off' => 'offAuthenticationphone'],
+        'Authenticationiran' => ['column' => 'iran_number', 'on' => 'onAuthenticationiran', 'off' => 'offAuthenticationiran'],
+        'verifystart' => ['column' => 'verifystart', 'on' => 'onverify', 'off' => 'offverify'],
+        'verifybyuser' => ['column' => 'verifybucodeuser', 'on' => 'onverify', 'off' => 'offverify'],
+        'bulkbuy' => ['column' => 'bulkbuy', 'on' => 'onbulk', 'off' => 'offbulk'],
+        'compycart' => ['column' => 'statuscopycart', 'on' => '1', 'off' => '0'],
+        'cardprotect' => ['column' => 'cardprotect', 'on' => '1', 'off' => '0'],
+        'Debtsettlement' => ['column' => 'Debtsettlement', 'on' => '1', 'off' => '0'],
+        'alert_balance' => ['column' => 'alert_balance', 'on' => '1', 'off' => '0'],
+        'changeloc' => ['column' => 'statuslimitchangeloc', 'on' => '1', 'off' => '0'],
+        'statusnamecustom' => ['column' => 'statusnamecustom', 'on' => 'onnamecustom', 'off' => 'offnamecustom'],
+        'statusnamecustomf' => ['column' => 'statusnoteforf', 'on' => '1', 'off' => '0'],
+        'customtime_zero_approval' => ['column' => 'customtime_zero_approval', 'on' => '1', 'off' => '0'],
+    ];
+}
+
+function mini_admin_settings_dto(array $row): array
+{
+    $miniapp = [];
+    $stored = json_decode((string) ($row['miniapp_features'] ?? ''), true);
+    foreach (mini_feature_defaults() as $k => $default) {
+        $miniapp[$k] = is_array($stored) && array_key_exists($k, $stored) ? (bool) $stored[$k] : $default;
+    }
+
+    $switches = [];
+    foreach (mini_admin_feature_switch_map() as $key => $def) {
+        $switches[$key] = (string) ($row[$def['column']] ?? '') === $def['on'];
+    }
+
+    $cronMap = json_decode((string) ($row['cron_status'] ?? ''), true);
+    if (!is_array($cronMap)) $cronMap = [];
+    $cron = [];
+    foreach (['test', 'day', 'volume', 'remove', 'remove_volume', 'on_hold', 'autoextend', 'uptime_node', 'uptime_panel'] as $k) {
+        $cron[$k] = !empty($cronMap[$k]);
+    }
+
+    return ['miniapp_features' => $miniapp, 'feature_switches' => $switches, 'cron_features' => $cron];
+}
+
+function mini_admin_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $columns = ['miniapp_features', 'cron_status'];
+    foreach (mini_admin_feature_switch_map() as $def) {
+        $columns[] = $def['column'];
+    }
+    $stmt = $pdo->prepare('SELECT ' . implode(', ', $columns) . ' FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_settings_dto($row)]);
+}
+
+function mini_admin_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $group = trim(mini_scalar_str($data, 'group'));
+    $key = trim(mini_scalar_str($data, 'key'));
+    if (!in_array($group, ['miniapp_features', 'feature_switch', 'cron_feature'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!array_key_exists('enabled', $data) || !is_scalar($data['enabled'])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $enabledRaw = $data['enabled'];
+    if (is_string($enabledRaw) && trim($enabledRaw) === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $enabled = filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+    if ($enabled === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    if ($group === 'miniapp_features') {
+        if (!array_key_exists($key, mini_feature_defaults())) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('SELECT miniapp_features FROM setting LIMIT 1');
+        $stmt->execute();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $map = json_decode((string) ($row['miniapp_features'] ?? ''), true);
+        if (!is_array($map)) $map = [];
+        $map[$key] = $enabled;
+        $stmt = $pdo->prepare('UPDATE setting SET miniapp_features = :value');
+        $stmt->bindValue(':value', json_encode($map), PDO::PARAM_STR);
+        $stmt->execute();
+    } elseif ($group === 'cron_feature') {
+        if (!in_array($key, ['test', 'day', 'volume', 'remove', 'remove_volume', 'on_hold', 'autoextend', 'uptime_node', 'uptime_panel'], true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('SELECT cron_status FROM setting LIMIT 1');
+        $stmt->execute();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $map = json_decode((string) ($row['cron_status'] ?? ''), true);
+        if (!is_array($map)) $map = [];
+        $map[$key] = $enabled;
+        $stmt = $pdo->prepare('UPDATE setting SET cron_status = :value');
+        $stmt->bindValue(':value', json_encode($map), PDO::PARAM_STR);
+        $stmt->execute();
+    } else {
+        $switchMap = mini_admin_feature_switch_map();
+        $def = $switchMap[$key] ?? null;
+        if ($def === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $column = $def['column'];
+        $value = $enabled ? $def['on'] : $def['off'];
+        $stmt = $pdo->prepare("UPDATE setting SET {$column} = :value");
+        $stmt->bindValue(':value', $value, PDO::PARAM_STR);
+        $stmt->execute();
+    }
+
+    clearSelectCache('setting');
+    logApiRequest($headers, ['group' => $group, 'key' => $key, 'enabled' => $enabled, 'actor_id' => $actorId], 'admin_settings_set');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => $group, 'key' => $key, 'enabled' => $enabled]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -10010,6 +10205,8 @@ match ($action) {
     'admin_ticket_detail' => mini_admin_ticket_detail($data, $method),
     'admin_ticket_reply' => mini_admin_ticket_reply($data, $method),
     'admin_ticket_close' => mini_admin_ticket_close($data, $method),
+    'admin_settings_get' => mini_admin_settings_get($data, $method),
+    'admin_settings_set' => mini_admin_settings_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
