@@ -1,16 +1,23 @@
 import {
   LayoutDashboard,
+  LifeBuoy,
   Package,
   ShieldAlert,
+  Store,
   Users,
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
 import { useState } from 'react'
 
+import { AdminCategories } from '../components/admin/admin-categories'
+import { AdminDiscounts } from '../components/admin/admin-discounts'
+import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminOverview } from '../components/admin/admin-overview'
+import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
 import { AdminServices } from '../components/admin/admin-services'
+import { AdminTickets } from '../components/admin/admin-tickets'
 import { AdminUsers } from '../components/admin/admin-users'
 import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
@@ -22,13 +29,15 @@ import { useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments'
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
   { id: 'users', labelKey: 'admin.tabUsers', icon: Users },
   { id: 'orders', labelKey: 'admin.tabOrders', icon: Package },
   { id: 'payments', labelKey: 'admin.tabPayments', icon: Wallet },
+  { id: 'catalog', labelKey: 'admin.tabCatalog', icon: Store },
+  { id: 'support', labelKey: 'admin.tabSupport', icon: LifeBuoy },
 ]
 
 /**
@@ -105,6 +114,15 @@ export function AdminScreen() {
               <AdminServices />
             ) : tab === 'payments' ? (
               <AdminReceipts />
+            ) : tab === 'catalog' ? (
+              <div className="space-y-6">
+                <AdminProducts />
+                <AdminCategories />
+                <AdminGiftCodes />
+                <AdminDiscounts />
+              </div>
+            ) : tab === 'support' ? (
+              <AdminTickets />
             ) : null}
           </div>
         </>

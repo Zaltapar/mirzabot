@@ -4645,5 +4645,77 @@ check('2A admin-actions: product update normalizes blank agent to f',
     $adminProductUpdateSrc !== ''
     && strpos($adminProductUpdateSrc, "updates.agent = optionalChoice(input.agent, ['f', 'n', 'n2'], 'Invalid agent.') ?? 'f'") !== false);
 
+// --- Phase 2A Task 10: catalog + support admin screens ---
+$adminRootTestIds = [
+    'admin-products.tsx' => 'admin-products',
+    'admin-categories.tsx' => 'admin-categories',
+    'admin-giftcodes.tsx' => 'admin-giftcodes',
+    'admin-discounts.tsx' => 'admin-discounts',
+    'admin-tickets.tsx' => 'admin-tickets',
+];
+foreach ($adminRootTestIds as $componentFile => $testId) {
+    $componentSrc = src($root . '/app-src/src/components/admin/' . $componentFile);
+    check("2A component: {$componentFile} exists with root testid", $componentSrc !== '' && strpos($componentSrc, 'data-testid="' . $testId . '"') !== false);
+}
+foreach (['admin-products.tsx', 'admin-categories.tsx', 'admin-giftcodes.tsx', 'admin-discounts.tsx'] as $keyedFile) {
+    $keyedSrc = src($root . '/app-src/src/components/admin/' . $keyedFile);
+    check("2A keyed component: {$keyedFile} reuses persistent attempt keys", $keyedSrc !== '' && strpos($keyedSrc, 'persistentIdempotencyKey') !== false && strpos($keyedSrc, 'clearIdempotencyKey') !== false);
+}
+$adminScreenSrc = src($root . '/app-src/src/screens/admin.tsx');
+check('2A admin screen: catalog and support tabs wired', strpos($adminScreenSrc, "id: 'catalog'") !== false && strpos($adminScreenSrc, "id: 'support'") !== false && strpos($adminScreenSrc, '<AdminProducts') !== false && strpos($adminScreenSrc, '<AdminTickets') !== false);
+$i18nSrc = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['admin.tabCatalog', 'admin.tabSupport', 'admin.productsTitle', 'admin.giftCodesTitle', 'admin.discountsTitle', 'admin.ticketsTitle', 'admin.categoryInUse', 'admin.codeExists', 'admin.ticketAlreadyAnswered', 'admin.ticketClosed'] as $i18nKey) {
+    check("2A i18n {$i18nKey} fa+en", substr_count($i18nSrc, "'{$i18nKey}'") === 2);
+}
+foreach (['<AdminCategories', '<AdminGiftCodes', '<AdminDiscounts'] as $catalogTag) {
+    check("2A admin screen: catalog mounts {$catalogTag}", strpos($adminScreenSrc, $catalogTag) !== false);
+}
+check('2A admin screen: catalog/support tab icons imported', strpos($adminScreenSrc, 'Store') !== false && strpos($adminScreenSrc, 'LifeBuoy') !== false);
+$phase2aKeyedDestructive = [
+    'admin-products.tsx' => ['adminProductDelete', 'adminProductsGroupPrice'],
+    'admin-categories.tsx' => ['adminCategoryDelete'],
+    'admin-giftcodes.tsx' => ['adminGiftCodeDelete'],
+    'admin-discounts.tsx' => ['adminDiscountDelete'],
+];
+foreach ($phase2aKeyedDestructive as $keyedFile => $destructiveActions) {
+    $keyedDestructiveSrc = src($root . '/app-src/src/components/admin/' . $keyedFile);
+    $keyedActionOk = $keyedDestructiveSrc !== ''
+        && strpos($keyedDestructiveSrc, 'beginAttempt(') !== false
+        && strpos($keyedDestructiveSrc, 'attemptKey(') !== false
+        && strpos($keyedDestructiveSrc, 'clearAttempt(') !== false;
+    foreach ($destructiveActions as $destructiveAction) {
+        if (strpos($keyedDestructiveSrc, $destructiveAction) === false) { $keyedActionOk = false; }
+    }
+    check("2A keyed component: {$keyedFile} routes destructive confirmation through attempt keys", $keyedActionOk);
+}
+$phase2aErrorChecks = [
+    'admin-categories.tsx' => [['category_in_use', 'admin.categoryInUse']],
+    'admin-giftcodes.tsx' => [['code_exists', 'admin.codeExists']],
+    'admin-discounts.tsx' => [['code_exists', 'admin.codeExists']],
+    'admin-tickets.tsx' => [['already_answered', 'admin.ticketAlreadyAnswered'], ['ticket_closed', 'admin.ticketClosed']],
+];
+foreach ($phase2aErrorChecks as $errorFile => $errorMappings) {
+    $errorSrc = src($root . '/app-src/src/components/admin/' . $errorFile);
+    foreach ($errorMappings as [$errorCode, $errorKey]) {
+        check("2A error key: {$errorFile} maps {$errorCode} to {$errorKey}", $errorSrc !== '' && strpos($errorSrc, "'{$errorCode}'") !== false && strpos($errorSrc, "'{$errorKey}'") !== false);
+    }
+}
+$adminProducts2a = src($root . '/app-src/src/components/admin/admin-products.tsx');
+check('2A products: panel and category selects submit name/remark values, never panel code', $adminProducts2a !== '' && strpos($adminProducts2a, 'value={panel.name}') !== false && strpos($adminProducts2a, 'value={category.remark}') !== false && strpos($adminProducts2a, 'panel.code') === false);
+check('2A products: testids on create, row and group-price controls', strpos($adminProducts2a, 'data-testid="admin-products-create"') !== false && strpos($adminProducts2a, 'data-testid="admin-product-row"') !== false && strpos($adminProducts2a, 'data-testid="admin-products-group-price"') !== false);
+$phase2aUiSources = $adminScreenSrc;
+foreach (array_keys($adminRootTestIds) as $componentFile) {
+    $phase2aUiSources .= "\n" . src($root . '/app-src/src/components/admin/' . $componentFile);
+}
+$phase2aUsedAdminKeys = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $phase2aUiSources, $phase2aUsedMatches)) {
+    $phase2aUsedAdminKeys = array_values(array_unique($phase2aUsedMatches[1]));
+}
+$phase2aMissingKeys = [];
+foreach ($phase2aUsedAdminKeys as $usedAdminKey) {
+    if (substr_count($i18nSrc, "'{$usedAdminKey}'") !== 2) { $phase2aMissingKeys[] = $usedAdminKey; }
+}
+check('2A i18n: every admin.* key referenced by catalog/support UI exists in fa and en', $phase2aUsedAdminKeys !== [] && $phase2aMissingKeys === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
