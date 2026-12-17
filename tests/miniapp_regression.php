@@ -3570,7 +3570,7 @@ $t20Sorted = static function (array $values): array {
 // Phase 2A/2B append their own admin_* actions; keep the Phase 1 freeze scoped
 // to Phase 1 and pin the current Phase 2A/2B deltas explicitly so stray entries fail.
 $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
-$t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set'];
+$t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin));
@@ -4833,6 +4833,24 @@ check('2B bot texts set: catalog key membership required per language', $botText
 check('2B bot texts set: prepared text_edit update, null when empty, cache clear', $botTextsSet !== '' && strpos($botTextsSet, 'UPDATE setting SET text_edit = :text_edit') !== false && strpos($botTextsSet, 'json_encode($map, JSON_UNESCAPED_UNICODE)') !== false && strpos($botTextsSet, 'PDO::PARAM_NULL') !== false && strpos($botTextsSet, "clearSelectCache('setting')") !== false && strpos($botTextsSet, 'SELECT *') === false && strpos($botTextsSet, 'update("setting"') === false);
 $botTextsAudit = between($botTextsSet, 'logApiRequest($headers,', "'admin_bot_texts_set'");
 check('2B bot texts set: audit logs lang/key/reset only, never text body', $botTextsAudit !== '' && strpos($botTextsAudit, '$newText') === false && strpos($botTextsAudit, '$text') === false && strpos($botTextsAudit, "'lang' => \$lang") !== false && strpos($botTextsAudit, "'key' => \$key") !== false && strpos($botTextsAudit, "'reset' => \$reset") !== false && strpos($botTextsSet, "'actor_id' => \$actorId") !== false);
+
+$articlesList = fnSlice($miniapp, 'mini_admin_articles_list');
+$articleDetail = fnSlice($miniapp, 'mini_admin_article_detail');
+$articleCreate = fnSlice($miniapp, 'mini_admin_article_create');
+$articleUpdate = fnSlice($miniapp, 'mini_admin_article_update');
+$articleDelete = fnSlice($miniapp, 'mini_admin_article_delete');
+$articleDto = fnSlice($miniapp, 'mini_admin_article_dto');
+foreach (['mini_admin_articles_list' => 'GET', 'mini_admin_article_detail' => 'GET', 'mini_admin_article_create' => 'POST', 'mini_admin_article_update' => 'POST', 'mini_admin_article_delete' => 'POST'] as $articleFn2b => $articleMethod2b) {
+    checkAdminGate($miniapp, $articleFn2b, $articleMethod2b);
+}
+check('2B articles list: explicit help columns, paging and escaped q/category', $articlesList !== '' && strpos($articlesList, 'SELECT id, name_os, Media_os, type_Media_os, category, Description_os FROM help') !== false && strpos($articlesList, 'mini_history_pagination(') !== false && strpos($articlesList, "ESCAPE '!'") !== false && strpos($articlesList, 'category = :category') !== false && strpos($articlesList, 'mini_admin_article_dto(') !== false && strpos($articlesList, 'SELECT *') === false);
+check('2B article detail: explicit select, 404 absent, DTO obj', $articleDetail !== '' && strpos($articleDetail, 'SELECT id, name_os, Media_os, type_Media_os, category, Description_os FROM help WHERE id = :article_id LIMIT 1') !== false && strpos($articleDetail, 'http_response_code(404)') !== false && strpos($articleDetail, 'mini_admin_article_dto($row)') !== false);
+check('2B article create: unique name 409, media/type allow-list, explicit INSERT', $articleCreate !== '' && strpos($articleCreate, 'SELECT COUNT(*) FROM help WHERE name_os = :name') !== false && strpos($articleCreate, "'name_exists'") !== false && strpos($articleCreate, "['text', 'photo', 'video', 'document']") !== false && strpos($articleCreate, 'INSERT INTO help (name_os, Media_os, type_Media_os, category, Description_os) VALUES (:name_os, :Media_os, :type_Media_os, :category, :Description_os)') !== false && strpos($articleCreate, "clearSelectCache('help')") !== false && strpos($articleCreate, 'mb_strlen($name) > 150') !== false);
+check('2B article update: partial fields, unique excluding self, explicit UPDATE', $articleUpdate !== '' && strpos($articleUpdate, "array_key_exists('name', \$data)") !== false && strpos($articleUpdate, 'AND id <> :article_id') !== false && strpos($articleUpdate, 'UPDATE help SET name_os = :name_os, Media_os = :Media_os, type_Media_os = :type_Media_os, category = :category, Description_os = :Description_os WHERE id = :article_id') !== false && strpos($articleUpdate, "clearSelectCache('help')") !== false);
+check('2B article delete: keyed single-store, pinned DELETE, cache clear + non-secret audit', $articleDelete !== '' && strpos($articleDelete, 'idempotency_key_required') !== false && strpos($articleDelete, 'mini_idempotency_claim($pdo,') !== false && strpos($articleDelete, 'DELETE FROM help WHERE id = :article_id') !== false && strpos($articleDelete, 'rowCount() !== 1') !== false && strpos($articleDelete, "'already_deleted'") !== false && strpos($articleDelete, "clearSelectCache('help')") !== false && strpos($articleDelete, 'logApiRequest($headers,') !== false && strpos($articleDelete, "'admin_article_delete'") !== false && stores_before_echo($articleDelete));
+check('2B article DTO: explicit allow-list, no secrets, legacy empty type reads text', $articleDto !== '' && strpos($articleDto, "'type_media' =>") !== false && strpos($articleDto, ": 'text'") !== false && strpos($articleDto, 'token') === false && strpos($articleDto, 'password') === false && strpos($articleDto, 'secret') === false);
+$getParser2b = between($miniapp, '$data = array(', '} elseif ($method == "POST")');
+check('2B GET parser: article_id key', strpos($getParser2b, "'article_id' => isset(\$_GET['article_id']) && is_numeric(\$_GET['article_id']) ? (int) \$_GET['article_id'] : 0") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
