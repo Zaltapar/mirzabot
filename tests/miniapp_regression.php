@@ -4138,6 +4138,75 @@ foreach ($p2t13I18nKeys as $p2t13I18nKey) {
     );
 }
 
+// --- Card checkout: close the miniapp and land in the receipt chat ---
+// The backend already arms the receipt step and sends the guide before it
+// answers a card order, so the frontend must notify the user and then close
+// the mini app. The close helper is feature-detected and never uses
+// return_back (Telegram 7.6+ only) or auto-opens a browser window; the caller
+// decides the fallback.
+$telegramSrc = src($root . '/app-src/src/lib/telegram.ts');
+$closeAppSrc = between($telegramSrc, 'export function closeApp', 'export function onResume');
+check('card close helper is exported', $closeAppSrc !== '');
+check(
+    'card close helper feature-detects WebApp.close',
+    strpos($closeAppSrc, 'typeof') !== false
+    && strpos($closeAppSrc, "'function'") !== false
+    && strpos($closeAppSrc, 'close()') !== false
+);
+check('card close helper never requests return_back', strpos($telegramSrc, 'return_back') === false);
+check('card close helper opens no browser window', strpos($closeAppSrc, 'window.open') === false);
+
+$cardSheetSrc = src($root . '/app-src/src/components/buy/card-checkout-sheet.tsx');
+$cardSuccessSrc = between($cardSheetSrc, 'onSuccess: (data) =>', 'onError: () =>');
+$cardToastPos = strpos($cardSuccessSrc, 'toast.success(');
+$cardClosePos = strpos($cardSuccessSrc, 'closeApp()');
+check(
+    'card sheet imports the close helper',
+    strpos($cardSheetSrc, 'closeApp') !== false
+    && strpos($cardSheetSrc, "from '../../lib/telegram'") !== false
+);
+check(
+    'card success toasts the next step before closing',
+    $cardToastPos !== false && $cardClosePos !== false && $cardToastPos < $cardClosePos
+);
+check(
+    'card success closes only the card-details branch',
+    $cardClosePos !== false
+    && substr_count($cardSuccessSrc, 'closeApp()') === 1
+    && strpos($cardSuccessSrc, "data.kind === 'wallet'") !== false
+    && $cardClosePos > strpos($cardSuccessSrc, "data.kind === 'wallet'")
+);
+check('card success keeps the reopened sheet state', strpos($cardSuccessSrc, 'setResult(data.card)') !== false);
+check(
+    'card success falls back to the bot receipt link when close is unavailable',
+    $cardClosePos !== false
+    && strpos($cardSuccessSrc, 'openTelegramLink(') !== false
+    && strpos($cardSuccessSrc, 'data.card.receipt_url') !== false
+    && strpos($cardSuccessSrc, 'openTelegramLink(') > $cardClosePos
+);
+
+$i18nCard = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'card order-created toast key is translated in fa and en',
+    substr_count($i18nCard, "'checkout.cardOrderCreated'") === 2
+);
+
+// The receipt link must stay a bare t.me URL: a ?start deep link would reset
+// the receipt step the backend just armed.
+$receiptLinkLine = '';
+foreach (explode("\n", $purchaseSrc) as $purchaseLine) {
+    if (strpos($purchaseLine, "'receipt_url'") !== false) {
+        $receiptLinkLine = $purchaseLine;
+        break;
+    }
+}
+check(
+    'card receipt link stays a bare t.me URL',
+    $receiptLinkLine !== ''
+    && strpos($receiptLinkLine, 'https://t.me/') !== false
+    && strpos($receiptLinkLine, '?start') === false
+);
+
 // --- Plan 2 Task 14: cron safety ---
 $notifSrc = src($root . '/cronbot/NoticationsService.php');
 $cronAutoextendSrc = src($root . '/cronbot/autoextend.php');

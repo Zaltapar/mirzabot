@@ -524,6 +524,24 @@ export function openTelegramLink(url: string): void {
 }
 
 /**
+ * Closes the mini app, e.g. after a card order that continues in the bot
+ * chat. Returns true when the host exposed close() and the call went through;
+ * false in a plain browser or an old client, so the caller can fall back to an
+ * in-app link or instruction. The 7.6+ return-back option is deliberately
+ * not used (it would reopen this app on the way back).
+ */
+export function closeApp(): boolean {
+  const webApp = getWebApp()
+  if (!webApp || typeof webApp.close !== 'function') return false
+  let closed = false
+  safe(() => {
+    webApp.close()
+    closed = true
+  })
+  return closed
+}
+
+/**
  * Calls `handler` when the mini app becomes visible again, e.g. after the
  * user returns from a payment gateway or the bot chat. Returns a cleanup.
  */

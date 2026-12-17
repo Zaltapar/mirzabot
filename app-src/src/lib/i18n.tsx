@@ -146,6 +146,7 @@ const fa = {
   'checkout.cardContinue': 'ادامه و دریافت اطلاعات کارت',
   'checkout.cardCreating': 'در حال ثبت سفارش…',
   'checkout.cardSendReceipt': 'ارسال رسید در ربات',
+  'checkout.cardOrderCreated': 'سفارش ثبت شد. رسید را در ربات ارسال کنید.',
   'checkout.cardPendingTitle': 'در انتظار تأیید پرداخت',
   'checkout.cardPendingDesc':
     'رسید پرداخت را در ربات ارسال کنید. پس از تأیید ادمین، سرویس شما تحویل داده می‌شود.',
@@ -929,6 +930,7 @@ const en: Record<TranslationKey, string> = {
   'checkout.cardContinue': 'Continue and get card details',
   'checkout.cardCreating': 'Creating the order…',
   'checkout.cardSendReceipt': 'Send receipt in bot',
+  'checkout.cardOrderCreated': 'Order created. Send the receipt in the bot chat.',
   'checkout.cardPendingTitle': 'Awaiting payment confirmation',
   'checkout.cardPendingDesc':
     'Send the payment receipt in the bot. Your service is delivered after an admin confirms it.',
