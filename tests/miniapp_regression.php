@@ -4634,6 +4634,16 @@ foreach (['adminProductCreate', 'adminProductUpdate', 'adminProductDelete', 'adm
 }
 check('2A admin-actions: no raw crypto.randomUUID', strpos($adminActionsSrc, 'crypto.randomUUID') === false);
 check('2A admin-actions: one dispatch literal per new action', substr_count($adminActionsSrc, "'admin_products_group_price'") === 1 && substr_count($adminActionsSrc, "'admin_ticket_reply'") === 1);
+$adminProductUpdateStart = strpos($adminActionsSrc, 'export async function adminProductUpdate(');
+$adminProductUpdateEnd = $adminProductUpdateStart === false ? false : strpos($adminActionsSrc, 'export interface AdminProductDeleteResult', $adminProductUpdateStart);
+$adminProductUpdateSrc = ($adminProductUpdateStart !== false && $adminProductUpdateEnd !== false) ? substr($adminActionsSrc, $adminProductUpdateStart, $adminProductUpdateEnd - $adminProductUpdateStart) : '';
+check('2A admin-actions: product update clears blank data_limit_reset like note/category',
+    $adminProductUpdateSrc !== ''
+    && strpos($adminProductUpdateSrc, 'updates.data_limit_reset = guardText(input.data_limit_reset, 100)') !== false
+    && strpos($adminProductUpdateSrc, 'optionalAdminText(input.data_limit_reset') === false);
+check('2A admin-actions: product update normalizes blank agent to f',
+    $adminProductUpdateSrc !== ''
+    && strpos($adminProductUpdateSrc, "updates.agent = optionalChoice(input.agent, ['f', 'n', 'n2'], 'Invalid agent.') ?? 'f'") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

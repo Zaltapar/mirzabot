@@ -755,15 +755,13 @@ export async function adminProductUpdate(
     updates.location = requirePanelName(input.location)
   }
   if (input.agent !== undefined) {
-    const agent = optionalChoice(input.agent, ['f', 'n', 'n2'], 'Invalid agent.')
-    if (agent !== undefined) updates.agent = agent
+    updates.agent = optionalChoice(input.agent, ['f', 'n', 'n2'], 'Invalid agent.') ?? 'f'
   }
   if (input.note !== undefined) {
     updates.note = guardText(input.note, MAX_ADMIN_TEXT)
   }
   if (input.data_limit_reset !== undefined) {
-    const dataLimitReset = optionalAdminText(input.data_limit_reset, MAX_OPTION_TEXT)
-    if (dataLimitReset !== undefined) updates.data_limit_reset = dataLimitReset
+    updates.data_limit_reset = guardText(input.data_limit_reset, 100)
   }
   if (input.category !== undefined) {
     updates.category = guardText(input.category, MAX_ADMIN_TEXT)
