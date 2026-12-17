@@ -8430,6 +8430,183 @@ function mini_admin_product_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_product_toggle(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $productId = mini_scalar_int($data, 'product_id', 0);
+    if ($productId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM product WHERE id = :product_id');
+    $stmt->bindValue(':product_id', $productId, PDO::PARAM_INT);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() === 0) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $field = trim(mini_scalar_str($data, 'field'));
+    $fieldColumns = ['sale' => 'status_product', 'first_purchase' => 'one_buy_status'];
+    if (!isset($fieldColumns[$field])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $column = $fieldColumns[$field];
+    $enabled = filter_var(mini_scalar_str($data, 'enabled'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    if ($enabled === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    if ($column === 'status_product') {
+        $value = $enabled ? 'active' : 'disable';
+        $stmt = $pdo->prepare('UPDATE product SET status_product = :status WHERE id = :product_id');
+        $stmt->bindValue(':status', $value, PDO::PARAM_STR);
+        $stmt->bindValue(':product_id', $productId, PDO::PARAM_INT);
+        $stmt->execute();
+    } else {
+        $value = $enabled ? '1' : '0';
+        $stmt = $pdo->prepare('UPDATE product SET one_buy_status = :one_buy WHERE id = :product_id');
+        $stmt->bindValue(':one_buy', $value, PDO::PARAM_STR);
+        $stmt->bindValue(':product_id', $productId, PDO::PARAM_INT);
+        $stmt->execute();
+    }
+
+    clearSelectCache('product');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['field' => $field, 'value' => $value]]);
+}
+
+function mini_admin_products_group_price(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_products_group_price', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $panelName = trim(mini_scalar_str($data, 'panel_name'));
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM marzban_panel WHERE name_panel = :location');
+    $stmt->bindValue(':location', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() === 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $agent = trim(mini_scalar_str($data, 'agent'));
+    if (!in_array($agent, ['f', 'n', 'n2'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $direction = trim(mini_scalar_str($data, 'direction'));
+    if (!in_array($direction, ['increase', 'decrease'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $mode = trim(mini_scalar_str($data, 'mode', 'static'));
+    if ($mode === '') {
+        $mode = 'static';
+    }
+    if (!in_array($mode, ['static', 'percent'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    if ($direction === 'decrease' && $mode === 'percent') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $amount = mini_scalar_int($data, 'amount', 0);
+    if ($amount <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM product WHERE Location = :location AND agent = :agent');
+    $stmt->bindValue(':location', $panelName, PDO::PARAM_STR);
+    $stmt->bindValue(':agent', $agent, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() === 0) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    if ($direction === 'decrease') {
+        $stmt = $pdo->prepare('UPDATE product SET price_product = ROUND(price_product - :amount) WHERE Location = :location AND agent = :agent');
+    } elseif ($mode === 'static') {
+        $stmt = $pdo->prepare('UPDATE product SET price_product = price_product + :amount WHERE Location = :location AND agent = :agent');
+    } else {
+        $stmt = $pdo->prepare('UPDATE product SET price_product = price_product + (price_product * :amount / 100) WHERE Location = :location AND agent = :agent');
+    }
+    $stmt->bindValue(':amount', $amount, PDO::PARAM_INT);
+    $stmt->bindValue(':location', $panelName, PDO::PARAM_STR);
+    $stmt->bindValue(':agent', $agent, PDO::PARAM_STR);
+    $stmt->execute();
+    $affected = $stmt->rowCount();
+    clearSelectCache('product');
+    logApiRequest($headers, ['panel_name' => $panelName, 'agent' => $agent, 'direction' => $direction, 'mode' => $mode, 'amount' => $amount, 'affected' => $affected, 'actor_id' => $actorId], 'admin_products_group_price');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['affected' => $affected]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_products_group_price', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -8504,6 +8681,8 @@ match ($action) {
     'admin_product_create' => mini_admin_product_create($data, $method),
     'admin_product_update' => mini_admin_product_update($data, $method),
     'admin_product_delete' => mini_admin_product_delete($data, $method),
+    'admin_product_toggle' => mini_admin_product_toggle($data, $method),
+    'admin_products_group_price' => mini_admin_products_group_price($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

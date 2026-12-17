@@ -3569,7 +3569,7 @@ $t20Sorted = static function (array $values): array {
 };
 // Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
 // Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
-$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete'];
+$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
@@ -4457,6 +4457,21 @@ check('2A product delete: pinned prepared DELETE', strpos($productDelete, 'DELET
 check('2A product delete: referenced discount code 409', strpos($productDelete, 'SELECT COUNT(*) FROM DiscountSell WHERE code_product = :code_product') !== false && strpos($productDelete, "'product_in_use'") !== false);
 check('2A product delete: idempotency required + store-on-success', strpos($productDelete, 'idempotency_key_required') !== false && stores_before_echo($productDelete));
 check('2A product delete: supplemental audit with non-secret ids only', strpos($productDelete, 'logApiRequest($headers,') !== false && strpos($productDelete, "'admin_product_delete'") !== false);
+
+$productToggle = fnSlice($miniapp, 'mini_admin_product_toggle');
+checkAdminGate($miniapp, 'mini_admin_product_toggle', 'POST');
+checkAdminGate($miniapp, 'mini_admin_products_group_price', 'POST');
+check('2A product toggle: field allow-list maps to the two columns', strpos($productToggle, "'sale'") !== false && strpos($productToggle, "'first_purchase'") !== false && strpos($productToggle, "'status_product'") !== false && strpos($productToggle, "'one_buy_status'") !== false);
+check('2A product toggle: boolean parsing + prepared updates', strpos($productToggle, 'FILTER_VALIDATE_BOOLEAN') !== false && strpos($productToggle, 'UPDATE product SET status_product = :status WHERE id = :product_id') !== false && strpos($productToggle, 'UPDATE product SET one_buy_status = :one_buy WHERE id = :product_id') !== false);
+$groupPrice = fnSlice($miniapp, 'mini_admin_products_group_price');
+check('2A group price: increase static', strpos($groupPrice, 'UPDATE product SET price_product = price_product + :amount WHERE Location = :location AND agent = :agent') !== false);
+check('2A group price: increase percent', strpos($groupPrice, 'UPDATE product SET price_product = price_product + (price_product * :amount / 100) WHERE Location = :location AND agent = :agent') !== false);
+check('2A group price: decrease matches bot ROUND subtraction', strpos($groupPrice, 'UPDATE product SET price_product = ROUND(price_product - :amount) WHERE Location = :location AND agent = :agent') !== false && strpos($groupPrice, 'GREATEST') === false);
+check('2A group price: panel and agent validated', strpos($groupPrice, 'FROM marzban_panel WHERE name_panel = :location') !== false && strpos($groupPrice, "['f', 'n', 'n2']") !== false);
+check('2A group price: percent rejected on decrease', strpos($groupPrice, "\$direction === 'decrease' && \$mode === 'percent'") !== false);
+check('2A group price: empty group 404 before update', strpos($groupPrice, 'SELECT COUNT(*) FROM product WHERE Location = :location AND agent = :agent') !== false);
+check('2A group price: cache cleared + idempotent', strpos($groupPrice, "clearSelectCache('product')") !== false && strpos($groupPrice, 'idempotency_key_required') !== false && stores_before_echo($groupPrice));
+check('2A group price: supplemental audit with non-secret ids only', strpos($groupPrice, 'logApiRequest($headers,') !== false && strpos($groupPrice, "'admin_products_group_price'") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
