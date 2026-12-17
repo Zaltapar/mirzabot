@@ -3569,7 +3569,7 @@ $t20Sorted = static function (array $values): array {
 };
 // Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
 // Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
-$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete'];
+$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
@@ -4547,6 +4547,23 @@ $discountsDelete = fnSlice($miniapp, 'mini_admin_discounts_delete');
 check('2A discounts delete: consumed rows + sell row in one transaction', strpos($discountsDelete, 'DELETE FROM Giftcodeconsumed WHERE code = :code') !== false && strpos($discountsDelete, 'DELETE FROM DiscountSell WHERE id = :discount_id') !== false && strpos($discountsDelete, 'beginTransaction()') !== false);
 check('2A discounts delete: idempotency required + store-on-success + audit', strpos($discountsDelete, 'idempotency_key_required') !== false && stores_before_echo($discountsDelete) && strpos($discountsDelete, 'logApiRequest($headers,') !== false && strpos($discountsDelete, "'admin_discounts_delete'") !== false);
 check('2A GET parser: discount_id key', strpos($getParser, "'discount_id' =>") !== false);
+
+$ticketsList = fnSlice($miniapp, 'mini_admin_tickets_list');
+checkAdminGate($miniapp, 'mini_admin_tickets_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_ticket_detail', 'GET');
+checkAdminGate($miniapp, 'mini_admin_ticket_reply', 'POST');
+checkAdminGate($miniapp, 'mini_admin_ticket_close', 'POST');
+check('2A tickets list: join user + status allow-list', strpos($ticketsList, 'LEFT JOIN user u ON u.id = m.iduser') !== false && strpos($ticketsList, "['Unseen', 'Answered', 'Pending', 'Customerresponse', 'close']") !== false);
+check('2A tickets list: escaped q covers tracking/user/text', strpos($ticketsList, 'm.Tracking LIKE :q_tracking') !== false && strpos($ticketsList, 'm.text LIKE :q_text') !== false && strpos($ticketsList, "ESCAPE '!'") !== false);
+$ticketDetail = fnSlice($miniapp, 'mini_admin_ticket_detail');
+check('2A ticket detail: explicit joined select, 404 and DTO obj', strpos($ticketDetail, 'LEFT JOIN user u ON u.id = m.iduser') !== false && strpos($ticketDetail, 'WHERE m.Tracking = :tracking LIMIT 1') !== false && strpos($ticketDetail, 'http_response_code(404)') !== false && strpos($ticketDetail, 'mini_admin_ticket_dto(') !== false);
+$ticketReply = fnSlice($miniapp, 'mini_admin_ticket_reply');
+check('2A ticket reply: guarded states', strpos($ticketReply, "'already_answered'") !== false && strpos($ticketReply, "'ticket_closed'") !== false);
+check('2A ticket reply: single status/result/time write', strpos($ticketReply, "UPDATE support_message SET status = 'Answered', result = :result, time = :time WHERE Tracking = :tracking") !== false);
+check('2A ticket reply: notifies the ticket owner with the reply keyboard', strpos($ticketReply, "sendmessage(\$ticket['iduser']") !== false && strpos($ticketReply, "'Responsesusera_'") !== false);
+$ticketClose = fnSlice($miniapp, 'mini_admin_ticket_close');
+check('2A ticket close: pinned status write', strpos($ticketClose, "UPDATE support_message SET status = 'close' WHERE Tracking = :tracking") !== false);
+check('2A GET parser: tracking key', strpos($getParser, "'tracking' =>") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

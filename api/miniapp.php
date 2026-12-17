@@ -54,6 +54,7 @@ if ($method == "GET") {
         'product_id' => isset($_GET['product_id']) && is_string($_GET['product_id']) ? $_GET['product_id'] : '',
         'giftcode_id' => isset($_GET['giftcode_id']) && is_numeric($_GET['giftcode_id']) ? (int) $_GET['giftcode_id'] : 0,
         'discount_id' => isset($_GET['discount_id']) && is_numeric($_GET['discount_id']) ? (int) $_GET['discount_id'] : 0,
+        'tracking' => isset($_GET['tracking']) && is_string($_GET['tracking']) ? $_GET['tracking'] : '',
         'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : ''
     );
 } elseif ($method == "POST") {
@@ -9663,6 +9664,259 @@ function mini_admin_discounts_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_ticket_dto(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'tracking' => (string) ($row['Tracking'] ?? ''),
+        'id_user' => (string) ($row['iduser'] ?? ''),
+        'username' => (string) ($row['username'] ?? ''),
+        'department' => (string) ($row['name_departman'] ?? ''),
+        'text' => (string) ($row['text'] ?? ''),
+        'result' => (string) ($row['result'] ?? ''),
+        'time' => (string) ($row['time'] ?? ''),
+        'status' => (string) ($row['status'] ?? ''),
+    ];
+}
+
+function mini_admin_tickets_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $q = trim(mini_scalar_str($data, 'q'));
+    $status = mini_scalar_str($data, 'status');
+    $statusOk = in_array($status, ['Unseen', 'Answered', 'Pending', 'Customerresponse', 'close'], true);
+
+    $whereSql = ' WHERE 1=1';
+    $params = [];
+    if ($q !== '') {
+        $qPattern = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+        $whereSql .= " AND (m.Tracking LIKE :q_tracking ESCAPE '!' OR m.iduser LIKE :q_user ESCAPE '!' OR u.username LIKE :q_username ESCAPE '!' OR m.text LIKE :q_text ESCAPE '!')";
+        $params[':q_tracking'] = $qPattern;
+        $params[':q_user'] = $qPattern;
+        $params[':q_username'] = $qPattern;
+        $params[':q_text'] = $qPattern;
+    }
+    if ($statusOk) {
+        $whereSql .= ' AND m.status = :status';
+        $params[':status'] = $status;
+    }
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM support_message m LEFT JOIN user u ON u.id = m.iduser{$whereSql}");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT m.id, m.Tracking, m.iduser, m.name_departman, m.text, m.result, m.time, m.status, u.username FROM support_message m LEFT JOIN user u ON u.id = m.iduser{$whereSql} ORDER BY m.time DESC LIMIT :limit OFFSET :offset");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_ticket_dto($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
+function mini_admin_ticket_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $tracking = trim(mini_scalar_str($data, 'tracking'));
+    if ($tracking === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT m.id, m.Tracking, m.iduser, m.name_departman, m.text, m.result, m.time, m.status, u.username FROM support_message m LEFT JOIN user u ON u.id = m.iduser WHERE m.Tracking = :tracking LIMIT 1');
+    $stmt->bindValue(':tracking', $tracking, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => mini_admin_ticket_dto($row),
+    ]);
+}
+
+function mini_admin_ticket_reply(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $tracking = trim(mini_scalar_str($data, 'tracking'));
+    if ($tracking === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $text = trim(mini_scalar_str($data, 'text'));
+    $textLength = function_exists('mb_strlen') ? mb_strlen($text) : strlen($text);
+    if ($text === '' || $textLength > 4096) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, Tracking, iduser, status FROM support_message WHERE Tracking = :tracking LIMIT 1');
+    $stmt->bindValue(':tracking', $tracking, PDO::PARAM_STR);
+    $stmt->execute();
+    $ticket = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($ticket)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $ticketStatus = (string) ($ticket['status'] ?? '');
+    if ($ticketStatus === 'Answered') {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'already_answered', 'obj' => []]);
+        return;
+    }
+    if ($ticketStatus === 'close') {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'ticket_closed', 'obj' => []]);
+        return;
+    }
+
+    $time = date('Y/m/d H:i:s');
+    $stmt = $pdo->prepare("UPDATE support_message SET status = 'Answered', result = :result, time = :time WHERE Tracking = :tracking");
+    $stmt->bindValue(':result', $text, PDO::PARAM_STR);
+    $stmt->bindValue(':time', $time, PDO::PARAM_STR);
+    $stmt->bindValue(':tracking', $tracking, PDO::PARAM_STR);
+    $stmt->execute();
+
+    $kb = json_encode(['inline_keyboard' => [[['text' => '↩️', 'callback_data' => 'Responsesusera_' . $tracking]]]]);
+    sendmessage($ticket['iduser'], $text, $kb, 'HTML');
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => ['tracking' => $tracking, 'status' => 'Answered'],
+    ]);
+}
+
+function mini_admin_ticket_close(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $tracking = trim(mini_scalar_str($data, 'tracking'));
+    if ($tracking === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, Tracking, iduser, status FROM support_message WHERE Tracking = :tracking LIMIT 1');
+    $stmt->bindValue(':tracking', $tracking, PDO::PARAM_STR);
+    $stmt->execute();
+    $ticket = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($ticket)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare("UPDATE support_message SET status = 'close' WHERE Tracking = :tracking");
+    $stmt->bindValue(':tracking', $tracking, PDO::PARAM_STR);
+    $stmt->execute();
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => ['tracking' => $tracking, 'status' => 'close'],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -9752,6 +10006,10 @@ match ($action) {
     'admin_discounts_create' => mini_admin_discounts_create($data, $method),
     'admin_discounts_update' => mini_admin_discounts_update($data, $method),
     'admin_discounts_delete' => mini_admin_discounts_delete($data, $method),
+    'admin_tickets_list' => mini_admin_tickets_list($data, $method),
+    'admin_ticket_detail' => mini_admin_ticket_detail($data, $method),
+    'admin_ticket_reply' => mini_admin_ticket_reply($data, $method),
+    'admin_ticket_close' => mini_admin_ticket_close($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
