@@ -731,12 +731,26 @@ check('selection still gates on time_cron', strpos($autoextendSrc2, '(time_cron 
 check('selection uses a 4-minute window (now - 240)', strpos($autoextendSrc2, '$now - 240') !== false);
 check('the old 26-minute window (now - 1600) is gone', strpos($autoextendSrc2, '$now - 1600') === false);
 check(
-    'autoextend claims the invoice with a conditional atomic update',
-    strpos($autoextendSrc2, "UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?)") !== false
+    'autoextend claims the invoice with a conditional atomic update honoring retry gate',
+    strpos($autoextendSrc2, "UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?) AND (auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= ?)") !== false
 );
 check(
-    'the claim uses the same 4-minute cutoff as selection',
-    strpos($autoextendSrc2, '$claimStmt->execute([$now, $invoice[\'id_invoice\'], $now - 240]);') !== false
+    'the claim uses the same 4-minute cutoff and honors next_retry_at',
+    strpos($autoextendSrc2, '$claimStmt->execute([$now, $invoice[\'id_invoice\'], $now - 240, $now]);') !== false
+);
+check(
+    'selection honors next_retry_at and binds :now_retry',
+    strpos($autoextendSrc2, "(auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= :now_retry)") !== false
+    && strpos($autoextendSrc2, "\$stmt->execute([':t' => \$now - 240, ':now_retry' => \$now, ':stale_claim' => \$now - PanelMigrator::CLAIM_TTL]);") !== false
+);
+$techSelBase = strpos($autoextendSrc2, "SELECT * FROM invoice WHERE auto_extend = '1'");
+$techTimeGate = strpos($autoextendSrc2, '(time_cron <= :t OR time_cron IS NULL)');
+$techRetryGate = strpos($autoextendSrc2, "(auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= :now_retry)");
+$techClaimGate = strpos($autoextendSrc2, "(migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim)");
+check(
+    'selection keeps time_cron and fresh migrate-claim guards around the retry predicate',
+    $techSelBase !== false && $techTimeGate !== false && $techRetryGate !== false && $techClaimGate !== false
+    && $techTimeGate > $techSelBase && $techRetryGate > $techTimeGate && $techClaimGate > $techRetryGate
 );
 $claimStart = strpos($autoextendSrc2, '$claimStmt->execute');
 $processStart = strpos($autoextendSrc2, 'autoExtendProcess($invoice');

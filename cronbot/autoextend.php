@@ -57,16 +57,21 @@ $throttleSeconds = AUTOEXTEND_REPORT_THROTTLE;
 // PanelMigrator::CLAIM_TTL). A claim left by a crashed migration worker
 // (SIGKILL/PHP fatal skip the engine's finally block) goes stale after the
 // TTL and the invoice becomes renewable again instead of blocked forever.
-$stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status IN ('active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume') AND (time_cron <= :t OR time_cron IS NULL) AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim) ORDER BY time_sell ASC LIMIT 50");
-$stmt->execute([':t' => $now - 240, ':stale_claim' => $now - PanelMigrator::CLAIM_TTL]);
+// Technical-retry backoff is a separate gate: auto_extend_next_retry_at = 0
+// means no episode, otherwise the row waits until that tick. time_cron keeps
+// its claim/notification-dedupe meaning and is not repurposed for backoff.
+$stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status IN ('active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume') AND (time_cron <= :t OR time_cron IS NULL) AND (auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= :now_retry) AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim) ORDER BY time_sell ASC LIMIT 50");
+$stmt->execute([':t' => $now - 240, ':now_retry' => $now, ':stale_claim' => $now - PanelMigrator::CLAIM_TTL]);
 $invoices = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 // Claim each row atomically. Setting time_cron to $now makes the row newer
 // than the 4-minute selection window, so a concurrent dispatcher's claim
-// misses and it skips the invoice instead of charging it twice.
-$claimStmt = $pdo->prepare("UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?)");
+// misses and it skips the invoice instead of charging it twice. The retry gate
+// is re-checked here too: a row rescheduled between selection and claim loses
+// the race and is skipped instead of being renewed early.
+$claimStmt = $pdo->prepare("UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?) AND (auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= ?)");
 foreach ($invoices as $invoice) {
-    $claimStmt->execute([$now, $invoice['id_invoice'], $now - 240]);
+    $claimStmt->execute([$now, $invoice['id_invoice'], $now - 240, $now]);
     if ($claimStmt->rowCount() !== 1) {
         continue;
     }

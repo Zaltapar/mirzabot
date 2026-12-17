@@ -243,7 +243,7 @@ if (is_file($pmMigratorFile)) {
 function pmNewStore(): PDO
 {
     $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    $pdo->exec("CREATE TABLE invoice (id_invoice TEXT PRIMARY KEY, id_user TEXT, username TEXT, Service_location TEXT, time_sell TEXT, name_product TEXT, price_product TEXT, Volume TEXT, Service_time TEXT, uuid TEXT, note TEXT, user_info TEXT, bottype TEXT, refral TEXT, time_cron TEXT, notifctions TEXT, Status TEXT, id_payment TEXT, payable_amount TEXT, code_product TEXT, auto_extend TEXT, migrate_state TEXT, migrate_token TEXT, migrate_target TEXT, migrate_claimed_at INTEGER)");
+    $pdo->exec("CREATE TABLE invoice (id_invoice TEXT PRIMARY KEY, id_user TEXT, username TEXT, Service_location TEXT, time_sell TEXT, name_product TEXT, price_product TEXT, Volume TEXT, Service_time TEXT, uuid TEXT, note TEXT, user_info TEXT, bottype TEXT, refral TEXT, time_cron TEXT, notifctions TEXT, Status TEXT, id_payment TEXT, payable_amount TEXT, code_product TEXT, auto_extend TEXT, auto_extend_tech_started_at INTEGER DEFAULT 0, auto_extend_next_retry_at INTEGER DEFAULT 0, migrate_state TEXT, migrate_token TEXT, migrate_target TEXT, migrate_claimed_at INTEGER)");
     $pdo->exec("CREATE TABLE marzban_panel (id INTEGER PRIMARY KEY AUTOINCREMENT, code_panel TEXT, name_panel TEXT, status TEXT, url_panel TEXT, type TEXT, inbounds TEXT, subvip TEXT, agent TEXT)");
     $pdo->exec("CREATE TABLE product (id INTEGER PRIMARY KEY AUTOINCREMENT, code_product TEXT, name_product TEXT, Location TEXT, agent TEXT, inbounds TEXT, proxies TEXT, data_limit_reset TEXT, status_product TEXT, one_buy_status TEXT)");
     $pdo->exec("CREATE TABLE service_other (id INTEGER PRIMARY KEY AUTOINCREMENT, id_user TEXT, username TEXT, value TEXT, time TEXT, price TEXT, type TEXT, status TEXT, output TEXT, id_payment TEXT)");
@@ -276,6 +276,7 @@ function pmInvoiceRow(array $overrides = []): array
         'name_product' => 'Prod One', 'price_product' => '1000', 'Volume' => '100', 'Service_time' => '30',
         'uuid' => '{"proxy":"x"}', 'user_info' => '{}', 'Status' => 'active', 'id_payment' => 'PAY1',
         'code_product' => 'PROD1', 'auto_extend' => '0', 'time_cron' => '0',
+        'auto_extend_tech_started_at' => 0, 'auto_extend_next_retry_at' => 0,
         'migrate_state' => null, 'migrate_token' => null, 'migrate_target' => null, 'migrate_claimed_at' => null,
     ], $overrides);
 }
