@@ -76,6 +76,32 @@ const HELD_RECEIPTS = [
   { id_order: HELD_REFUND_RECEIPT_ID, id_user: '7002', price: HELD_REFUND_AMOUNT, status: 'paid', method: 'variza', time: '2026/12/06 11:00:00', id_invoice: ADMIN_SERVICES[3].id_invoice },
 ]
 
+// Catalog + support fixtures (integer row ids, hex ticket trackings).
+const ADMIN_PANELS = [
+  { name: 'panel-a', code: 'PNA', status: 'active' },
+  { name: 'panel-b', code: 'PNB', status: 'disabled' },
+]
+const ADMIN_PRODUCTS = [
+  { id: 101, code: 'prd101', name: 'Starter 30GB', price: 120000, volume: 30, service_time: 30, location: 'panel-a', agent: 'f', note: '', data_limit_reset: 'no_reset', category: 'General', status: 'active', one_buy: false, limit_ip: 0, display_order: 101 },
+  { id: 102, code: 'prd102', name: 'Pro 80GB', price: 250000, volume: 80, service_time: 30, location: 'panel-b', agent: 'n', note: 'Best seller', data_limit_reset: 'no_reset', category: null, status: 'active', one_buy: true, limit_ip: 1, display_order: 102 },
+]
+const ADMIN_CATEGORIES = [
+  { id: 11, remark: 'General', display_order: 11 },
+  { id: 12, remark: 'VIP', display_order: 12 },
+]
+const ADMIN_GIFTCODES = [
+  { id: 301, code: 'GIFTSTART', price: 50000, limit_use: 10, limit_used: 2 },
+  { id: 302, code: 'NOWRUZ', price: 25000, limit_use: 5, limit_used: 0 },
+]
+const ADMIN_DISCOUNTS = [
+  { id: 401, code: 'WELCOME10', percent: 10, limit: 100, used: 3, agent: 'allusers', use_first: '0', use_user: '0', product_code: 'all', product_name: null, panel_code: '/all', panel_name: null, time: '1765000000', type: 'all' },
+  { id: 402, code: 'FESTIVE20', percent: 20, limit: 20, used: 0, agent: 'f', use_first: '1', use_user: '1', product_code: 'prd101', product_name: 'Starter 30GB', panel_code: 'PNA', panel_name: 'panel-a', time: '1765003600', type: 'buy' },
+]
+const ADMIN_TICKETS = [
+  { id: 501, tracking: '9f8e7d6c5b4a39281706f5e4d3c2b1a0', id_user: '7001', username: 'alice', department: 'Technical', text: 'My connection drops every hour', result: '', time: '1403/09/10 12:30:00', status: 'Unseen' },
+  { id: 502, tracking: '0123456789abcdef0123456789abcdef', id_user: '7002', username: 'bob', department: 'Billing', text: 'Invoice question about last payment', result: 'Checked invoice and replied.', time: '1403/09/09 08:15:00', status: 'Answered' },
+]
+
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
   alpha: { username: 'alpha', id_invoice: 'abcdef0123456789abcdef0123456789', status: 'active', expire: '1403/12/29', note: null, cached: false },
@@ -106,11 +132,28 @@ const state = {
   requests: [],
   deleteServiceRequests: [],
   deleteServiceMismatches: [],
+  panels: ADMIN_PANELS.map((row) => ({ ...row })),
+  products: ADMIN_PRODUCTS.map((row) => ({ ...row })),
+  categories: ADMIN_CATEGORIES.map((row) => ({ ...row })),
+  giftcodes: ADMIN_GIFTCODES.map((row) => ({ ...row })),
+  discounts: ADMIN_DISCOUNTS.map((row) => ({ ...row })),
+  tickets: ADMIN_TICKETS.map((row) => ({ ...row })),
+  giftcodeDeleteConflictOnce: true,
 }
 
 function ok(obj) {
   return { status: true, msg: 'Successful', obj }
 }
+
+// Destructive catalog/support mutations stay pending briefly so the smoke can
+// observe their confirm buttons disabled while the request is in flight.
+const SLOW_ACTIONS = new Set([
+  'admin_products_group_price',
+  'admin_category_delete',
+  'admin_giftcodes_delete',
+  'admin_discounts_delete',
+  'admin_ticket_close',
+])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
 function autoRenewPayload(overrides = {}) {
@@ -153,6 +196,10 @@ function adminAutoExtend(overrides = {}) {
     last_attempt_at: 1765000000,
     ...overrides,
   }
+}
+
+function nextId(items) {
+  return items.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1
 }
 
 function pageOf(items, params) {
@@ -443,6 +490,423 @@ function handleAction(action, params) {
       })
       return ok({ receipt_id: receipt.id_order, refunded: receipt.price })
     }
+
+    // --- admin catalog products ---------------------------------------------
+    case 'admin_products_list': {
+      const q = String(params.q ?? '').toLowerCase()
+      const category = String(params.category ?? '')
+      const panelName = String(params.panel_name ?? '')
+      const agent = String(params.agent ?? '')
+      if (agent && !['f', 'n', 'n2'].includes(agent)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const rows = state.products
+        .filter(
+          (product) =>
+            (!q ||
+              product.name.toLowerCase().includes(q) ||
+              product.code.toLowerCase().includes(q)) &&
+            (!category || product.category === category) &&
+            (!panelName || product.location === panelName) &&
+            (!agent || product.agent === agent),
+        )
+        .sort((a, b) => a.display_order - b.display_order || a.id - b.id)
+      return ok({ ...pageOf(rows, params).obj, panels: state.panels, categories: state.categories })
+    }
+    case 'admin_product_detail': {
+      const product = state.products.find((item) => item.id === Number(params.product_id))
+      if (!product) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      return ok({ product: { ...product }, count_invoice: 0, sum_invoice: 0 })
+    }
+    case 'admin_product_create': {
+      const name = String(params.name ?? '').trim()
+      if (!name) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      if (state.products.some((product) => product.name === name)) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_exists', obj: [] } }
+      }
+      const location = String(params.location ?? '').trim()
+      if (
+        !location ||
+        (location !== '/all' && !state.panels.some((panel) => panel.name === location))
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const agent =
+        params.agent === undefined || params.agent === '' ? 'f' : String(params.agent)
+      if (!['f', 'n', 'n2'].includes(agent)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const price = Number(params.price ?? 0)
+      const volume = Number(params.volume ?? 0)
+      const serviceTime = Number(params.service_time ?? 0)
+      if (
+        !Number.isFinite(price) ||
+        !Number.isFinite(volume) ||
+        !Number.isFinite(serviceTime) ||
+        price < 0 ||
+        volume < 0 ||
+        serviceTime < 0
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const category = String(params.category ?? '').trim()
+      if (category && !state.categories.some((item) => item.remark === category)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const id = nextId(state.products)
+      state.products.push({
+        id,
+        code: `prd${id}`,
+        name,
+        price,
+        volume,
+        service_time: serviceTime,
+        location,
+        agent,
+        note: String(params.note ?? ''),
+        data_limit_reset: String(params.data_limit_reset ?? 'no_reset'),
+        category: category || null,
+        status: 'active',
+        one_buy: false,
+        limit_ip: 0,
+        display_order: id,
+      })
+      return ok({ id })
+    }
+    case 'admin_product_toggle': {
+      const product = state.products.find((item) => item.id === Number(params.product_id))
+      if (!product) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (params.field !== 'sale' && params.field !== 'first_purchase') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const enabled = params.enabled === true
+      let value
+      if (params.field === 'sale') {
+        value = enabled ? 'active' : 'disable'
+        product.status = value
+      } else {
+        value = enabled ? '1' : '0'
+        product.one_buy = enabled
+      }
+      return ok({ field: params.field, value })
+    }
+    case 'admin_products_group_price': {
+      const panelName = String(params.panel_name ?? '')
+      if (!state.panels.some((panel) => panel.name === panelName)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const agent = String(params.agent ?? '')
+      if (!['f', 'n', 'n2'].includes(agent)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const direction = String(params.direction ?? '')
+      if (direction !== 'increase' && direction !== 'decrease') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const mode =
+        params.mode === undefined || params.mode === '' ? 'static' : String(params.mode)
+      if (mode !== 'static' && mode !== 'percent') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (direction === 'decrease' && mode === 'percent') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const amount = Number(params.amount)
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const affected = state.products.filter(
+        (product) => product.location === panelName && product.agent === agent,
+      )
+      if (affected.length === 0) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      for (const product of affected) {
+        if (mode === 'percent') {
+          product.price = Math.round((product.price * (100 + amount)) / 100)
+        } else if (direction === 'increase') {
+          product.price = Math.round(product.price + amount)
+        } else {
+          product.price = Math.round(product.price - amount)
+        }
+      }
+      return ok({ affected: affected.length })
+    }
+
+    // --- admin catalog categories -------------------------------------------
+    case 'admin_categories_list': {
+      const q = String(params.q ?? '').toLowerCase()
+      const rows = state.categories
+        .filter((category) => !q || category.remark.toLowerCase().includes(q))
+        .sort((a, b) => a.display_order - b.display_order || a.id - b.id)
+      return pageOf(rows, params)
+    }
+    case 'admin_category_create': {
+      const remark = String(params.remark ?? '').trim()
+      if (!remark) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      if (state.categories.some((category) => category.remark === remark)) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_exists', obj: [] } }
+      }
+      const id = nextId(state.categories)
+      state.categories.push({ id, remark, display_order: id })
+      return ok({ id })
+    }
+    case 'admin_category_update': {
+      const categoryId = Number(params.category_id)
+      const category = state.categories.find((item) => item.id === categoryId)
+      if (!category) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const remark = String(params.remark ?? '').trim()
+      if (!remark) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      if (
+        state.categories.some((item) => item.id !== categoryId && item.remark === remark)
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_exists', obj: [] } }
+      }
+      const oldRemark = category.remark
+      category.remark = remark
+      for (const product of state.products) {
+        if (product.category === oldRemark) product.category = remark
+      }
+      return ok({ remark })
+    }
+    case 'admin_category_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const categoryId = Number(params.category_id)
+      const index = state.categories.findIndex((item) => item.id === categoryId)
+      if (index === -1) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const remark = state.categories[index].remark
+      if (state.products.some((product) => product.category === remark)) {
+        return {
+          __httpStatus: 409,
+          body: { status: false, msg: 'category_in_use', obj: [] },
+        }
+      }
+      state.categories.splice(index, 1)
+      return ok({ deleted: true })
+    }
+
+    // --- admin catalog gift codes -------------------------------------------
+    case 'admin_giftcodes_list': {
+      const q = String(params.q ?? '').toLowerCase()
+      const rows = state.giftcodes
+        .filter((giftcode) => !q || giftcode.code.toLowerCase().includes(q))
+        .sort((a, b) => a.id - b.id)
+      return pageOf(rows, params)
+    }
+    case 'admin_giftcodes_detail': {
+      const giftcode = state.giftcodes.find((item) => item.id === Number(params.giftcode_id))
+      if (!giftcode) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      return ok({ ...giftcode })
+    }
+    case 'admin_giftcodes_create': {
+      const code = String(params.code ?? '').trim()
+      if (!/^[A-Za-z0-9]{1,64}$/.test(code)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (
+        state.giftcodes.some((giftcode) => giftcode.code === code) ||
+        state.discounts.some((discount) => discount.code === code)
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'code_exists', obj: [] } }
+      }
+      const price = Number(params.price ?? 0)
+      const limitUse = Number(params.limit_use ?? 0)
+      if (!Number.isFinite(price) || !Number.isFinite(limitUse) || price < 0 || limitUse < 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const id = nextId(state.giftcodes)
+      state.giftcodes.push({ id, code, price, limit_use: limitUse, limit_used: 0 })
+      return ok({ id })
+    }
+    case 'admin_giftcodes_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      if (state.giftcodeDeleteConflictOnce) {
+        state.giftcodeDeleteConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'conflict', obj: [] } }
+      }
+      const giftcodeId = Number(params.giftcode_id)
+      const index = state.giftcodes.findIndex((item) => item.id === giftcodeId)
+      if (index === -1) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      state.giftcodes.splice(index, 1)
+      return ok({ deleted: true })
+    }
+
+    // --- admin catalog discounts --------------------------------------------
+    case 'admin_discounts_list': {
+      const q = String(params.q ?? '').toLowerCase()
+      const rows = state.discounts
+        .filter((discount) => !q || discount.code.toLowerCase().includes(q))
+        .sort((a, b) => a.id - b.id)
+      return ok({
+        ...pageOf(rows, params).obj,
+        products: state.products.map((product) => ({ code: product.code, name: product.name })),
+        panels: state.panels,
+      })
+    }
+    case 'admin_discounts_detail': {
+      const discount = state.discounts.find((item) => item.id === Number(params.discount_id))
+      if (!discount) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      return ok({ ...discount })
+    }
+    case 'admin_discounts_create': {
+      const code = String(params.code ?? '').trim()
+      if (!/^[A-Za-z0-9]{1,64}$/.test(code)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (
+        state.discounts.some((discount) => discount.code === code) ||
+        state.giftcodes.some((giftcode) => giftcode.code === code)
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'code_exists', obj: [] } }
+      }
+      const percent = Number(params.percent)
+      if (!Number.isInteger(percent) || percent < 1 || percent > 100) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const limit = Number(params.limit_use ?? 0)
+      if (!Number.isFinite(limit) || limit < 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const agent =
+        params.agent === undefined || params.agent === '' ? 'allusers' : String(params.agent)
+      if (!['f', 'n', 'n2', 'allusers'].includes(agent)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const useFirst =
+        params.use_first === undefined || params.use_first === '' ? '0' : String(params.use_first)
+      if (useFirst !== '0' && useFirst !== '1') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const useUser = Number(params.use_user ?? 0)
+      if (!Number.isFinite(useUser) || useUser < 0 || (limit > 0 && useUser > limit)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const productCode =
+        params.product_code === undefined || params.product_code === ''
+          ? 'all'
+          : String(params.product_code)
+      if (productCode !== 'all' && !state.products.some((item) => item.code === productCode)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const panelCode =
+        params.panel_code === undefined || params.panel_code === ''
+          ? '/all'
+          : String(params.panel_code)
+      if (panelCode !== '/all' && !state.panels.some((item) => item.code === panelCode)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const hours = Number(params.hours ?? 0)
+      if (!Number.isFinite(hours) || hours < 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const type =
+        params.type === undefined || params.type === '' ? 'all' : String(params.type)
+      if (!['buy', 'extend', 'all'].includes(type)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const product =
+        productCode === 'all'
+          ? null
+          : state.products.find((item) => item.code === productCode)
+      const panel =
+        panelCode === '/all' ? null : state.panels.find((item) => item.code === panelCode)
+      const id = nextId(state.discounts)
+      state.discounts.push({
+        id,
+        code,
+        percent,
+        limit,
+        used: 0,
+        agent,
+        use_first: useFirst,
+        use_user: String(useUser),
+        product_code: productCode,
+        product_name: product ? product.name : null,
+        panel_code: panelCode,
+        panel_name: panel ? panel.name : null,
+        time: hours === 0 ? '0' : String(1765000000 + hours * 3600),
+        type,
+      })
+      return ok({ id })
+    }
+    case 'admin_discounts_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const discountId = Number(params.discount_id)
+      const index = state.discounts.findIndex((item) => item.id === discountId)
+      if (index === -1) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      state.discounts.splice(index, 1)
+      return ok({ deleted: true })
+    }
+
+    // --- admin support tickets ----------------------------------------------
+    case 'admin_tickets_list': {
+      const q = String(params.q ?? '').trim().toLowerCase()
+      const statusRaw = String(params.status ?? '')
+      const status = ['Unseen', 'Answered', 'Pending', 'Customerresponse', 'close'].includes(
+        statusRaw,
+      )
+        ? statusRaw
+        : ''
+      const rows = state.tickets
+        .filter(
+          (ticket) =>
+            (!q ||
+              ticket.tracking.toLowerCase().includes(q) ||
+              ticket.id_user.toLowerCase().includes(q) ||
+              ticket.username.toLowerCase().includes(q) ||
+              ticket.text.toLowerCase().includes(q)) &&
+            (!status || ticket.status === status),
+        )
+        .sort((a, b) => b.time.localeCompare(a.time))
+      return pageOf(rows, params)
+    }
+    case 'admin_ticket_detail': {
+      const ticket = state.tickets.find((item) => item.tracking === String(params.tracking ?? ''))
+      if (!ticket) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      return ok({ ...ticket })
+    }
+    case 'admin_ticket_reply': {
+      const tracking = String(params.tracking ?? '').trim()
+      const text = String(params.text ?? '').trim()
+      if (!tracking || !text || text.length > 4096) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const ticket = state.tickets.find((item) => item.tracking === tracking)
+      if (!ticket) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (ticket.status === 'Answered') {
+        return { __httpStatus: 409, body: { status: false, msg: 'already_answered', obj: [] } }
+      }
+      if (ticket.status === 'close') {
+        return { __httpStatus: 409, body: { status: false, msg: 'ticket_closed', obj: [] } }
+      }
+      ticket.status = 'Answered'
+      ticket.result = text
+      ticket.time = '1403/10/01 09:00:00'
+      return ok({ tracking, status: 'Answered' })
+    }
+    case 'admin_ticket_close': {
+      const tracking = String(params.tracking ?? '').trim()
+      if (!tracking) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      const ticket = state.tickets.find((item) => item.tracking === tracking)
+      if (!ticket) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      ticket.status = 'close'
+      return ok({ tracking, status: 'close' })
+    }
     default:
       return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
   }
@@ -654,8 +1118,9 @@ async function run() {
           params,
           idempotencyKey: request.headers()['idempotency-key'] ?? null,
         })
-        // Slow hard-delete so the pending/disabled confirm state is observable.
+        // Slow destructive mutations so pending/disabled confirm states are observable.
         if (action === 'admin_service_hard_delete') await delay(900)
+        else if (SLOW_ACTIONS.has(action)) await delay(600)
         const result = handleAction(action, params)
         if (result && typeof result === 'object' && '__httpStatus' in result) {
           return route.fulfill({ status: result.__httpStatus, json: result.body })
@@ -690,6 +1155,14 @@ async function run() {
     const successToast = async (page) => {
       // Sonner keeps earlier toasts mounted briefly, so match any of them.
       await page.getByText('Operation complete', { exact: true }).first().waitFor()
+    }
+    const assertDisabledWhilePending = async (locator, message) => {
+      let sawDisabled = false
+      for (let attempt = 0; attempt < 25 && !sawDisabled; attempt += 1) {
+        sawDisabled = await locator.isDisabled().catch(() => false)
+        if (!sawDisabled) await delay(50)
+      }
+      assert.ok(sawDisabled, message)
     }
 
     // ------------------------------------------------------------------
@@ -1098,6 +1571,360 @@ async function run() {
       assert.equal(state.refundHeldRequests[0].amount, HELD_REFUND_AMOUNT, 'held refund must credit the receipt price exactly once (claim)')
       await snap(en, 'task-21-admin-held-refund')
     })
+    const openAdminTab = async (name) => {
+      await en.goto(`${BASE_URL}/admin`)
+      const tab = en.getByRole('tab', { name, exact: true })
+      await tab.waitFor()
+      await tab.click()
+    }
+
+    // ------------------------------------------------------------------
+    // Catalog: products list -> create -> sale toggle -> group price
+    // ------------------------------------------------------------------
+    await step('catalog products list, create, sale toggle and group price flow', async () => {
+      await openAdminTab('Catalog')
+      const products = en.locator('[data-testid="admin-products"]')
+      const starterRow = products.locator('[data-testid="admin-product-row"]', { hasText: 'Starter 30GB' })
+      await starterRow.waitFor({ timeout: 15_000 })
+      assert.ok(
+        state.requests.some((request) => request.action === 'admin_products_list' && request.method === 'GET'),
+        'admin_products_list GET not called',
+      )
+      await snap(en, 'task-11-admin-catalog-products')
+
+      await products.locator('[data-testid="admin-products-create"]').click()
+      await en.locator('#admin-product-name').waitFor()
+      await en.locator('#admin-product-name').fill('Smoke Fiber 50GB')
+      await en.locator('#admin-product-price').fill('150000')
+      await en.locator('#admin-product-volume').fill('50')
+      await en.locator('#admin-product-service-time').fill('45')
+      assert.equal(await en.locator('#admin-product-location').inputValue(), 'panel-a')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await products
+        .locator('[data-testid="admin-product-row"]', { hasText: 'Smoke Fiber 50GB' })
+        .waitFor({ timeout: 10_000 })
+      const create = state.requests.find((request) => request.action === 'admin_product_create')
+      assert.ok(create, 'admin_product_create not called')
+      assert.equal(create.method, 'POST')
+      assert.equal(create.params.name, 'Smoke Fiber 50GB')
+      assert.equal(Number(create.params.price), 150000)
+      assert.equal(Number(create.params.volume), 50)
+      assert.equal(Number(create.params.service_time), 45)
+      assert.equal(create.params.location, 'panel-a')
+      assert.equal(create.params.agent, 'f')
+
+      await starterRow.getByRole('button', { name: 'Disable sale', exact: true }).click()
+      await successToast(en)
+      await starterRow.getByRole('button', { name: 'Enable sale', exact: true }).waitFor({ timeout: 10_000 })
+      const toggle = state.requests.find((request) => request.action === 'admin_product_toggle')
+      assert.ok(toggle, 'admin_product_toggle not called')
+      assert.equal(toggle.method, 'POST')
+      assert.equal(Number(toggle.params.product_id), 101)
+      assert.equal(toggle.params.field, 'sale')
+      assert.equal(toggle.params.enabled, false)
+
+      await products.locator('[data-testid="admin-products-group-price"]').click()
+      await en.locator('#admin-group-panel').waitFor()
+      await en.locator('#admin-group-panel').selectOption('panel-a')
+      await en.locator('#admin-group-agent').selectOption('f')
+      await en.locator('#admin-group-direction').selectOption('increase')
+      await en.locator('#admin-group-mode').selectOption('percent')
+      await en.locator('#admin-group-amount').fill('15')
+      await topDialog(en).getByRole('button', { name: 'Apply price change', exact: true }).click()
+      const groupDialog = topDialog(en)
+      await groupDialog.getByText('15 (Percent)', { exact: false }).waitFor()
+      const groupConfirm = groupDialog.getByRole('button', { name: 'Apply price change', exact: true })
+      await groupConfirm.click()
+      await assertDisabledWhilePending(groupConfirm, 'group-price confirm must be disabled while pending')
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await starterRow.getByText('138,000', { exact: false }).first().waitFor({ timeout: 10_000 })
+      const groupCall = state.requests.find((request) => request.action === 'admin_products_group_price')
+      assert.ok(groupCall, 'admin_products_group_price not called')
+      assert.equal(groupCall.method, 'POST')
+      assert.equal(groupCall.params.panel_name, 'panel-a')
+      assert.equal(groupCall.params.agent, 'f')
+      assert.equal(groupCall.params.direction, 'increase')
+      assert.equal(groupCall.params.mode, 'percent')
+      assert.equal(Number(groupCall.params.amount), 15)
+      assert.ok(
+        typeof groupCall.params.idempotency_key === 'string' && groupCall.params.idempotency_key.trim(),
+        'group price must send a non-empty string idempotency_key',
+      )
+    })
+
+    // ------------------------------------------------------------------
+    // Catalog: categories rename + in-use delete refusal
+    // ------------------------------------------------------------------
+    await step('catalog category rename fans out and in-use delete shows the 409 error', async () => {
+      await openAdminTab('Catalog')
+      const categories = en.locator('[data-testid="admin-categories"]')
+      const categoryRow = categories.locator('[data-testid="admin-category-row"]', { hasText: 'General' })
+      await categoryRow.waitFor({ timeout: 15_000 })
+      await categoryRow.getByRole('button', { name: 'Edit', exact: true }).click()
+      await en.locator('#admin-category-remark').waitFor()
+      assert.equal(await en.locator('#admin-category-remark').inputValue(), 'General')
+      await en.locator('#admin-category-remark').fill('General Plus')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const renamedRow = categories.locator('[data-testid="admin-category-row"]', {
+        hasText: 'General Plus',
+      })
+      await renamedRow.waitFor({ timeout: 10_000 })
+      const update = state.requests.find((request) => request.action === 'admin_category_update')
+      assert.ok(update, 'admin_category_update not called')
+      assert.equal(update.method, 'POST')
+      assert.equal(Number(update.params.category_id), 11)
+      assert.equal(update.params.remark, 'General Plus')
+
+      await renamedRow.getByRole('button', { name: 'Delete', exact: true }).click()
+      const deleteDialog = topDialog(en)
+      await deleteDialog.getByText('General Plus', { exact: false }).waitFor()
+      const categoryDelete = deleteDialog.getByRole('button', { name: 'Delete', exact: true })
+      await categoryDelete.click()
+      await assertDisabledWhilePending(
+        categoryDelete,
+        'category delete confirm must be disabled while pending',
+      )
+      await deleteDialog
+        .getByText('This category is still used by products and cannot be deleted.', { exact: true })
+        .waitFor()
+      assert.equal(await dialogCount(en), 1, 'category delete confirm must stay open after 409')
+      const deleteCall = state.requests.find((request) => request.action === 'admin_category_delete')
+      assert.ok(deleteCall, 'admin_category_delete not called')
+      assert.equal(deleteCall.method, 'POST')
+      assert.equal(Number(deleteCall.params.category_id), 11)
+      assert.ok(
+        typeof deleteCall.params.idempotency_key === 'string' && deleteCall.params.idempotency_key.trim(),
+        'category delete must send a non-empty string idempotency_key',
+      )
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
+    })
+
+    // ------------------------------------------------------------------
+    // Catalog: gift codes create, keyed 409 retry delete with same key
+    // ------------------------------------------------------------------
+    await step('catalog gift code create and keyed delete retry reuses the same key after 409', async () => {
+      await openAdminTab('Catalog')
+      const giftcodes = en.locator('[data-testid="admin-giftcodes"]')
+      await giftcodes
+        .locator('[data-testid="admin-giftcode-row"]', { hasText: 'GIFTSTART' })
+        .waitFor({ timeout: 15_000 })
+      await giftcodes.locator('[data-testid="admin-giftcodes-create"]').click()
+      await en.locator('#admin-giftcode-code').waitFor()
+      await en.locator('#admin-giftcode-code').fill('SMOKEGIFT')
+      await en.locator('#admin-giftcode-price').fill('50000')
+      await en.locator('#admin-giftcode-limit').fill('5')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const newGiftRow = giftcodes.locator('[data-testid="admin-giftcode-row"]', { hasText: 'SMOKEGIFT' })
+      await newGiftRow.waitFor({ timeout: 10_000 })
+      const create = state.requests.find((request) => request.action === 'admin_giftcodes_create')
+      assert.ok(create, 'admin_giftcodes_create not called')
+      assert.equal(create.method, 'POST')
+      assert.equal(create.params.code, 'SMOKEGIFT')
+      assert.equal(Number(create.params.price), 50000)
+      assert.equal(Number(create.params.limit_use), 5)
+
+      await newGiftRow.locator('button').first().click()
+      const detail = en.locator('[data-testid="admin-giftcode-detail"]')
+      await detail.waitFor()
+      assert.ok(
+        state.requests.some(
+          (request) =>
+            request.action === 'admin_giftcodes_detail' &&
+            request.method === 'GET' &&
+            Number(request.params.giftcode_id) === 303,
+        ),
+        'admin_giftcodes_detail GET not called for the created id',
+      )
+      await detail.getByRole('button', { name: 'Delete gift code', exact: true }).click()
+      const confirmDialog = topDialog(en)
+      await confirmDialog.getByText('SMOKEGIFT', { exact: false }).waitFor()
+      const deleteButton = confirmDialog.getByRole('button', { name: 'Delete', exact: true })
+      await deleteButton.click()
+      await assertDisabledWhilePending(
+        deleteButton,
+        'gift-code delete confirm must be disabled while pending',
+      )
+      await en.getByText('conflict', { exact: true }).first().waitFor()
+      assert.equal(await dialogCount(en), 2, 'gift-code detail and confirm must stay open after 409')
+      assert.equal(
+        await deleteButton.isDisabled(),
+        false,
+        'gift-code delete confirm must re-enable after the 409 for retry',
+      )
+      await deleteButton.click()
+      await assertDisabledWhilePending(
+        deleteButton,
+        'gift-code delete retry confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await newGiftRow.waitFor({ state: 'detached' })
+      const deletes = state.requests.filter((request) => request.action === 'admin_giftcodes_delete')
+      assert.equal(deletes.length, 2, 'expected exactly two gift-code delete attempts')
+      assert.ok(deletes.every((request) => request.method === 'POST'))
+      assert.ok(deletes.every((request) => Number(request.params.giftcode_id) === 303))
+      assert.ok(
+        typeof deletes[0].params.idempotency_key === 'string' &&
+          deletes[0].params.idempotency_key.trim(),
+        'gift-code delete must send a non-empty string idempotency_key',
+      )
+      assert.equal(
+        deletes[1].params.idempotency_key,
+        deletes[0].params.idempotency_key,
+        'retry after 409 must reuse the same idempotency_key',
+      )
+    })
+
+    // ------------------------------------------------------------------
+    // Catalog: discount codes create/delete
+    // ------------------------------------------------------------------
+    await step('catalog discount code create and delete flow', async () => {
+      await openAdminTab('Catalog')
+      const discounts = en.locator('[data-testid="admin-discounts"]')
+      await discounts
+        .locator('[data-testid="admin-discount-row"]', { hasText: 'WELCOME10' })
+        .waitFor({ timeout: 15_000 })
+      await discounts.locator('[data-testid="admin-discounts-create"]').click()
+      await en.locator('#admin-discount-code').waitFor()
+      await en.locator('#admin-discount-code').fill('SMOKE20')
+      await en.locator('#admin-discount-percent').fill('20')
+      await en.locator('#admin-discount-limit').fill('10')
+      await en.locator('#admin-discount-agent').selectOption('f')
+      await en.locator('#admin-discount-use-first').selectOption('0')
+      await en.locator('#admin-discount-use-user').fill('2')
+      await en.locator('#admin-discount-product').fill('all')
+      await en.locator('#admin-discount-panel').fill('/all')
+      await en.locator('#admin-discount-hours').fill('24')
+      await en.locator('#admin-discount-type').selectOption('all')
+      await topDialog(en).getByRole('button', { name: 'Save', exact: true }).click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const newDiscountRow = discounts.locator('[data-testid="admin-discount-row"]', {
+        hasText: 'SMOKE20',
+      })
+      await newDiscountRow.waitFor({ timeout: 10_000 })
+      const create = state.requests.find((request) => request.action === 'admin_discounts_create')
+      assert.ok(create, 'admin_discounts_create not called')
+      assert.equal(create.method, 'POST')
+      assert.equal(create.params.code, 'SMOKE20')
+      assert.equal(Number(create.params.percent), 20)
+      assert.equal(Number(create.params.limit_use), 10)
+      assert.equal(create.params.agent, 'f')
+      assert.equal(create.params.use_first, '0')
+      assert.equal(Number(create.params.use_user), 2)
+      assert.equal(create.params.product_code, 'all')
+      assert.equal(create.params.panel_code, '/all')
+      assert.equal(Number(create.params.hours), 24)
+      assert.equal(create.params.type, 'all')
+
+      await newDiscountRow.locator('button').first().click()
+      const detail = en.locator('[data-testid="admin-discount-detail"]')
+      await detail.waitFor()
+      assert.ok(
+        state.requests.some(
+          (request) =>
+            request.action === 'admin_discounts_detail' &&
+            request.method === 'GET' &&
+            Number(request.params.discount_id) === 403,
+        ),
+        'admin_discounts_detail GET not called for the created id',
+      )
+      await detail.getByRole('button', { name: 'Delete discount code', exact: true }).click()
+      const confirmDialog = topDialog(en)
+      await confirmDialog.getByText('SMOKE20', { exact: false }).waitFor()
+      const deleteButton = confirmDialog.getByRole('button', { name: 'Delete', exact: true })
+      await deleteButton.click()
+      await assertDisabledWhilePending(
+        deleteButton,
+        'discount delete confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await newDiscountRow.waitFor({ state: 'detached' })
+      const deleteCall = state.requests.find((request) => request.action === 'admin_discounts_delete')
+      assert.ok(deleteCall, 'admin_discounts_delete not called')
+      assert.equal(deleteCall.method, 'POST')
+      assert.equal(Number(deleteCall.params.discount_id), 403)
+      assert.ok(
+        typeof deleteCall.params.idempotency_key === 'string' && deleteCall.params.idempotency_key.trim(),
+        'discount delete must send a non-empty string idempotency_key',
+      )
+    })
+
+    // ------------------------------------------------------------------
+    // Support: ticket list -> detail -> reply -> close confirm
+    // ------------------------------------------------------------------
+    await step('support ticket list, detail, reply and close confirm flow', async () => {
+      await openAdminTab('Support')
+      const tickets = en.locator('[data-testid="admin-tickets"]')
+      const tracking = '9f8e7d6c5b4a39281706f5e4d3c2b1a0'
+      const ticketRow = tickets.locator('[data-testid="admin-ticket-row"]', { hasText: tracking })
+      await ticketRow.waitFor({ timeout: 15_000 })
+      assert.ok(
+        state.requests.some((request) => request.action === 'admin_tickets_list' && request.method === 'GET'),
+        'admin_tickets_list GET not called',
+      )
+      await snap(en, 'task-11-admin-support')
+
+      await ticketRow.locator('button').first().click()
+      const detail = en.locator('[data-testid="admin-ticket-detail"]')
+      await detail.waitFor()
+      await detail.getByText('My connection drops every hour', { exact: true }).waitFor()
+      assert.ok(
+        state.requests.some(
+          (request) =>
+            request.action === 'admin_ticket_detail' &&
+            request.method === 'GET' &&
+            request.params.tracking === tracking,
+        ),
+        'admin_ticket_detail GET not called with the hex tracking token',
+      )
+      const replyText = 'We reset your route; please retry.'
+      await en.locator('#admin-ticket-reply').fill(replyText)
+      await detail.getByRole('button', { name: 'Send reply', exact: true }).click()
+      await successToast(en)
+      await detail.getByText('Answered', { exact: true }).waitFor({ timeout: 10_000 })
+      await detail.getByText(replyText, { exact: true }).waitFor()
+      const reply = state.requests.find((request) => request.action === 'admin_ticket_reply')
+      assert.ok(reply, 'admin_ticket_reply not called')
+      assert.equal(reply.method, 'POST')
+      assert.equal(reply.params.tracking, tracking)
+      assert.equal(reply.params.text, replyText)
+
+      await detail.getByRole('button', { name: 'Close ticket', exact: true }).click()
+      const closeDialog = topDialog(en)
+      await closeDialog
+        .getByText(
+          'This ticket will be closed and the customer will not be able to reply in it. This cannot be undone.',
+          { exact: false },
+        )
+        .waitFor()
+      const closeButton = closeDialog.getByRole('button', { name: 'Close ticket', exact: true })
+      await closeButton.click()
+      await assertDisabledWhilePending(
+        closeButton,
+        'close-ticket confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 1)
+      await detail.getByText('Closed', { exact: true }).waitFor({ timeout: 10_000 })
+      const close = state.requests.find((request) => request.action === 'admin_ticket_close')
+      assert.ok(close, 'admin_ticket_close not called')
+      assert.equal(close.method, 'POST')
+      assert.equal(close.params.tracking, tracking)
+      await snap(en, 'task-11-admin-support-closed')
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
+    })
+
     await enContext.close()
 
     // ------------------------------------------------------------------
