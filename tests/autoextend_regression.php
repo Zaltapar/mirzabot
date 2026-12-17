@@ -1017,6 +1017,39 @@ check(
     && strpos($autoextendSrc2, 'AUTOEXTEND_ATTEMPT_WINDOW') !== false
 );
 
+$techSchemaSrc = (string) file_get_contents(__DIR__ . '/../db/tables/invoice.php');
+check(
+    'invoice schema declares tech started column default 0',
+    strpos($techSchemaSrc, "['auto_extend_tech_started_at', '0', 'INT NOT NULL DEFAULT 0']") !== false
+);
+check(
+    'invoice schema declares next retry column default 0',
+    strpos($techSchemaSrc, "['auto_extend_next_retry_at', '0', 'INT NOT NULL DEFAULT 0']") !== false
+);
+$techMigrationPath = __DIR__ . '/../db/migrations/030_invoice_auto_extend_tech_retry.php';
+$techMigrationSrc = is_file($techMigrationPath) ? (string) file_get_contents($techMigrationPath) : '';
+check('migration 030 exists', $techMigrationSrc !== '');
+check(
+    'migration 030 closure signature + tableExists guard',
+    strpos($techMigrationSrc, 'return static function (PDO $pdo, Schema $schema): void') !== false
+    && strpos($techMigrationSrc, "\$schema->tableExists('invoice')") !== false
+);
+check(
+    'migration 030 has guarded idempotent ADD COLUMN for both tech columns',
+    strpos($techMigrationSrc, 'auto_extend_tech_started_at') !== false
+    && strpos($techMigrationSrc, 'auto_extend_next_retry_at') !== false
+    && strpos($techMigrationSrc, "\$schema->hasColumn('invoice', \$column)") !== false
+    && substr_count($techMigrationSrc, 'ALTER TABLE `invoice` ADD COLUMN') === 1
+    && strpos($techMigrationSrc, '`$column` INT NOT NULL DEFAULT 0') !== false
+    && strpos($techMigrationSrc, '[db:migration:invoice_auto_extend_tech_retry:$scope]') !== false
+);
+$ciWorkflowSrc = (string) file_get_contents(__DIR__ . '/../.github/workflows/ci.yml');
+check(
+    'CI schema health asserts both technical retry columns',
+    strpos($ciWorkflowSrc, '"auto_extend_tech_started_at"') !== false
+    && strpos($ciWorkflowSrc, '"auto_extend_next_retry_at"') !== false
+);
+
 // #14: a successful manual renewal clears the auto-renew retry episode.
 $resetHelperAt = strpos($functionSrc, 'function resetAutoExtendRetryBudget');
 $resetHelper = $resetHelperAt === false ? '' : substr($functionSrc, $resetHelperAt, 1400);
