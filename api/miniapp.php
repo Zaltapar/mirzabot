@@ -11012,6 +11012,239 @@ function mini_admin_app_button_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_channel_dto(array $row): array
+{
+    return [
+        'remark' => (string) ($row['remark'] ?? ''),
+        'link' => (string) ($row['link'] ?? ''),
+        'linkjoin' => (string) ($row['linkjoin'] ?? ''),
+    ];
+}
+
+function mini_admin_channels_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT remark, link, linkjoin FROM channels ORDER BY remark, link');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_channel_dto($row);
+    }
+
+    $stmt = $pdo->prepare('SELECT Channel_Report FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $reportChannel = (string) ($row['Channel_Report'] ?? '');
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'report_channel' => $reportChannel,
+        ],
+    ]);
+}
+
+function mini_admin_channel_create(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $link = trim(mini_scalar_str($data, 'link'));
+    $remark = trim(mini_scalar_str($data, 'remark'));
+    $linkjoin = trim(mini_scalar_str($data, 'linkjoin'));
+    if ($link === '' || mb_strlen($link) > 200 || $remark === '' || mb_strlen($remark) > 200 || $linkjoin === '' || mb_strlen($linkjoin) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $scheme = parse_url($linkjoin, PHP_URL_SCHEME);
+    if (!filter_var($linkjoin, FILTER_VALIDATE_URL) || !in_array($scheme, ['http', 'https'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM channels WHERE link = :link');
+    $stmt->bindValue(':link', $link, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() !== 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'channel_exists', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('INSERT INTO channels (link, remark, linkjoin) VALUES (:link, :remark, :linkjoin)');
+    $stmt->bindValue(':link', $link, PDO::PARAM_STR);
+    $stmt->bindValue(':remark', $remark, PDO::PARAM_STR);
+    $stmt->bindValue(':linkjoin', $linkjoin, PDO::PARAM_STR);
+    $stmt->execute();
+    clearSelectCache('channels');
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['link' => $link]]);
+}
+
+function mini_admin_channel_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_channel_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $link = trim(mini_scalar_str($data, 'link'));
+    if ($link === '' || mb_strlen($link) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT link FROM channels WHERE link = :link LIMIT 1');
+    $stmt->bindValue(':link', $link, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('DELETE FROM channels WHERE link = :link');
+    $stmt->bindValue(':link', $link, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() < 1) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('channels');
+    logApiRequest($headers, ['link' => $link, 'actor_id' => $actorId], 'admin_channel_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_channel_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+function mini_admin_report_channel_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $channelId = trim(mini_scalar_str($data, 'channel_id'));
+    if (preg_match('/^-?\d{1,20}$/', $channelId) !== 1 || $channelId === '0') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT Channel_Report FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $current = (string) ($row['Channel_Report'] ?? '');
+
+    $adminLang = (string) ($ctx['user']['lang'] ?? 'fa');
+    if (!in_array($adminLang, ['fa', 'en', 'ru', 'zh'], true)) { $adminLang = 'fa'; }
+    $textbotlang = require __DIR__ . '/../lang/' . $adminLang . '.php';
+    if (function_exists('bottext_apply_overrides')) { bottext_apply_overrides($textbotlang, $adminLang); }
+
+    if ($channelId !== $current) {
+        $stmt = $pdo->prepare("UPDATE topicid SET idreport = '0'");
+        $stmt->execute();
+    }
+    if (!syncReportTopics($channelId, $textbotlang)) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'report_channel_failed', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('UPDATE setting SET Channel_Report = :channel_report');
+    $stmt->bindValue(':channel_report', $channelId, PDO::PARAM_STR);
+    $stmt->execute();
+    clearSelectCache('setting');
+    clearSelectCache('topicid');
+    logApiRequest($headers, ['channel_id' => $channelId, 'actor_id' => $actorId], 'admin_report_channel_set');
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => ['channel_id' => $channelId, 'topics_synced' => true],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -11118,6 +11351,10 @@ match ($action) {
     'admin_app_button_create' => mini_admin_app_button_create($data, $method),
     'admin_app_button_update' => mini_admin_app_button_update($data, $method),
     'admin_app_button_delete' => mini_admin_app_button_delete($data, $method),
+    'admin_channels_list' => mini_admin_channels_list($data, $method),
+    'admin_channel_create' => mini_admin_channel_create($data, $method),
+    'admin_channel_delete' => mini_admin_channel_delete($data, $method),
+    'admin_report_channel_set' => mini_admin_report_channel_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
