@@ -4803,7 +4803,7 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 68 authed / 75 token-less', strpos($browserSrc2, 'all 68 authed actions') !== false && strpos($browserSrc2, 'all 75 actions') !== false);
+check('2A browser count labels refreshed to 74 authed / 81 token-less', strpos($browserSrc2, 'all 74 authed actions') !== false && strpos($browserSrc2, 'all 81 actions') !== false);
 
 // --- Phase 2B: settings & content ---
 $settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
@@ -5009,6 +5009,61 @@ check('2B fix: report channel id input accepts negative IDs (no numeric-only key
     && strpos($reportInputSlice, 'inputMode="numeric"') === false
     && strpos($reportInputSlice, 'id="admin-report-channel-id"') !== false
     && strpos($reportInputSlice, 'dir="ltr"') !== false);
+
+// --- Phase 2B Task 10: cross-cutting regression sweep ---
+$phase2bHandlers = [
+    'admin_settings_get' => ['mini_admin_settings_get', 'GET'],
+    'admin_settings_set' => ['mini_admin_settings_set', 'POST'],
+    'admin_bot_texts_get' => ['mini_admin_bot_texts_get', 'GET'],
+    'admin_bot_texts_set' => ['mini_admin_bot_texts_set', 'POST'],
+    'admin_articles_list' => ['mini_admin_articles_list', 'GET'],
+    'admin_article_detail' => ['mini_admin_article_detail', 'GET'],
+    'admin_article_create' => ['mini_admin_article_create', 'POST'],
+    'admin_article_update' => ['mini_admin_article_update', 'POST'],
+    'admin_article_delete' => ['mini_admin_article_delete', 'POST'],
+    'admin_app_buttons_list' => ['mini_admin_app_buttons_list', 'GET'],
+    'admin_app_button_create' => ['mini_admin_app_button_create', 'POST'],
+    'admin_app_button_update' => ['mini_admin_app_button_update', 'POST'],
+    'admin_app_button_delete' => ['mini_admin_app_button_delete', 'POST'],
+    'admin_channels_list' => ['mini_admin_channels_list', 'GET'],
+    'admin_channel_create' => ['mini_admin_channel_create', 'POST'],
+    'admin_channel_delete' => ['mini_admin_channel_delete', 'POST'],
+    'admin_report_channel_set' => ['mini_admin_report_channel_set', 'POST'],
+];
+$phase2bPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2bDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2bHandlers as $phase2bAction => [$phase2bFn, $phase2bMethod]) {
+    $phase2bSlice = fnSlice($miniapp, $phase2bFn);
+    check("2B sweep: {$phase2bAction} dispatched once", substr_count($phase2bDispatch, "'{$phase2bAction}' =>") === 1);
+    check("2B sweep: {$phase2bAction} not public", strpos($phase2bPublic, $phase2bAction) === false);
+    check("2B sweep: {$phase2bAction} method-first {$phase2bMethod}", $phase2bSlice !== '' && strpos($phase2bSlice, "if (\$method !== '{$phase2bMethod}')") !== false && strpos($phase2bSlice, "if (\$method !== '{$phase2bMethod}')") < strpos($phase2bSlice, 'mini_admin_context()'));
+    check("2B sweep: {$phase2bAction} 403 not_admin then 402 fresh blocked", $phase2bSlice !== '' && strpos($phase2bSlice, "'msg' => 'not_admin'") !== false && strpos($phase2bSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase2bSlice, 'http_response_code(402)') !== false);
+    check("2B sweep: {$phase2bAction} never reads client-supplied user_id", $phase2bSlice !== '' && strpos($phase2bSlice, "\$data['user_id']") === false);
+}
+foreach (['admin_article_delete', 'admin_app_button_delete', 'admin_channel_delete'] as $phase2bKeyedAction) {
+    $phase2bSlice = fnSlice($miniapp, $phase2bHandlers[$phase2bKeyedAction][0]);
+    $phase2bKeyPos = strpos($phase2bSlice, 'idempotency_key_required');
+    $phase2bClaimPos = strpos($phase2bSlice, 'mini_idempotency_claim');
+    check("2B sweep: {$phase2bKeyedAction} empty-key 422 before claim, single store, store before echo, audit", $phase2bSlice !== '' && $phase2bKeyPos !== false && $phase2bClaimPos !== false && $phase2bKeyPos < $phase2bClaimPos && substr_count($phase2bSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2bSlice) && strpos($phase2bSlice, 'logApiRequest($headers,') !== false && strpos($phase2bSlice, "'{$phase2bKeyedAction}'") !== false && strpos($phase2bSlice, "'actor_id' => \$actorId") !== false);
+}
+foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_delete', 'admin_app_button_delete', 'admin_channel_delete', 'admin_report_channel_set'] as $phase2bActorAction) {
+    $phase2bActorSlice = fnSlice($miniapp, $phase2bHandlers[$phase2bActorAction][0]);
+    check("2B sweep: {$phase2bActorAction} actor id from fresh context only", $phase2bActorSlice !== '' && strpos($phase2bActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+}
+$phase2bRegion = between($miniapp, 'function mini_admin_feature_switch_map', 'match ($action)');
+check('2B sweep: no legacy update() writer in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'update("') === false);
+check('2B sweep: no SELECT * in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'SELECT *') === false);
+check('2B sweep: no generic settings/column discovery or credential columns in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'information_schema') === false && strpos($phase2bRegion, 'webhook_secret') === false && strpos($phase2bRegion, 'oidc_client_secret') === false && strpos($phase2bRegion, 'oidc_client_id') === false && strpos($phase2bRegion, 'password_panel') === false && strpos($phase2bRegion, 'url_panel') === false && strpos($phase2bRegion, 'bot_token') === false);
+foreach (['mini_admin_settings_dto', 'mini_admin_article_dto', 'mini_admin_app_button_dto', 'mini_admin_channel_dto'] as $phase2bDtoFn) {
+    $phase2bDto = fnSlice($miniapp, $phase2bDtoFn);
+    check("2B sweep: {$phase2bDtoFn} hides secrets", $phase2bDto !== '' && strpos($phase2bDto, 'token') === false && strpos($phase2bDto, 'password') === false && strpos($phase2bDto, 'secret') === false && strpos($phase2bDto, 'url_panel') === false);
+}
+$browserSrc2b = src($root . '/tests/browser_mode_regression.php');
+$authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
+foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
+    check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
+}
+check('2B browser count labels refreshed to 74 authed / 81 token-less', strpos($browserSrc2b, 'all 74 authed actions') !== false && strpos($browserSrc2b, 'all 81 actions') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
