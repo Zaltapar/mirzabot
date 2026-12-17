@@ -3197,9 +3197,9 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     strpos($adminActions16, "import { newIdempotencyKey } from './buying'") !== false
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
-check('Task16 admin-actions.ts sends idempotency_key in every mutation body and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 19
-    && substr_count($adminActions16, 'return response.obj') === 19
+check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
+    substr_count($adminActions16, 'idempotency_key:') === 24
+    && substr_count($adminActions16, 'return response.obj') === 34
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3567,8 +3567,15 @@ $t20Sorted = static function (array $values): array {
     sort($values);
     return $values;
 };
+// Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
+// Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
+$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
+$t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
-    $t20Sorted($t20DispatchAdmin) === $t20Sorted($t20AdminActions));
+    $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
+check('Task20 dispatch Phase 2A delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2a) === $t20Sorted($t20Phase2aAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -3701,12 +3708,24 @@ $t20FrontendReads = [];
 if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatches)) {
     $t20FrontendReads = $t20FrontendReadMatches[1];
 }
-check('Task20 frontend parity: admin-actions.ts literals equal dispatch POST mutation set exactly',
-    $t20Sorted($t20FrontendMutations) === $t20Sorted($t20MutationActions));
-check('Task20 frontend parity: queries.ts literals equal dispatch GET read set exactly',
-    $t20Sorted($t20FrontendReads) === $t20Sorted($t20ReadActions));
-check('Task20 frontend parity: admin-actions + queries union equals dispatch admin set, delete_service once in service-actions.ts',
-    $t20Sorted(array_merge($t20FrontendMutations, $t20FrontendReads)) === $t20Sorted($t20DispatchAdmin)
+// Phase 2A frontend literals land in later tasks; split the parity checks
+// into explicit Phase 1 and Phase 2A lists so neither set can drift or hide
+// stray literals.
+$t20Phase2aFrontendReads = ['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'];
+$t20Phase2aFrontendMutations = ['admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_ticket_reply', 'admin_ticket_close'];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
+    $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
+    && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
+check('Task20 frontend parity: queries.ts Phase 1 literals equal dispatch GET read set exactly',
+    $t20Sorted($t20FrontendPhase1Reads) === $t20Sorted($t20ReadActions)
+    && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendReads));
+$t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
+$t20FrontendPhase2aUnion = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20Phase2aAdmin));
+check('Task20 frontend parity: admin-actions + queries union equals frozen Phase 1 admin set, delete_service once in service-actions.ts',
+    $t20Sorted($t20FrontendPhase1Union) === $t20Sorted($t20AdminActions)
+    && $t20Sorted($t20FrontendPhase2aUnion) === $t20Sorted(array_merge($t20Phase2aFrontendMutations, $t20Phase2aFrontendReads))
     && substr_count($t20ServiceActionsTs20, "'delete_service'") === 1);
 
 // --- Plan 2 Task 3: bot delete confirm + hardened removal ---
@@ -4389,6 +4408,392 @@ $fixI18n = src($root . '/app-src/src/lib/i18n.tsx');
 foreach (['service.panelUnavailable', 'service.deletePending', 'service.deletePanelFailed', 'service.pendingRequestNotice'] as $fixKey) {
     check("FIXAB i18n {$fixKey} in fa+en", substr_count($fixI18n, "'" . $fixKey . "'") === 2);
 }
+
+// --- Phase 2A: catalog + support ---
+function fnSlice(string $source, string $fn): string {
+    $start = strpos($source, 'function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $end = strlen($source);
+    foreach (["\nfunction mini_", "\nmatch (\$action)"] as $marker) {
+        $pos = strpos($source, $marker, $start + 1);
+        if ($pos !== false && $pos < $end) { $end = $pos; }
+    }
+    return substr($source, $start, $end - $start);
+}
+function checkAdminGate(string $source, string $fn, string $method): void {
+    $slice = fnSlice($source, $fn);
+    $m = strpos($slice, "if (\$method !== '{$method}')");
+    $c = strpos($slice, 'mini_admin_context()');
+    check("2A {$fn} method-first {$method} + 403 not_admin + fresh blocked 402", $slice !== '' && $m !== false && $c !== false && $m < $c && strpos($slice, 'http_response_code(403)') !== false && strpos($slice, "'msg' => 'not_admin'") !== false && strpos($slice, "\$ctx['user']['User_Status']") !== false && strpos($slice, 'http_response_code(402)') !== false);
+}
+$getParser = between($miniapp, '$data = array(', '} elseif ($method == "POST")');
+$productsList = fnSlice($miniapp, 'mini_admin_products_list');
+checkAdminGate($miniapp, 'mini_admin_products_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_product_detail', 'GET');
+check('2A products list: method-first GET', strpos($productsList, "if (\$method !== 'GET')") !== false && strpos($productsList, "if (\$method !== 'GET')") < strpos($productsList, 'mini_admin_context()'));
+check('2A products list: 403 not_admin then fresh blocked 402', strpos($productsList, "'msg' => 'not_admin'") !== false && strpos($productsList, "\$ctx['user']['User_Status']") !== false && strpos($productsList, 'http_response_code(402)') !== false);
+check('2A products list: registered in dispatch', strpos($miniapp, "'admin_products_list' => mini_admin_products_list") !== false);
+check('2A products list: never public', strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_products_list') === false);
+check('2A products list: explicit columns, no SELECT *', $productsList !== '' && strpos($productsList, 'SELECT *') === false && strpos($productsList, 'display_order') !== false);
+check('2A products list: escapes LIKE input', strpos($productsList, "ESCAPE '!'") !== false);
+check('2A products list: panel rows carry no credentials', strpos($productsList, 'url_panel') === false && strpos($productsList, 'password_panel') === false && strpos($productsList, 'secret_code') === false);
+check('2A products list: options mapped through DTO builders', $productsList !== '' && strpos($productsList, 'mini_admin_panel_option(') !== false && strpos($productsList, 'mini_admin_category_summary(') !== false);
+$productDto = fnSlice($miniapp, 'mini_admin_product_summary');
+check('2A product DTO: explicit allow-list without secrets', $productDto !== '' && strpos($productDto, "'one_buy' =>") !== false && strpos($productDto, 'token') === false && strpos($productDto, 'password') === false && strpos($productDto, 'bot_token') === false);
+$panelDto = fnSlice($miniapp, 'mini_admin_panel_option');
+check('2A panel option DTO: name/code/status only', $panelDto !== '' && strpos($panelDto, "'name' =>") !== false && strpos($panelDto, "'code' =>") !== false && strpos($panelDto, 'url_panel') === false && strpos($panelDto, 'password_panel') === false && strpos($panelDto, 'secret_code') === false);
+check('2A GET parser: agent/category keys', strpos($getParser, "'agent' =>") !== false && strpos($getParser, "'category' =>") !== false);
+
+$productCreate = fnSlice($miniapp, 'mini_admin_product_create');
+checkAdminGate($miniapp, 'mini_admin_product_create', 'POST');
+checkAdminGate($miniapp, 'mini_admin_product_update', 'POST');
+checkAdminGate($miniapp, 'mini_admin_product_delete', 'POST');
+check('2A product create: POST first, then context', strpos($productCreate, "if (\$method !== 'POST')") !== false && strpos($productCreate, "if (\$method !== 'POST')") < strpos($productCreate, 'mini_admin_context()'));
+check('2A product create: prepared explicit INSERT', strpos($productCreate, 'INSERT INTO product (code_product, name_product, price_product') !== false && strpos($productCreate, '$pdo->prepare(') !== false);
+check('2A product create: generated code and display_order', strpos($productCreate, 'bin2hex(random_bytes(3))') !== false && strpos($productCreate, 'UPDATE product SET display_order = id WHERE id = :product_id') !== false);
+check('2A product create: unique name 409', strpos($productCreate, 'SELECT COUNT(*) FROM product WHERE name_product = :name') !== false && strpos($productCreate, "'name_exists'") !== false);
+check('2A product create: location and category validated', strpos($productCreate, 'FROM marzban_panel WHERE name_panel = :location') !== false && strpos($productCreate, 'FROM category WHERE remark = :category') !== false);
+check('2A product create: rejects HTML and over-long names', strpos($productCreate, 'containsHtmlMarkup(') !== false && strpos($productCreate, '150') !== false);
+$productUpdate = fnSlice($miniapp, 'mini_admin_product_update');
+foreach (['name_product = :name_product', 'price_product = :price_product', 'Volume_constraint = :Volume_constraint', 'Service_time = :Service_time', 'Location = :Location', 'agent = :agent', 'note = :note', 'data_limit_reset = :data_limit_reset', 'category = :category', 'limit_ip = :limit_ip'] as $columnFragment) {
+    check("2A product update allow-list: {$columnFragment}", strpos($productUpdate, $columnFragment) !== false);
+}
+check('2A product update: at least one field required', strpos($productUpdate, '$setParts === []') !== false);
+check('2A product update: rename fans out to invoices in a transaction', strpos($productUpdate, 'UPDATE invoice SET name_product = :new_name WHERE name_product = :old_name') !== false && strpos($productUpdate, 'beginTransaction()') !== false && strpos($productUpdate, 'commit()') !== false);
+check('2A product update: unique name excluding self 409', strpos($productUpdate, 'AND id <> :product_id') !== false && strpos($productUpdate, "'name_exists'") !== false);
+$productDelete = fnSlice($miniapp, 'mini_admin_product_delete');
+check('2A product delete: pinned prepared DELETE', strpos($productDelete, 'DELETE FROM product WHERE id = :product_id') !== false);
+check('2A product delete: referenced discount code 409', strpos($productDelete, 'SELECT COUNT(*) FROM DiscountSell WHERE code_product = :code_product') !== false && strpos($productDelete, "'product_in_use'") !== false);
+check('2A product delete: idempotency required + store-on-success', strpos($productDelete, 'idempotency_key_required') !== false && stores_before_echo($productDelete));
+check('2A product delete: supplemental audit with non-secret ids only', strpos($productDelete, 'logApiRequest($headers,') !== false && strpos($productDelete, "'admin_product_delete'") !== false);
+
+$productToggle = fnSlice($miniapp, 'mini_admin_product_toggle');
+checkAdminGate($miniapp, 'mini_admin_product_toggle', 'POST');
+checkAdminGate($miniapp, 'mini_admin_products_group_price', 'POST');
+check('2A product toggle: field allow-list maps to the two columns', strpos($productToggle, "'sale'") !== false && strpos($productToggle, "'first_purchase'") !== false && strpos($productToggle, "'status_product'") !== false && strpos($productToggle, "'one_buy_status'") !== false);
+check('2A product toggle: boolean parsing + prepared updates', strpos($productToggle, 'FILTER_VALIDATE_BOOLEAN') !== false && strpos($productToggle, 'UPDATE product SET status_product = :status WHERE id = :product_id') !== false && strpos($productToggle, 'UPDATE product SET one_buy_status = :one_buy WHERE id = :product_id') !== false);
+check('2A product toggle: boolean filter uses options argument, not filter ID', strpos($productToggle, 'filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($productToggle, 'FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE') === false);
+check('2A product toggle: missing, null, non-scalar or empty enabled rejected', strpos($productToggle, "array_key_exists('enabled', \$data)") !== false && strpos($productToggle, "is_scalar(\$data['enabled'])") !== false && strpos($productToggle, "trim(\$enabledRaw) === ''") !== false && strpos($productToggle, '$enabled === null') !== false);
+$toggleBooleanParse = static function ($raw) {
+    if (!is_scalar($raw)) { return null; }
+    if (is_string($raw) && trim($raw) === '') { return null; }
+    return filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+};
+check('2A product toggle: boolean semantics accept true/false/1/0 and reject missing or invalid',
+    $toggleBooleanParse(true) === true
+    && $toggleBooleanParse(false) === false
+    && $toggleBooleanParse('true') === true
+    && $toggleBooleanParse('false') === false
+    && $toggleBooleanParse(1) === true
+    && $toggleBooleanParse(0) === false
+    && $toggleBooleanParse('1') === true
+    && $toggleBooleanParse('0') === false
+    && $toggleBooleanParse('maybe') === null
+    && $toggleBooleanParse('') === null
+    && $toggleBooleanParse(null) === null
+    && $toggleBooleanParse([]) === null);
+$groupPrice = fnSlice($miniapp, 'mini_admin_products_group_price');
+check('2A group price: increase static', strpos($groupPrice, 'UPDATE product SET price_product = price_product + :amount WHERE Location = :location AND agent = :agent') !== false);
+check('2A group price: increase percent', strpos($groupPrice, 'UPDATE product SET price_product = price_product + (price_product * :amount / 100) WHERE Location = :location AND agent = :agent') !== false);
+check('2A group price: decrease matches bot ROUND subtraction', strpos($groupPrice, 'UPDATE product SET price_product = ROUND(price_product - :amount) WHERE Location = :location AND agent = :agent') !== false && strpos($groupPrice, 'GREATEST') === false);
+check('2A group price: panel and agent validated', strpos($groupPrice, 'FROM marzban_panel WHERE name_panel = :location') !== false && strpos($groupPrice, "['f', 'n', 'n2']") !== false);
+check('2A group price: percent rejected on decrease', strpos($groupPrice, "\$direction === 'decrease' && \$mode === 'percent'") !== false);
+check('2A group price: empty group 404 before update', strpos($groupPrice, 'SELECT COUNT(*) FROM product WHERE Location = :location AND agent = :agent') !== false);
+check('2A group price: cache cleared + idempotent', strpos($groupPrice, "clearSelectCache('product')") !== false && strpos($groupPrice, 'idempotency_key_required') !== false && stores_before_echo($groupPrice));
+check('2A group price: supplemental audit with non-secret ids only', strpos($groupPrice, 'logApiRequest($headers,') !== false && strpos($groupPrice, "'admin_products_group_price'") !== false);
+
+$categoriesList = fnSlice($miniapp, 'mini_admin_categories_list');
+checkAdminGate($miniapp, 'mini_admin_categories_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_category_create', 'POST');
+checkAdminGate($miniapp, 'mini_admin_category_update', 'POST');
+checkAdminGate($miniapp, 'mini_admin_category_delete', 'POST');
+check('2A categories list: method-first + paged explicit read', strpos($categoriesList, "if (\$method !== 'GET')") !== false && strpos($categoriesList, 'mini_history_pagination(') !== false && strpos($categoriesList, 'SELECT id, remark, display_order FROM category') !== false);
+$categoryCreate = fnSlice($miniapp, 'mini_admin_category_create');
+check('2A category create: duplicate 409 and display_order', strpos($categoryCreate, "'name_exists'") !== false && strpos($categoryCreate, 'UPDATE category SET display_order = id WHERE id = :category_id') !== false);
+$categoryUpdate = fnSlice($miniapp, 'mini_admin_category_update');
+check('2A category update: transactional product fan-out with BINARY match', strpos($categoryUpdate, 'UPDATE product SET category = :new_category WHERE BINARY category = :old_category') !== false && strpos($categoryUpdate, 'beginTransaction()') !== false);
+check('2A category update: duplicate excluding self 409', strpos($categoryUpdate, 'AND id <> :category_id') !== false && strpos($categoryUpdate, "'name_exists'") !== false);
+$categoryDelete = fnSlice($miniapp, 'mini_admin_category_delete');
+check('2A category delete: refuses while products use it', strpos($categoryDelete, 'SELECT COUNT(*) FROM product WHERE BINARY category = :remark') !== false && strpos($categoryDelete, "'category_in_use'") !== false);
+check('2A category delete: pinned prepared DELETE + idempotent', strpos($categoryDelete, 'DELETE FROM category WHERE id = :category_id') !== false && strpos($categoryDelete, 'idempotency_key_required') !== false && stores_before_echo($categoryDelete));
+check('2A category delete: supplemental audit with non-secret ids only', strpos($categoryDelete, 'logApiRequest($headers,') !== false && strpos($categoryDelete, "'admin_category_delete'") !== false);
+
+$giftcodesList = fnSlice($miniapp, 'mini_admin_giftcodes_list');
+checkAdminGate($miniapp, 'mini_admin_giftcodes_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_giftcodes_detail', 'GET');
+checkAdminGate($miniapp, 'mini_admin_giftcodes_create', 'POST');
+checkAdminGate($miniapp, 'mini_admin_giftcodes_delete', 'POST');
+check('2A giftcodes list: paged explicit Discount read', strpos($giftcodesList, 'SELECT id, code, price, limituse, limitused FROM Discount') !== false && strpos($giftcodesList, 'mini_history_pagination(') !== false);
+$giftcodesDetail = fnSlice($miniapp, 'mini_admin_giftcodes_detail');
+check('2A giftcodes detail: 404 when absent and DTO obj', strpos($giftcodesDetail, 'http_response_code(404)') !== false && strpos($giftcodesDetail, 'mini_admin_giftcode_dto(') !== false);
+$giftcodesCreate = fnSlice($miniapp, 'mini_admin_giftcodes_create');
+check('2A giftcodes create: code shape', strpos($giftcodesCreate, '/^[A-Za-z0-9]{1,64}$/') !== false);
+check('2A giftcodes create: cross-table duplicate 409', strpos($giftcodesCreate, 'FROM DiscountSell WHERE codeDiscount = :code') !== false && strpos($giftcodesCreate, 'FROM Discount WHERE code = :code') !== false && strpos($giftcodesCreate, "'code_exists'") !== false);
+check('2A giftcodes create: prepared INSERT with zero used', strpos($giftcodesCreate, 'INSERT INTO Discount (code, price, limituse, limitused) VALUES (:code, :price, :limituse, 0)') !== false);
+$giftcodesDelete = fnSlice($miniapp, 'mini_admin_giftcodes_delete');
+check('2A giftcodes delete: pinned + idempotent', strpos($giftcodesDelete, 'DELETE FROM Discount WHERE id = :giftcode_id') !== false && strpos($giftcodesDelete, 'idempotency_key_required') !== false && stores_before_echo($giftcodesDelete));
+check('2A giftcodes delete: supplemental audit with non-secret ids only', strpos($giftcodesDelete, 'logApiRequest($headers,') !== false && strpos($giftcodesDelete, "'admin_giftcodes_delete'") !== false);
+check('2A GET parser: giftcode_id key', strpos($getParser, "'giftcode_id' =>") !== false);
+
+$discountsList = fnSlice($miniapp, 'mini_admin_discounts_list');
+checkAdminGate($miniapp, 'mini_admin_discounts_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_discounts_detail', 'GET');
+checkAdminGate($miniapp, 'mini_admin_discounts_create', 'POST');
+checkAdminGate($miniapp, 'mini_admin_discounts_update', 'POST');
+checkAdminGate($miniapp, 'mini_admin_discounts_delete', 'POST');
+check('2A discounts list: explicit DiscountSell read + options', strpos($discountsList, 'SELECT id, codeDiscount, price, limitDiscount, usedDiscount, agent, usefirst, useuser, code_product, code_panel, time, type FROM DiscountSell') !== false && strpos($discountsList, 'SELECT code_product, name_product FROM product') !== false && strpos($discountsList, 'SELECT name_panel, code_panel, status FROM marzban_panel') !== false);
+check('2A discounts list: options mapped to contract shapes', $discountsList !== '' && strpos($discountsList, 'mini_admin_panel_option(') !== false && (strpos($discountsList, "'code' =>") !== false || strpos($discountsList, 'AS code') !== false));
+$discountsDetail = fnSlice($miniapp, 'mini_admin_discounts_detail');
+check('2A discounts detail: 404 when absent and DTO obj', strpos($discountsDetail, 'http_response_code(404)') !== false && strpos($discountsDetail, 'mini_admin_discount_dto(') !== false);
+$discountsCreate = fnSlice($miniapp, 'mini_admin_discounts_create');
+check('2A discounts create: percent 1-100', strpos($discountsCreate, '$percent < 1 || $percent > 100') !== false);
+check('2A discounts create: cross-table duplicate 409', strpos($discountsCreate, 'FROM Discount WHERE code = :code') !== false && strpos($discountsCreate, 'FROM DiscountSell WHERE codeDiscount = :code') !== false && strpos($discountsCreate, "'code_exists'") !== false);
+check('2A discounts create: hours -> absolute time', strpos($discountsCreate, "time() + (\$hours * 3600)") !== false);
+check('2A discounts create: prepared INSERT', strpos($discountsCreate, 'INSERT INTO DiscountSell (codeDiscount, price, limitDiscount, usedDiscount, agent, usefirst, useuser, code_product, code_panel, time, type)') !== false);
+$discountsUpdate = fnSlice($miniapp, 'mini_admin_discounts_update');
+check('2A discounts update: only time/limit columns', strpos($discountsUpdate, 'UPDATE DiscountSell SET time = :time, limitDiscount = :limit WHERE id = :discount_id') !== false && strpos($discountsUpdate, 'price = :percent') === false);
+$discountsDelete = fnSlice($miniapp, 'mini_admin_discounts_delete');
+check('2A discounts delete: consumed rows + sell row in one transaction', strpos($discountsDelete, 'DELETE FROM Giftcodeconsumed WHERE code = :code') !== false && strpos($discountsDelete, 'DELETE FROM DiscountSell WHERE id = :discount_id') !== false && strpos($discountsDelete, 'beginTransaction()') !== false);
+check('2A discounts delete: idempotency required + store-on-success + audit', strpos($discountsDelete, 'idempotency_key_required') !== false && stores_before_echo($discountsDelete) && strpos($discountsDelete, 'logApiRequest($headers,') !== false && strpos($discountsDelete, "'admin_discounts_delete'") !== false);
+check('2A GET parser: discount_id key', strpos($getParser, "'discount_id' =>") !== false);
+
+$ticketsList = fnSlice($miniapp, 'mini_admin_tickets_list');
+checkAdminGate($miniapp, 'mini_admin_tickets_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_ticket_detail', 'GET');
+checkAdminGate($miniapp, 'mini_admin_ticket_reply', 'POST');
+checkAdminGate($miniapp, 'mini_admin_ticket_close', 'POST');
+check('2A tickets list: join user + status allow-list', strpos($ticketsList, 'LEFT JOIN user u ON u.id = m.iduser') !== false && strpos($ticketsList, "['Unseen', 'Answered', 'Pending', 'Customerresponse', 'close']") !== false);
+check('2A tickets list: escaped q covers tracking/user/text', strpos($ticketsList, 'm.Tracking LIKE :q_tracking') !== false && strpos($ticketsList, 'm.text LIKE :q_text') !== false && strpos($ticketsList, "ESCAPE '!'") !== false);
+$ticketDetail = fnSlice($miniapp, 'mini_admin_ticket_detail');
+check('2A ticket detail: explicit joined select, 404 and DTO obj', strpos($ticketDetail, 'LEFT JOIN user u ON u.id = m.iduser') !== false && strpos($ticketDetail, 'WHERE m.Tracking = :tracking LIMIT 1') !== false && strpos($ticketDetail, 'http_response_code(404)') !== false && strpos($ticketDetail, 'mini_admin_ticket_dto(') !== false);
+$ticketReply = fnSlice($miniapp, 'mini_admin_ticket_reply');
+check('2A ticket reply: guarded states', strpos($ticketReply, "'already_answered'") !== false && strpos($ticketReply, "'ticket_closed'") !== false);
+check('2A ticket reply: single status/result/time write', strpos($ticketReply, "UPDATE support_message SET status = 'Answered', result = :result, time = :time WHERE Tracking = :tracking") !== false);
+check('2A ticket reply: notifies the ticket owner with the reply keyboard', strpos($ticketReply, "sendmessage(\$ticket['iduser']") !== false && strpos($ticketReply, "'Responsesusera_'") !== false);
+$ticketClose = fnSlice($miniapp, 'mini_admin_ticket_close');
+check('2A ticket close: pinned status write', strpos($ticketClose, "UPDATE support_message SET status = 'close' WHERE Tracking = :tracking") !== false);
+check('2A GET parser: tracking key', strpos($getParser, "'tracking' =>") !== false);
+
+// --- Phase 2A Task 8: frontend admin DTO types + read hooks ---
+$adminTypes = src($root . '/app-src/src/lib/types.ts');
+foreach (['AdminPanelOption', 'AdminProductSummary', 'AdminProductsPage', 'AdminProductDetail', 'AdminCategorySummary', 'AdminCategoryPage', 'AdminGiftCode', 'AdminGiftCodePage', 'AdminDiscount', 'AdminDiscountPage', 'AdminTicketSummary', 'AdminTicketPage'] as $typeName) {
+    check("2A types: {$typeName}", strpos($adminTypes, "export interface {$typeName}") !== false || strpos($adminTypes, "export type {$typeName}") !== false);
+}
+$adminQueries = src($root . '/app-src/src/lib/queries.ts');
+foreach (['useAdminProducts', 'useAdminProductDetail', 'useAdminCategories', 'useAdminGiftCodes', 'useAdminGiftCodeDetail', 'useAdminDiscounts', 'useAdminDiscountDetail', 'useAdminTickets', 'useAdminTicketDetail'] as $hookName) {
+    check("2A queries: {$hookName}", strpos($adminQueries, "export function {$hookName}") !== false);
+}
+foreach (['adminProducts', 'adminProductDetail', 'adminCategories', 'adminGiftCodes', 'adminGiftCodeDetail', 'adminDiscounts', 'adminDiscountDetail', 'adminTickets', 'adminTicketDetail'] as $keyName) {
+    check("2A queries: {$keyName} key namespaced under admin", strpos($adminQueries, "{$keyName}:") !== false);
+}
+foreach (['adminProducts', 'adminProductDetail', 'adminCategories', 'adminGiftCodes', 'adminGiftCodeDetail', 'adminDiscounts', 'adminDiscountDetail', 'adminTickets', 'adminTicketDetail'] as $keyName) {
+    check("2A queries: {$keyName} key array is admin-namespaced",
+        preg_match('/' . preg_quote($keyName, '/') . ':\s*(?:\([^)]*\)\s*=>\s*)?\[\'admin\',/', $adminQueries) === 1);
+}
+$adminHookSlice = static function (string $source, string $fn): string {
+    $start = strpos($source, 'export function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $next = strpos($source, "\nexport function ", $start + 1);
+    return $next === false ? substr($source, $start) : substr($source, $start, $next - $start);
+};
+$adminHookSpecs = [
+    'useAdminProducts' => ['admin_products_list', ['panel_name: panelName', 'agent: agent', 'q: q', 'category: category', 'page', 'limit']],
+    'useAdminProductDetail' => ['admin_product_detail', ['product_id: productId']],
+    'useAdminCategories' => ['admin_categories_list', ['q: q', 'page', 'limit']],
+    'useAdminGiftCodes' => ['admin_giftcodes_list', ['q: q', 'page', 'limit']],
+    'useAdminGiftCodeDetail' => ['admin_giftcodes_detail', ['giftcode_id: giftcodeId']],
+    'useAdminDiscounts' => ['admin_discounts_list', ['q: q', 'page', 'limit']],
+    'useAdminDiscountDetail' => ['admin_discounts_detail', ['discount_id: discountId']],
+    'useAdminTickets' => ['admin_tickets_list', ['q: q', 'status: status', 'page', 'limit']],
+    'useAdminTicketDetail' => ['admin_ticket_detail', ['{ tracking }']],
+];
+foreach ($adminHookSpecs as $adminHookName => [$adminActionName, $adminPayloadTokens]) {
+    $adminHookSrc = $adminHookSlice($adminQueries, $adminHookName);
+    $adminPayloadOk = true;
+    foreach ($adminPayloadTokens as $adminPayloadToken) {
+        if (strpos($adminHookSrc, $adminPayloadToken) === false) { $adminPayloadOk = false; }
+    }
+    check("2A queries: {$adminHookName} GET payload + staleTime/retry",
+        $adminHookSrc !== ''
+        && strpos($adminHookSrc, "'{$adminActionName}'") !== false
+        && strpos($adminHookSrc, "{ method: 'GET' }") !== false
+        && strpos($adminHookSrc, 'staleTime: 30_000') !== false
+        && strpos($adminHookSrc, 'retry: false') !== false
+        && $adminPayloadOk);
+}
+check('2A queries: detail hooks enabled only for positive id or non-empty tracking',
+    strpos($adminHookSlice($adminQueries, 'useAdminProductDetail'), 'enabled: enabled && productId > 0') !== false
+    && strpos($adminHookSlice($adminQueries, 'useAdminGiftCodeDetail'), 'enabled: enabled && giftcodeId > 0') !== false
+    && strpos($adminHookSlice($adminQueries, 'useAdminDiscountDetail'), 'enabled: enabled && discountId > 0') !== false
+    && strpos($adminHookSlice($adminQueries, 'useAdminTicketDetail'), 'enabled: enabled && tracking.length > 0') !== false);
+
+// --- Phase 2A Task 9: admin-actions.ts catalog/support mutations ---
+$adminActionsSrc = src($root . '/app-src/src/lib/admin-actions.ts');
+foreach (['adminProductCreate', 'adminProductUpdate', 'adminProductDelete', 'adminProductToggle', 'adminProductsGroupPrice', 'adminCategoryCreate', 'adminCategoryUpdate', 'adminCategoryDelete', 'adminGiftCodeCreate', 'adminGiftCodeDelete', 'adminDiscountCreate', 'adminDiscountUpdate', 'adminDiscountDelete', 'adminTicketReply', 'adminTicketClose'] as $fnName) {
+    check("2A admin-actions: {$fnName}", strpos($adminActionsSrc, "export async function {$fnName}") !== false);
+}
+check('2A admin-actions: no raw crypto.randomUUID', strpos($adminActionsSrc, 'crypto.randomUUID') === false);
+check('2A admin-actions: one dispatch literal per new action', substr_count($adminActionsSrc, "'admin_products_group_price'") === 1 && substr_count($adminActionsSrc, "'admin_ticket_reply'") === 1);
+$adminProductUpdateStart = strpos($adminActionsSrc, 'export async function adminProductUpdate(');
+$adminProductUpdateEnd = $adminProductUpdateStart === false ? false : strpos($adminActionsSrc, 'export interface AdminProductDeleteResult', $adminProductUpdateStart);
+$adminProductUpdateSrc = ($adminProductUpdateStart !== false && $adminProductUpdateEnd !== false) ? substr($adminActionsSrc, $adminProductUpdateStart, $adminProductUpdateEnd - $adminProductUpdateStart) : '';
+check('2A admin-actions: product update clears blank data_limit_reset like note/category',
+    $adminProductUpdateSrc !== ''
+    && strpos($adminProductUpdateSrc, 'updates.data_limit_reset = guardText(input.data_limit_reset, 100)') !== false
+    && strpos($adminProductUpdateSrc, 'optionalAdminText(input.data_limit_reset') === false);
+check('2A admin-actions: product update normalizes blank agent to f',
+    $adminProductUpdateSrc !== ''
+    && strpos($adminProductUpdateSrc, "updates.agent = optionalChoice(input.agent, ['f', 'n', 'n2'], 'Invalid agent.') ?? 'f'") !== false);
+
+// --- Phase 2A Task 10: catalog + support admin screens ---
+$adminRootTestIds = [
+    'admin-products.tsx' => 'admin-products',
+    'admin-categories.tsx' => 'admin-categories',
+    'admin-giftcodes.tsx' => 'admin-giftcodes',
+    'admin-discounts.tsx' => 'admin-discounts',
+    'admin-tickets.tsx' => 'admin-tickets',
+];
+foreach ($adminRootTestIds as $componentFile => $testId) {
+    $componentSrc = src($root . '/app-src/src/components/admin/' . $componentFile);
+    check("2A component: {$componentFile} exists with root testid", $componentSrc !== '' && strpos($componentSrc, 'data-testid="' . $testId . '"') !== false);
+}
+foreach (['admin-products.tsx', 'admin-categories.tsx', 'admin-giftcodes.tsx', 'admin-discounts.tsx'] as $keyedFile) {
+    $keyedSrc = src($root . '/app-src/src/components/admin/' . $keyedFile);
+    check("2A keyed component: {$keyedFile} reuses persistent attempt keys", $keyedSrc !== '' && strpos($keyedSrc, 'persistentIdempotencyKey') !== false && strpos($keyedSrc, 'clearIdempotencyKey') !== false);
+}
+$adminScreenSrc = src($root . '/app-src/src/screens/admin.tsx');
+check('2A admin screen: catalog and support tabs wired', strpos($adminScreenSrc, "id: 'catalog'") !== false && strpos($adminScreenSrc, "id: 'support'") !== false && strpos($adminScreenSrc, '<AdminProducts') !== false && strpos($adminScreenSrc, '<AdminTickets') !== false);
+$i18nSrc = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['admin.tabCatalog', 'admin.tabSupport', 'admin.productsTitle', 'admin.giftCodesTitle', 'admin.discountsTitle', 'admin.ticketsTitle', 'admin.categoryInUse', 'admin.codeExists', 'admin.ticketAlreadyAnswered', 'admin.ticketClosed'] as $i18nKey) {
+    check("2A i18n {$i18nKey} fa+en", substr_count($i18nSrc, "'{$i18nKey}'") === 2);
+}
+foreach (['<AdminCategories', '<AdminGiftCodes', '<AdminDiscounts'] as $catalogTag) {
+    check("2A admin screen: catalog mounts {$catalogTag}", strpos($adminScreenSrc, $catalogTag) !== false);
+}
+check('2A admin screen: catalog/support tab icons imported', strpos($adminScreenSrc, 'Store') !== false && strpos($adminScreenSrc, 'LifeBuoy') !== false);
+$phase2aKeyedDestructive = [
+    'admin-products.tsx' => ['adminProductDelete', 'adminProductsGroupPrice'],
+    'admin-categories.tsx' => ['adminCategoryDelete'],
+    'admin-giftcodes.tsx' => ['adminGiftCodeDelete'],
+    'admin-discounts.tsx' => ['adminDiscountDelete'],
+];
+foreach ($phase2aKeyedDestructive as $keyedFile => $destructiveActions) {
+    $keyedDestructiveSrc = src($root . '/app-src/src/components/admin/' . $keyedFile);
+    $keyedActionOk = $keyedDestructiveSrc !== ''
+        && strpos($keyedDestructiveSrc, 'beginAttempt(') !== false
+        && strpos($keyedDestructiveSrc, 'attemptKey(') !== false
+        && strpos($keyedDestructiveSrc, 'clearAttempt(') !== false;
+    foreach ($destructiveActions as $destructiveAction) {
+        if (strpos($keyedDestructiveSrc, $destructiveAction) === false) { $keyedActionOk = false; }
+    }
+    check("2A keyed component: {$keyedFile} routes destructive confirmation through attempt keys", $keyedActionOk);
+}
+$phase2aErrorChecks = [
+    'admin-categories.tsx' => [['category_in_use', 'admin.categoryInUse']],
+    'admin-giftcodes.tsx' => [['code_exists', 'admin.codeExists']],
+    'admin-discounts.tsx' => [['code_exists', 'admin.codeExists']],
+    'admin-tickets.tsx' => [['already_answered', 'admin.ticketAlreadyAnswered'], ['ticket_closed', 'admin.ticketClosed']],
+];
+foreach ($phase2aErrorChecks as $errorFile => $errorMappings) {
+    $errorSrc = src($root . '/app-src/src/components/admin/' . $errorFile);
+    foreach ($errorMappings as [$errorCode, $errorKey]) {
+        check("2A error key: {$errorFile} maps {$errorCode} to {$errorKey}", $errorSrc !== '' && strpos($errorSrc, "'{$errorCode}'") !== false && strpos($errorSrc, "'{$errorKey}'") !== false);
+    }
+}
+$adminProducts2a = src($root . '/app-src/src/components/admin/admin-products.tsx');
+check('2A products: panel and category selects submit name/remark values, never panel code', $adminProducts2a !== '' && strpos($adminProducts2a, 'value={panel.name}') !== false && strpos($adminProducts2a, 'value={category.remark}') !== false && strpos($adminProducts2a, 'panel.code') === false);
+check('2A products: testids on create, row and group-price controls', strpos($adminProducts2a, 'data-testid="admin-products-create"') !== false && strpos($adminProducts2a, 'data-testid="admin-product-row"') !== false && strpos($adminProducts2a, 'data-testid="admin-products-group-price"') !== false);
+$phase2aUiSources = $adminScreenSrc;
+foreach (array_keys($adminRootTestIds) as $componentFile) {
+    $phase2aUiSources .= "\n" . src($root . '/app-src/src/components/admin/' . $componentFile);
+}
+$phase2aUsedAdminKeys = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $phase2aUiSources, $phase2aUsedMatches)) {
+    $phase2aUsedAdminKeys = array_values(array_unique($phase2aUsedMatches[1]));
+}
+$phase2aMissingKeys = [];
+foreach ($phase2aUsedAdminKeys as $usedAdminKey) {
+    if (substr_count($i18nSrc, "'{$usedAdminKey}'") !== 2) { $phase2aMissingKeys[] = $usedAdminKey; }
+}
+check('2A i18n: every admin.* key referenced by catalog/support UI exists in fa and en', $phase2aUsedAdminKeys !== [] && $phase2aMissingKeys === []);
+
+// --- Phase 2A Task 10 fix round 1: edit numeric requirements + group price mode ---
+check('2A products fix: edit mode rejects blank price/volume/service_time before update',
+    $adminProducts2a !== ''
+    && strpos($adminProducts2a, 'editNumbersRequired') !== false
+    && strpos($adminProducts2a, 'formPrice !== undefined && formVolume !== undefined && formServiceTime !== undefined') !== false
+    && strpos($adminProducts2a, "'admin.productNumbersRequired'") !== false);
+check('2A i18n admin.productNumbersRequired fa+en', substr_count($i18nSrc, "'admin.productNumbersRequired'") === 2);
+check('2A products fix: group price ConfirmSheet description includes mode',
+    $adminProducts2a !== ''
+    && strpos($adminProducts2a, "'admin.groupPriceDesc'") !== false
+    && strpos($adminProducts2a, "mode:") !== false
+    && strpos($adminProducts2a, "groupConfirm.mode === 'percent' ? t('admin.modePercent') : t('admin.modeStatic')") !== false);
+check('2A i18n admin.groupPriceDesc states mode in fa+en',
+    preg_match_all("/'admin\\.groupPriceDesc': '[^']*\\{mode\\}/", $i18nSrc) === 2);
+
+// --- Phase 2A final fix round 1: group price requires a concrete panel ---
+$groupPricePanelStart = strpos($adminProducts2a, 'id="admin-group-panel"');
+$groupPricePanelEnd = $groupPricePanelStart === false ? false : strpos($adminProducts2a, '</select>', $groupPricePanelStart);
+$groupPricePanelSrc = ($groupPricePanelStart !== false && $groupPricePanelEnd !== false)
+    ? substr($adminProducts2a, $groupPricePanelStart, $groupPricePanelEnd - $groupPricePanelStart)
+    : '';
+check('2A products final fix: group-price panel selector offers only concrete panels (no /all)',
+    $groupPricePanelSrc !== ''
+    && strpos($groupPricePanelSrc, '/all') === false
+    && strpos($groupPricePanelSrc, 'allLocations') === false
+    && strpos($groupPricePanelSrc, 'panels.map') !== false);
+check('2A products final fix: group-price action requires a concrete panel',
+    $adminProducts2a !== ''
+    && strpos($adminProducts2a, "panel_name: panels[0]?.name ?? ''") !== false
+    && strpos($adminProducts2a, 'disabled={panels.length === 0}') !== false
+    && strpos($adminProducts2a, "'admin.groupPriceNoPanels'") !== false
+    && substr_count($i18nSrc, "'admin.groupPriceNoPanels'") === 2);
+
+// --- Phase 2A Task 12: cross-cutting regression sweep ---
+$phase2aHandlers = [
+    'admin_products_list' => ['mini_admin_products_list', 'GET'], 'admin_product_detail' => ['mini_admin_product_detail', 'GET'],
+    'admin_product_create' => ['mini_admin_product_create', 'POST'], 'admin_product_update' => ['mini_admin_product_update', 'POST'],
+    'admin_product_delete' => ['mini_admin_product_delete', 'POST'], 'admin_product_toggle' => ['mini_admin_product_toggle', 'POST'],
+    'admin_products_group_price' => ['mini_admin_products_group_price', 'POST'], 'admin_categories_list' => ['mini_admin_categories_list', 'GET'],
+    'admin_category_create' => ['mini_admin_category_create', 'POST'], 'admin_category_update' => ['mini_admin_category_update', 'POST'],
+    'admin_category_delete' => ['mini_admin_category_delete', 'POST'], 'admin_giftcodes_list' => ['mini_admin_giftcodes_list', 'GET'],
+    'admin_giftcodes_detail' => ['mini_admin_giftcodes_detail', 'GET'], 'admin_giftcodes_create' => ['mini_admin_giftcodes_create', 'POST'],
+    'admin_giftcodes_delete' => ['mini_admin_giftcodes_delete', 'POST'], 'admin_discounts_list' => ['mini_admin_discounts_list', 'GET'],
+    'admin_discounts_detail' => ['mini_admin_discounts_detail', 'GET'], 'admin_discounts_create' => ['mini_admin_discounts_create', 'POST'],
+    'admin_discounts_update' => ['mini_admin_discounts_update', 'POST'], 'admin_discounts_delete' => ['mini_admin_discounts_delete', 'POST'],
+    'admin_tickets_list' => ['mini_admin_tickets_list', 'GET'], 'admin_ticket_detail' => ['mini_admin_ticket_detail', 'GET'],
+    'admin_ticket_reply' => ['mini_admin_ticket_reply', 'POST'], 'admin_ticket_close' => ['mini_admin_ticket_close', 'POST'],
+];
+$phase2aPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2aDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2aHandlers as $phase2aAction => [$phase2aFn, $phase2aMethod]) {
+    $phase2aSlice = fnSlice($miniapp, $phase2aFn);
+    check("2A sweep: {$phase2aAction} dispatched once", substr_count($phase2aDispatch, "'{$phase2aAction}' =>") === 1);
+    check("2A sweep: {$phase2aAction} not public", strpos($phase2aPublic, $phase2aAction) === false);
+    check("2A sweep: {$phase2aAction} method-first {$phase2aMethod}", strpos($phase2aSlice, "if (\$method !== '{$phase2aMethod}')") !== false && strpos($phase2aSlice, "if (\$method !== '{$phase2aMethod}')") < strpos($phase2aSlice, 'mini_admin_context()'));
+    check("2A sweep: {$phase2aAction} 403 then 402", strpos($phase2aSlice, "'msg' => 'not_admin'") !== false && strpos($phase2aSlice, 'http_response_code(402)') !== false);
+}
+foreach (['admin_product_delete', 'admin_products_group_price', 'admin_category_delete', 'admin_giftcodes_delete', 'admin_discounts_delete'] as $phase2aKeyedAction) {
+    $phase2aFn = $phase2aHandlers[$phase2aKeyedAction][0];
+    $phase2aKeyedSlice = fnSlice($miniapp, $phase2aFn);
+    $phase2aKeyPos = strpos($phase2aKeyedSlice, 'idempotency_key_required');
+    $phase2aClaimPos = strpos($phase2aKeyedSlice, 'mini_idempotency_claim');
+    check("2A sweep: {$phase2aKeyedAction} idempotent single-store + key-before-claim + supplemental audit", $phase2aKeyedSlice !== '' && $phase2aKeyPos !== false && $phase2aClaimPos !== false && $phase2aKeyPos < $phase2aClaimPos && substr_count($phase2aKeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2aKeyedSlice) && strpos($phase2aKeyedSlice, 'logApiRequest($headers,') !== false && strpos($phase2aKeyedSlice, "'{$phase2aKeyedAction}'") !== false);
+}
+$phase2aRegion = between($miniapp, 'function mini_admin_product_summary', 'match ($action)');
+check('2A sweep: no legacy update() writer in Phase 2A handlers', strpos($phase2aRegion, 'update("') === false);
+check('2A sweep: no SELECT * in Phase 2A handlers', strpos($phase2aRegion, 'SELECT *') === false);
+foreach (['mini_admin_product_summary', 'mini_admin_panel_option', 'mini_admin_category_summary', 'mini_admin_giftcode_dto', 'mini_admin_discount_dto', 'mini_admin_ticket_dto'] as $phase2aDtoFn) {
+    $phase2aDto = fnSlice($miniapp, $phase2aDtoFn);
+    check("2A sweep: {$phase2aDtoFn} hides secrets", strpos($phase2aDto, 'token') === false && strpos($phase2aDto, 'password') === false && strpos($phase2aDto, 'url_panel') === false && strpos($phase2aDto, 'bot_token') === false && strpos($phase2aDto, 'webhook_secret') === false);
+}
+$browserSrc2 = src($root . '/tests/browser_mode_regression.php');
+$authedLine = between($browserSrc2, '$authedActions = [', '];');
+foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
+    check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
+}
+check('2A browser count labels refreshed to 68 authed / 75 token-less', strpos($browserSrc2, 'all 68 authed actions') !== false && strpos($browserSrc2, 'all 75 actions') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

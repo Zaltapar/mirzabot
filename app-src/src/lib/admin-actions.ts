@@ -9,12 +9,13 @@ import type { AdminRemoveRequestDecideResult } from './types'
  * strings must never reach them. Invalid ids and amounts throw ApiError
  * pre-request, mirroring service-actions.ts.
  *
- * Idempotency: every mutation sends a fresh idempotency_key generated here
- * (one per call). A caller retrying the same attempt may pass its stored key
- * as the trailing argument instead; the server scopes claims by actor,
- * action and key only (never the payload), so a stored key must only be
- * reused for the exact same payload. The mutation layer in the admin
- * screens owns per-attempt key reuse.
+ * Idempotency: Phase 1 mutations each send a fresh idempotency_key generated
+ * here (one per call). Phase 2A keyed mutations accept an optional key for the
+ * caller's per-attempt retry reuse; unkeyed Phase 2A mutations send no key. A
+ * caller retrying the same attempt may pass its stored key as the trailing
+ * argument instead; the server scopes claims by actor, action and key only
+ * (never the payload), so a stored key must only be reused for the exact same
+ * payload. The mutation layer in the admin screens owns per-attempt key reuse.
  *
  * id_invoice and receipt_id are scalar-string tokens (hex), passed through
  * verbatim as strings - never numeric-cast.
@@ -590,6 +591,528 @@ export async function adminReceiptRefundHeld(
       receipt_id: receiptId,
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2A administrator catalog + support mutations. Payloads mirror the
+// frozen snake_case contracts exactly. Only the five destructive/money-moving
+// operations take an idempotency key; the other mutations send no key.
+// ---------------------------------------------------------------------------
+
+const MAX_ADMIN_TEXT = 2000
+const MAX_OPTION_TEXT = 200
+const MAX_CODE = 64
+
+function presentValue(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    !(typeof value === 'string' && value.trim() === '')
+  )
+}
+
+function requireAdminText(value: unknown, label: string): string {
+  const clean = guardText(value, MAX_ADMIN_TEXT)
+  if (!clean) fail(label)
+  return clean
+}
+
+function optionalAdminText(value: unknown, max: number): string | undefined {
+  if (!presentValue(value)) return undefined
+  return guardText(value, max)
+}
+
+function optionalNonNegativeInt(value: unknown, label: string): number | undefined {
+  if (!presentValue(value)) return undefined
+  return requireNonNegativeInt(value, label)
+}
+
+function requireCode(value: unknown, label: string): string {
+  if (typeof value !== 'string') fail(label)
+  const clean = value.trim()
+  if (
+    clean.length < 1 ||
+    clean.length > MAX_CODE ||
+    !/^[A-Za-z0-9]+$/.test(clean)
+  ) {
+    fail(label)
+  }
+  return clean
+}
+
+function requireChoice(
+  value: unknown,
+  allowed: readonly string[],
+  label: string,
+): string {
+  const clean = guardText(value, MAX_OPTION_TEXT)
+  if (!allowed.includes(clean)) fail(label)
+  return clean
+}
+
+function optionalChoice(
+  value: unknown,
+  allowed: readonly string[],
+  label: string,
+): string | undefined {
+  if (!presentValue(value)) return undefined
+  return requireChoice(value, allowed, label)
+}
+
+export interface AdminProductCreateInput {
+  name: unknown
+  price?: unknown
+  volume?: unknown
+  service_time?: unknown
+  location: unknown
+  agent?: unknown
+  note?: unknown
+  data_limit_reset?: unknown
+  category?: unknown
+}
+
+export interface AdminProductCreateResult {
+  id: number
+}
+
+export async function adminProductCreate(
+  input: AdminProductCreateInput,
+): Promise<AdminProductCreateResult> {
+  const name = requireAdminText(input.name, 'Invalid product name.')
+  const location = requirePanelName(input.location)
+  const price = optionalNonNegativeInt(input.price, 'Invalid price.')
+  const volume = optionalNonNegativeInt(input.volume, 'Invalid volume.')
+  const serviceTime = optionalNonNegativeInt(input.service_time, 'Invalid service time.')
+  const agent = optionalChoice(input.agent, ['f', 'n', 'n2'], 'Invalid agent.')
+  const note = optionalAdminText(input.note, MAX_ADMIN_TEXT)
+  const dataLimitReset = optionalAdminText(input.data_limit_reset, MAX_OPTION_TEXT)
+  const category = optionalAdminText(input.category, MAX_ADMIN_TEXT)
+  const response = await action<AdminProductCreateResult>(
+    'admin_product_create',
+    {
+      name,
+      ...(price !== undefined ? { price } : {}),
+      ...(volume !== undefined ? { volume } : {}),
+      ...(serviceTime !== undefined ? { service_time: serviceTime } : {}),
+      location,
+      ...(agent !== undefined ? { agent } : {}),
+      ...(note !== undefined ? { note } : {}),
+      ...(dataLimitReset !== undefined ? { data_limit_reset: dataLimitReset } : {}),
+      ...(category !== undefined ? { category } : {}),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminProductUpdateInput {
+  name?: unknown
+  price?: unknown
+  volume?: unknown
+  service_time?: unknown
+  location?: unknown
+  agent?: unknown
+  note?: unknown
+  data_limit_reset?: unknown
+  category?: unknown
+  limit_ip?: unknown
+}
+
+export interface AdminProductUpdateResult {
+  changed: string[]
+}
+
+export async function adminProductUpdate(
+  productId: unknown,
+  input: AdminProductUpdateInput,
+): Promise<AdminProductUpdateResult> {
+  const id = requirePositiveInt(productId, 'Invalid product id.')
+  const updates: {
+    name?: string
+    price?: number
+    volume?: number
+    service_time?: number
+    location?: string
+    agent?: string
+    note?: string
+    data_limit_reset?: string
+    category?: string
+    limit_ip?: number
+  } = {}
+  if (input.name !== undefined) {
+    updates.name = requireAdminText(input.name, 'Invalid product name.')
+  }
+  const price = optionalNonNegativeInt(input.price, 'Invalid price.')
+  if (price !== undefined) updates.price = price
+  const volume = optionalNonNegativeInt(input.volume, 'Invalid volume.')
+  if (volume !== undefined) updates.volume = volume
+  const serviceTime = optionalNonNegativeInt(input.service_time, 'Invalid service time.')
+  if (serviceTime !== undefined) updates.service_time = serviceTime
+  if (input.location !== undefined) {
+    updates.location = requirePanelName(input.location)
+  }
+  if (input.agent !== undefined) {
+    updates.agent = optionalChoice(input.agent, ['f', 'n', 'n2'], 'Invalid agent.') ?? 'f'
+  }
+  if (input.note !== undefined) {
+    updates.note = guardText(input.note, MAX_ADMIN_TEXT)
+  }
+  if (input.data_limit_reset !== undefined) {
+    updates.data_limit_reset = guardText(input.data_limit_reset, 100)
+  }
+  if (input.category !== undefined) {
+    updates.category = guardText(input.category, MAX_ADMIN_TEXT)
+  }
+  const limitIp = optionalNonNegativeInt(input.limit_ip, 'Invalid IP limit.')
+  if (limitIp !== undefined) updates.limit_ip = limitIp
+  if (Object.keys(updates).length === 0) {
+    fail('At least one product field is required.')
+  }
+  const response = await action<AdminProductUpdateResult>(
+    'admin_product_update',
+    { product_id: id, ...updates },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminProductDeleteResult {
+  deleted: boolean
+}
+
+export async function adminProductDelete(
+  productId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminProductDeleteResult> {
+  const id = requirePositiveInt(productId, 'Invalid product id.')
+  const response = await action<AdminProductDeleteResult>(
+    'admin_product_delete',
+    {
+      product_id: id,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export type AdminProductToggleField = 'sale' | 'first_purchase'
+
+export interface AdminProductToggleResult {
+  field: AdminProductToggleField
+  value: string
+}
+
+export async function adminProductToggle(
+  productId: unknown,
+  field: unknown,
+  enabled: boolean,
+): Promise<AdminProductToggleResult> {
+  const id = requirePositiveInt(productId, 'Invalid product id.')
+  if (field !== 'sale' && field !== 'first_purchase') {
+    fail('Invalid toggle field.')
+  }
+  if (typeof enabled !== 'boolean') fail('Invalid toggle state.')
+  const response = await action<AdminProductToggleResult>(
+    'admin_product_toggle',
+    { product_id: id, field: field as AdminProductToggleField, enabled },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export type AdminProductsGroupPriceDirection = 'increase' | 'decrease'
+export type AdminProductsGroupPriceMode = 'static' | 'percent'
+
+export interface AdminProductsGroupPriceInput {
+  panel_name: unknown
+  agent: unknown
+  direction: unknown
+  mode?: unknown
+  amount: unknown
+}
+
+export interface AdminProductsGroupPriceResult {
+  affected: number
+}
+
+export async function adminProductsGroupPrice(
+  input: AdminProductsGroupPriceInput,
+  idempotencyKey?: string,
+): Promise<AdminProductsGroupPriceResult> {
+  const panelName = requirePanelName(input.panel_name)
+  const agent = requireChoice(input.agent, ['f', 'n', 'n2'], 'Invalid agent.')
+  if (input.direction !== 'increase' && input.direction !== 'decrease') {
+    fail('Invalid price direction.')
+  }
+  const direction = input.direction as AdminProductsGroupPriceDirection
+  const mode = optionalChoice(input.mode, ['static', 'percent'], 'Invalid price mode.')
+  if (direction === 'decrease' && mode === 'percent') {
+    fail('Percent mode only supports increase.')
+  }
+  const amount = requirePositiveInt(input.amount, 'Invalid amount.')
+  const response = await action<AdminProductsGroupPriceResult>(
+    'admin_products_group_price',
+    {
+      panel_name: panelName,
+      agent,
+      direction,
+      ...(mode !== undefined ? { mode } : {}),
+      amount,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminCategoryCreateResult {
+  id: number
+}
+
+export async function adminCategoryCreate(
+  remark: unknown,
+): Promise<AdminCategoryCreateResult> {
+  const cleanRemark = requireAdminText(remark, 'Invalid category remark.')
+  const response = await action<AdminCategoryCreateResult>(
+    'admin_category_create',
+    { remark: cleanRemark },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminCategoryUpdateResult {
+  remark: string
+}
+
+export async function adminCategoryUpdate(
+  categoryId: unknown,
+  remark: unknown,
+): Promise<AdminCategoryUpdateResult> {
+  const id = requirePositiveInt(categoryId, 'Invalid category id.')
+  const cleanRemark = requireAdminText(remark, 'Invalid category remark.')
+  const response = await action<AdminCategoryUpdateResult>(
+    'admin_category_update',
+    { category_id: id, remark: cleanRemark },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminCategoryDeleteResult {
+  deleted: boolean
+}
+
+export async function adminCategoryDelete(
+  categoryId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminCategoryDeleteResult> {
+  const id = requirePositiveInt(categoryId, 'Invalid category id.')
+  const response = await action<AdminCategoryDeleteResult>(
+    'admin_category_delete',
+    {
+      category_id: id,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminGiftCodeCreateResult {
+  id: number
+}
+
+export async function adminGiftCodeCreate(
+  code: unknown,
+  price: unknown,
+  limitUse: unknown,
+): Promise<AdminGiftCodeCreateResult> {
+  const cleanCode = requireCode(code, 'Invalid gift code.')
+  const cleanPrice = requireNonNegativeInt(price, 'Invalid price.')
+  const cleanLimitUse = requireNonNegativeInt(limitUse, 'Invalid usage limit.')
+  const response = await action<AdminGiftCodeCreateResult>(
+    'admin_giftcodes_create',
+    { code: cleanCode, price: cleanPrice, limit_use: cleanLimitUse },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminGiftCodeDeleteResult {
+  deleted: boolean
+}
+
+export async function adminGiftCodeDelete(
+  giftcodeId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminGiftCodeDeleteResult> {
+  const id = requirePositiveInt(giftcodeId, 'Invalid gift code id.')
+  const response = await action<AdminGiftCodeDeleteResult>(
+    'admin_giftcodes_delete',
+    {
+      giftcode_id: id,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminDiscountCreateInput {
+  code: unknown
+  percent: unknown
+  limit_use: unknown
+  agent?: unknown
+  use_first?: unknown
+  use_user?: unknown
+  product_code?: unknown
+  panel_code?: unknown
+  hours?: unknown
+  type?: unknown
+}
+
+export interface AdminDiscountCreateResult {
+  id: number
+}
+
+function optionalUseFirst(value: unknown): '0' | '1' | undefined {
+  if (!presentValue(value)) return undefined
+  if (typeof value === 'boolean') return value ? '1' : '0'
+  if (typeof value === 'number' && (value === 0 || value === 1)) {
+    return value === 1 ? '1' : '0'
+  }
+  if (typeof value === 'string') {
+    const clean = value.trim()
+    if (clean === '0' || clean === '1') return clean
+  }
+  return fail('Invalid first-purchase flag.')
+}
+
+export async function adminDiscountCreate(
+  input: AdminDiscountCreateInput,
+): Promise<AdminDiscountCreateResult> {
+  const code = requireCode(input.code, 'Invalid discount code.')
+  const percent = requirePositiveInt(input.percent, 'Invalid discount percent.')
+  if (percent > 100) fail('Invalid discount percent.')
+  const limitUse = requireNonNegativeInt(input.limit_use, 'Invalid usage limit.')
+  const agent = optionalChoice(
+    input.agent,
+    ['f', 'n', 'n2', 'allusers'],
+    'Invalid agent.',
+  )
+  const useFirst = optionalUseFirst(input.use_first)
+  const useUser = optionalNonNegativeInt(input.use_user, 'Invalid user limit.')
+  const productCode = optionalAdminText(input.product_code, MAX_OPTION_TEXT)
+  const panelCode = optionalAdminText(input.panel_code, MAX_OPTION_TEXT)
+  const hours = optionalNonNegativeInt(input.hours, 'Invalid hours.')
+  const type = optionalChoice(input.type, ['buy', 'extend', 'all'], 'Invalid discount type.')
+  const response = await action<AdminDiscountCreateResult>(
+    'admin_discounts_create',
+    {
+      code,
+      percent,
+      limit_use: limitUse,
+      ...(agent !== undefined ? { agent } : {}),
+      ...(useFirst !== undefined ? { use_first: useFirst } : {}),
+      ...(useUser !== undefined ? { use_user: useUser } : {}),
+      ...(productCode !== undefined ? { product_code: productCode } : {}),
+      ...(panelCode !== undefined ? { panel_code: panelCode } : {}),
+      ...(hours !== undefined ? { hours } : {}),
+      ...(type !== undefined ? { type } : {}),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminDiscountUpdateInput {
+  hours?: unknown
+  limit_use?: unknown
+}
+
+export interface AdminDiscountUpdateResult {
+  changed: string[]
+}
+
+export async function adminDiscountUpdate(
+  discountId: unknown,
+  input: AdminDiscountUpdateInput,
+): Promise<AdminDiscountUpdateResult> {
+  const id = requirePositiveInt(discountId, 'Invalid discount id.')
+  const hours = optionalNonNegativeInt(input.hours, 'Invalid hours.')
+  const limitUse = optionalNonNegativeInt(input.limit_use, 'Invalid usage limit.')
+  if (hours === undefined && limitUse === undefined) {
+    fail('At least one discount field is required.')
+  }
+  const response = await action<AdminDiscountUpdateResult>(
+    'admin_discounts_update',
+    {
+      discount_id: id,
+      ...(hours !== undefined ? { hours } : {}),
+      ...(limitUse !== undefined ? { limit_use: limitUse } : {}),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminDiscountDeleteResult {
+  deleted: boolean
+}
+
+export async function adminDiscountDelete(
+  discountId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminDiscountDeleteResult> {
+  const id = requirePositiveInt(discountId, 'Invalid discount id.')
+  const response = await action<AdminDiscountDeleteResult>(
+    'admin_discounts_delete',
+    {
+      discount_id: id,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminTicketReplyResult {
+  tracking: string
+  status: string
+}
+
+export async function adminTicketReply(
+  tracking: unknown,
+  text: unknown,
+): Promise<AdminTicketReplyResult> {
+  const cleanTracking = requireTokenId(tracking, 'Invalid ticket tracking.')
+  const cleanText = guardText(text, MAX_TEXT)
+  if (!cleanText) fail('Reply text is required.')
+  const response = await action<AdminTicketReplyResult>(
+    'admin_ticket_reply',
+    { tracking: cleanTracking, text: cleanText },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminTicketCloseResult {
+  tracking: string
+  status: string
+}
+
+export async function adminTicketClose(
+  tracking: unknown,
+): Promise<AdminTicketCloseResult> {
+  const cleanTracking = requireTokenId(tracking, 'Invalid ticket tracking.')
+  const response = await action<AdminTicketCloseResult>(
+    'admin_ticket_close',
+    { tracking: cleanTracking },
     { method: 'POST' },
   )
   return response.obj
