@@ -8618,6 +8618,323 @@ function mini_admin_products_group_price(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_category_summary(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'remark' => (string) ($row['remark'] ?? ''),
+        'display_order' => (int) ($row['display_order'] ?? 0),
+    ];
+}
+
+function mini_admin_categories_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $q = trim(mini_scalar_str($data, 'q'));
+
+    $clauses = [];
+    $params = [];
+    if ($q !== '') {
+        $qPattern = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+        $clauses[] = "remark LIKE :q_remark ESCAPE '!'";
+        $params[':q_remark'] = $qPattern;
+    }
+    $whereSql = $clauses === [] ? '' : ' WHERE ' . implode(' AND ', $clauses);
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM category{$whereSql}");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT id, remark, display_order FROM category{$whereSql} ORDER BY display_order, id LIMIT :limit OFFSET :offset");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_category_summary($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
+function mini_admin_category_create(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $remark = trim(mini_scalar_str($data, 'remark'));
+    $remarkLength = function_exists('mb_strlen') ? mb_strlen($remark) : strlen($remark);
+    if ($remark === '' || $remarkLength > 500) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM category WHERE remark = :remark');
+    $stmt->bindValue(':remark', $remark, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() !== 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'name_exists', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('INSERT INTO category (remark) VALUES (:remark)');
+    $stmt->bindValue(':remark', $remark, PDO::PARAM_STR);
+    $stmt->execute();
+    $id = (int)$pdo->lastInsertId();
+
+    $stmt = $pdo->prepare('UPDATE category SET display_order = id WHERE id = :category_id');
+    $stmt->bindValue(':category_id', $id, PDO::PARAM_INT);
+    $stmt->execute();
+
+    clearSelectCache('category');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['id' => $id]]);
+}
+
+function mini_admin_category_update(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $categoryId = mini_scalar_int($data, 'category_id', 0);
+    if ($categoryId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $remark = trim(mini_scalar_str($data, 'remark'));
+    $remarkLength = function_exists('mb_strlen') ? mb_strlen($remark) : strlen($remark);
+    if ($remark === '' || $remarkLength > 500) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, remark FROM category WHERE id = :category_id FOR UPDATE');
+        $stmt->bindValue(':category_id', $categoryId, PDO::PARAM_INT);
+        $stmt->execute();
+        $categoryRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($categoryRow)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM category WHERE remark = :remark AND id <> :category_id');
+        $stmt->bindValue(':remark', $remark, PDO::PARAM_STR);
+        $stmt->bindValue(':category_id', $categoryId, PDO::PARAM_INT);
+        $stmt->execute();
+        if ((int) $stmt->fetchColumn() !== 0) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'name_exists', 'obj' => []]);
+            return;
+        }
+
+        $oldRemark = (string) ($categoryRow['remark'] ?? '');
+        $stmt = $pdo->prepare('UPDATE product SET category = :new_category WHERE BINARY category = :old_category');
+        $stmt->bindValue(':new_category', $remark, PDO::PARAM_STR);
+        $stmt->bindValue(':old_category', $oldRemark, PDO::PARAM_STR);
+        $stmt->execute();
+
+        $stmt = $pdo->prepare('UPDATE category SET remark = :remark WHERE id = :category_id');
+        $stmt->bindValue(':remark', $remark, PDO::PARAM_STR);
+        $stmt->bindValue(':category_id', $categoryId, PDO::PARAM_INT);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_category_update: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('category');
+    clearSelectCache('product');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['remark' => $remark]]);
+}
+
+function mini_admin_category_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_category_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $categoryId = mini_scalar_int($data, 'category_id', 0);
+    if ($categoryId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT remark FROM category WHERE id = :category_id LIMIT 1');
+    $stmt->bindValue(':category_id', $categoryId, PDO::PARAM_INT);
+    $stmt->execute();
+    $categoryRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($categoryRow)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $remark = (string) ($categoryRow['remark'] ?? '');
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM product WHERE BINARY category = :remark');
+    $stmt->bindValue(':remark', $remark, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() !== 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'category_in_use', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT remark FROM category WHERE id = :category_id FOR UPDATE');
+        $stmt->bindValue(':category_id', $categoryId, PDO::PARAM_INT);
+        $stmt->execute();
+        $lockedRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedRow)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $lockedRemark = (string) ($lockedRow['remark'] ?? '');
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM product WHERE BINARY category = :remark');
+        $stmt->bindValue(':remark', $lockedRemark, PDO::PARAM_STR);
+        $stmt->execute();
+        if ((int) $stmt->fetchColumn() !== 0) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'category_in_use', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('DELETE FROM category WHERE id = :category_id');
+        $stmt->bindValue(':category_id', $categoryId, PDO::PARAM_INT);
+        $stmt->execute();
+        if ($stmt->rowCount() !== 1) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+            return;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_category_delete: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('category');
+    logApiRequest($headers, ['category_id' => $categoryId, 'actor_id' => $actorId], 'admin_category_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_category_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -8694,6 +9011,10 @@ match ($action) {
     'admin_product_delete' => mini_admin_product_delete($data, $method),
     'admin_product_toggle' => mini_admin_product_toggle($data, $method),
     'admin_products_group_price' => mini_admin_products_group_price($data, $method),
+    'admin_categories_list' => mini_admin_categories_list($data, $method),
+    'admin_category_create' => mini_admin_category_create($data, $method),
+    'admin_category_update' => mini_admin_category_update($data, $method),
+    'admin_category_delete' => mini_admin_category_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

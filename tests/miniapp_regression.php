@@ -3569,7 +3569,7 @@ $t20Sorted = static function (array $values): array {
 };
 // Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
 // Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
-$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price'];
+$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
@@ -4492,6 +4492,22 @@ check('2A group price: percent rejected on decrease', strpos($groupPrice, "\$dir
 check('2A group price: empty group 404 before update', strpos($groupPrice, 'SELECT COUNT(*) FROM product WHERE Location = :location AND agent = :agent') !== false);
 check('2A group price: cache cleared + idempotent', strpos($groupPrice, "clearSelectCache('product')") !== false && strpos($groupPrice, 'idempotency_key_required') !== false && stores_before_echo($groupPrice));
 check('2A group price: supplemental audit with non-secret ids only', strpos($groupPrice, 'logApiRequest($headers,') !== false && strpos($groupPrice, "'admin_products_group_price'") !== false);
+
+$categoriesList = fnSlice($miniapp, 'mini_admin_categories_list');
+checkAdminGate($miniapp, 'mini_admin_categories_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_category_create', 'POST');
+checkAdminGate($miniapp, 'mini_admin_category_update', 'POST');
+checkAdminGate($miniapp, 'mini_admin_category_delete', 'POST');
+check('2A categories list: method-first + paged explicit read', strpos($categoriesList, "if (\$method !== 'GET')") !== false && strpos($categoriesList, 'mini_history_pagination(') !== false && strpos($categoriesList, 'SELECT id, remark, display_order FROM category') !== false);
+$categoryCreate = fnSlice($miniapp, 'mini_admin_category_create');
+check('2A category create: duplicate 409 and display_order', strpos($categoryCreate, "'name_exists'") !== false && strpos($categoryCreate, 'UPDATE category SET display_order = id WHERE id = :category_id') !== false);
+$categoryUpdate = fnSlice($miniapp, 'mini_admin_category_update');
+check('2A category update: transactional product fan-out with BINARY match', strpos($categoryUpdate, 'UPDATE product SET category = :new_category WHERE BINARY category = :old_category') !== false && strpos($categoryUpdate, 'beginTransaction()') !== false);
+check('2A category update: duplicate excluding self 409', strpos($categoryUpdate, 'AND id <> :category_id') !== false && strpos($categoryUpdate, "'name_exists'") !== false);
+$categoryDelete = fnSlice($miniapp, 'mini_admin_category_delete');
+check('2A category delete: refuses while products use it', strpos($categoryDelete, 'SELECT COUNT(*) FROM product WHERE BINARY category = :remark') !== false && strpos($categoryDelete, "'category_in_use'") !== false);
+check('2A category delete: pinned prepared DELETE + idempotent', strpos($categoryDelete, 'DELETE FROM category WHERE id = :category_id') !== false && strpos($categoryDelete, 'idempotency_key_required') !== false && stores_before_echo($categoryDelete));
+check('2A category delete: supplemental audit with non-secret ids only', strpos($categoryDelete, 'logApiRequest($headers,') !== false && strpos($categoryDelete, "'admin_category_delete'") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
