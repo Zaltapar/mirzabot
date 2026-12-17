@@ -98,6 +98,8 @@ export interface ServiceDetail {
   service_output: ServiceConfig[]
   /** Public shop identifier of the panel (marzban_panel.code_panel). */
   panel_id: string
+  /** A waiting cancel_service request blocks a second delete of this service. */
+  pending_remove_request: boolean
   auto_renew: AutoRenewState
 }
 

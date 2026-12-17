@@ -1439,6 +1439,23 @@ function liveSiblingInvoiceCount(PDO $pdo, string $username, string $panelName, 
         return null;
     }
 }
+
+/**
+ * Count waiting cancel_service (remove-request) rows for a username.
+ * null = the check itself failed (refuse the delete), mirroring
+ * liveSiblingInvoiceCount.
+ */
+function livePendingCancelRequestCount(PDO $pdo, string $username): ?int
+{
+    try {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM cancel_service WHERE username = ? AND status = 'waiting'");
+        $stmt->execute([$username]);
+        return (int) $stmt->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('mirza pending cancel check failed: ' . $e->getMessage());
+        return null;
+    }
+}
 function cubepayFeeValue()
 {
     $raw = select("PaySetting", "ValuePay", "NamePay", "feeternado", "select")['ValuePay'] ?? '0';

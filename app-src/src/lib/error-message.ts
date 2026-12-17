@@ -8,6 +8,10 @@ export function apiErrorMessage(error: unknown, t: Translate): string {
   if (error instanceof ApiError) {
     if (error.message === 'service_shared') return t('service.deleteShared')
     if (error.message === 'service_check_failed') return t('service.deleteCheckFailed')
+    if (error.message === 'pending_request') return t('service.deletePending')
+    if (error.message === 'panel_failed') return t('service.deletePanelFailed')
+    // Exact panel message from mini_service when the marzban_panel row is gone.
+    if (error.message === 'Panel Not Found') return t('service.panelUnavailable')
     switch (error.code) {
       case 'blocked':
         return t('errors.blocked')

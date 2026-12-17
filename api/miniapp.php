@@ -485,6 +485,7 @@ function mini_service(array $data, string $method): void
         }
         $expireTimestamp = isset($DataUserOut['expire']) && is_numeric($DataUserOut['expire']) ? (int) $DataUserOut['expire'] : 0;
         $expirationDate = $expireTimestamp ? jdate('Y/m/d', $expireTimestamp) : $textbotlang['common']['labels']['unlimited'];
+        $pendingRemoveRequest = livePendingCancelRequestCount($pdo, (string) $invoice['username']);
         $usernameOutput = $DataUserOut['username'] ?? $invoice['username'];
         echo json_encode([
             'status' => true,
@@ -501,6 +502,7 @@ function mini_service(array $data, string $method): void
                 'last_subscription_update' => $lastupdate,
                 'online_at' => $lastonline,
                 'panel_id' => (string) $panel['code_panel'],
+                'pending_remove_request' => ($pendingRemoveRequest ?? 0) > 0,
                 'auto_renew' => mini_auto_renew_dto($invoice, $panel, $usercheck, (string) $data['user_id'], $features, $textbotlang),
                 'service_output' => $config
             ),
@@ -2821,12 +2823,24 @@ function mini_delete_expired(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'service_shared', 'obj' => []]);
         return;
     }
+    $pendingCancel = livePendingCancelRequestCount($pdo, $username);
+    if ($pendingCancel === null) {
+        http_response_code(503);
+        echo json_encode(['status' => false, 'msg' => 'service_check_failed', 'obj' => []]);
+        return;
+    }
+    if ($pendingCancel > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'pending_request', 'obj' => []]);
+        return;
+    }
     $res = $ManagePanel->RemoveUser($panelName, $username);
     $outcome = panelRemovalOutcome($res);
     if (!$outcome['proceed']) {
         http_response_code(502);
         $panelMsg = $outcome['msg'] !== '' ? $outcome['msg'] : 'Panel removal failed';
-        echo json_encode(['status' => false, 'msg' => $panelMsg, 'obj' => ['panel_removed' => false]]);
+        error_log(sprintf('mirza miniapp panel removal failed: username=%s id_invoice=%s msg=%s', $username, (string) $invoice['id_invoice'], $panelMsg));
+        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => ['panel_removed' => false]]);
         return;
     }
     $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
@@ -2908,12 +2922,24 @@ function mini_delete_service(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'service_shared', 'obj' => []]);
         return;
     }
+    $pendingCancel = livePendingCancelRequestCount($pdo, $username);
+    if ($pendingCancel === null) {
+        http_response_code(503);
+        echo json_encode(['status' => false, 'msg' => 'service_check_failed', 'obj' => []]);
+        return;
+    }
+    if ($pendingCancel > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'pending_request', 'obj' => []]);
+        return;
+    }
     $res = $ManagePanel->RemoveUser($panelName, $username);
     $outcome = panelRemovalOutcome($res);
     if (!$outcome['proceed']) {
         http_response_code(502);
         $panelMsg = $outcome['msg'] !== '' ? $outcome['msg'] : 'Panel removal failed';
-        echo json_encode(['status' => false, 'msg' => $panelMsg, 'obj' => ['panel_removed' => false]]);
+        error_log(sprintf('mirza miniapp panel removal failed: username=%s id_invoice=%s msg=%s', $username, $idInvoice, $panelMsg));
+        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => ['panel_removed' => false]]);
         return;
     }
     $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
