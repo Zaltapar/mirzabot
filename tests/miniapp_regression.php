@@ -3569,7 +3569,7 @@ $t20Sorted = static function (array $values): array {
 };
 // Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
 // Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
-$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail'];
+$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
@@ -4434,6 +4434,29 @@ check('2A product DTO: explicit allow-list without secrets', $productDto !== '' 
 $panelDto = fnSlice($miniapp, 'mini_admin_panel_option');
 check('2A panel option DTO: name/code/status only', $panelDto !== '' && strpos($panelDto, "'name' =>") !== false && strpos($panelDto, "'code' =>") !== false && strpos($panelDto, 'url_panel') === false && strpos($panelDto, 'password_panel') === false && strpos($panelDto, 'secret_code') === false);
 check('2A GET parser: agent/category keys', strpos($getParser, "'agent' =>") !== false && strpos($getParser, "'category' =>") !== false);
+
+$productCreate = fnSlice($miniapp, 'mini_admin_product_create');
+checkAdminGate($miniapp, 'mini_admin_product_create', 'POST');
+checkAdminGate($miniapp, 'mini_admin_product_update', 'POST');
+checkAdminGate($miniapp, 'mini_admin_product_delete', 'POST');
+check('2A product create: POST first, then context', strpos($productCreate, "if (\$method !== 'POST')") !== false && strpos($productCreate, "if (\$method !== 'POST')") < strpos($productCreate, 'mini_admin_context()'));
+check('2A product create: prepared explicit INSERT', strpos($productCreate, 'INSERT INTO product (code_product, name_product, price_product') !== false && strpos($productCreate, '$pdo->prepare(') !== false);
+check('2A product create: generated code and display_order', strpos($productCreate, 'bin2hex(random_bytes(3))') !== false && strpos($productCreate, 'UPDATE product SET display_order = id WHERE id = :product_id') !== false);
+check('2A product create: unique name 409', strpos($productCreate, 'SELECT COUNT(*) FROM product WHERE name_product = :name') !== false && strpos($productCreate, "'name_exists'") !== false);
+check('2A product create: location and category validated', strpos($productCreate, 'FROM marzban_panel WHERE name_panel = :location') !== false && strpos($productCreate, 'FROM category WHERE remark = :category') !== false);
+check('2A product create: rejects HTML and over-long names', strpos($productCreate, 'containsHtmlMarkup(') !== false && strpos($productCreate, '150') !== false);
+$productUpdate = fnSlice($miniapp, 'mini_admin_product_update');
+foreach (['name_product = :name_product', 'price_product = :price_product', 'Volume_constraint = :Volume_constraint', 'Service_time = :Service_time', 'Location = :Location', 'agent = :agent', 'note = :note', 'data_limit_reset = :data_limit_reset', 'category = :category', 'limit_ip = :limit_ip'] as $columnFragment) {
+    check("2A product update allow-list: {$columnFragment}", strpos($productUpdate, $columnFragment) !== false);
+}
+check('2A product update: at least one field required', strpos($productUpdate, '$setParts === []') !== false);
+check('2A product update: rename fans out to invoices in a transaction', strpos($productUpdate, 'UPDATE invoice SET name_product = :new_name WHERE name_product = :old_name') !== false && strpos($productUpdate, 'beginTransaction()') !== false && strpos($productUpdate, 'commit()') !== false);
+check('2A product update: unique name excluding self 409', strpos($productUpdate, 'AND id <> :product_id') !== false && strpos($productUpdate, "'name_exists'") !== false);
+$productDelete = fnSlice($miniapp, 'mini_admin_product_delete');
+check('2A product delete: pinned prepared DELETE', strpos($productDelete, 'DELETE FROM product WHERE id = :product_id') !== false);
+check('2A product delete: referenced discount code 409', strpos($productDelete, 'SELECT COUNT(*) FROM DiscountSell WHERE code_product = :code_product') !== false && strpos($productDelete, "'product_in_use'") !== false);
+check('2A product delete: idempotency required + store-on-success', strpos($productDelete, 'idempotency_key_required') !== false && stores_before_echo($productDelete));
+check('2A product delete: supplemental audit with non-secret ids only', strpos($productDelete, 'logApiRequest($headers,') !== false && strpos($productDelete, "'admin_product_delete'") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
