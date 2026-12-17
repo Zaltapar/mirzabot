@@ -4463,6 +4463,26 @@ checkAdminGate($miniapp, 'mini_admin_product_toggle', 'POST');
 checkAdminGate($miniapp, 'mini_admin_products_group_price', 'POST');
 check('2A product toggle: field allow-list maps to the two columns', strpos($productToggle, "'sale'") !== false && strpos($productToggle, "'first_purchase'") !== false && strpos($productToggle, "'status_product'") !== false && strpos($productToggle, "'one_buy_status'") !== false);
 check('2A product toggle: boolean parsing + prepared updates', strpos($productToggle, 'FILTER_VALIDATE_BOOLEAN') !== false && strpos($productToggle, 'UPDATE product SET status_product = :status WHERE id = :product_id') !== false && strpos($productToggle, 'UPDATE product SET one_buy_status = :one_buy WHERE id = :product_id') !== false);
+check('2A product toggle: boolean filter uses options argument, not filter ID', strpos($productToggle, 'filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($productToggle, 'FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE') === false);
+check('2A product toggle: missing, null, non-scalar or empty enabled rejected', strpos($productToggle, "array_key_exists('enabled', \$data)") !== false && strpos($productToggle, "is_scalar(\$data['enabled'])") !== false && strpos($productToggle, "trim(\$enabledRaw) === ''") !== false && strpos($productToggle, '$enabled === null') !== false);
+$toggleBooleanParse = static function ($raw) {
+    if (!is_scalar($raw)) { return null; }
+    if (is_string($raw) && trim($raw) === '') { return null; }
+    return filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+};
+check('2A product toggle: boolean semantics accept true/false/1/0 and reject missing or invalid',
+    $toggleBooleanParse(true) === true
+    && $toggleBooleanParse(false) === false
+    && $toggleBooleanParse('true') === true
+    && $toggleBooleanParse('false') === false
+    && $toggleBooleanParse(1) === true
+    && $toggleBooleanParse(0) === false
+    && $toggleBooleanParse('1') === true
+    && $toggleBooleanParse('0') === false
+    && $toggleBooleanParse('maybe') === null
+    && $toggleBooleanParse('') === null
+    && $toggleBooleanParse(null) === null
+    && $toggleBooleanParse([]) === null);
 $groupPrice = fnSlice($miniapp, 'mini_admin_products_group_price');
 check('2A group price: increase static', strpos($groupPrice, 'UPDATE product SET price_product = price_product + :amount WHERE Location = :location AND agent = :agent') !== false);
 check('2A group price: increase percent', strpos($groupPrice, 'UPDATE product SET price_product = price_product + (price_product * :amount / 100) WHERE Location = :location AND agent = :agent') !== false);

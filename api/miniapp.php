@@ -8473,7 +8473,18 @@ function mini_admin_product_toggle(array $data, string $method): void
         return;
     }
     $column = $fieldColumns[$field];
-    $enabled = filter_var(mini_scalar_str($data, 'enabled'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    if (!array_key_exists('enabled', $data) || !is_scalar($data['enabled'])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $enabledRaw = $data['enabled'];
+    if (is_string($enabledRaw) && trim($enabledRaw) === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $enabled = filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
     if ($enabled === null) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
