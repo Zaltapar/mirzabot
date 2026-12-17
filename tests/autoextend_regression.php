@@ -1112,6 +1112,42 @@ foreach (['fa', 'en', 'ru', 'zh'] as $localeName) {
 $faSrc = (string) file_get_contents(__DIR__ . '/../lang/fa.php');
 check('fa explains that renewal retries after the first wallet recharge', strpos($faSrc, 'پس از اولین شارژ کیف پول') !== false);
 
+$techLocaleKeys = ['autoRenewTechRetry', 'autoRenewTechExpired', 'autoRenewReasonBot'];
+foreach (['fa', 'en', 'ru', 'zh'] as $techLocaleName) {
+    $techLocaleSrc = (string) file_get_contents(__DIR__ . '/../lang/' . $techLocaleName . '.php');
+    foreach ($techLocaleKeys as $techLocaleKey) {
+        check(
+            "$techLocaleName defines $techLocaleKey",
+            (bool) preg_match('/\'' . preg_quote($techLocaleKey, '/') . '\'\s*=>/', $techLocaleSrc)
+        );
+    }
+    foreach (['autoRenewTechRetry', 'autoRenewTechExpired'] as $techNoticeKey) {
+        $techKeyAt = strpos($techLocaleSrc, "'" . $techNoticeKey . "' =>");
+        $techKeyBlock = $techKeyAt === false ? '' : substr($techLocaleSrc, $techKeyAt, 420);
+        check(
+            "$techLocaleName $techNoticeKey has {username} and {reason} placeholders and no raw error placeholder",
+            $techKeyBlock !== ''
+            && strpos($techKeyBlock, '{username}') !== false
+            && strpos($techKeyBlock, '{reason}') !== false
+            && strpos($techKeyBlock, '{error}') === false
+            && strpos($techKeyBlock, '{err}') === false
+        );
+    }
+    $techExpiredAt = strpos($techLocaleSrc, "'autoRenewTechExpired' =>");
+    // mb_strcut keeps the 500-byte window without splitting a multibyte character; preg_match with /u returns false on invalid UTF-8.
+    $techExpiredBlock = $techExpiredAt === false ? '' : mb_strcut($techLocaleSrc, $techExpiredAt, 500);
+    check(
+        "$techLocaleName expiry template tells the user to contact support",
+        $techExpiredBlock !== '' && preg_match('/(support|پشتیبانی|поддержк|客服)/ui', $techExpiredBlock) === 1
+    );
+}
+check('no ar bot dictionary exists (ar falls back to fa)', !is_file(__DIR__ . '/../lang/ar.php'));
+check(
+    'autoExtendUserTexts keeps the ar/fa file-exists fallback',
+    strpos($autoextendSrc2, "in_array(\$lang, ['fa', 'en', 'ar', 'ru', 'zh'], true)") !== false
+    && strpos($autoextendSrc2, "file_exists(__DIR__ . '/../lang/' . \$lang . '.php')") !== false
+);
+
 /* ------------------------------------------------------------------ *
  * (j) Technical retry scheduling constants/helper
  * ------------------------------------------------------------------ */
