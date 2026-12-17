@@ -52,6 +52,7 @@ if ($method == "GET") {
         'days' => isset($_GET['days']) && is_numeric($_GET['days']) ? (int) $_GET['days'] : 0,
         'months' => isset($_GET['months']) && is_numeric($_GET['months']) ? (int) $_GET['months'] : 0,
         'product_id' => isset($_GET['product_id']) && is_string($_GET['product_id']) ? $_GET['product_id'] : '',
+        'giftcode_id' => isset($_GET['giftcode_id']) && is_numeric($_GET['giftcode_id']) ? (int) $_GET['giftcode_id'] : 0,
         'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : ''
     );
 } elseif ($method == "POST") {
@@ -8935,6 +8936,254 @@ function mini_admin_category_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_giftcode_dto(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'code' => (string) ($row['code'] ?? ''),
+        'price' => (int) ($row['price'] ?? 0),
+        'limit_use' => (int) ($row['limituse'] ?? 0),
+        'limit_used' => (int) ($row['limitused'] ?? 0),
+    ];
+}
+
+function mini_admin_giftcodes_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $q = trim(mini_scalar_str($data, 'q'));
+
+    $clauses = [];
+    $params = [];
+    if ($q !== '') {
+        $qPattern = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+        $clauses[] = "code LIKE :q_code ESCAPE '!'";
+        $params[':q_code'] = $qPattern;
+    }
+    $whereSql = $clauses === [] ? '' : ' WHERE ' . implode(' AND ', $clauses);
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM Discount{$whereSql}");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT id, code, price, limituse, limitused FROM Discount{$whereSql} ORDER BY id LIMIT :limit OFFSET :offset");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_giftcode_dto($row);
+    }
+    $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'items' => $items,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
+function mini_admin_giftcodes_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $giftcodeId = mini_scalar_int($data, 'giftcode_id', 0);
+    if ($giftcodeId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, code, price, limituse, limitused FROM Discount WHERE id = :giftcode_id LIMIT 1');
+    $stmt->bindValue(':giftcode_id', $giftcodeId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => mini_admin_giftcode_dto($row),
+    ]);
+}
+
+function mini_admin_giftcodes_create(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $code = trim(mini_scalar_str($data, 'code'));
+    if (!preg_match('/^[A-Za-z0-9]{1,64}$/', $code)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM DiscountSell WHERE codeDiscount = :code');
+    $stmt->bindValue(':code', $code, PDO::PARAM_STR);
+    $stmt->execute();
+    $existsDiscountSell = (int) $stmt->fetchColumn() !== 0;
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM Discount WHERE code = :code');
+    $stmt->bindValue(':code', $code, PDO::PARAM_STR);
+    $stmt->execute();
+    $existsDiscount = (int) $stmt->fetchColumn() !== 0;
+    if ($existsDiscountSell || $existsDiscount) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'code_exists', 'obj' => []]);
+        return;
+    }
+
+    $price = mini_scalar_int($data, 'price', 0);
+    $limitUse = mini_scalar_int($data, 'limit_use', 0);
+    if ($price < 0 || $limitUse < 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('INSERT INTO Discount (code, price, limituse, limitused) VALUES (:code, :price, :limituse, 0)');
+    $stmt->bindValue(':code', $code, PDO::PARAM_STR);
+    $stmt->bindValue(':price', $price, PDO::PARAM_INT);
+    $stmt->bindValue(':limituse', $limitUse, PDO::PARAM_INT);
+    $stmt->execute();
+    $id = (int) $pdo->lastInsertId();
+
+    clearSelectCache('Discount');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['id' => $id]]);
+}
+
+function mini_admin_giftcodes_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? $data['user_id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_giftcodes_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $giftcodeId = mini_scalar_int($data, 'giftcode_id', 0);
+    if ($giftcodeId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT code FROM Discount WHERE id = :giftcode_id LIMIT 1');
+    $stmt->bindValue(':giftcode_id', $giftcodeId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $code = (string) ($row['code'] ?? '');
+
+    $stmt = $pdo->prepare('DELETE FROM Discount WHERE id = :giftcode_id');
+    $stmt->bindValue(':giftcode_id', $giftcodeId, PDO::PARAM_INT);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('Discount');
+    logApiRequest($headers, ['giftcode_id' => $giftcodeId, 'code' => $code, 'actor_id' => $actorId], 'admin_giftcodes_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_giftcodes_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -9015,6 +9264,10 @@ match ($action) {
     'admin_category_create' => mini_admin_category_create($data, $method),
     'admin_category_update' => mini_admin_category_update($data, $method),
     'admin_category_delete' => mini_admin_category_delete($data, $method),
+    'admin_giftcodes_list' => mini_admin_giftcodes_list($data, $method),
+    'admin_giftcodes_detail' => mini_admin_giftcodes_detail($data, $method),
+    'admin_giftcodes_create' => mini_admin_giftcodes_create($data, $method),
+    'admin_giftcodes_delete' => mini_admin_giftcodes_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

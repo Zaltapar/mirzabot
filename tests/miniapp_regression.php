@@ -3569,7 +3569,7 @@ $t20Sorted = static function (array $values): array {
 };
 // Phase 2A appends its own admin_* actions; keep the Phase 1 freeze scoped to
 // Phase 1 and pin the current Phase 2A delta explicitly so stray entries fail.
-$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete'];
+$t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
@@ -4508,6 +4508,23 @@ $categoryDelete = fnSlice($miniapp, 'mini_admin_category_delete');
 check('2A category delete: refuses while products use it', strpos($categoryDelete, 'SELECT COUNT(*) FROM product WHERE BINARY category = :remark') !== false && strpos($categoryDelete, "'category_in_use'") !== false);
 check('2A category delete: pinned prepared DELETE + idempotent', strpos($categoryDelete, 'DELETE FROM category WHERE id = :category_id') !== false && strpos($categoryDelete, 'idempotency_key_required') !== false && stores_before_echo($categoryDelete));
 check('2A category delete: supplemental audit with non-secret ids only', strpos($categoryDelete, 'logApiRequest($headers,') !== false && strpos($categoryDelete, "'admin_category_delete'") !== false);
+
+$giftcodesList = fnSlice($miniapp, 'mini_admin_giftcodes_list');
+checkAdminGate($miniapp, 'mini_admin_giftcodes_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_giftcodes_detail', 'GET');
+checkAdminGate($miniapp, 'mini_admin_giftcodes_create', 'POST');
+checkAdminGate($miniapp, 'mini_admin_giftcodes_delete', 'POST');
+check('2A giftcodes list: paged explicit Discount read', strpos($giftcodesList, 'SELECT id, code, price, limituse, limitused FROM Discount') !== false && strpos($giftcodesList, 'mini_history_pagination(') !== false);
+$giftcodesDetail = fnSlice($miniapp, 'mini_admin_giftcodes_detail');
+check('2A giftcodes detail: 404 when absent and DTO obj', strpos($giftcodesDetail, 'http_response_code(404)') !== false && strpos($giftcodesDetail, 'mini_admin_giftcode_dto(') !== false);
+$giftcodesCreate = fnSlice($miniapp, 'mini_admin_giftcodes_create');
+check('2A giftcodes create: code shape', strpos($giftcodesCreate, '/^[A-Za-z0-9]{1,64}$/') !== false);
+check('2A giftcodes create: cross-table duplicate 409', strpos($giftcodesCreate, 'FROM DiscountSell WHERE codeDiscount = :code') !== false && strpos($giftcodesCreate, 'FROM Discount WHERE code = :code') !== false && strpos($giftcodesCreate, "'code_exists'") !== false);
+check('2A giftcodes create: prepared INSERT with zero used', strpos($giftcodesCreate, 'INSERT INTO Discount (code, price, limituse, limitused) VALUES (:code, :price, :limituse, 0)') !== false);
+$giftcodesDelete = fnSlice($miniapp, 'mini_admin_giftcodes_delete');
+check('2A giftcodes delete: pinned + idempotent', strpos($giftcodesDelete, 'DELETE FROM Discount WHERE id = :giftcode_id') !== false && strpos($giftcodesDelete, 'idempotency_key_required') !== false && stores_before_echo($giftcodesDelete));
+check('2A giftcodes delete: supplemental audit with non-secret ids only', strpos($giftcodesDelete, 'logApiRequest($headers,') !== false && strpos($giftcodesDelete, "'admin_giftcodes_delete'") !== false);
+check('2A GET parser: giftcode_id key', strpos($getParser, "'giftcode_id' =>") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
