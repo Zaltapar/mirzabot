@@ -1051,6 +1051,98 @@ try {
 check('bookkeeping DB failure propagates without consuming a try', $techBookkeepingThrew && (int) currentInvoice()['auto_extend_attempts'] === 0 && (int) currentInvoice()['auto_extend_last_attempt'] === 0);
 
 /* ------------------------------------------------------------------ *
+ * (h4) Technical state clears on business/config/success paths
+ * ------------------------------------------------------------------ */
+
+section('(h4) technical state clears on business/config/success');
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+autoExtendHandleFailure(currentInvoice(), 'panel disabled', false, 3 * 86400, 'p1', 'panel', 'panelDown');
+$businessClearInv = currentInvoice();
+check('business failure clears technical columns while consuming an attempt', (int) $businessClearInv['auto_extend_tech_started_at'] === 0 && (int) $businessClearInv['auto_extend_next_retry_at'] === 0 && (int) $businessClearInv['auto_extend_attempts'] === 1 && (int) $businessClearInv['auto_extend_last_attempt'] > 0);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['user'][7]['Balance'] = 10;
+$GLOBALS['TEST']['deduct_ok'] = false;
+runProcess(currentInvoice());
+$balanceClearInv = currentInvoice();
+$balanceClearMeta = json_decode((string) $balanceClearInv['auto_extend_spec'], true);
+check('balance failure clears technical state and records balance attempt', (int) $balanceClearInv['auto_extend_tech_started_at'] === 0 && (int) $balanceClearInv['auto_extend_next_retry_at'] === 0 && (int) $balanceClearInv['auto_extend_attempts'] === 1 && ($balanceClearMeta['renew_fail_reason'] ?? '') === 'balance');
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'disabled';
+runProcess(currentInvoice());
+$panelDisabledClearInv = currentInvoice();
+check('panel-disabled failure stays business and clears technical state', (string) $panelDisabledClearInv['auto_extend'] === '1' && (int) $panelDisabledClearInv['auto_extend_attempts'] === 1 && (int) $panelDisabledClearInv['auto_extend_tech_started_at'] === 0 && (int) $panelDisabledClearInv['auto_extend_next_retry_at'] === 0);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'data not found'];
+runProcess(currentInvoice());
+$configClearInv = currentInvoice();
+check('config extend error disables immediately and clears technical state', (string) $configClearInv['auto_extend'] === '0' && (int) $configClearInv['auto_extend_attempts'] === 1 && (int) $configClearInv['auto_extend_tech_started_at'] === 0 && (int) $configClearInv['auto_extend_next_retry_at'] === 0);
+
+$configDisableCases = [
+    'panel removed' => static function (): void {
+        unset($GLOBALS['TEST']['rows']['marzban_panel']['p1']);
+    },
+    'panel not found' => static function (): void {
+        PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Panel Not Found'];
+    },
+    'user not found' => static function (): void {
+        PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'user not found'];
+    },
+    'product gone' => static function (): void {
+        $GLOBALS['TEST']['productsByCode'] = [];
+        $GLOBALS['TEST']['productsByName'] = [];
+        $GLOBALS['TEST']['productsBySpec'] = [];
+    },
+];
+foreach ($configDisableCases as $configCaseLabel => $configCaseSetup) {
+    setupWorking(['auto_extend_attempts' => 2, 'auto_extend_last_attempt' => 123, 'auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+    $configCaseSetup();
+    runProcess(currentInvoice());
+    $configCaseInv = currentInvoice();
+    check(
+        "$configCaseLabel disables and clears technical state without changing attempts",
+        (string) $configCaseInv['auto_extend'] === '0'
+        && (int) $configCaseInv['auto_extend_tech_started_at'] === 0
+        && (int) $configCaseInv['auto_extend_next_retry_at'] === 0
+        && (int) $configCaseInv['auto_extend_attempts'] === 2
+        && (int) $configCaseInv['auto_extend_last_attempt'] === 123
+    );
+}
+
+setupWorking([
+    'auto_extend_retries' => 2,
+    'auto_extend_attempts' => 2,
+    'auto_extend_last_attempt' => 123,
+    'auto_extend_tech_started_at' => time() - 50,
+    'auto_extend_next_retry_at' => time() + 300,
+    'auto_extend_spec' => json_encode(['price_lock' => 1, 'renew_fail_reason' => 'balance', 'renew_fail_count' => 2, 'renew_fail_at' => 123, 'recharge_hint_attempts' => 2]),
+]);
+PanelRegistry::$driver->extendResult = ['status' => true, 'msg' => 'ok'];
+runProcess(currentInvoice());
+$successClearInv = currentInvoice();
+$successClearMeta = json_decode((string) $successClearInv['auto_extend_spec'], true);
+check('successful renewal clears attempts, last_attempt, technical columns and failure meta', (int) $successClearInv['auto_extend_attempts'] === 0 && (int) $successClearInv['auto_extend_last_attempt'] === 0 && (int) $successClearInv['auto_extend_tech_started_at'] === 0 && (int) $successClearInv['auto_extend_next_retry_at'] === 0 && !isset($successClearMeta['renew_fail_reason']) && !isset($successClearMeta['renew_fail_count']) && !isset($successClearMeta['renew_fail_at']) && !isset($successClearMeta['recharge_hint_attempts']) && extendCalls() === 1);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+$GLOBALS['TEST']['throw_on_sql'] = 'INSERT INTO service_other';
+runProcess(currentInvoice());
+$postRenewClearInv = currentInvoice();
+check('post-renewal exception clears technical columns best-effort', extendCalls() === 1 && (int) $postRenewClearInv['auto_extend_tech_started_at'] === 0 && (int) $postRenewClearInv['auto_extend_next_retry_at'] === 0 && (int) $postRenewClearInv['auto_extend_attempts'] === 0 && (string) $postRenewClearInv['auto_extend'] === '1' && reportsContaining('post-processing failed') >= 1);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 90000, 'auto_extend_next_retry_at' => 5, 'auto_extend_retries' => 2]);
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['user'][7]['Balance'] = 10;
+$GLOBALS['TEST']['deduct_ok'] = false;
+runProcess(currentInvoice());
+check('business failure clears stale tech state', (int) currentInvoice()['auto_extend_tech_started_at'] === 0 && (int) currentInvoice()['auto_extend_next_retry_at'] === 0 && (string) currentInvoice()['auto_extend'] === '1');
+
+/* ------------------------------------------------------------------ *
  * (i) Setup asks for the retry budget (static checks)
  * ------------------------------------------------------------------ */
 

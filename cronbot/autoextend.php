@@ -156,6 +156,8 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
             autoExtendReport($invoice, 'config error: panel removed', $invoice['Service_location'], $throttleSeconds);
             update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             return;
         }
         if ($panel['status'] == "disabled") {
@@ -174,12 +176,16 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
                 autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
                 autoExtendReport($invoice, 'config error: panel not found', $panel['name_panel'], $throttleSeconds);
                 update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             } elseif (stripos($liveMsg, 'user not found') !== false) {
                 // Panels report this with differing casing ("User not found",
                 // "user not found"); match case-insensitively and stop retrying.
                 autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
                 autoExtendReport($invoice, 'config error: service missing on panel', $panel['name_panel'], $throttleSeconds);
                 update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             } else {
                 // Transient panel/network failure: counted like any other
                 // failed attempt, so it is retried only up to the invoice's
@@ -213,6 +219,8 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             autoExtendNotify($invoice, 'autoRenewProductGone', ['{username}' => $invoice['username']], $throttleSeconds);
             autoExtendReport($invoice, 'config error: product no longer in shop', $panel['name_panel'], $throttleSeconds);
             update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             return;
         }
         if ($product === null) {
@@ -280,6 +288,8 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             try {
                 update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
                 update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             } catch (Throwable $e2) {
                 error_log('mirza autoextend: could not reset attempts after a successful renewal: ' . $e2->getMessage());
             }
@@ -323,6 +333,8 @@ function autoExtendFinishRenewal(array $invoice, array $panel, array $product, f
     // A successful renewal resets the consecutive-failure bookkeeping.
     update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
     update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
     $meta = autoExtendMeta($invoice);
     unset($meta['renew_fail_count'], $meta['renew_fail_at'], $meta['renew_fail_reason'], $meta['recharge_hint_attempts']);
     autoExtendSaveMeta($invoice, $meta);
@@ -595,6 +607,12 @@ function autoExtendHandleTechnicalFailure($invoice, string $errMsg, int $throttl
  */
 function autoExtendHandleFailure($invoice, string $errMsg, bool $configError, int $throttleSeconds, string $panelName, string $reason = 'panel', string $retryNotice = 'extend', array $extraParams = []): void
 {
+    // A business/config failure ends any technical retry episode: the retry
+    // backoff must not keep gating a row that just took a normal attempt.
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
+    $invoice['auto_extend_tech_started_at'] = 0;
+    $invoice['auto_extend_next_retry_at'] = 0;
     $meta = autoExtendMeta($invoice);
     // The counter is per failure episode, not lifetime: it only resets on
     // success, when the user re-enables auto-renew, or when the previous
