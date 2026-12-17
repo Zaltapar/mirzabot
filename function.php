@@ -421,20 +421,26 @@ function ensureColumnExistsForUpdate($tableName, $fieldName, $valueSample = null
         error_log('Failed to ensure column exists: ' . $e->getMessage());
     }
 }
-function update($table, $field, $newValue, $whereField = null, $whereValue = null)
+function update($table, $field, $newValue, $whereField = null, $whereValue = null, $ownerField = null, $ownerValue = null)
 {
     global $pdo, $user;
 
     assertSqlIdentifier($table);
     assertSqlIdentifier($field, true);
     assertSqlIdentifier($whereField);
+    if ($ownerField !== null) {
+        assertSqlIdentifier($ownerField);
+    }
 
     $valueToStore = normaliseUpdateValue($newValue);
 
     ensureColumnExistsForUpdate($table, $field, $valueToStore);
 
-    $executeUpdate = function ($value) use ($pdo, $table, $field, $whereField, $whereValue) {
-        if ($whereField !== null) {
+    $executeUpdate = function ($value) use ($pdo, $table, $field, $whereField, $whereValue, $ownerField, $ownerValue) {
+        if ($whereField !== null && $ownerField !== null) {
+            $stmt = $pdo->prepare("UPDATE $table SET $field = ? WHERE $whereField = ? AND $ownerField = ?");
+            $stmt->execute([$value, $whereValue, $ownerValue]);
+        } elseif ($whereField !== null) {
             $stmt = $pdo->prepare("UPDATE $table SET $field = ? WHERE $whereField = ?");
             $stmt->execute([$value, $whereValue]);
         } else {
@@ -1436,6 +1442,23 @@ function liveSiblingInvoiceCount(PDO $pdo, string $username, string $panelName, 
         return (int) $stmt->fetchColumn();
     } catch (Throwable $e) {
         error_log('mirza live sibling check failed: ' . $e->getMessage());
+        return null;
+    }
+}
+
+/**
+ * Count waiting cancel_service (remove-request) rows for a username.
+ * null = the check itself failed (refuse the delete), mirroring
+ * liveSiblingInvoiceCount.
+ */
+function livePendingCancelRequestCount(PDO $pdo, string $username): ?int
+{
+    try {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM cancel_service WHERE username = ? AND status = 'waiting'");
+        $stmt->execute([$username]);
+        return (int) $stmt->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('mirza pending cancel check failed: ' . $e->getMessage());
         return null;
     }
 }
@@ -5398,7 +5421,7 @@ function promptAutoExtendRetries($from_id, $nameloc, $textbotlang): void
 function finalizeAutoExtendSpec($from_id, $nameloc, $user, array $spec, $specPrice, bool $renewAtAnyPrice, $textbotlang, int $retries = 1): void
 {
     $price = (int) round((float) $specPrice);
-    saveAutoExtendSpec((string) $nameloc['id_invoice'], $spec, $price, $renewAtAnyPrice, $retries);
+    saveAutoExtendSpec((string) $nameloc['id_invoice'], $spec, $price, $renewAtAnyPrice, $retries, (string) $user['id']);
     // saveAutoExtendSpec() owns the stored shape; rebuild it locally for the label.
     $spec['price_lock'] = $renewAtAnyPrice ? 1 : 0;
     $spec['price'] = $price;
@@ -5461,15 +5484,17 @@ function autoExtendCustomVolumeService(array $invoice, array $labels): bool
  * Persist an auto-renew reservation: spec (with price lock + price), retry
  * budget, a fresh attempt counter and the enabled flag. Sends no message.
  */
-function saveAutoExtendSpec(string $idInvoice, array $spec, int $price, bool $renewAtAnyPrice, int $retries): void
+function saveAutoExtendSpec(string $idInvoice, array $spec, int $price, bool $renewAtAnyPrice, int $retries, string $ownerId): void
 {
     $retries = in_array($retries, [0, 1, 2], true) ? $retries : AUTOEXTEND_DEFAULT_RETRIES;
     $spec['price_lock'] = $renewAtAnyPrice ? 1 : 0;
     $spec['price'] = $price;
-    update("invoice", "auto_extend_spec", json_encode($spec, JSON_UNESCAPED_UNICODE), "id_invoice", $idInvoice);
-    update("invoice", "auto_extend_retries", (string) $retries, "id_invoice", $idInvoice);
-    update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice);
-    update("invoice", "auto_extend", "1", "id_invoice", $idInvoice);
+    // Every final write is pinned to the verified owner as well as the invoice
+    // token, so a stale/forged id can never reserve renewals on another row.
+    update("invoice", "auto_extend_spec", json_encode($spec, JSON_UNESCAPED_UNICODE), "id_invoice", $idInvoice, "id_user", $ownerId);
+    update("invoice", "auto_extend_retries", (string) $retries, "id_invoice", $idInvoice, "id_user", $ownerId);
+    update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice, "id_user", $ownerId);
+    update("invoice", "auto_extend", "1", "id_invoice", $idInvoice, "id_user", $ownerId);
     clearSelectCache('invoice');
 }
 

@@ -4066,7 +4066,7 @@ check(
 $p2t12Off = between($p2t12Detail, 'const autoRenewOff = useMutation({', 'const report = useMutation({');
 check(
     'P2T12 off mutation calls disableAutoRenew with the invoice fallback',
-    strpos($p2t12Off, 'disableAutoRenew(username, invoice?.id_invoice ?? data?.id_invoice)') !== false
+    strpos($p2t12Off, 'disableAutoRenew(username, autoRenewInvoiceId)') !== false
 );
 check(
     'P2T12 off mutation toasts and invalidates service + user info',
@@ -4089,6 +4089,44 @@ check(
     && strpos($p2t12Detail, 'auto_renew: state') !== false
     && strpos($p2t12Detail, 'queryKeys.userInfo') !== false
 );
+
+// --- Fix batch E: auto-renew key lifecycle, month filter, owner pins ---
+check('E1 set intent is shared by key creation and clearing',
+    strpos($p2t10Actions, 'autoRenewSetIntent(') !== false
+    && strpos($p2t10Actions, "persistentIdempotencyKey('auto-renew-set', autoRenewSetIntent(") !== false);
+check('E1 off intent is shared by key creation and clearing',
+    strpos($p2t10Actions, 'autoRenewOffIntent(') !== false
+    && strpos($p2t10Actions, "persistentIdempotencyKey('auto-renew-off', autoRenewOffIntent(") !== false);
+check('E1 set success clears its persistent key',
+    strpos($p2t11Sheet, "clearIdempotencyKey('auto-renew-set', autoRenewSetIntent(") !== false);
+check('E1 off success clears its persistent key',
+    strpos($p2t12Off, "clearIdempotencyKey('auto-renew-off', autoRenewOffIntent(") !== false);
+$p2t12Saved = between($p2t12Detail, 'onSaved={(state) => {', 'void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })');
+check('E1 set success invalidates the service query (B.5)',
+    $p2t12Saved !== ''
+    && strpos($p2t12Saved, 'invalidateQueries({ queryKey: queryKeys.service(username) })') !== false);
+check('E3 month chips label plan duration as days, not months',
+    strpos($p2t11Sheet, "{formatNumber(month, lang)} {t('plans.daysUnit')}") !== false
+    && strpos($p2t11Sheet, "{formatNumber(month, lang)} {t('service.autoRenewMonths')}") === false);
+check('E3 stored month filter only applies while a chip matches',
+    strpos($p2t11Sheet, 'const activeMonthFilter = monthFilter > 0 && monthOptions.includes(monthFilter) ? monthFilter : 0') !== false
+    && strpos($p2t11Sheet, 'aria-pressed={activeMonthFilter === month}') !== false
+    && strpos($p2t11Sheet, 'plan.time_days === activeMonthFilter') !== false);
+check('E3 off with a missing panel row is ineligible with a filtered reason',
+    strpos($offSrc, "if (!is_array(\$panelRow) || \$panelRow === []) {") !== false
+    && strpos($offSrc, "\$dto['eligible'] = false;") !== false);
+check('E3 off writes are owner-pinned', substr_count($offSrc, '"id_user", $userId') === 3);
+$saveSpecSrc = between($functions, 'function saveAutoExtendSpec', 'function autoExtendUnsupportedReason');
+check('E3 saveAutoExtendSpec writes are owner-pinned',
+    $saveSpecSrc !== '' && substr_count($saveSpecSrc, '"id_user", $ownerId') === 4);
+check('E3 shared update() appends the owner predicate',
+    strpos($functions, 'function update($table, $field, $newValue, $whereField = null, $whereValue = null, $ownerField = null, $ownerValue = null)') !== false
+    && strpos($functions, 'WHERE $whereField = ? AND $ownerField = ?') !== false);
+$p2ExtStatusKeyboard = between($index, '$textinfo = sprintf($textbotlang[\'users\'][\'status\'][\'infoDetailed\']', '$keyboardsetting = json_encode($keyboardsetting);');
+check('E3 expired-status keyboard hides delete while a waiting cancel request exists',
+    $p2ExtStatusKeyboard !== ''
+    && strpos($p2ExtStatusKeyboard, "status = 'waiting'") !== false
+    && strpos($p2ExtStatusKeyboard, "unset(\$keyboardsetting['inline_keyboard'][1][0])") !== false);
 
 // --- Plan 2 Task 13: admin service detail read-only auto-renew section ---
 // The admin DTO is a separate allow-list from the user-facing one: it must
@@ -4138,6 +4176,75 @@ foreach ($p2t13I18nKeys as $p2t13I18nKey) {
     );
 }
 
+// --- Card checkout: close the miniapp and land in the receipt chat ---
+// The backend already arms the receipt step and sends the guide before it
+// answers a card order, so the frontend must notify the user and then close
+// the mini app. The close helper is feature-detected and never uses
+// return_back (Telegram 7.6+ only) or auto-opens a browser window; the caller
+// decides the fallback.
+$telegramSrc = src($root . '/app-src/src/lib/telegram.ts');
+$closeAppSrc = between($telegramSrc, 'export function closeApp', 'export function onResume');
+check('card close helper is exported', $closeAppSrc !== '');
+check(
+    'card close helper feature-detects WebApp.close',
+    strpos($closeAppSrc, 'typeof') !== false
+    && strpos($closeAppSrc, "'function'") !== false
+    && strpos($closeAppSrc, 'close()') !== false
+);
+check('card close helper never requests return_back', strpos($telegramSrc, 'return_back') === false);
+check('card close helper opens no browser window', strpos($closeAppSrc, 'window.open') === false);
+
+$cardSheetSrc = src($root . '/app-src/src/components/buy/card-checkout-sheet.tsx');
+$cardSuccessSrc = between($cardSheetSrc, 'onSuccess: (data) =>', 'onError: () =>');
+$cardToastPos = strpos($cardSuccessSrc, 'toast.success(');
+$cardClosePos = strpos($cardSuccessSrc, 'closeApp()');
+check(
+    'card sheet imports the close helper',
+    strpos($cardSheetSrc, 'closeApp') !== false
+    && strpos($cardSheetSrc, "from '../../lib/telegram'") !== false
+);
+check(
+    'card success toasts the next step before closing',
+    $cardToastPos !== false && $cardClosePos !== false && $cardToastPos < $cardClosePos
+);
+check(
+    'card success closes only the card-details branch',
+    $cardClosePos !== false
+    && substr_count($cardSuccessSrc, 'closeApp()') === 1
+    && strpos($cardSuccessSrc, "data.kind === 'wallet'") !== false
+    && $cardClosePos > strpos($cardSuccessSrc, "data.kind === 'wallet'")
+);
+check('card success keeps the reopened sheet state', strpos($cardSuccessSrc, 'setResult(data.card)') !== false);
+check(
+    'card success falls back to the bot receipt link when close is unavailable',
+    $cardClosePos !== false
+    && strpos($cardSuccessSrc, 'openTelegramLink(') !== false
+    && strpos($cardSuccessSrc, 'data.card.receipt_url') !== false
+    && strpos($cardSuccessSrc, 'openTelegramLink(') > $cardClosePos
+);
+
+$i18nCard = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'card order-created toast key is translated in fa and en',
+    substr_count($i18nCard, "'checkout.cardOrderCreated'") === 2
+);
+
+// The receipt link must stay a bare t.me URL: a ?start deep link would reset
+// the receipt step the backend just armed.
+$receiptLinkLine = '';
+foreach (explode("\n", $purchaseSrc) as $purchaseLine) {
+    if (strpos($purchaseLine, "'receipt_url'") !== false) {
+        $receiptLinkLine = $purchaseLine;
+        break;
+    }
+}
+check(
+    'card receipt link stays a bare t.me URL',
+    $receiptLinkLine !== ''
+    && strpos($receiptLinkLine, 'https://t.me/') !== false
+    && strpos($receiptLinkLine, '?start') === false
+);
+
 // --- Plan 2 Task 14: cron safety ---
 $notifSrc = src($root . '/cronbot/NoticationsService.php');
 $cronAutoextendSrc = src($root . '/cronbot/autoextend.php');
@@ -4152,6 +4259,136 @@ check('P2T14 finish renewal writes the guarded active status',
     && strpos($finishSrc, "clearSelectCache('invoice')") !== false);
 check('P2T14 charge uses the shared effective price',
     strpos($chargeSrc, 'autoExtendEffectivePrice(') !== false && strpos($chargeSrc, 'applyGlobalSale($price)') === false);
+
+// --- Fix batch A/B: orphaned-service delete, pending cancel guard, stable panel errors ---
+$fixFunctions = src($root . '/function.php');
+$fixMiniapp = src($root . '/api/miniapp.php');
+$fixPendingHelper = between($fixFunctions, 'function livePendingCancelRequestCount', 'function cubepayFeeValue');
+check('FIXAB pending helper defined once', substr_count($fixFunctions, 'function livePendingCancelRequestCount(') === 1);
+check(
+    'FIXAB pending helper signature is PDO + username -> ?int',
+    strpos($fixFunctions, 'function livePendingCancelRequestCount(PDO $pdo, string $username): ?int') !== false
+);
+check(
+    'FIXAB pending helper counts waiting cancel_service rows for the username',
+    $fixPendingHelper !== ''
+    && strpos($fixPendingHelper, "SELECT COUNT(*) FROM cancel_service WHERE username = ? AND status = 'waiting'") !== false
+    && strpos($fixPendingHelper, '$stmt = $pdo->prepare(') !== false
+    && strpos($fixPendingHelper, '$stmt->execute([$username])') !== false
+);
+check(
+    'FIXAB pending helper catches Throwable, logs and returns null',
+    strpos($fixPendingHelper, 'catch (Throwable $e)') !== false
+    && strpos($fixPendingHelper, 'error_log(') !== false
+    && strpos($fixPendingHelper, 'return null;') !== false
+);
+
+$fixDeleteExpired = between($fixMiniapp, 'function mini_delete_expired', 'function mini_delete_service');
+$fixDeleteService = between($fixMiniapp, 'function mini_delete_service', 'function mini_change_link');
+foreach (['delete_expired' => $fixDeleteExpired, 'delete_service' => $fixDeleteService] as $fixHandlerName => $fixHandlerSrc) {
+    $fixSiblingPos = strpos($fixHandlerSrc, 'liveSiblingInvoiceCount(');
+    $fixPendingPos = strpos($fixHandlerSrc, 'livePendingCancelRequestCount(');
+    $fixRemovePos = strpos($fixHandlerSrc, '$ManagePanel->RemoveUser(');
+    check(
+        "FIXAB {$fixHandlerName} guard order sibling -> pending -> RemoveUser",
+        $fixSiblingPos !== false && $fixPendingPos !== false && $fixRemovePos !== false
+        && $fixSiblingPos < $fixPendingPos && $fixPendingPos < $fixRemovePos
+    );
+    $fixGuardSrc = between($fixHandlerSrc, 'livePendingCancelRequestCount(', '$ManagePanel->RemoveUser(');
+    $fixNullPos = strpos($fixGuardSrc, '$pendingCancel === null');
+    $fix503Pos = strpos($fixGuardSrc, 'http_response_code(503)');
+    $fixCheckFailedPos = strpos($fixGuardSrc, "'service_check_failed'");
+    $fixCountPos = strpos($fixGuardSrc, '$pendingCancel > 0');
+    $fix409Pos = strpos($fixGuardSrc, 'http_response_code(409)');
+    $fixPendingMsgPos = strpos($fixGuardSrc, "'msg' => 'pending_request', 'obj' => []");
+    check(
+        "FIXAB {$fixHandlerName} pending null is 503 service_check_failed before the 409 pending_request branch",
+        $fixNullPos !== false && $fix503Pos !== false && $fixCheckFailedPos !== false
+        && $fixCountPos !== false && $fix409Pos !== false && $fixPendingMsgPos !== false
+        && $fixNullPos < $fix503Pos && $fix503Pos < $fixCountPos && $fixCountPos < $fix409Pos
+        && $fix409Pos < $fixPendingMsgPos
+    );
+    $fix502Src = between($fixHandlerSrc, 'http_response_code(502)', 'return;');
+    check(
+        "FIXAB {$fixHandlerName} 502 returns stable panel_failed with the unchanged obj shape",
+        $fix502Src !== ''
+        && strpos($fix502Src, "'msg' => 'panel_failed'") !== false
+        && strpos($fix502Src, "'obj' => ['panel_removed' => false]") !== false
+    );
+    check(
+        "FIXAB {$fixHandlerName} 502 logs panel msg/username/id_invoice and never echoes the raw panel msg",
+        $fix502Src !== ''
+        && strpos($fix502Src, 'error_log(') !== false
+        && strpos($fix502Src, '$panelMsg') !== false
+        && strpos($fix502Src, 'username=') !== false
+        && strpos($fix502Src, 'id_invoice=') !== false
+        && strpos($fix502Src, "'msg' => \$panelMsg") === false
+    );
+}
+
+$fixServiceFn = between($fixMiniapp, 'function mini_service', 'function mini_user_info');
+$fixServicePayload = between($fixServiceFn, "'obj' => array(", "'service_output' => \$config");
+check(
+    'FIXAB mini_service builds pending_remove_request from the shared helper with a false fallback',
+    strpos($fixServiceFn, "livePendingCancelRequestCount(\$pdo, (string) \$invoice['username'])") !== false
+    && strpos($fixServiceFn, "'pending_remove_request' => (\$pendingRemoveRequest ?? 0) > 0") !== false
+);
+check(
+    'FIXAB mini_service payload emits pending_remove_request',
+    $fixServicePayload !== '' && strpos($fixServicePayload, "'pending_remove_request' =>") !== false
+);
+$fixTypes = src($root . '/app-src/src/lib/types.ts');
+check(
+    'FIXAB ServiceDetail type carries pending_remove_request',
+    strpos(between($fixTypes, 'interface ServiceDetail', 'export interface FeatureStatus'), 'pending_remove_request: boolean') !== false
+);
+
+$fixDetail = src($root . '/app-src/src/screens/service-detail.tsx');
+$fixFallbackCard = between($fixDetail, 'function UnavailableServiceCard', 'export function ServiceDetailScreen');
+check('FIXAB fallback delete card is a local component above the screen', $fixFallbackCard !== '');
+check(
+    'FIXAB fallback card renders a notice line, retry, delete and its own ConfirmSheet',
+    strpos($fixFallbackCard, "t('common.retry')") !== false
+    && strpos($fixFallbackCard, 'Trash2') !== false
+    && strpos($fixFallbackCard, '<ConfirmSheet') !== false
+);
+check(
+    'FIXAB fallback card is rendered in both the error and offline-cached branches',
+    substr_count($fixDetail, '<UnavailableServiceCard') >= 2
+);
+check(
+    'FIXAB fallback card is gated by canDelete + an invoice row + a resolvable id_invoice',
+    strpos($fixDetail, 'const fallbackDeleteReady = canDelete && Boolean(invoice?.id_invoice)') !== false
+);
+check(
+    'FIXAB canDelete excludes a pending remove request before the M2 clauses',
+    strpos($fixDetail, 'const pendingRemoveRequest = data?.pending_remove_request === true') !== false
+    && strpos($fixDetail, '!pendingRemoveRequest &&') !== false
+    && strpos($fixDetail, '!pendingRemoveRequest &&') < strpos($fixDetail, '(features.data?.delete_service === true && allowlist(invoiceStatus || panelStatus)) ||')
+);
+check(
+    'FIXAB danger zone swaps the delete button for the pending notice',
+    strpos($fixDetail, "t('service.pendingRequestNotice')") !== false
+);
+$fixErrorMessage = src($root . '/app-src/src/lib/error-message.ts');
+check(
+    'FIXAB error-message maps panel_failed, pending_request and exact Panel Not Found',
+    strpos($fixErrorMessage, "error.message === 'panel_failed'") !== false
+    && strpos($fixErrorMessage, "t('service.deletePanelFailed')") !== false
+    && strpos($fixErrorMessage, "error.message === 'pending_request'") !== false
+    && strpos($fixErrorMessage, "t('service.deletePending')") !== false
+    && strpos($fixErrorMessage, "error.message === 'Panel Not Found'") !== false
+    && strpos($fixErrorMessage, "t('service.panelUnavailable')") !== false
+);
+check(
+    'FIXAB Panel Not Found mapping is an exact match, not a substring probe',
+    strpos($fixErrorMessage, "includes('Panel Not Found')") === false
+    && strpos($fixErrorMessage, "includes('panel_failed')") === false
+);
+$fixI18n = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['service.panelUnavailable', 'service.deletePending', 'service.deletePanelFailed', 'service.pendingRequestNotice'] as $fixKey) {
+    check("FIXAB i18n {$fixKey} in fa+en", substr_count($fixI18n, "'" . $fixKey . "'") === 2);
+}
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

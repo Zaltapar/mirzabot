@@ -5,8 +5,9 @@ import { useState, type ReactElement } from 'react'
 import { apiErrorMessage } from '../../lib/error-message'
 import { formatNumber, parseIntegerInput } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
+import { clearIdempotencyKey } from '../../lib/idempotency'
 import { useAutoRenewPreview, useCustomPrice, usePlans } from '../../lib/queries'
-import { setAutoRenew } from '../../lib/service-actions'
+import { autoRenewSetIntent, setAutoRenew } from '../../lib/service-actions'
 import type { AutoRenewSpec, AutoRenewState } from '../../lib/types'
 import { Amount } from '../ui/amount'
 import { Button } from '../ui/button'
@@ -111,6 +112,11 @@ export function AutoRenewSheet({
       return setAutoRenew(username, idInvoice, spec, renewAtAnyPrice, retries)
     },
     onSuccess: (result) => {
+      // The server replayed this key for 24h; forgetting it after a delivered
+      // write lets the next identical intent perform a real write.
+      if (spec !== null) {
+        clearIdempotencyKey('auto-renew-set', autoRenewSetIntent(username, idInvoice, spec, renewAtAnyPrice, retries))
+      }
       onSaved(result.auto_renew)
       onClose()
     },
@@ -120,8 +126,12 @@ export function AutoRenewSheet({
   const monthOptions = Array.from(new Set(planList.map((plan) => plan.time_days))).sort(
     (a, b) => a - b,
   )
+  // A stored-spec prefill is kept only while its chip exists: filtering on a
+  // duration the plans tab does not offer would hide every plan and leave no
+  // visible chip to clear it.
+  const activeMonthFilter = monthFilter > 0 && monthOptions.includes(monthFilter) ? monthFilter : 0
   const visiblePlans =
-    monthFilter > 0 ? planList.filter((plan) => plan.time_days === monthFilter) : planList
+    activeMonthFilter > 0 ? planList.filter((plan) => plan.time_days === activeMonthFilter) : planList
 
   const stepLabel =
     step === 1
@@ -224,15 +234,15 @@ export function AutoRenewSheet({
                     <button
                       key={month}
                       type="button"
-                      aria-pressed={monthFilter === month}
+                      aria-pressed={activeMonthFilter === month}
                       onClick={() => setMonthFilter((current) => (current === month ? 0 : month))}
                       className={
-                        monthFilter === month
+                        activeMonthFilter === month
                           ? 'min-h-11 rounded-full border border-primary/40 bg-primary/5 px-3 text-[11px] font-medium'
                           : 'min-h-11 rounded-full border border-border px-3 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted'
                       }
                     >
-                      {formatNumber(month, lang)} {t('service.autoRenewMonths')}
+                      {formatNumber(month, lang)} {t('plans.daysUnit')}
                     </button>
                   ))}
                 </div>

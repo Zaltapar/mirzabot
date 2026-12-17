@@ -25,7 +25,7 @@ import {
 } from '../../lib/idempotency'
 import { purchaseErrorMessage, purchaseErrorTarget } from '../../lib/purchase-error'
 import { queryKeys } from '../../lib/queries'
-import { haptic, onResume, openTelegramLink } from '../../lib/telegram'
+import { closeApp, haptic, onResume, openTelegramLink } from '../../lib/telegram'
 import type { CardOrderStatus, CardPurchaseResult, PurchaseResult } from '../../lib/types'
 import { Amount } from '../ui/amount'
 import { Button } from '../ui/button'
@@ -163,6 +163,13 @@ export function CardCheckoutSheet({
       setResult(data.card)
       setStatus(null)
       setStatusMessage(null)
+      // The backend armed the receipt step and already sent the card guide to
+      // the chat: point the user there, then leave the mini app. In a browser
+      // or an old client close() is unavailable: open the bot chat directly
+      // when the server gave a link, otherwise keep the sheet instructions.
+      toast.success(t('checkout.cardOrderCreated'))
+      if (closeApp()) return
+      if (data.card.receipt_url) openTelegramLink(data.card.receipt_url)
     },
     onError: () => {
       haptic.notification('error')

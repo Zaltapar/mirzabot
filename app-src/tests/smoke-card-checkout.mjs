@@ -62,6 +62,7 @@ const state = {
   cardPaymentStatus: null,
   cardInvoiceStatus: null,
   cardNumber: '6037991234567890',
+  receiptUrl: 'https://t.me/mirzabot_test',
   cardError: '',
   cardHang: false,
   walletStyleCard: false,
@@ -158,7 +159,7 @@ function handleAction(action, params) {
           card_number: state.cardNumber,
           card_name: 'Mirza Support',
           amount: PLAN.price,
-          receipt_url: 'https://t.me/mirzabot_test',
+          receipt_url: state.receiptUrl,
         })
       }
       return {
@@ -197,7 +198,7 @@ function handleAction(action, params) {
 // Telegram WebApp mock
 // ---------------------------------------------------------------------------
 function mockTelegram() {
-  window.__test = { copied: [], openedLinks: [], haptics: [] }
+  window.__test = { copied: [], openedLinks: [], haptics: [], closed: 0 }
   window.Telegram = {
     WebApp: {
       initData:
@@ -227,7 +228,9 @@ function mockTelegram() {
       contentSafeAreaInset: { top: 0, right: 0, bottom: 0, left: 0 },
       ready() {},
       expand() {},
-      close() {},
+      close() {
+        window.__test.closed += 1
+      },
       openLink(url) {
         window.__test.openedLinks.push(url)
       },
@@ -464,6 +467,15 @@ async function run() {
       await snap(en, 'card-sheet-en')
     })
 
+    await step('creating the card order closes the miniapp', async () => {
+      assert.equal(
+        await en.evaluate(() => window.__test.closed),
+        1,
+        'close() must run exactly once after the order is created',
+      )
+      await en.getByText('Order created. Send the receipt in the bot chat.').first().waitFor()
+    })
+
     await step('reopening the sheet replays the same idempotency key', async () => {
       await en.keyboard.press('Escape')
       await en.getByRole('button', { name: 'Continue and get card details' }).waitFor({ state: 'detached' })
@@ -613,6 +625,63 @@ async function run() {
     await enContext.close()
 
     // ------------------------------------------------------------------
+    // Close fallback: no WebApp.close -> open the receipt chat, keep the
+    // sheet; an empty receipt_url -> keep the instruction, never crash.
+    // ------------------------------------------------------------------
+    const { context: fallbackContext, page: fb } = await openContext(browser, 'en')
+    state.balance = 10_000
+    await fb.goto(`${BASE_URL}/plans`)
+    await selectPanelAndPlan(fb)
+    await fb.getByRole('dialog').waitFor()
+
+    await step('without WebApp.close the receipt chat opens and the toast stays', async () => {
+      await fb.evaluate(() => {
+        window.__test.savedClose = window.Telegram.WebApp.close
+        delete window.Telegram.WebApp.close
+      })
+      await pressMainButton(fb)
+      const cardDialog = fb.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
+      await cardDialog.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
+      await fb.getByText('Order created. Send the receipt in the bot chat.').first().waitFor()
+      const opened = await fb.evaluate(() => window.__test.openedLinks)
+      assert.ok(
+        opened.includes('https://t.me/mirzabot_test'),
+        'the receipt chat must open when the host cannot close',
+      )
+    })
+
+    await step('an empty receipt_url keeps the instruction and does not crash', async () => {
+      await fb.keyboard.press('Escape')
+      await fb.getByRole('button', { name: 'Continue and get card details' }).waitFor({ state: 'detached' })
+      state.receiptUrl = ''
+      const openedBefore = await fb.evaluate(() => window.__test.openedLinks.length)
+      await pressMainButton(fb)
+      const cardDialog = fb.getByRole('dialog').last()
+      await cardDialog.getByRole('button', { name: 'Continue and get card details' }).click()
+      await cardDialog.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
+      await fb.getByText('Order created. Send the receipt in the bot chat.').first().waitFor()
+      await cardDialog
+        .getByText(
+          'Send the payment receipt in the bot. Your service is delivered after an admin confirms it.',
+          { exact: true },
+        )
+        .waitFor()
+      assert.equal(
+        await cardDialog.getByRole('button', { name: 'Send receipt in bot' }).count(),
+        0,
+        'a receipt button without a link must not render',
+      )
+      assert.equal(
+        await fb.evaluate(() => window.__test.openedLinks.length),
+        openedBefore,
+        'no link may open without a receipt_url',
+      )
+      state.receiptUrl = 'https://t.me/mirzabot_test'
+    })
+    await fallbackContext.close()
+
+    // ------------------------------------------------------------------
     // Edge cases: free orders, wallet-style card answers, shared error
     // mapping and the create timeout.
     // ------------------------------------------------------------------
@@ -725,6 +794,7 @@ async function run() {
       state.cardNumber = '۶۰۳۷۹۹۱۲۳۴۵۶۷۸۹۰'
       await cardDialog.getByRole('button', { name: 'ادامه و دریافت اطلاعات کارت' }).click()
       await cardDialog.getByText('6037 9912 3456 7890', { exact: true }).waitFor()
+      await fa.getByText('سفارش ثبت شد. رسید را در ربات ارسال کنید.').first().waitFor()
       await cardDialog.getByText('در انتظار تأیید پرداخت', { exact: true }).waitFor()
       await cardDialog.getByRole('button', { name: 'بررسی وضعیت' }).waitFor()
       await cardDialog.getByRole('button', { name: 'کپی', exact: true }).click()

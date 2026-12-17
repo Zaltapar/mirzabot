@@ -51,6 +51,10 @@ const INVOICES = {
   alpha: { username: 'alpha', id_invoice: 'abcdef0123456789abcdef0123456789', status: 'active', expire: '1403/12/29', note: null, cached: false },
   beta: { username: 'beta', id_invoice: 'beefbeefbeefbeefbeefbeefbeefbeef', status: 'end_of_time', expire: '1403/01/02', note: 'old note', cached: false },
   gamma: { username: 'gamma', id_invoice: '1234567890abcdef1234567890abcdef', status: 'active', expire: '1404/02/10', note: null, cached: false },
+  // Added to usernames only for the orphaned-service / delete-failure steps so
+  // the earlier list flows keep their page shapes.
+  delta: { username: 'delta', id_invoice: 'deadfeedcafebabe0123456789abcdef', status: 'active', expire: '1404/03/01', note: null, cached: false },
+  zeta: { username: 'zeta', id_invoice: 'f00dbabe1234567890abcdefdeadc0de', status: 'active', expire: '1404/03/02', note: null, cached: false },
 }
 
 const state = {
@@ -67,8 +71,15 @@ const state = {
   deleteServiceEnabled: false,
   deleteServiceRequests: [],
   deleteServiceMismatches: [],
+  // Orphaned-service / delete-failure mocks (delta + zeta steps only).
+  panelMissing: {},
+  deleteFailure: {},
+  pendingRemove: {},
   autoRenewEnabled: true,
   autoRenewOn: false,
+  // Stored spec echoed by the service detail after a set, like the real
+  // mini_service re-read: the summary and the reopened sheet prefill from it.
+  autoRenewSpec: null,
   autoRenewRequests: [],
 }
 
@@ -143,9 +154,11 @@ function servicePayload(username) {
     online_at: isBeta ? 'offline' : 'online',
     service_output: output,
     panel_id: 'panel-1',
+    pending_remove_request: state.pendingRemove[username] === true,
     auto_renew: autoRenewPayload({
       // Only alpha's renewal is enabled in this mock, after auto_extend_set.
       enabled: state.autoRenewOn && username === 'alpha',
+      ...(state.autoRenewOn && username === 'alpha' ? state.autoRenewSpec ?? {} : {}),
     }),
   }
 }
@@ -213,7 +226,13 @@ function handleAction(action, params) {
     case 'invoices':
       return invoicesPayload(params)
     case 'service': {
-      const payload = servicePayload(String(params.username ?? ''))
+      const username = String(params.username ?? '')
+      // Panel row deleted: the real mini_service answers 404 Panel Not Found
+      // even though the invoice row still belongs to the user.
+      if (state.panelMissing[username]) {
+        return { __status: 404, __body: { status: false, msg: 'Panel Not Found', obj: {} } }
+      }
+      const payload = servicePayload(username)
       return payload
         ? { status: true, msg: 'Successful', obj: payload }
         : { status: false, msg: 'Service Not Found', obj: {} }
@@ -251,6 +270,12 @@ function handleAction(action, params) {
     }
     case 'delete_service': {
       const username = String(params.username)
+      const failure = state.deleteFailure[username]
+      if (failure) {
+        const status =
+          failure === 'pending_request' ? 409 : failure === 'panel_failed' ? 502 : 503
+        return { __status: status, __body: { status: false, msg: failure, obj: {} } }
+      }
       // The handler asserts the verbatim hex token + idempotency key arrive;
       // mismatches are recorded (not thrown, so the route still fulfills)
       // and asserted empty by the delete_service step below.
@@ -313,6 +338,13 @@ function handleAction(action, params) {
     case 'auto_extend_set':
       state.autoRenewRequests.push({ action, ...params })
       state.autoRenewOn = true
+      state.autoRenewSpec = {
+        mode: 'volume_days',
+        volume_gb: 30,
+        days: 30,
+        price: 45000,
+        retries: 2,
+      }
       return {
         status: true,
         msg: 'Successful',
@@ -335,6 +367,7 @@ function handleAction(action, params) {
     case 'auto_extend_off':
       state.autoRenewRequests.push({ action, ...params })
       state.autoRenewOn = false
+      state.autoRenewSpec = null
       return { status: true, msg: 'Successful', obj: { auto_renew: autoRenewPayload({ enabled: false }) } }
     case 'report_issue':
       state.reports.push({ username: params.username, text: params.text })
@@ -565,7 +598,12 @@ async function run() {
           params,
           idempotencyKey: request.headers()['idempotency-key'] ?? null,
         })
-        return route.fulfill({ json: handleAction(action, params) })
+        const result = handleAction(action, params)
+        // Failure mocks carry an explicit HTTP status like the PHP handlers.
+        if (result && typeof result === 'object' && '__status' in result) {
+          return route.fulfill({ status: result.__status, json: result.__body })
+        }
+        return route.fulfill({ json: result })
       })
       const page = await context.newPage()
       return { context, page }
@@ -912,6 +950,44 @@ async function run() {
       )
       await snap(ar, 'auto-renew-off-en')
     })
+
+    await step('auto-renew: a repeated identical set/off cycle uses fresh keys, not a replay', async () => {
+      // Same spec, policy and retry budget as the first cycle: without
+      // clearing the persistent keys both intents would replay the stored
+      // response (second off would be a no-op, second set would claim success
+      // while renewals stay off).
+      const autoSwitch = ar.getByRole('switch', { name: 'Auto-renew' })
+      await autoSwitch.click()
+      const sheet = ar.getByRole('dialog')
+      await sheet.waitFor()
+      await ar.locator('#auto-renew-volume').fill('30')
+      await ar.locator('#auto-renew-days').fill('30')
+      await sheet.getByRole('button', { name: 'Next' }).click()
+      const setResponse = ar.waitForResponse((response) => {
+        const request = response.request()
+        return request.method() === 'POST' && (request.postData() ?? '').includes('auto_extend_set')
+      })
+      await sheet.getByRole('button', { name: '2', exact: true }).click()
+      await sheet.getByRole('button', { name: 'Next' }).click()
+      await sheet.getByRole('button', { name: 'Enable auto-renew' }).click()
+      await setResponse
+      await ar.locator('button[role="switch"][aria-label="Auto-renew"][aria-checked="true"]').waitFor()
+
+      const offResponse = ar.waitForResponse((response) => {
+        const request = response.request()
+        return request.method() === 'POST' && (request.postData() ?? '').includes('auto_extend_off')
+      })
+      await autoSwitch.click()
+      await offResponse
+      await ar.locator('button[role="switch"][aria-label="Auto-renew"][aria-checked="false"]').waitFor()
+
+      const sets = state.autoRenewRequests.filter((request) => request.action === 'auto_extend_set')
+      const offs = state.autoRenewRequests.filter((request) => request.action === 'auto_extend_off')
+      assert.equal(sets.length, 2, 'the second set must issue a request')
+      assert.equal(offs.length, 2, 'the second off must issue a request instead of replaying a no-op')
+      assert.notEqual(sets[0].idempotency_key, sets[1].idempotency_key, 'set key must be cleared after success')
+      assert.notEqual(offs[0].idempotency_key, offs[1].idempotency_key, 'off key must be cleared after success')
+    })
     await arContext.close()
 
     // ------------------------------------------------------------------
@@ -977,6 +1053,65 @@ async function run() {
       await snap(ds, 'delete-service-gamma-en')
     })
     await dsContext.close()
+
+    // ------------------------------------------------------------------
+    // orphaned service (panel row missing) + delete guard failures + the
+    // pending remove-request DTO
+    // ------------------------------------------------------------------
+    state.usernames.push('delta', 'zeta')
+    const { context: orphanContext, page: orphan } = await openContext('en')
+    await orphan.goto(`${BASE_URL}/services`)
+
+    await step('orphaned service: Panel Not Found detail still offers delete with the list id_invoice', async () => {
+      state.panelMissing.delta = true
+      await orphan.goto(`${BASE_URL}/services/delta`)
+      await orphan.getByText('The panel for this service is unavailable', { exact: false }).waitFor()
+      // The success-branch danger zone never renders: this button is the
+      // fallback card under the 404 error state.
+      await orphan.getByRole('button', { name: 'Delete expired service' }).click()
+      await orphan.getByRole('button', { name: 'Delete permanently' }).click()
+      await orphan.waitForURL('**/services')
+      assert.deepEqual(state.deleteServiceMismatches, [], 'delete_service mock handler recorded mismatches')
+      const sent = state.deleteServiceRequests.find((request) => request.username === 'delta')
+      assert.ok(sent, 'delete_service was not called for delta')
+      assert.equal(sent.id_invoice, INVOICES.delta.id_invoice, 'fallback delete must send the invoices row id_invoice verbatim')
+    })
+
+    await step('delete pending request: localized 409 toast keeps the sheet open', async () => {
+      state.deleteFailure.zeta = 'pending_request'
+      await orphan.goto(`${BASE_URL}/services/zeta`)
+      await orphan.getByRole('heading', { name: 'Service details' }).waitFor()
+      await orphan.getByRole('button', { name: 'Delete expired service' }).click()
+      await orphan.getByRole('button', { name: 'Delete permanently' }).click()
+      await orphan.getByText('A removal request for this service is being processed', { exact: false }).waitFor()
+      assert.equal(await orphan.getByRole('dialog').count(), 1, 'confirm sheet must stay open after a failed delete')
+    })
+
+    await step('delete panel failure: 502 panel_failed maps to the localized panel toast', async () => {
+      state.deleteFailure.zeta = 'panel_failed'
+      await orphan.getByRole('button', { name: 'Delete permanently' }).click()
+      await orphan.getByText('The panel could not remove this service', { exact: false }).waitFor()
+      assert.equal(await orphan.getByRole('dialog').count(), 1, 'confirm sheet must stay open after a panel failure')
+    })
+
+    await step('delete check failure: 503 service_check_failed maps to the existing check-failed toast', async () => {
+      state.deleteFailure.zeta = 'service_check_failed'
+      await orphan.getByRole('button', { name: 'Delete permanently' }).click()
+      await orphan.getByText('Could not check the service state', { exact: false }).waitFor()
+    })
+
+    await step('pending remove request DTO hides delete and shows the notice', async () => {
+      state.deleteFailure.zeta = null
+      state.pendingRemove.zeta = true
+      await orphan.reload()
+      await orphan.getByText('A removal request for this service is pending', { exact: false }).waitFor()
+      assert.equal(
+        await orphan.getByRole('button', { name: 'Delete expired service' }).count(),
+        0,
+        'delete must be hidden while a remove request is pending',
+      )
+    })
+    await orphanContext.close()
 
     // ------------------------------------------------------------------
     // Empty state -> free trial (idempotent usertest)

@@ -168,6 +168,26 @@ export async function previewAutoRenew(
 }
 
 /**
+ * Intent string of one auto-renew set attempt. Key creation and the
+ * post-success clear must derive it the same way, or a delivered key is never
+ * forgotten and the next identical intent replays instead of writing.
+ */
+export function autoRenewSetIntent(
+  username: string,
+  idInvoice: string,
+  spec: AutoRenewSpec,
+  renewAtAnyPrice: boolean,
+  retries: 0 | 1 | 2,
+): string {
+  return `${username}:${idInvoice}:${JSON.stringify(spec)}:${renewAtAnyPrice ? 1 : 0}:${retries}`
+}
+
+/** Intent string of one auto-renew off attempt (see autoRenewSetIntent). */
+export function autoRenewOffIntent(username: string, idInvoice: string): string {
+  return `${username}:${idInvoice}`
+}
+
+/**
  * Enables auto-renew for an owned service. The key is optional (R7) like
  * deleteService: a caller retrying the same attempt passes its stored key,
  * otherwise the persistent helper reuses one key per payload intent.
@@ -185,7 +205,7 @@ export async function setAutoRenew(
   const key =
     typeof idempotencyKey === 'string' && idempotencyKey.trim()
       ? idempotencyKey.trim()
-      : persistentIdempotencyKey('auto-renew-set', `${clean}:${invoiceId}:${JSON.stringify(spec)}:${renewAtAnyPrice ? 1 : 0}:${retries}`)
+      : persistentIdempotencyKey('auto-renew-set', autoRenewSetIntent(clean, invoiceId, spec, renewAtAnyPrice, retries))
   const response = await action<AutoRenewSetResult>(
     'auto_extend_set',
     {
@@ -216,7 +236,7 @@ export async function disableAutoRenew(
   const key =
     typeof idempotencyKey === 'string' && idempotencyKey.trim()
       ? idempotencyKey.trim()
-      : persistentIdempotencyKey('auto-renew-off', `${clean}:${invoiceId}`)
+      : persistentIdempotencyKey('auto-renew-off', autoRenewOffIntent(clean, invoiceId))
   const response = await action<{ auto_renew: AutoRenewState }>(
     'auto_extend_off',
     { username: clean, id_invoice: invoiceId, idempotency_key: key },

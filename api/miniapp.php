@@ -485,6 +485,7 @@ function mini_service(array $data, string $method): void
         }
         $expireTimestamp = isset($DataUserOut['expire']) && is_numeric($DataUserOut['expire']) ? (int) $DataUserOut['expire'] : 0;
         $expirationDate = $expireTimestamp ? jdate('Y/m/d', $expireTimestamp) : $textbotlang['common']['labels']['unlimited'];
+        $pendingRemoveRequest = livePendingCancelRequestCount($pdo, (string) $invoice['username']);
         $usernameOutput = $DataUserOut['username'] ?? $invoice['username'];
         echo json_encode([
             'status' => true,
@@ -501,6 +502,7 @@ function mini_service(array $data, string $method): void
                 'last_subscription_update' => $lastupdate,
                 'online_at' => $lastonline,
                 'panel_id' => (string) $panel['code_panel'],
+                'pending_remove_request' => ($pendingRemoveRequest ?? 0) > 0,
                 'auto_renew' => mini_auto_renew_dto($invoice, $panel, $usercheck, (string) $data['user_id'], $features, $textbotlang),
                 'service_output' => $config
             ),
@@ -2567,7 +2569,7 @@ function mini_auto_extend_set(array $data, string $method): void
         return;
     }
     $price = (int) round($resolved['price']);
-    saveAutoExtendSpec($resolved['invoiceId'], $resolved['spec'], $price, $renewAtAnyPrice, $retries);
+    saveAutoExtendSpec($resolved['invoiceId'], $resolved['spec'], $price, $renewAtAnyPrice, $retries, (string) $userId);
     $fresh = select("invoice", "*", "id_invoice", $resolved['invoiceId'], "select");
     if (!is_array($fresh) || $fresh === []) {
         // The reservation is written even when the re-read fails: synthesize
@@ -2629,16 +2631,23 @@ function mini_auto_extend_off(array $data, string $method): void
         echo $idem['response'];
         return;
     }
-    // Exact bot parity (index.php autoextoff handler).
-    update("invoice", "auto_extend", "0", "id_invoice", $idInvoice);
-    update("invoice", "auto_extend_spec", null, "id_invoice", $idInvoice);
-    update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice);
+    // Exact bot parity (index.php autoextoff handler), owner-pinned: the row
+    // was already verified above, this keeps a stale id from clearing another
+    // user's reservation.
+    update("invoice", "auto_extend", "0", "id_invoice", $idInvoice, "id_user", $userId);
+    update("invoice", "auto_extend_spec", null, "id_invoice", $idInvoice, "id_user", $userId);
+    update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice, "id_user", $userId);
     clearSelectCache('invoice');
     $fresh = select("invoice", "*", "id_invoice", $idInvoice, "select");
     $fresh = is_array($fresh) ? $fresh : [];
     // Best effort: a missing panel row must not block turning renewals off.
     $panelRow = select("marzban_panel", "*", "name_panel", $fresh['Service_location'] ?? '', "select");
     $dto = mini_auto_renew_dto($fresh, is_array($panelRow) ? $panelRow : null, $usercheck, $userId, $features, $labels);
+    if (!is_array($panelRow) || $panelRow === []) {
+        // A missing panel row cannot support renewals: keep the reason enum
+        // filtered (null) but never report the service as eligible.
+        $dto['eligible'] = false;
+    }
     $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['auto_renew' => $dto]]);
     if ($responseJson !== false) {
         mini_idempotency_store($pdo, $userId, 'auto_extend_off', $idemKey, $responseJson);
@@ -2821,12 +2830,24 @@ function mini_delete_expired(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'service_shared', 'obj' => []]);
         return;
     }
+    $pendingCancel = livePendingCancelRequestCount($pdo, $username);
+    if ($pendingCancel === null) {
+        http_response_code(503);
+        echo json_encode(['status' => false, 'msg' => 'service_check_failed', 'obj' => []]);
+        return;
+    }
+    if ($pendingCancel > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'pending_request', 'obj' => []]);
+        return;
+    }
     $res = $ManagePanel->RemoveUser($panelName, $username);
     $outcome = panelRemovalOutcome($res);
     if (!$outcome['proceed']) {
         http_response_code(502);
         $panelMsg = $outcome['msg'] !== '' ? $outcome['msg'] : 'Panel removal failed';
-        echo json_encode(['status' => false, 'msg' => $panelMsg, 'obj' => ['panel_removed' => false]]);
+        error_log(sprintf('mirza miniapp panel removal failed: username=%s id_invoice=%s msg=%s', $username, (string) $invoice['id_invoice'], $panelMsg));
+        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => ['panel_removed' => false]]);
         return;
     }
     $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
@@ -2908,12 +2929,24 @@ function mini_delete_service(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'service_shared', 'obj' => []]);
         return;
     }
+    $pendingCancel = livePendingCancelRequestCount($pdo, $username);
+    if ($pendingCancel === null) {
+        http_response_code(503);
+        echo json_encode(['status' => false, 'msg' => 'service_check_failed', 'obj' => []]);
+        return;
+    }
+    if ($pendingCancel > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'pending_request', 'obj' => []]);
+        return;
+    }
     $res = $ManagePanel->RemoveUser($panelName, $username);
     $outcome = panelRemovalOutcome($res);
     if (!$outcome['proceed']) {
         http_response_code(502);
         $panelMsg = $outcome['msg'] !== '' ? $outcome['msg'] : 'Panel removal failed';
-        echo json_encode(['status' => false, 'msg' => $panelMsg, 'obj' => ['panel_removed' => false]]);
+        error_log(sprintf('mirza miniapp panel removal failed: username=%s id_invoice=%s msg=%s', $username, $idInvoice, $panelMsg));
+        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => ['panel_removed' => false]]);
         return;
     }
     $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");

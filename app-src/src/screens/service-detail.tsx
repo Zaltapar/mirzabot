@@ -43,11 +43,13 @@ import { copyText } from '../lib/clipboard'
 import { apiErrorMessage } from '../lib/error-message'
 import { formatNumber, formatTraffic, localizeDigits } from '../lib/format'
 import { useI18n, type TranslationKey } from '../lib/i18n'
+import { clearIdempotencyKey } from '../lib/idempotency'
 import { daysLeftFromExpire } from '../lib/jalali'
 import { discountedPrice } from '../lib/pricing'
 import { queryKeys, useExtraOptions, useFeatureStatus, useInvoices, useInvoicesInfinite, useService, useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import {
+  autoRenewOffIntent,
   deleteExpiredService,
   deleteService,
   disableAutoRenew,
@@ -106,6 +108,75 @@ const CONFIG_TYPE_ICONS = {
   file: FileText,
   password: KeyRound,
 } as const
+
+/**
+ * Compact danger zone for a service whose detail could not be loaded (panel
+ * row deleted or offline while only a cached copy exists). The invoice row is
+ * still owned by the user, so deleting it must remain reachable even though
+ * the success-branch card never renders. Owns its confirmation sheet.
+ */
+function UnavailableServiceCard({
+  notice,
+  onRetry,
+  canDelete,
+  activeCopy,
+  pending,
+  onDelete,
+}: {
+  notice: string
+  onRetry: () => void
+  canDelete: boolean
+  activeCopy: boolean
+  pending: boolean
+  onDelete: () => void
+}) {
+  const { t } = useI18n()
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  return (
+    <Card>
+      <CardContent className="space-y-3 pt-4">
+        <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs leading-6 text-warning-foreground">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <p>{notice}</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" className="flex-1" onClick={onRetry}>
+            <RefreshCw className="size-4" aria-hidden />
+            {t('common.retry')}
+          </Button>
+          {canDelete ? (
+            <Button
+              variant="destructive"
+              className="flex-1"
+              onClick={() => {
+                haptic.selection()
+                setConfirmOpen(true)
+              }}
+            >
+              <Trash2 className="size-4" aria-hidden />
+              {t('service.delete')}
+            </Button>
+          ) : null}
+        </div>
+      </CardContent>
+      {confirmOpen ? (
+        <ConfirmSheet
+          title={activeCopy ? t('service.deleteTitleActive') : t('service.deleteTitle')}
+          description={
+            activeCopy ? t('service.deleteWarningActive') : t('service.deleteWarning')
+          }
+          confirmLabel={
+            activeCopy ? t('service.deleteConfirmActive') : t('service.deleteConfirm')
+          }
+          pending={pending}
+          destructive
+          onConfirm={onDelete}
+          onClose={() => setConfirmOpen(false)}
+        />
+      ) : null}
+    </Card>
+  )
+}
 
 export function ServiceDetailScreen() {
   const { t, lang } = useI18n()
@@ -208,9 +279,12 @@ export function ServiceDetailScreen() {
     const normalized = status.trim().toLowerCase()
     return normalized !== 'unpaid' && normalized !== 'removebyuser' && normalized !== 'removebyadmin'
   }
+  // A waiting remove request blocks a second delete (the server answers 409).
+  const pendingRemoveRequest = data?.pending_remove_request === true
   const canDelete =
-    (features.data?.delete_service === true && allowlist(invoiceStatus || panelStatus)) ||
-    (features.data?.delete_expired !== false && (invoice ? invoiceAllowsDelete : panelAllowsDelete))
+    !pendingRemoveRequest &&
+    ((features.data?.delete_service === true && allowlist(invoiceStatus || panelStatus)) ||
+      (features.data?.delete_expired !== false && (invoice ? invoiceAllowsDelete : panelAllowsDelete)))
   const useDeleteService =
     features.data?.delete_service === true && allowlist(invoiceStatus || panelStatus)
   const expiredAllowsDelete = invoice ? invoiceAllowsDelete : panelAllowsDelete
@@ -319,9 +393,21 @@ export function ServiceDetailScreen() {
     onError: showError,
   })
 
+  // The fallback danger zone (error / offline-cached branches) keeps delete
+  // reachable even when the service detail never loaded: same M2 gate, same
+  // mutations and copy choice as the success-branch sheet.
+  const fallbackDeleteReady = canDelete && Boolean(invoice?.id_invoice)
+  const fallbackDeletePending = useDeleteService ? removeService.isPending : remove.isPending
+  const fallbackDelete = () => (useDeleteService ? removeService.mutate() : remove.mutate())
+
+  const autoRenewInvoiceId = invoice?.id_invoice ?? data?.id_invoice ?? ''
+
   const autoRenewOff = useMutation({
-    mutationFn: () => disableAutoRenew(username, invoice?.id_invoice ?? data?.id_invoice),
+    mutationFn: () => disableAutoRenew(username, autoRenewInvoiceId),
     onSuccess: () => {
+      // The server replays a stored key for 24h: forget it once delivered, or
+      // the next off intent for this service would perform no write at all.
+      clearIdempotencyKey('auto-renew-off', autoRenewOffIntent(username, autoRenewInvoiceId))
       haptic.notification('success')
       toast.success(t('service.autoRenewOffToast'))
       void queryClient.invalidateQueries({ queryKey: queryKeys.service(username) })
@@ -395,29 +481,53 @@ export function ServiceDetailScreen() {
           className="[&>*:nth-child(1)]:min-h-28 [&>*:nth-child(2)]:min-h-56 [&>*:nth-child(3)]:min-h-32 [&>*:nth-child(4)]:min-h-28"
         />
       ) : service.isError && !cached ? (
-        <ErrorState
-          title={t('service.notFound')}
-          message={apiErrorMessage(service.error, t)}
-          retryLabel={t('common.retry')}
-          onRetry={() => void service.refetch()}
-        />
+        <div className="space-y-3">
+          <ErrorState
+            title={t('service.notFound')}
+            message={apiErrorMessage(service.error, t)}
+            retryLabel={t('common.retry')}
+            onRetry={() => void service.refetch()}
+          />
+          {fallbackDeleteReady ? (
+            <UnavailableServiceCard
+              notice={apiErrorMessage(service.error, t)}
+              onRetry={() => void service.refetch()}
+              canDelete={canDelete}
+              activeCopy={useActiveDeleteCopy}
+              pending={fallbackDeletePending}
+              onDelete={fallbackDelete}
+            />
+          ) : null}
+        </div>
       ) : !data ? (
-        <Card>
-          <CardContent className="space-y-3 pt-4">
-            <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs leading-6 text-warning-foreground">
-              <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden />
-              <p>{t('service.offlineNotice')}</p>
-            </div>
-            <bdi dir="ltr" className="block truncate font-mono text-sm font-semibold">
-              {username}
-            </bdi>
-            <SubscriptionBlock link={subLink} cached showQr />
-            <Button variant="outline" className="w-full" onClick={() => void service.refetch()}>
-              <RefreshCw className="size-4" aria-hidden />
-              {t('common.retry')}
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="space-y-3">
+          <Card>
+            <CardContent className="space-y-3 pt-4">
+              <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs leading-6 text-warning-foreground">
+                <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <p>{t('service.offlineNotice')}</p>
+              </div>
+              <bdi dir="ltr" className="block truncate font-mono text-sm font-semibold">
+                {username}
+              </bdi>
+              <SubscriptionBlock link={subLink} cached showQr />
+              <Button variant="outline" className="w-full" onClick={() => void service.refetch()}>
+                <RefreshCw className="size-4" aria-hidden />
+                {t('common.retry')}
+              </Button>
+            </CardContent>
+          </Card>
+          {fallbackDeleteReady ? (
+            <UnavailableServiceCard
+              notice={t('service.offlineNotice')}
+              onRetry={() => void service.refetch()}
+              canDelete={canDelete}
+              activeCopy={useActiveDeleteCopy}
+              pending={fallbackDeletePending}
+              onDelete={fallbackDelete}
+            />
+          ) : null}
+        </div>
       ) : (
         <div className="space-y-3">
           <Card>
@@ -805,7 +915,12 @@ export function ServiceDetailScreen() {
                 </button>
               ) : null}
 
-              {canDelete ? (
+              {pendingRemoveRequest ? (
+                <p className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs leading-6 text-warning-foreground">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  {t('service.pendingRequestNotice')}
+                </p>
+              ) : canDelete ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -905,6 +1020,9 @@ export function ServiceDetailScreen() {
             queryClient.setQueryData<ServiceDetail>(queryKeys.service(username), (old) =>
               old ? { ...old, auto_renew: state } : old,
             )
+            // §B.5: the DTO is only an optimistic echo; the server row is
+            // authoritative, so refetch the service after every set.
+            void queryClient.invalidateQueries({ queryKey: queryKeys.service(username) })
             void queryClient.invalidateQueries({ queryKey: queryKeys.userInfo })
           }}
         />
