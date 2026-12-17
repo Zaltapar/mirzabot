@@ -4732,5 +4732,50 @@ check('2A products fix: group price ConfirmSheet description includes mode',
 check('2A i18n admin.groupPriceDesc states mode in fa+en',
     preg_match_all("/'admin\\.groupPriceDesc': '[^']*\\{mode\\}/", $i18nSrc) === 2);
 
+// --- Phase 2A Task 12: cross-cutting regression sweep ---
+$phase2aHandlers = [
+    'admin_products_list' => ['mini_admin_products_list', 'GET'], 'admin_product_detail' => ['mini_admin_product_detail', 'GET'],
+    'admin_product_create' => ['mini_admin_product_create', 'POST'], 'admin_product_update' => ['mini_admin_product_update', 'POST'],
+    'admin_product_delete' => ['mini_admin_product_delete', 'POST'], 'admin_product_toggle' => ['mini_admin_product_toggle', 'POST'],
+    'admin_products_group_price' => ['mini_admin_products_group_price', 'POST'], 'admin_categories_list' => ['mini_admin_categories_list', 'GET'],
+    'admin_category_create' => ['mini_admin_category_create', 'POST'], 'admin_category_update' => ['mini_admin_category_update', 'POST'],
+    'admin_category_delete' => ['mini_admin_category_delete', 'POST'], 'admin_giftcodes_list' => ['mini_admin_giftcodes_list', 'GET'],
+    'admin_giftcodes_detail' => ['mini_admin_giftcodes_detail', 'GET'], 'admin_giftcodes_create' => ['mini_admin_giftcodes_create', 'POST'],
+    'admin_giftcodes_delete' => ['mini_admin_giftcodes_delete', 'POST'], 'admin_discounts_list' => ['mini_admin_discounts_list', 'GET'],
+    'admin_discounts_detail' => ['mini_admin_discounts_detail', 'GET'], 'admin_discounts_create' => ['mini_admin_discounts_create', 'POST'],
+    'admin_discounts_update' => ['mini_admin_discounts_update', 'POST'], 'admin_discounts_delete' => ['mini_admin_discounts_delete', 'POST'],
+    'admin_tickets_list' => ['mini_admin_tickets_list', 'GET'], 'admin_ticket_detail' => ['mini_admin_ticket_detail', 'GET'],
+    'admin_ticket_reply' => ['mini_admin_ticket_reply', 'POST'], 'admin_ticket_close' => ['mini_admin_ticket_close', 'POST'],
+];
+$phase2aPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2aDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2aHandlers as $phase2aAction => [$phase2aFn, $phase2aMethod]) {
+    $phase2aSlice = fnSlice($miniapp, $phase2aFn);
+    check("2A sweep: {$phase2aAction} dispatched once", substr_count($phase2aDispatch, "'{$phase2aAction}' =>") === 1);
+    check("2A sweep: {$phase2aAction} not public", strpos($phase2aPublic, $phase2aAction) === false);
+    check("2A sweep: {$phase2aAction} method-first {$phase2aMethod}", strpos($phase2aSlice, "if (\$method !== '{$phase2aMethod}')") !== false && strpos($phase2aSlice, "if (\$method !== '{$phase2aMethod}')") < strpos($phase2aSlice, 'mini_admin_context()'));
+    check("2A sweep: {$phase2aAction} 403 then 402", strpos($phase2aSlice, "'msg' => 'not_admin'") !== false && strpos($phase2aSlice, 'http_response_code(402)') !== false);
+}
+foreach (['admin_product_delete', 'admin_products_group_price', 'admin_category_delete', 'admin_giftcodes_delete', 'admin_discounts_delete'] as $phase2aKeyedAction) {
+    $phase2aFn = $phase2aHandlers[$phase2aKeyedAction][0];
+    $phase2aKeyedSlice = fnSlice($miniapp, $phase2aFn);
+    $phase2aKeyPos = strpos($phase2aKeyedSlice, 'idempotency_key_required');
+    $phase2aClaimPos = strpos($phase2aKeyedSlice, 'mini_idempotency_claim');
+    check("2A sweep: {$phase2aKeyedAction} idempotent single-store + key-before-claim + supplemental audit", $phase2aKeyedSlice !== '' && $phase2aKeyPos !== false && $phase2aClaimPos !== false && $phase2aKeyPos < $phase2aClaimPos && substr_count($phase2aKeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2aKeyedSlice) && strpos($phase2aKeyedSlice, 'logApiRequest($headers,') !== false && strpos($phase2aKeyedSlice, "'{$phase2aKeyedAction}'") !== false);
+}
+$phase2aRegion = between($miniapp, 'function mini_admin_product_summary', 'match ($action)');
+check('2A sweep: no legacy update() writer in Phase 2A handlers', strpos($phase2aRegion, 'update("') === false);
+check('2A sweep: no SELECT * in Phase 2A handlers', strpos($phase2aRegion, 'SELECT *') === false);
+foreach (['mini_admin_product_summary', 'mini_admin_panel_option', 'mini_admin_category_summary', 'mini_admin_giftcode_dto', 'mini_admin_discount_dto', 'mini_admin_ticket_dto'] as $phase2aDtoFn) {
+    $phase2aDto = fnSlice($miniapp, $phase2aDtoFn);
+    check("2A sweep: {$phase2aDtoFn} hides secrets", strpos($phase2aDto, 'token') === false && strpos($phase2aDto, 'password') === false && strpos($phase2aDto, 'url_panel') === false && strpos($phase2aDto, 'bot_token') === false && strpos($phase2aDto, 'webhook_secret') === false);
+}
+$browserSrc2 = src($root . '/tests/browser_mode_regression.php');
+$authedLine = between($browserSrc2, '$authedActions = [', '];');
+foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
+    check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
+}
+check('2A browser count labels refreshed to 68 authed / 75 token-less', strpos($browserSrc2, 'all 68 authed actions') !== false && strpos($browserSrc2, 'all 75 actions') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
