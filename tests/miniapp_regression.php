@@ -3198,8 +3198,8 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
 check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 24
-    && substr_count($adminActions16, 'return response.obj') === 34
+    substr_count($adminActions16, 'idempotency_key:') === 27
+    && substr_count($adminActions16, 'return response.obj') === 45
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3718,7 +3718,7 @@ if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatch
 $t20Phase2aFrontendReads = ['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'];
 $t20Phase2aFrontendMutations = ['admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_ticket_reply', 'admin_ticket_close'];
 $t20Phase2bFrontendReads = ['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'];
-$t20Phase2bFrontendMutations = [];
+$t20Phase2bFrontendMutations = ['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations));
 $t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
@@ -4926,6 +4926,18 @@ foreach ($adminHookSpecs2b as $adminHookName2b => [$adminActionName2b, $adminPay
         && strpos($adminHookSrc2b, 'retry: false') !== false && $adminPayloadOk2b);
 }
 check('2B queries: article detail enabled only for positive id', strpos($adminHook2b($adminQueries2b, 'useAdminArticleDetail'), 'enabled: enabled && articleId > 0') !== false);
+
+// --- Phase 2B Task 7: admin-actions.ts settings/content mutations ---
+$adminActions2b = src($root . '/app-src/src/lib/admin-actions.ts');
+foreach (['adminSettingsSet', 'adminBotTextSet', 'adminArticleCreate', 'adminArticleUpdate', 'adminArticleDelete', 'adminAppButtonCreate', 'adminAppButtonUpdate', 'adminAppButtonDelete', 'adminChannelCreate', 'adminChannelDelete', 'adminReportChannelSet'] as $fn2b) {
+    check("2B admin-actions: {$fn2b}", strpos($adminActions2b, "export async function {$fn2b}(") !== false);
+}
+foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'] as $actionLiteral2b) {
+    check("2B admin-actions: literal {$actionLiteral2b} once", substr_count($adminActions2b, "'{$actionLiteral2b}'") === 1);
+}
+check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 27 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
+check('2B admin-actions: no raw crypto.randomUUID', strpos($adminActions2b, 'crypto.randomUUID') === false);
+check('2B admin-actions: channel id validation regex', strpos($adminActions2b, '/^-?\\d{1,20}$/') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
