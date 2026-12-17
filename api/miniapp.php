@@ -10112,6 +10112,185 @@ function mini_admin_settings_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => $group, 'key' => $key, 'enabled' => $enabled]]);
 }
 
+function mini_admin_bot_texts_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $allowedLangs = ['fa', 'en', 'ru', 'zh'];
+    $rawLang = trim(mini_scalar_str($data, 'lang'));
+    $lang = $rawLang === '' ? 'fa' : $rawLang;
+    if (!in_array($lang, $allowedLangs, true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $langData = require __DIR__ . '/../lang/' . $lang . '.php';
+    if (!is_array($langData)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $langs = [];
+    foreach (($langData['bottext']['langs'] ?? []) as $code => $label) {
+        $langs[] = ['code' => (string) $code, 'label' => (string) $label];
+    }
+    $catalog = $langData['bottext']['items'] ?? [];
+
+    $stmt = $pdo->prepare('SELECT text_edit FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $editMap = json_decode((string) ($row['text_edit'] ?? ''), true);
+    $langMap = is_array($editMap) && is_array($editMap[$lang] ?? null) ? $editMap[$lang] : [];
+
+    $items = [];
+    $q = trim(mini_scalar_str($data, 'q'));
+    foreach ($catalog as $item) {
+        $key = (string) ($item['key'] ?? '');
+        $label = (string) ($item['label'] ?? '');
+        $parts = explode('.', $key);
+        if (count($parts) !== 2) continue;
+        [$p0, $p1] = $parts;
+        $default = (string) ($langData[$p0][$p1] ?? '');
+        $override = isset($langMap[$p0][$p1]) && is_string($langMap[$p0][$p1]) ? $langMap[$p0][$p1] : null;
+        $value = $override ?? $default;
+        $overridden = $override !== null;
+        if ($q !== '' && mb_stripos($key . "\n" . $label . "\n" . $default . "\n" . $value, $q) === false) {
+            continue;
+        }
+        $items[] = ['key' => $key, 'label' => $label, 'default' => $default, 'value' => $value, 'overridden' => $overridden];
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['lang' => $lang, 'langs' => $langs, 'items' => $items]]);
+}
+
+function mini_admin_bot_texts_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $allowedLangs = ['fa', 'en', 'ru', 'zh'];
+    $lang = trim(mini_scalar_str($data, 'lang'));
+    if (!in_array($lang, $allowedLangs, true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $key = trim(mini_scalar_str($data, 'key'));
+    $newText = trim(mini_scalar_str($data, 'text'));
+
+    $langData = require __DIR__ . '/../lang/' . $lang . '.php';
+    if (!is_array($langData)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $validKey = false;
+    foreach (($langData['bottext']['items'] ?? []) as $item) {
+        if (($item['key'] ?? '') === $key) {
+            $validKey = true;
+            break;
+        }
+    }
+    if (!$validKey) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if ($newText === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (mb_strlen($newText) > 4096) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $reset = $newText === '0';
+    $parts = explode('.', $key);
+    $p0 = $parts[0] ?? '';
+    $p1 = $parts[1] ?? '';
+
+    $stmt = $pdo->prepare('SELECT text_edit FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $map = json_decode((string) ($row['text_edit'] ?? ''), true);
+    if (!is_array($map)) $map = [];
+    if (!isset($map[$lang]) || !is_array($map[$lang])) $map[$lang] = [];
+    if (!isset($map[$lang][$p0]) || !is_array($map[$lang][$p0])) $map[$lang][$p0] = [];
+
+    if ($reset) {
+        unset($map[$lang][$p0][$p1]);
+        if (empty($map[$lang][$p0])) unset($map[$lang][$p0]);
+        if (empty($map[$lang])) unset($map[$lang]);
+    } else {
+        $map[$lang][$p0][$p1] = $newText;
+    }
+
+    $stmt = $pdo->prepare('UPDATE setting SET text_edit = :text_edit');
+    if ($map === []) {
+        $stmt->bindValue(':text_edit', null, PDO::PARAM_NULL);
+    } else {
+        $stmt->bindValue(':text_edit', json_encode($map, JSON_UNESCAPED_UNICODE), PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    clearSelectCache('setting');
+
+    if ($reset) {
+        $value = (string) ($langData[$p0][$p1] ?? '');
+        $overridden = false;
+    } else {
+        $value = $newText;
+        $overridden = true;
+    }
+    logApiRequest($headers, ['lang' => $lang, 'key' => $key, 'reset' => $reset, 'actor_id' => $actorId], 'admin_bot_texts_set');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['lang' => $lang, 'key' => $key, 'overridden' => $overridden, 'value' => $value]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -10207,6 +10386,8 @@ match ($action) {
     'admin_ticket_close' => mini_admin_ticket_close($data, $method),
     'admin_settings_get' => mini_admin_settings_get($data, $method),
     'admin_settings_set' => mini_admin_settings_set($data, $method),
+    'admin_bot_texts_get' => mini_admin_bot_texts_get($data, $method),
+    'admin_bot_texts_set' => mini_admin_bot_texts_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
