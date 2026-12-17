@@ -474,6 +474,7 @@ function autoExtendReasonLabel($invoice, string $reason): string
         'balance' => 'autoRenewReasonBalance',
         'panel' => 'autoRenewReasonPanel',
         'config' => 'autoRenewReasonConfig',
+        'bot' => 'autoRenewReasonBot',
     ];
     $texts = autoExtendUserTexts($invoice);
     $key = $keys[$reason] ?? $keys['panel'];
@@ -525,6 +526,64 @@ function autoExtendIsConfigError($msg): bool
         }
     }
     return false;
+}
+
+/**
+ * Redact secrets from a raw panel/driver error before it is stored or sent to
+ * the admin report channel. URL userinfo, Bearer tokens and Telegram
+ * bot-token shapes are masked; the summary is trimmed and capped at 300
+ * characters. May return '' (callers substitute a fallback label).
+ */
+function autoExtendRedactErrorText(string $text): string
+{
+    $text = trim($text);
+    $text = (string) preg_replace('#https?://[^@\s/]+@#i', 'https://[redacted]@', $text);
+    $text = (string) preg_replace('/\bBearer\s+\S+/i', 'Bearer [redacted]', $text);
+    $text = (string) preg_replace('/\d{5,}:[A-Za-z0-9_-]{10,}/', '[redacted]', $text);
+    return mb_substr($text, 0, 300);
+}
+
+/**
+ * Technical (transient panel/network/bot) failure handling: never consumes the
+ * business attempt budget. The first failure of an episode starts the 24h
+ * retry window, sends one forced notice and schedules the next retry. Repeats
+ * only reschedule (no user notice). At/after 24h auto-renew is disabled,
+ * the technical state is cleared and a terminal unthrottled report is sent.
+ */
+function autoExtendHandleTechnicalFailure($invoice, string $errMsg, int $throttleSeconds, string $panelName, string $reason = 'panel'): void
+{
+    $now = time();
+    $startedAt = (int) ($invoice['auto_extend_tech_started_at'] ?? 0);
+    $safeErr = autoExtendRedactErrorText($errMsg);
+    if ($safeErr === '') {
+        $safeErr = 'unknown';
+    }
+    $params = [
+        '{username}' => (string) $invoice['username'],
+        '{reason}' => autoExtendReasonLabel($invoice, $reason),
+    ];
+    if ($startedAt <= 0) {
+        update("invoice", "auto_extend_tech_started_at", (string) $now, "id_invoice", $invoice['id_invoice']);
+        update("invoice", "auto_extend_next_retry_at", (string) autoExtendTechNextRetryAt($now, $now), "id_invoice", $invoice['id_invoice']);
+        // Forced: the episode's first notice must go out even if a recent
+        // message set auto_extend_msg_at.
+        autoExtendNotify($invoice, 'autoRenewTechRetry', $params, $throttleSeconds, true);
+        autoExtendReport($invoice, 'technical failure (' . $reason . '): ' . $safeErr . '; retrying automatically', $panelName, $throttleSeconds);
+        return;
+    }
+    if (($now - $startedAt) < AUTOEXTEND_TECH_RETRY_WINDOW) {
+        update("invoice", "auto_extend_next_retry_at", (string) autoExtendTechNextRetryAt($now, $startedAt), "id_invoice", $invoice['id_invoice']);
+        // No user notice on repeats: one notice per episode.
+        autoExtendReport($invoice, 'technical failure (' . $reason . '): ' . $safeErr . '; retry scheduled', $panelName, $throttleSeconds);
+        return;
+    }
+    update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
+    autoExtendNotify($invoice, 'autoRenewTechExpired', $params, $throttleSeconds, true);
+    // Throttle 0: the terminal report is sent once, unthrottled; auto_extend='0'
+    // keeps the row out of later runs.
+    autoExtendReport($invoice, 'auto-renew disabled after 24h technical failure (' . $reason . '): ' . $safeErr, $panelName, 0);
 }
 
 /**
@@ -670,6 +729,10 @@ function autoExtendReportTranslate(string $text): string
         'renew failed after ' => 'تمدید ناموفق پس از ',
         ' attempts: ' => ' تلاش: ',
         'renew failed (' => 'تمدید ناموفق (',
+        'auto-renew disabled after 24h technical failure' => 'تمدید خودکار پس از ۲۴ ساعت خطای فنی غیرفعال شد',
+        'technical failure' => 'خطای فنی',
+        'retrying automatically' => 'تلاش مجدد خودکار',
+        'retry scheduled' => 'تلاش مجدد زمان‌بندی شد',
         'data not found' => 'داده یافت نشد',
         'panel not found' => 'پنل یافت نشد',
         'product not found' => 'محصول یافت نشد',
