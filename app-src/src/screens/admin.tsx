@@ -6,17 +6,20 @@ import {
   Settings,
   ShieldAlert,
   Store,
+  UserCog,
   Users,
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
 import { useState } from 'react'
 
+import { AdminAccounts } from '../components/admin/admin-accounts'
 import { AdminAppButtons } from '../components/admin/admin-app-buttons'
 import { AdminArticles } from '../components/admin/admin-articles'
 import { AdminBotTexts } from '../components/admin/admin-bot-texts'
 import { AdminCategories } from '../components/admin/admin-categories'
 import { AdminChannels } from '../components/admin/admin-channels'
+import { AdminDepositSettings } from '../components/admin/admin-deposit-settings'
 import { AdminDiscounts } from '../components/admin/admin-discounts'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminOverview } from '../components/admin/admin-overview'
@@ -24,6 +27,7 @@ import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
 import { AdminServices } from '../components/admin/admin-services'
 import { AdminSettings } from '../components/admin/admin-settings'
+import { AdminShopSettings } from '../components/admin/admin-shop-settings'
 import { AdminTickets } from '../components/admin/admin-tickets'
 import { AdminUsers } from '../components/admin/admin-users'
 import { Page } from '../components/layout/page'
@@ -36,7 +40,7 @@ import { useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support' | 'settings' | 'content'
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support' | 'settings' | 'content' | 'accounts'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
@@ -47,6 +51,7 @@ const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> 
   { id: 'support', labelKey: 'admin.tabSupport', icon: LifeBuoy },
   { id: 'settings', labelKey: 'admin.tabSettings', icon: Settings },
   { id: 'content', labelKey: 'admin.tabContent', icon: BookOpen },
+  { id: 'accounts', labelKey: 'admin.tabAccounts', icon: UserCog },
 ]
 
 /**
@@ -133,7 +138,11 @@ export function AdminScreen() {
             ) : tab === 'support' ? (
               <AdminTickets />
             ) : tab === 'settings' ? (
-              <AdminSettings />
+              <div className="space-y-6">
+                <AdminSettings />
+                <AdminShopSettings />
+                <AdminDepositSettings />
+              </div>
             ) : tab === 'content' ? (
               <div className="space-y-6">
                 <AdminBotTexts />
@@ -141,6 +150,8 @@ export function AdminScreen() {
                 <AdminAppButtons />
                 <AdminChannels />
               </div>
+            ) : tab === 'accounts' ? (
+              <AdminAccounts />
             ) : null}
           </div>
         </>

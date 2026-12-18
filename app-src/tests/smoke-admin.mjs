@@ -174,6 +174,36 @@ const ADMIN_APP_BUTTONS = [
 const ADMIN_CHANNELS = [
   { remark: 'Main', link: '@main', linkjoin: 'https://t.me/main' },
 ]
+// Phase 2C settings + accounts fixtures (seeded PHP state values).
+const ADMIN_SHOP_SETTINGS = {
+  globalsale: false,
+  globalsale_percent: 0,
+  discount_code_entry: true,
+  extra_volume: false,
+  direct_buy: true,
+  time_extra: true,
+  disorder_report: false,
+  general_category: false,
+  category_time: false,
+  change_service_status: true,
+  show_price: false,
+  show_config: true,
+  refund_button: true,
+}
+const ADMIN_DEPOSIT_SETTINGS = {
+  autoconfirm_cart: false,
+  autoconfirm_max: 0,
+  autoconfirm_minutes: 1,
+  excluded_user_ids: [],
+  daily_limit: { f: 0, n: 0, n2: 0, allusers: 0 },
+  wallet_limit: { f: 0, n: 0, n2: 0, allusers: 0 },
+  balance_min: { f: 20000, n: 20000, n2: 20000, allusers: 20000 },
+  balance_max: { f: 1000000, n: 1000000, n2: 1000000, allusers: 1000000 },
+}
+const ADMIN_ACCOUNTS = [
+  { id_admin: '9001', rule: 'administrator', is_self: true },
+  { id_admin: '9002', rule: 'Seller', is_self: false },
+]
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -220,6 +250,10 @@ const state = {
   articles: ADMIN_ARTICLES.map((row) => ({ ...row })),
   appButtons: ADMIN_APP_BUTTONS.map((row) => ({ ...row })),
   channels: ADMIN_CHANNELS.map((row) => ({ ...row })),
+  shopSettings: { ...ADMIN_SHOP_SETTINGS },
+  depositSettings: structuredClone(ADMIN_DEPOSIT_SETTINGS),
+  accounts: ADMIN_ACCOUNTS.map((row) => ({ ...row })),
+  accountDeleteConflictOnce: true,
   reportChannel: '',
   articleDeleteConflictOnce: true,
   appButtonDeleteConflictOnce: true,
@@ -244,6 +278,7 @@ const SLOW_ACTIONS = new Set([
   'admin_article_delete',
   'admin_app_button_delete',
   'admin_channel_delete',
+  'admin_account_delete',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -323,6 +358,20 @@ function botTextOverride(lang, key) {
   const [section, field] = key.split('.')
   const value = state.botTextOverrides?.[lang]?.[section]?.[field]
   return typeof value === 'string' ? value : null
+}
+
+/** Deep copy of the deposit settings DTO (mirrors mini_admin_deposit_settings_dto). */
+function depositSettingsDto() {
+  const { excluded_user_ids, daily_limit, wallet_limit, balance_min, balance_max } =
+    state.depositSettings
+  return {
+    ...state.depositSettings,
+    excluded_user_ids: [...excluded_user_ids],
+    daily_limit: { ...daily_limit },
+    wallet_limit: { ...wallet_limit },
+    balance_min: { ...balance_min },
+    balance_max: { ...balance_max },
+  }
 }
 
 function ownServicePayload(username) {
@@ -1573,6 +1622,167 @@ function handleAction(action, params) {
       state.reportChannel = channelId
       return ok({ channel_id: channelId, topics_synced: true })
     }
+
+    // --- admin accounts -----------------------------------------------------
+    case 'admin_accounts_list':
+      return ok({ items: state.accounts.map((row) => ({ ...row })) })
+    case 'admin_account_create': {
+      const idAdmin = String(params.id_admin ?? '')
+      const rule = String(params.rule ?? '')
+      if (!/^[1-9]\d{0,19}$/.test(idAdmin) || !['administrator', 'Seller', 'support'].includes(rule)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (!state.users.some((user) => user.id === idAdmin)) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      if (state.accounts.some((account) => account.id_admin === idAdmin)) {
+        return { __httpStatus: 409, body: { status: false, msg: 'already_exists', obj: [] } }
+      }
+      const created = { id_admin: idAdmin, rule, is_self: false }
+      state.accounts.push(created)
+      return ok({ ...created })
+    }
+    case 'admin_account_update': {
+      const idAdmin = String(params.id_admin ?? '')
+      const rule = String(params.rule ?? '')
+      if (!/^[1-9]\d{0,19}$/.test(idAdmin) || !['administrator', 'Seller', 'support'].includes(rule)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const account = state.accounts.find((item) => item.id_admin === idAdmin)
+      if (!account) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      if (account.is_self && account.rule !== rule) {
+        return { __httpStatus: 409, body: { status: false, msg: 'cannot_demote_self', obj: [] } }
+      }
+      if (
+        account.rule === 'administrator' &&
+        rule !== 'administrator' &&
+        state.accounts.filter((item) => item.rule === 'administrator').length <= 1
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'last_administrator', obj: [] } }
+      }
+      account.rule = rule
+      return ok({ ...account })
+    }
+    case 'admin_account_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const idAdmin = String(params.id_admin ?? '')
+      if (!/^[1-9]\d{0,19}$/.test(idAdmin)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.accountDeleteConflictOnce) {
+        state.accountDeleteConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'already_deleted', obj: [] } }
+      }
+      const index = state.accounts.findIndex((item) => item.id_admin === idAdmin)
+      if (index === -1) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      const account = state.accounts[index]
+      if (account.is_self) {
+        return { __httpStatus: 409, body: { status: false, msg: 'cannot_delete_self', obj: [] } }
+      }
+      if (
+        account.rule === 'administrator' &&
+        state.accounts.filter((item) => item.rule === 'administrator').length <= 1
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'last_administrator', obj: [] } }
+      }
+      state.accounts.splice(index, 1)
+      return ok({ deleted: true })
+    }
+
+    // --- admin shop settings ------------------------------------------------
+    case 'admin_shop_settings_get':
+      return ok({ ...state.shopSettings })
+    case 'admin_shop_settings_set': {
+      const key = String(params.key ?? '')
+      if (!Object.prototype.hasOwnProperty.call(state.shopSettings, key)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (key === 'globalsale_percent') {
+        const value = Number(params.value)
+        if (!Number.isSafeInteger(value) || value < 0 || value > 100) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        state.shopSettings[key] = value
+      } else {
+        if (typeof params.value !== 'boolean') {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        state.shopSettings[key] = params.value
+      }
+      return ok({ ...state.shopSettings })
+    }
+
+    // --- admin deposit settings ---------------------------------------------
+    case 'admin_deposit_settings_get':
+      return ok(depositSettingsDto())
+    case 'admin_deposit_settings_set': {
+      const key = String(params.key ?? '')
+      if (
+        ![
+          'autoconfirm_cart',
+          'autoconfirm_max',
+          'autoconfirm_minutes',
+          'daily_limit',
+          'wallet_limit',
+          'balance_min',
+          'balance_max',
+          'exclusion_add',
+          'exclusion_remove',
+        ].includes(key)
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const invalid = { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      if (key === 'autoconfirm_cart') {
+        if (typeof params.value !== 'boolean') return invalid
+        state.depositSettings.autoconfirm_cart = params.value
+      } else if (key === 'autoconfirm_max' || key === 'autoconfirm_minutes') {
+        const value = Number(params.value)
+        if (!Number.isSafeInteger(value) || value < 0 || value > 2147483647) return invalid
+        state.depositSettings[key] = value
+      } else if (['daily_limit', 'wallet_limit', 'balance_min', 'balance_max'].includes(key)) {
+        const role = String(params.role ?? '')
+        const value = Number(params.value)
+        if (
+          !['f', 'n', 'n2', 'allusers'].includes(role) ||
+          !Number.isSafeInteger(value) ||
+          value < 0 ||
+          value > 2147483647
+        ) {
+          return invalid
+        }
+        if (role === 'allusers') {
+          for (const item of ['f', 'n', 'n2', 'allusers']) state.depositSettings[key][item] = value
+        } else {
+          state.depositSettings[key][role] = value
+        }
+      } else {
+        const targetUserId = String(params.value ?? '')
+        if (!/^[1-9]\d{0,19}$/.test(targetUserId)) return invalid
+        if (!state.users.some((user) => user.id === targetUserId)) {
+          return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+        }
+        if (key === 'exclusion_add') {
+          if (!state.depositSettings.excluded_user_ids.includes(targetUserId)) {
+            state.depositSettings.excluded_user_ids.push(targetUserId)
+          }
+        } else {
+          state.depositSettings.excluded_user_ids = state.depositSettings.excluded_user_ids.filter(
+            (item) => item !== targetUserId,
+          )
+        }
+      }
+      return ok(depositSettingsDto())
+    }
     default:
       return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
   }
@@ -1835,6 +2045,23 @@ async function run() {
       const payload = { ...request.params }
       delete payload.actions
       return payload
+    }
+    // Stale toasts can satisfy successToast early, so wait for the expected
+    // POST itself before asserting on its payload.
+    const waitForPost = async (action, expected) => {
+      let match
+      for (let attempt = 0; attempt < 100 && !match; attempt += 1) {
+        const latest = state.requests
+          .filter((request) => request.action === action && request.method === 'POST')
+          .at(-1)
+        if (latest && Object.entries(expected).every(([key, value]) => latest.params[key] === value)) {
+          match = latest
+        } else {
+          await delay(50)
+        }
+      }
+      assert.ok(match, `${action} POST ${JSON.stringify(expected)} not observed`)
+      return match
     }
 
     // ------------------------------------------------------------------
@@ -3221,6 +3448,235 @@ async function run() {
         ['@main'],
         'channel delete must remove only the created row',
       )
+    })
+
+    // ------------------------------------------------------------------
+    // Settings: shop switches + sale percent + deposit controls
+    // ------------------------------------------------------------------
+    await step('settings shop and deposit controls read and write allow-listed values', async () => {
+      await openAdminTab('Settings')
+      const settings = en.locator('[data-testid="admin-settings"]')
+      const shop = en.locator('[data-testid="admin-shop-settings"]')
+      const deposit = en.locator('[data-testid="admin-deposit-settings"]')
+      await settings.waitFor()
+      await shop.waitFor()
+      await deposit.waitFor()
+      const getCall = (action) =>
+        state.requests.find((request) => request.action === action && request.method === 'GET')
+      const shopGet = getCall('admin_shop_settings_get')
+      assert.ok(shopGet, 'admin_shop_settings_get GET not called')
+      assert.deepEqual(payloadOf(shopGet), {})
+      const depositGet = getCall('admin_deposit_settings_get')
+      assert.ok(depositGet, 'admin_deposit_settings_get GET not called')
+      assert.deepEqual(payloadOf(depositGet), {})
+      assert.ok(getCall('admin_settings_get'), 'admin_settings_get GET not called')
+
+      const saleToggle = shop.locator('[data-testid="admin-shop-setting-globalsale"]')
+      await saleToggle.waitFor()
+      assert.equal(await saleToggle.getAttribute('aria-checked'), 'false')
+      await saleToggle.click()
+      await en.waitForFunction(
+        (selector) => document.querySelector(selector)?.getAttribute('aria-checked') === 'true',
+        '[data-testid="admin-shop-setting-globalsale"]',
+      )
+      await successToast(en)
+      let setCall = await waitForPost('admin_shop_settings_set', { key: 'globalsale', value: true })
+      assert.deepEqual(payloadOf(setCall), { key: 'globalsale', value: true })
+      assert.equal(state.shopSettings.globalsale, true)
+
+      await en.locator('#admin-shop-sale-percent').fill('25')
+      await shop.locator('[data-testid="admin-shop-sale-percent-save"]').click()
+      await successToast(en)
+      setCall = await waitForPost('admin_shop_settings_set', {
+        key: 'globalsale_percent',
+        value: 25,
+      })
+      assert.deepEqual(payloadOf(setCall), { key: 'globalsale_percent', value: 25 })
+      assert.equal(state.shopSettings.globalsale_percent, 25)
+
+      const autoToggle = deposit.locator('[data-testid="admin-deposit-setting-autoconfirm_cart"]')
+      await autoToggle.waitFor()
+      assert.equal(await autoToggle.getAttribute('aria-checked'), 'false')
+      await autoToggle.click()
+      await en.waitForFunction(
+        (selector) => document.querySelector(selector)?.getAttribute('aria-checked') === 'true',
+        '[data-testid="admin-deposit-setting-autoconfirm_cart"]',
+      )
+      await successToast(en)
+      let depositSet = await waitForPost('admin_deposit_settings_set', {
+        key: 'autoconfirm_cart',
+        value: true,
+      })
+      assert.deepEqual(payloadOf(depositSet), { key: 'autoconfirm_cart', value: true })
+      assert.equal(state.depositSettings.autoconfirm_cart, true)
+
+      await en.locator('#admin-deposit-autoconfirm-max').fill('500000')
+      await en.locator('#admin-deposit-autoconfirm-max-save').click()
+      await successToast(en)
+      depositSet = await waitForPost('admin_deposit_settings_set', {
+        key: 'autoconfirm_max',
+        value: 500000,
+      })
+      assert.deepEqual(payloadOf(depositSet), { key: 'autoconfirm_max', value: 500000 })
+
+      await en.locator('#admin-deposit-minutes').fill('10')
+      await deposit.locator('[data-testid="admin-deposit-minutes-save"]').click()
+      await successToast(en)
+      depositSet = await waitForPost('admin_deposit_settings_set', {
+        key: 'autoconfirm_minutes',
+        value: 10,
+      })
+      assert.deepEqual(payloadOf(depositSet), { key: 'autoconfirm_minutes', value: 10 })
+
+      await en.locator('#admin-deposit-limit-key').selectOption('daily_limit')
+      await en.locator('#admin-deposit-limit-role').selectOption('f')
+      await en.locator('#admin-deposit-limit-value').fill('250000')
+      await deposit.locator('[data-testid="admin-deposit-limit-save"]').click()
+      await successToast(en)
+      depositSet = await waitForPost('admin_deposit_settings_set', {
+        key: 'daily_limit',
+        role: 'f',
+        value: 250000,
+      })
+      assert.deepEqual(payloadOf(depositSet), { key: 'daily_limit', role: 'f', value: 250000 })
+      assert.equal(state.depositSettings.daily_limit.f, 250000)
+
+      await en.locator('#admin-deposit-exclusion-id').fill('7002')
+      await deposit.locator('[data-testid="admin-deposit-exclusion-add"]').click()
+      await successToast(en)
+      depositSet = await waitForPost('admin_deposit_settings_set', {
+        key: 'exclusion_add',
+        value: '7002',
+      })
+      assert.deepEqual(payloadOf(depositSet), { key: 'exclusion_add', value: '7002' })
+      const exclusionRow = deposit.locator('[data-testid="admin-deposit-exclusion-row"]', {
+        hasText: '7002',
+      })
+      await exclusionRow.waitFor()
+      await deposit.locator('[data-testid="admin-deposit-exclusion-remove-7002"]').click()
+      await successToast(en)
+      depositSet = await waitForPost('admin_deposit_settings_set', {
+        key: 'exclusion_remove',
+        value: '7002',
+      })
+      assert.deepEqual(payloadOf(depositSet), { key: 'exclusion_remove', value: '7002' })
+      await exclusionRow.waitFor({ state: 'detached' })
+      assert.deepEqual(state.depositSettings.excluded_user_ids, [])
+      await snap(en, 'task-8-admin-settings-shop-deposit')
+    })
+
+    // ------------------------------------------------------------------
+    // Accounts: create, edit rule, self guard, keyed delete retry
+    // ------------------------------------------------------------------
+    await step('accounts create, edit rule and keyed delete retry reuses the same key after 409', async () => {
+      await openAdminTab('Accounts')
+      const section = en.locator('[data-testid="admin-accounts"]')
+      await section.waitFor()
+      const listGet = state.requests.find((request) => request.action === 'admin_accounts_list')
+      assert.ok(listGet, 'admin_accounts_list not called')
+      assert.equal(listGet.method, 'GET')
+      assert.deepEqual(payloadOf(listGet), {})
+      const row = (id) => section.locator('[data-testid="admin-account-row"]', { hasText: id })
+      await row('9001').waitFor({ timeout: 15_000 })
+      await row('9002').waitFor()
+      assert.equal(
+        await section.locator('[data-testid="admin-account-delete-9001"]').isDisabled(),
+        true,
+        'self delete must be disabled',
+      )
+      assert.equal(
+        await section.locator('[data-testid="admin-account-edit-9001"]').isDisabled(),
+        true,
+        'self edit must be disabled',
+      )
+
+      await en.locator('#admin-account-id').fill('7002')
+      await en.locator('#admin-account-rule').selectOption('Seller')
+      await section.locator('[data-testid="admin-account-create"]').click()
+      await successToast(en)
+      const create = await waitForPost('admin_account_create', {
+        id_admin: '7002',
+        rule: 'Seller',
+      })
+      assert.deepEqual(payloadOf(create), { id_admin: '7002', rule: 'Seller' })
+      assert.ok(
+        state.accounts.some(
+          (account) =>
+            account.id_admin === '7002' && account.rule === 'Seller' && account.is_self === false,
+        ),
+        'account create must append the new row',
+      )
+      await row('7002').waitFor()
+      assert.equal(await en.locator('#admin-account-id').inputValue(), '')
+
+      await section.locator('[data-testid="admin-account-edit-7002"]').click()
+      await en.locator('#admin-account-edit-rule').waitFor()
+      await en.locator('#admin-account-edit-rule').selectOption('support')
+      await en.locator('[data-testid="admin-account-save-rule"]').click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const update = await waitForPost('admin_account_update', {
+        id_admin: '7002',
+        rule: 'support',
+      })
+      assert.deepEqual(payloadOf(update), { id_admin: '7002', rule: 'support' })
+      assert.equal(
+        state.accounts.find((account) => account.id_admin === '7002').rule,
+        'support',
+      )
+      await row('7002').getByText('Support', { exact: true }).waitFor()
+
+      await section.locator('[data-testid="admin-account-delete-7002"]').click()
+      await topDialog(en).waitFor()
+      const confirmButton = topDialog(en).getByRole('button', { name: 'Delete', exact: true })
+      await confirmButton.click()
+      await assertDisabledWhilePending(
+        confirmButton,
+        'account delete confirm must be disabled while pending',
+      )
+      await topDialog(en).getByText('This item has already been deleted.', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'account delete confirm must stay open after 409')
+      assert.equal(
+        await confirmButton.isDisabled(),
+        false,
+        'account delete confirm must re-enable after the 409 for retry',
+      )
+      assert.equal(
+        state.accounts.some((account) => account.id_admin === '7002'),
+        true,
+        'first 409 attempt must not mutate the accounts state',
+      )
+      let deletes = state.requests.filter((request) => request.action === 'admin_account_delete')
+      assert.equal(deletes.length, 1, 'expected first account delete attempt')
+      assert.equal(deletes[0].method, 'POST')
+      const firstDeletePayload = payloadOf(deletes[0])
+      assert.deepEqual(Object.keys(firstDeletePayload).sort(), ['id_admin', 'idempotency_key'])
+      assert.equal(firstDeletePayload.id_admin, '7002')
+      assert.ok(
+        typeof firstDeletePayload.idempotency_key === 'string' &&
+          firstDeletePayload.idempotency_key.trim(),
+        'account delete must send a non-empty string idempotency_key',
+      )
+
+      await confirmButton.click()
+      await assertDisabledWhilePending(
+        confirmButton,
+        'account delete retry confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await row('7002').waitFor({ state: 'detached' })
+      deletes = state.requests.filter((request) => request.action === 'admin_account_delete')
+      assert.equal(deletes.length, 2, 'expected exactly two account delete attempts')
+      const secondDeletePayload = payloadOf(deletes[1])
+      assert.deepEqual(secondDeletePayload, firstDeletePayload)
+      assert.equal(
+        secondDeletePayload.idempotency_key,
+        firstDeletePayload.idempotency_key,
+        'account delete retry after 409 must reuse the same idempotency_key',
+      )
+      assert.equal(state.accounts.some((account) => account.id_admin === '7002'), false)
+      await snap(en, 'task-8-admin-accounts')
     })
 
     await enContext.close()

@@ -11250,6 +11250,821 @@ function mini_admin_report_channel_set(array $data, string $method): void
     ]);
 }
 
+function mini_admin_account_dto(array $row, string $actorId): array
+{
+    $id = trim((string) ($row['id_admin'] ?? ''));
+    return [
+        'id_admin' => $id,
+        'rule' => (string) ($row['rule'] ?? ''),
+        'is_self' => $id !== '' && $id === trim($actorId),
+    ];
+}
+
+function mini_admin_accounts_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $stmt = $pdo->query('SELECT id_admin, rule FROM admin ORDER BY id_admin');
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_account_dto($row, $actorId);
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['items' => $items]]);
+}
+
+function mini_admin_account_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idAdmin = trim(mini_scalar_str($data, 'id_admin'));
+    if (preg_match('/^[1-9]\d{0,19}$/', $idAdmin) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $rule = trim(mini_scalar_str($data, 'rule'));
+    if (!in_array($rule, ['administrator', 'Seller', 'support'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :id_admin LIMIT 1');
+    $stmt->bindValue(':id_admin', $idAdmin, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id_admin FROM admin FOR UPDATE');
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $existing) {
+            if (trim((string) $existing) === $idAdmin) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'already_exists', 'obj' => []]);
+                return;
+            }
+        }
+
+        // Bot parity: accounts are created for existing users with an unusable
+        // random bcrypt hash; there is no password login for mini-app admins.
+        $unusablePasswordHash = password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT);
+        $stmt = $pdo->prepare('INSERT INTO admin (id_admin, username, password, rule) VALUES (:id_admin, :username, :password, :rule)');
+        $stmt->bindValue(':id_admin', $idAdmin, PDO::PARAM_STR);
+        $stmt->bindValue(':username', $idAdmin, PDO::PARAM_STR);
+        $stmt->bindValue(':password', $unusablePasswordHash, PDO::PARAM_STR);
+        $stmt->bindValue(':rule', $rule, PDO::PARAM_STR);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_account_create: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('admin');
+    logApiRequest($headers, ['id_admin' => $idAdmin, 'rule' => $rule, 'actor_id' => $actorId], 'admin_account_create');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_account_dto(['id_admin' => $idAdmin, 'rule' => $rule], $actorId)]);
+}
+
+function mini_admin_account_update(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idAdmin = trim(mini_scalar_str($data, 'id_admin'));
+    if (preg_match('/^[1-9]\d{0,19}$/', $idAdmin) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $rule = trim(mini_scalar_str($data, 'rule'));
+    if (!in_array($rule, ['administrator', 'Seller', 'support'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id_admin, rule FROM admin FOR UPDATE');
+        $stmt->execute();
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $target = null;
+        foreach ($rows as $row) {
+            if (trim((string) ($row['id_admin'] ?? '')) === $idAdmin) {
+                $target = $row;
+                break;
+            }
+        }
+        if ($target === null) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+
+        $currentRule = (string) ($target['rule'] ?? '');
+        if ($idAdmin === trim($actorId) && $rule !== $currentRule) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'cannot_demote_self', 'obj' => []]);
+            return;
+        }
+        if ($currentRule === 'administrator' && $rule !== 'administrator') {
+            $administratorCount = 0;
+            foreach ($rows as $row) {
+                if ((string) ($row['rule'] ?? '') === 'administrator') {
+                    $administratorCount++;
+                }
+            }
+            if ($administratorCount <= 1) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'last_administrator', 'obj' => []]);
+                return;
+            }
+        }
+
+        if ($rule !== $currentRule) {
+            $stmt = $pdo->prepare('UPDATE admin SET rule = :rule WHERE TRIM(id_admin) = :id_admin');
+            $stmt->bindValue(':rule', $rule, PDO::PARAM_STR);
+            $stmt->bindValue(':id_admin', $idAdmin, PDO::PARAM_STR);
+            $stmt->execute();
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_account_update: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('admin');
+    logApiRequest($headers, ['id_admin' => $idAdmin, 'rule' => $rule, 'actor_id' => $actorId], 'admin_account_update');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_account_dto(['id_admin' => $idAdmin, 'rule' => $rule], $actorId)]);
+}
+
+function mini_admin_account_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_account_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $idAdmin = trim(mini_scalar_str($data, 'id_admin'));
+    if (preg_match('/^[1-9]\d{0,19}$/', $idAdmin) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id_admin, rule FROM admin FOR UPDATE');
+        $stmt->execute();
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $target = null;
+        foreach ($rows as $row) {
+            if (trim((string) ($row['id_admin'] ?? '')) === $idAdmin) {
+                $target = $row;
+                break;
+            }
+        }
+        if ($target === null) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if ($idAdmin === trim($actorId)) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'cannot_delete_self', 'obj' => []]);
+            return;
+        }
+        if ((string) ($target['rule'] ?? '') === 'administrator') {
+            $administratorCount = 0;
+            foreach ($rows as $row) {
+                if ((string) ($row['rule'] ?? '') === 'administrator') {
+                    $administratorCount++;
+                }
+            }
+            if ($administratorCount <= 1) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'last_administrator', 'obj' => []]);
+                return;
+            }
+        }
+
+        $stmt = $pdo->prepare('DELETE FROM admin WHERE TRIM(id_admin) = :id_admin');
+        $stmt->bindValue(':id_admin', $idAdmin, PDO::PARAM_STR);
+        $stmt->execute();
+        if ($stmt->rowCount() !== 1) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+            return;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_account_delete: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('admin');
+    logApiRequest($headers, ['id_admin' => $idAdmin, 'actor_id' => $actorId], 'admin_account_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_account_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+function mini_admin_shop_switch_map(): array
+{
+    return [
+        'globalsale' => ['store' => 'shopSetting', 'name' => 'statusglobalsale', 'on' => 'onglobalsale', 'off' => 'offglobalsale', 'default_on' => false],
+        'discount_code_entry' => ['store' => 'shopSetting', 'name' => 'statusdiscountcode', 'on' => 'ondiscountcode', 'off' => 'offdiscountcode', 'default_on' => true],
+        'extra_volume' => ['store' => 'shopSetting', 'name' => 'statusextra', 'on' => 'onextra', 'off' => 'offextra', 'default_on' => false],
+        'direct_buy' => ['store' => 'shopSetting', 'name' => 'statusdirectpabuy', 'on' => 'ondirectbuy', 'off' => 'offdirectbuy', 'default_on' => false],
+        'time_extra' => ['store' => 'shopSetting', 'name' => 'statustimeextra', 'on' => 'ontimeextraa', 'off' => 'offtimeextraa', 'default_on' => false],
+        'disorder_report' => ['store' => 'shopSetting', 'name' => 'statusdisorder', 'on' => 'ondisorder', 'off' => 'offdisorder', 'default_on' => false],
+        'change_service_status' => ['store' => 'shopSetting', 'name' => 'statuschangeservice', 'on' => 'onstatus', 'off' => 'offstatus', 'default_on' => false],
+        'show_price' => ['store' => 'shopSetting', 'name' => 'statusshowprice', 'on' => 'onshowprice', 'off' => 'offshowprice', 'default_on' => false],
+        'show_config' => ['store' => 'shopSetting', 'name' => 'configshow', 'on' => 'onconfig', 'off' => 'offconfig', 'default_on' => false],
+        'refund_button' => ['store' => 'shopSetting', 'name' => 'backserviecstatus', 'on' => 'on', 'off' => 'off', 'default_on' => false],
+        'general_category' => ['store' => 'setting', 'name' => 'statuscategorygenral', 'on' => 'oncategorys', 'off' => 'offcategorys', 'default_on' => false],
+        'category_time' => ['store' => 'setting', 'name' => 'statuscategory', 'on' => 'oncategory', 'off' => 'offcategory', 'default_on' => false],
+    ];
+}
+
+function mini_admin_shop_setting_write(PDO $pdo, string $name, string $value): void
+{
+    $stmt = $pdo->prepare('SELECT value FROM shopSetting WHERE Namevalue = :namevalue LIMIT 1');
+    $stmt->bindValue(':namevalue', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    $exists = $stmt->fetchColumn() !== false;
+    if ($exists) {
+        $stmt = $pdo->prepare('UPDATE shopSetting SET value = :value WHERE Namevalue = :namevalue');
+    } else {
+        $stmt = $pdo->prepare('INSERT INTO shopSetting (Namevalue, value) VALUES (:namevalue, :value)');
+    }
+    $stmt->bindValue(':value', $value, PDO::PARAM_STR);
+    $stmt->bindValue(':namevalue', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    clearSelectCache('shopSetting');
+}
+
+function mini_admin_shop_settings_dto(array $settingRow, array $shopValues): array
+{
+    $rawPercent = $shopValues['globalsalepercent'] ?? '0';
+    $percent = normalize_non_negative_amount($rawPercent);
+    if ($percent === null) {
+        $percent = 0;
+    }
+    if ($percent > 100) {
+        $percent = 100;
+    }
+    $result = ['globalsale_percent' => $percent];
+    foreach (mini_admin_shop_switch_map() as $key => $def) {
+        if ($def['store'] === 'shopSetting') {
+            $stored = $shopValues[$def['name']] ?? null;
+            $result[$key] = $stored === null ? (bool) $def['default_on'] : ((string) $stored === $def['on']);
+        } else {
+            $result[$key] = (string) ($settingRow[$def['name']] ?? '') === $def['on'];
+        }
+    }
+    return $result;
+}
+
+function mini_admin_shop_settings_read(PDO $pdo): ?array
+{
+    $stmt = $pdo->prepare('SELECT statuscategorygenral, statuscategory FROM setting LIMIT 1');
+    $stmt->execute();
+    $settingRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($settingRow)) {
+        return null;
+    }
+    $stmt = $pdo->prepare("SELECT Namevalue, value FROM shopSetting WHERE Namevalue IN ('statusglobalsale', 'globalsalepercent', 'statusdiscountcode', 'statusextra', 'statusdirectpabuy', 'statustimeextra', 'statusdisorder', 'statuschangeservice', 'statusshowprice', 'configshow', 'backserviecstatus')");
+    $stmt->execute();
+    $shopValues = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $shopValues[(string) ($row['Namevalue'] ?? '')] = (string) ($row['value'] ?? '');
+    }
+    return mini_admin_shop_settings_dto($settingRow, $shopValues);
+}
+
+function mini_admin_shop_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $snapshot = mini_admin_shop_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_shop_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $switchMap = mini_admin_shop_switch_map();
+    $key = trim(mini_scalar_str($data, 'key'));
+    $logValue = null;
+    if ($key === 'globalsale_percent') {
+        $percent = normalize_non_negative_amount($data['value'] ?? null);
+        if ($percent === null || $percent > 100) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        mini_admin_shop_setting_write($pdo, 'globalsalepercent', (string) $percent);
+        $logValue = $percent;
+    } else {
+        $def = $switchMap[$key] ?? null;
+        if ($def === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $valueRaw = $data['value'];
+        if (is_string($valueRaw) && trim($valueRaw) === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $enabled = filter_var($valueRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($enabled === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $storedValue = $enabled ? $def['on'] : $def['off'];
+        if ($def['store'] === 'shopSetting') {
+            mini_admin_shop_setting_write($pdo, $def['name'], $storedValue);
+        } else {
+            $column = $def['name'];
+            $stmt = $pdo->prepare("UPDATE setting SET {$column} = :value");
+            $stmt->bindValue(':value', $storedValue, PDO::PARAM_STR);
+            $stmt->execute();
+            clearSelectCache('setting');
+        }
+        $logValue = $enabled;
+    }
+    logApiRequest($headers, ['key' => $key, 'value' => $logValue, 'actor_id' => $actorId], 'admin_shop_settings_set');
+    $snapshot = mini_admin_shop_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_deposit_limit_map(): array
+{
+    return [
+        'daily_limit' => 'dailydepositlimit',
+        'wallet_limit' => 'maxwalletbalance',
+        'balance_min' => 'minbalance',
+        'balance_max' => 'maxbalance',
+    ];
+}
+
+function mini_admin_deposit_group_values($rawValue): array
+{
+    if (is_array($rawValue)) {
+        return $rawValue;
+    }
+    if (is_string($rawValue)) {
+        $decoded = json_decode($rawValue, true);
+        if (is_array($decoded)) {
+            return $decoded;
+        }
+    }
+    $scalar = normalize_non_negative_amount($rawValue);
+    return $scalar === null ? [] : ['allusers' => $scalar];
+}
+
+function mini_admin_deposit_paysetting_write(PDO $pdo, string $name, string $value): void
+{
+    $stmt = $pdo->prepare('UPDATE PaySetting SET ValuePay = :value WHERE NamePay = :namepay');
+    $stmt->bindValue(':value', $value, PDO::PARAM_STR);
+    $stmt->bindValue(':namepay', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    clearSelectCache('PaySetting');
+}
+
+function mini_admin_deposit_settings_dto(array $settingRow, array $payRows): array
+{
+    $autoconfirmCart = (string) ($payRows['autoconfirmcart'] ?? 'offauto') === 'onauto';
+    $autoconfirmMax = normalize_non_negative_amount($payRows['autoconfirmmax'] ?? '0');
+    if ($autoconfirmMax === null) {
+        $autoconfirmMax = 0;
+    }
+    if ($autoconfirmMax > 2147483647) {
+        $autoconfirmMax = 2147483647;
+    }
+    $minutes = normalize_non_negative_amount($settingRow['timeauto_not_verify'] ?? '0');
+    if ($minutes === null) {
+        $minutes = 0;
+    }
+    if ($minutes > 2147483647) {
+        $minutes = 2147483647;
+    }
+    $excluded = [];
+    $decoded = json_decode((string) ($payRows['Exception_auto_cart'] ?? ''), true);
+    if (is_array($decoded)) {
+        foreach ($decoded as $entry) {
+            if (!is_scalar($entry)) {
+                continue;
+            }
+            $candidate = trim((string) $entry);
+            if (preg_match('/^\d{1,20}$/', $candidate) === 1) {
+                $excluded[] = $candidate;
+            }
+        }
+        $excluded = array_values(array_unique($excluded));
+    }
+    $limitKeys = mini_admin_deposit_limit_map();
+    $limits = [];
+    foreach ($limitKeys as $apiKey => $storageName) {
+        $raw = (string) ($payRows[$storageName] ?? '');
+        if ($raw === '' && $storageName === 'minbalance') {
+            $raw = '20000';
+        }
+        if ($raw === '' && $storageName === 'maxbalance') {
+            $raw = '1000000';
+        }
+        $roleValues = [];
+        foreach (['f', 'n', 'n2', 'allusers'] as $role) {
+            $value = resolve_group_limit($raw, $role, 0);
+            $value = $value === null ? 0 : (int) $value;
+            if ($value > 2147483647) {
+                $value = 2147483647;
+            }
+            $roleValues[$role] = $value;
+        }
+        $limits[$apiKey] = $roleValues;
+    }
+    return [
+        'autoconfirm_cart' => $autoconfirmCart,
+        'autoconfirm_max' => $autoconfirmMax,
+        'autoconfirm_minutes' => $minutes,
+        'excluded_user_ids' => $excluded,
+        'daily_limit' => $limits['daily_limit'],
+        'wallet_limit' => $limits['wallet_limit'],
+        'balance_min' => $limits['balance_min'],
+        'balance_max' => $limits['balance_max'],
+    ];
+}
+
+function mini_admin_deposit_settings_read(PDO $pdo): ?array
+{
+    $stmt = $pdo->prepare('SELECT timeauto_not_verify FROM setting LIMIT 1');
+    $stmt->execute();
+    $settingRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($settingRow)) {
+        return null;
+    }
+    $stmt = $pdo->prepare("SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay IN ('autoconfirmcart', 'autoconfirmmax', 'Exception_auto_cart', 'dailydepositlimit', 'maxwalletbalance', 'minbalance', 'maxbalance')");
+    $stmt->execute();
+    $payRows = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $payRows[(string) ($row['NamePay'] ?? '')] = (string) ($row['ValuePay'] ?? '');
+    }
+    return mini_admin_deposit_settings_dto($settingRow, $payRows);
+}
+
+function mini_admin_deposit_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $snapshot = mini_admin_deposit_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_deposit_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $key = trim(mini_scalar_str($data, 'key'));
+    if (!in_array($key, ['autoconfirm_cart', 'autoconfirm_max', 'autoconfirm_minutes', 'exclusion_add', 'exclusion_remove', 'daily_limit', 'wallet_limit', 'balance_min', 'balance_max'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $logMeta = ['key' => $key];
+    $limitMap = mini_admin_deposit_limit_map();
+
+    if ($key === 'autoconfirm_cart') {
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $valueRaw = $data['value'];
+        if (is_string($valueRaw) && trim($valueRaw) === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $autoconfirm = filter_var($valueRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($autoconfirm === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $storedValue = $autoconfirm ? 'onauto' : 'offauto';
+        mini_admin_deposit_paysetting_write($pdo, 'autoconfirmcart', $storedValue);
+        $logMeta['value'] = $autoconfirm;
+    } elseif (in_array($key, ['autoconfirm_max', 'autoconfirm_minutes'], true)) {
+        $amountRaw = $data['value'] ?? null;
+        $amount = normalize_non_negative_amount($amountRaw);
+        if ($amount === null || $amount > 2147483647) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if ($key === 'autoconfirm_max') {
+            mini_admin_deposit_paysetting_write($pdo, 'autoconfirmmax', (string) $amount);
+        } else {
+            $stmt = $pdo->prepare('UPDATE setting SET timeauto_not_verify = :value');
+            $stmt->bindValue(':value', (string) $amount, PDO::PARAM_STR);
+            $stmt->execute();
+            clearSelectCache('setting');
+        }
+        $logMeta['value'] = $amount;
+    } elseif (isset($limitMap[$key])) {
+        $amountRaw = $data['value'] ?? null;
+        $amount = normalize_non_negative_amount($amountRaw);
+        if ($amount === null || $amount > 2147483647) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $role = trim(mini_scalar_str($data, 'role'));
+        if (!in_array($role, ['f', 'n', 'n2', 'allusers'], true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $limitName = $limitMap[$key];
+        $stmt = $pdo->prepare('SELECT ValuePay FROM PaySetting WHERE NamePay = :namepay LIMIT 1');
+        $stmt->bindValue(':namepay', $limitName, PDO::PARAM_STR);
+        $stmt->execute();
+        $rawCurrent = $stmt->fetchColumn();
+        $values = mini_admin_deposit_group_values($rawCurrent === false ? '' : (string) $rawCurrent);
+        if ($role === 'allusers') {
+            foreach (['f', 'n', 'n2'] as $allRole) {
+                $values[$allRole] = $amount;
+            }
+            $values['allusers'] = $amount;
+        } else {
+            $values[$role] = $amount;
+        }
+        mini_admin_deposit_paysetting_write($pdo, $limitName, (string) json_encode($values));
+        $logMeta['role'] = $role;
+        $logMeta['value'] = $amount;
+    } else {
+        $targetUserId = trim(mini_scalar_str($data, 'value'));
+        if (preg_match('/^[1-9]\d{0,19}$/', $targetUserId) !== 1) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $stmt->bindValue(':target_user_id', $targetUserId, PDO::PARAM_STR);
+        $stmt->execute();
+        if ($stmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('SELECT ValuePay FROM PaySetting WHERE NamePay = :namepay LIMIT 1');
+        $stmt->bindValue(':namepay', 'Exception_auto_cart', PDO::PARAM_STR);
+        $stmt->execute();
+        $rawList = $stmt->fetchColumn();
+        $list = [];
+        if ($rawList !== false) {
+            $decodedList = json_decode((string) $rawList, true);
+            if (is_array($decodedList)) {
+                foreach ($decodedList as $entry) {
+                    if (!is_scalar($entry)) {
+                        continue;
+                    }
+                    $candidate = trim((string) $entry);
+                    if ($candidate !== '') {
+                        $list[] = $candidate;
+                    }
+                }
+            }
+        }
+        if ($key === 'exclusion_add') {
+            if (!in_array($targetUserId, $list, true)) {
+                $list[] = $targetUserId;
+            }
+        } else {
+            $kept = [];
+            foreach ($list as $entry) {
+                if ($entry !== $targetUserId) {
+                    $kept[] = $entry;
+                }
+            }
+            $list = $kept;
+        }
+        $list = array_values(array_unique($list));
+        mini_admin_deposit_paysetting_write($pdo, 'Exception_auto_cart', (string) json_encode($list));
+        $logMeta['target_user_id'] = $targetUserId;
+    }
+
+    $logMeta['actor_id'] = $actorId;
+    logApiRequest($headers, $logMeta, 'admin_deposit_settings_set');
+    $snapshot = mini_admin_deposit_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -11360,6 +12175,14 @@ match ($action) {
     'admin_channel_create' => mini_admin_channel_create($data, $method),
     'admin_channel_delete' => mini_admin_channel_delete($data, $method),
     'admin_report_channel_set' => mini_admin_report_channel_set($data, $method),
+    'admin_accounts_list' => mini_admin_accounts_list($data, $method),
+    'admin_account_create' => mini_admin_account_create($data, $method),
+    'admin_account_update' => mini_admin_account_update($data, $method),
+    'admin_account_delete' => mini_admin_account_delete($data, $method),
+    'admin_shop_settings_get' => mini_admin_shop_settings_get($data, $method),
+    'admin_shop_settings_set' => mini_admin_shop_settings_set($data, $method),
+    'admin_deposit_settings_get' => mini_admin_deposit_settings_get($data, $method),
+    'admin_deposit_settings_set' => mini_admin_deposit_settings_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
