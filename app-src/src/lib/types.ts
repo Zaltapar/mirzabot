@@ -750,3 +750,12 @@ export interface AdminAppButton { id: number; name: string; link: string }
 export type AdminAppButtonPage = AdminPage<AdminAppButton>
 export interface AdminChannel { remark: string; link: string; linkjoin: string }
 export interface AdminChannelsData { items: AdminChannel[]; report_channel: string }
+export type AdminAccountRule = 'administrator' | 'Seller' | 'support'
+export interface AdminAccount { id_admin: string; rule: string; is_self: boolean }
+export interface AdminAccountsData { items: AdminAccount[] }
+export type AdminShopSettingKey = 'globalsale' | 'globalsale_percent' | 'discount_code_entry' | 'extra_volume' | 'direct_buy' | 'time_extra' | 'disorder_report' | 'general_category' | 'category_time' | 'change_service_status' | 'show_price' | 'show_config' | 'refund_button'
+export interface AdminShopSettings { globalsale: boolean; globalsale_percent: number; discount_code_entry: boolean; extra_volume: boolean; direct_buy: boolean; time_extra: boolean; disorder_report: boolean; general_category: boolean; category_time: boolean; change_service_status: boolean; show_price: boolean; show_config: boolean; refund_button: boolean }
+export type AdminDepositRole = 'f' | 'n' | 'n2' | 'allusers'
+export interface AdminDepositLimitGroup { f: number; n: number; n2: number; allusers: number }
+export type AdminDepositLimitKey = 'daily_limit' | 'wallet_limit' | 'balance_min' | 'balance_max'
+export interface AdminDepositSettings { autoconfirm_cart: boolean; autoconfirm_max: number; autoconfirm_minutes: number; excluded_user_ids: string[]; daily_limit: AdminDepositLimitGroup; wallet_limit: AdminDepositLimitGroup; balance_min: AdminDepositLimitGroup; balance_max: AdminDepositLimitGroup }

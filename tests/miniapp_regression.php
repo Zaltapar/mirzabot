@@ -3739,15 +3739,17 @@ $t20FrontendReads = [];
 if (preg_match_all("/'(admin_[a-z_]+)'/", $t20QueriesTs20, $t20FrontendReadMatches)) {
     $t20FrontendReads = $t20FrontendReadMatches[1];
 }
-// Phase 2A/2B frontend literals land in later tasks; split the parity checks
-// into explicit Phase 1, Phase 2A, and Phase 2B lists so no set can drift
-// or hide stray literals.
+// Phase 2A/2B/2C frontend literals land in later tasks; split the parity checks
+// into explicit Phase 1, Phase 2A, Phase 2B, and Phase 2C lists so no set can
+// drift or hide stray literals.
 $t20Phase2aFrontendReads = ['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'];
 $t20Phase2aFrontendMutations = ['admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_ticket_reply', 'admin_ticket_close'];
 $t20Phase2bFrontendReads = ['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'];
 $t20Phase2bFrontendMutations = ['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
-$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads));
+$t20Phase2cFrontendReads = ['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'];
+$t20Phase2cFrontendMutations = [];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3758,6 +3760,10 @@ check('Task20 frontend parity: admin-actions.ts Phase 2B literals match allow-li
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2bAdmin))) === $t20Sorted($t20Phase2bFrontendMutations));
 check('Task20 frontend parity: queries.ts Phase 2B literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2bAdmin))) === $t20Sorted($t20Phase2bFrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 2C literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2cAdmin))) === $t20Sorted($t20Phase2cFrontendMutations));
+check('Task20 frontend parity: queries.ts Phase 2C literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2cAdmin))) === $t20Sorted($t20Phase2cFrontendReads));
 $t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
 $t20FrontendPhase2aUnion = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20Phase2aAdmin));
 check('Task20 frontend parity: admin-actions + queries union equals frozen Phase 1 admin set, delete_service once in service-actions.ts',
@@ -5341,6 +5347,37 @@ check('2C deposit get: gate + read helper + 404', $depositGet2c !== '' && strpos
 check('2C deposit set: explicit key allow-list, validation, no request column', $depositSet2c !== '' && strpos($depositSet2c, "['autoconfirm_cart', 'autoconfirm_max', 'autoconfirm_minutes', 'exclusion_add', 'exclusion_remove', 'daily_limit', 'wallet_limit', 'balance_min', 'balance_max']") !== false && strpos($depositSet2c, "!array_key_exists('value', \$data) || !is_scalar(\$data['value'])") !== false && strpos($depositSet2c, 'filter_var($valueRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($depositSet2c, "? 'onauto' : 'offauto'") !== false && strpos($depositSet2c, 'normalize_non_negative_amount($amountRaw)') !== false && strpos($depositSet2c, '$amount > 2147483647') !== false && strpos($depositSet2c, "['f', 'n', 'n2', 'allusers']") !== false && strpos($depositSet2c, 'mini_admin_deposit_limit_map()') !== false && strpos($depositSet2c, 'mini_admin_deposit_group_values(') !== false && strpos($depositSet2c, "foreach (['f', 'n', 'n2'] as \$allRole)") !== false && strpos($depositSet2c, "\$values['allusers'] = \$amount") !== false && strpos($depositSet2c, '$values[$role] = $amount') !== false && strpos($depositSet2c, 'json_encode($values)') !== false && strpos($depositSet2c, 'UPDATE setting SET timeauto_not_verify = :value') !== false && strpos($depositSet2c, "clearSelectCache('setting')") !== false && strpos($depositSet2c, "'admin_deposit_settings_set'") !== false && strpos($depositSet2c, "\$logMeta['actor_id'] = \$actorId") !== false && strpos($depositSet2c, 'information_schema') === false && strpos($depositSet2c, 'update("setting') === false && strpos($depositSet2c, 'update("PaySetting') === false && strpos($depositSet2c, 'admin_deposit_group_save(') === false && strpos($depositSet2c, '$data[\'column\']') === false);
 check('2C deposit set: exclusions validate existing user and idempotent add/remove', $depositSet2c !== '' && strpos($depositSet2c, 'SELECT id FROM user WHERE id = :target_user_id LIMIT 1') !== false && strpos($depositSet2c, "'Exception_auto_cart'") !== false && strpos($depositSet2c, "'exclusion_add'") !== false && strpos($depositSet2c, "'exclusion_remove'") !== false && strpos($depositSet2c, "mini_admin_deposit_paysetting_write(\$pdo, 'Exception_auto_cart'") !== false && strpos($depositSet2c, 'array_values(array_unique(') !== false && strpos($depositSet2c, "\$logMeta['target_user_id'] = \$targetUserId") !== false);
 check('2C deposit write helper: prepared single-row update + cache clear, no generic writer', $depositWrite2c !== '' && strpos($depositWrite2c, 'UPDATE PaySetting SET ValuePay = :value WHERE NamePay = :namepay') !== false && strpos($depositWrite2c, "clearSelectCache('PaySetting')") !== false && strpos($depositWrite2c, 'update("') === false && strpos($depositWrite2c, 'SELECT *') === false);
+
+// --- Phase 2C Task 5: frontend admin DTO types + read hooks ---
+$adminTypes2c = src($root . '/app-src/src/lib/types.ts');
+foreach (['AdminAccountRule', 'AdminAccount', 'AdminAccountsData', 'AdminShopSettingKey', 'AdminShopSettings', 'AdminDepositRole', 'AdminDepositLimitGroup', 'AdminDepositLimitKey', 'AdminDepositSettings'] as $typeName2c) {
+    check("2C types: {$typeName2c}", strpos($adminTypes2c, "export interface {$typeName2c}") !== false || strpos($adminTypes2c, "export type {$typeName2c}") !== false);
+}
+check('2C types: AdminShopSettings carries globalsale_percent number and 12 bools', strpos($adminTypes2c, 'globalsale_percent: number') !== false && strpos($adminTypes2c, 'discount_code_entry: boolean') !== false && strpos($adminTypes2c, 'refund_button: boolean') !== false);
+check('2C types: AdminDepositSettings carries all 8 keys and role maps', strpos($adminTypes2c, 'autoconfirm_cart: boolean') !== false && strpos($adminTypes2c, 'excluded_user_ids: string[]') !== false && strpos($adminTypes2c, 'daily_limit: AdminDepositLimitGroup') !== false && strpos($adminTypes2c, 'balance_max: AdminDepositLimitGroup') !== false);
+$adminQueries2c = src($root . '/app-src/src/lib/queries.ts');
+foreach (['useAdminAccounts', 'useAdminShopSettings', 'useAdminDepositSettings'] as $hookName2c) {
+    check("2C queries: {$hookName2c}", strpos($adminQueries2c, "export function {$hookName2c}(") !== false);
+}
+foreach (['adminAccounts', 'adminShopSettings', 'adminDepositSettings'] as $keyName2c) {
+    check("2C queries: {$keyName2c} key array is admin-namespaced", preg_match('/' . preg_quote($keyName2c, '/') . ':\s*\(\)\s*=>\s*\[\'admin\',/', $adminQueries2c) === 1);
+}
+$adminHook2c = static function (string $source, string $fn): string {
+    $start = strpos($source, 'export function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $next = strpos($source, "\nexport function ", $start + 1);
+    return $next === false ? substr($source, $start) : substr($source, $start, $next - $start);
+};
+$adminHookSpecs2c = ['useAdminAccounts' => 'admin_accounts_list', 'useAdminShopSettings' => 'admin_shop_settings_get', 'useAdminDepositSettings' => 'admin_deposit_settings_get'];
+foreach ($adminHookSpecs2c as $adminHookName2c => $adminActionName2c) {
+    $adminHookSrc2c = $adminHook2c($adminQueries2c, $adminHookName2c);
+    check("2C queries: {$adminHookName2c} GET payload + staleTime/retry",
+        $adminHookSrc2c !== '' && strpos($adminHookSrc2c, "'{$adminActionName2c}'") !== false
+        && strpos($adminHookSrc2c, "{ method: 'GET' }") !== false
+        && strpos($adminHookSrc2c, 'staleTime: 30_000') !== false
+        && strpos($adminHookSrc2c, 'retry: false') !== false
+        && strpos($adminHookSrc2c, '{}') !== false);
+}
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

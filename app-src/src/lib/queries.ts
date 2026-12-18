@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { action, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
 import type {
+  AdminAccountsData,
   AdminAppButtonPage,
   AdminArticle,
   AdminArticlePage,
@@ -10,6 +11,7 @@ import type {
   AdminBotTextsData,
   AdminCategoryPage,
   AdminChannelsData,
+  AdminDepositSettings,
   AdminDiscount,
   AdminDiscountPage,
   AdminGiftCode,
@@ -22,6 +24,7 @@ import type {
   AdminServiceDetail,
   AdminServiceSummary,
   AdminSettings,
+  AdminShopSettings,
   AdminStatsOverview,
   AdminTicketPage,
   AdminTicketSummary,
@@ -119,6 +122,9 @@ export const queryKeys = {
   adminArticleDetail: (articleId: number) => ['admin', 'article', articleId] as const,
   adminAppButtons: (q: string, page: number, limit: number) => ['admin', 'app-buttons', q, page, limit] as const,
   adminChannels: () => ['admin', 'channels'] as const,
+  adminAccounts: () => ['admin', 'accounts'] as const,
+  adminShopSettings: () => ['admin', 'shop-settings'] as const,
+  adminDepositSettings: () => ['admin', 'deposit-settings'] as const,
 }
 
 export interface InvoicesData {
@@ -1053,6 +1059,60 @@ export function useAdminChannels(enabled: boolean) {
       (
         await action<AdminChannelsData>(
           'admin_channels_list',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin accounts list (never exposes usernames or password hashes). */
+export function useAdminAccounts(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminAccounts(),
+    queryFn: async () =>
+      (
+        await action<AdminAccountsData>(
+          'admin_accounts_list',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin shop switches plus the global sale percent. */
+export function useAdminShopSettings(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminShopSettings(),
+    queryFn: async () =>
+      (
+        await action<AdminShopSettings>(
+          'admin_shop_settings_get',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin deposit autoconfirm, exclusions, and per-role limits. */
+export function useAdminDepositSettings(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminDepositSettings(),
+    queryFn: async () =>
+      (
+        await action<AdminDepositSettings>(
+          'admin_deposit_settings_get',
           {},
           { method: 'GET' },
         )
