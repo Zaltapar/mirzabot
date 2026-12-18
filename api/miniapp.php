@@ -12950,6 +12950,196 @@ function mini_admin_user_test_limit(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_change_location_limits_dto(array $row): array
+{
+    $decoded = json_decode((string) ($row['limitnumber'] ?? ''), true);
+    if (!is_array($decoded)) {
+        $decoded = [];
+    }
+    $free = normalize_non_negative_amount($decoded['free'] ?? null);
+    $all = normalize_non_negative_amount($decoded['all'] ?? null);
+    if ($free === null) {
+        $free = 100;
+    }
+    if ($all === null) {
+        $all = 100;
+    }
+    if ($free > 2147483647) {
+        $free = 2147483647;
+    }
+    if ($all > 2147483647) {
+        $all = 2147483647;
+    }
+    return ['free' => $free, 'all' => $all];
+}
+
+function mini_admin_change_location_limits_read(PDO $pdo): ?array
+{
+    $stmt = $pdo->prepare('SELECT limitnumber FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? mini_admin_change_location_limits_dto($row) : null;
+}
+
+function mini_admin_change_location_limits_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $snapshot = mini_admin_change_location_limits_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_change_location_limits_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $key = trim(mini_scalar_str($data, 'key'));
+    if (!in_array($key, ['free', 'all'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $value = normalize_non_negative_amount($data['value'] ?? null);
+    if ($value === null || $value > 2147483647) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT limitnumber FROM setting LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $decoded = json_decode((string) ($row['limitnumber'] ?? ''), true);
+        if (!is_array($decoded)) {
+            $decoded = [];
+        }
+        $decoded[$key] = $value;
+        $stmt = $pdo->prepare('UPDATE setting SET limitnumber = :value');
+        $stmt->bindValue(':value', json_encode($decoded), PDO::PARAM_STR);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_change_location_limits_set: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('setting');
+    logApiRequest($headers, ['key' => $key, 'value' => $value, 'actor_id' => $actorId], 'admin_change_location_limits_set');
+    $snapshot = mini_admin_change_location_limits_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_user_location_limit_reset(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_location_limit_reset', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare("UPDATE user SET limitchangeloc = '0'");
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_user_location_limit_reset: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('user');
+    logApiRequest($headers, ['actor_id' => $actorId], 'admin_user_location_limit_reset');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['reset' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_location_limit_reset', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13078,6 +13268,9 @@ match ($action) {
     'admin_test_limits_get' => mini_admin_test_limits_get($data, $method),
     'admin_test_limits_set' => mini_admin_test_limits_set($data, $method),
     'admin_user_test_limit' => mini_admin_user_test_limit($data, $method),
+    'admin_change_location_limits_get' => mini_admin_change_location_limits_get($data, $method),
+    'admin_change_location_limits_set' => mini_admin_change_location_limits_set($data, $method),
+    'admin_user_location_limit_reset' => mini_admin_user_location_limit_reset($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
