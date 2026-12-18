@@ -56,6 +56,7 @@ if ($method == "GET") {
         'discount_id' => isset($_GET['discount_id']) && is_numeric($_GET['discount_id']) ? (int) $_GET['discount_id'] : 0,
         'tracking' => isset($_GET['tracking']) && is_string($_GET['tracking']) ? $_GET['tracking'] : '',
         'article_id' => isset($_GET['article_id']) && is_numeric($_GET['article_id']) ? (int) $_GET['article_id'] : 0,
+        'rule_id' => isset($_GET['rule_id']) && is_numeric($_GET['rule_id']) ? (int) $_GET['rule_id'] : 0,
         'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : ''
     );
 } elseif ($method == "POST") {
@@ -13393,6 +13394,118 @@ function mini_admin_rewards_settings_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
 }
 
+function mini_admin_smart_rule_summary(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'title' => (string) ($row['title'] ?? ''),
+        'segment' => (string) ($row['segment'] ?? ''),
+        'segment_param' => (int) ($row['segment_param'] ?? 0),
+        'frequency' => (string) ($row['frequency'] ?? 'once'),
+        'active' => ((int) ($row['active'] ?? 0)) === 1,
+        'last_run' => (int) ($row['last_run'] ?? 0),
+        'last_count' => (int) ($row['last_count'] ?? 0),
+    ];
+}
+
+function mini_admin_smart_rule_dto(array $row, int $targets, int $sentRecent, int $sentTotal): array
+{
+    return array_merge(mini_admin_smart_rule_summary($row), ['message' => (string) ($row['message'] ?? ''), 'button' => (string) ($row['button'] ?? 'none'), 'targets' => $targets, 'sent_recent' => $sentRecent, 'sent_total' => $sentTotal]);
+}
+
+function mini_admin_smart_rule_fetch(PDO $pdo, int $ruleId): ?array
+{
+    $stmt = $pdo->prepare('SELECT id, title, segment, segment_param, message, button, frequency, active, last_run, last_count FROM message_rules WHERE id = :rule_id LIMIT 1');
+    $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : null;
+}
+
+function mini_admin_smart_rules_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, title, segment, segment_param, frequency, active, last_run, last_count FROM message_rules ORDER BY id DESC');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_smart_rule_summary($row);
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['items' => $items]]);
+}
+
+function mini_admin_smart_rule_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $ruleId = mini_scalar_int($data, 'rule_id', 0);
+    if ($ruleId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $row = mini_admin_smart_rule_fetch($pdo, $ruleId);
+    if ($row === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $segment = (string) ($row['segment'] ?? '');
+    $segmentParam = (int) ($row['segment_param'] ?? 0);
+    $params = [];
+    $where = smart_segment_query($segment, $segmentParam, $params);
+    $countStmt = $pdo->prepare("SELECT COUNT(*) FROM user u WHERE {$where}");
+    $countStmt->execute($params);
+    $targets = (int) $countStmt->fetchColumn();
+
+    $interval = smart_rule_frequency_seconds((string) ($row['frequency'] ?? 'once'));
+    $window = $interval === PHP_INT_MAX ? 0 : time() - $interval;
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM message_rule_sent WHERE rule_id = ? AND (? = 0 OR sent_at > ?)');
+    $stmt->execute([$ruleId, $window, $window]);
+    $sentRecent = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM message_rule_sent WHERE rule_id = :rule_id');
+    $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+    $stmt->execute();
+    $sentTotal = (int) $stmt->fetchColumn();
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_smart_rule_dto($row, $targets, $sentRecent, $sentTotal)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13526,6 +13639,8 @@ match ($action) {
     'admin_user_location_limit_reset' => mini_admin_user_location_limit_reset($data, $method),
     'admin_rewards_settings_get' => mini_admin_rewards_settings_get($data, $method),
     'admin_rewards_settings_set' => mini_admin_rewards_settings_set($data, $method),
+    'admin_smart_rules_list' => mini_admin_smart_rules_list($data, $method),
+    'admin_smart_rule_detail' => mini_admin_smart_rule_detail($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

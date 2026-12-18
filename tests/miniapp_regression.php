@@ -3601,12 +3601,14 @@ $t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts
 $t20Phase2cAdmin = ['admin_accounts_list', 'admin_account_create', 'admin_account_update', 'admin_account_delete', 'admin_shop_settings_get', 'admin_shop_settings_set', 'admin_deposit_settings_get', 'admin_deposit_settings_set'];
 $t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
 $t20Phase2c3Admin = ['admin_test_limits_get', 'admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_get', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_get', 'admin_rewards_settings_set'];
+$t20Phase2d1Admin = ['admin_smart_rules_list', 'admin_smart_rule_detail'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3619,6 +3621,8 @@ check('Task20 dispatch Phase 2C2 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c2) === $t20Sorted($t20Phase2c2Admin));
 check('Task20 dispatch Phase 2C3 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c3) === $t20Sorted($t20Phase2c3Admin));
+check('Task20 dispatch Phase 2D1 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2d1) === $t20Sorted($t20Phase2d1Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -5890,6 +5894,21 @@ foreach (['admin_test_limits_get', 'admin_change_location_limits_get', 'admin_re
     check("2C3 browser authed: {$phase2c3BrowserGet}", strpos($authedLine2c3, "'{$phase2c3BrowserGet}'") !== false);
 }
 check('2C3 browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2c3, 'all 81 authed actions') !== false && strpos($browserSrc2c3, 'all 88 actions') !== false);
+
+// --- Phase 2D1 Task 1: smart-rule read surface ---
+$smartRuleSummary2d1 = fnSlice($miniapp, 'mini_admin_smart_rule_summary');
+$smartRuleDto2d1 = fnSlice($miniapp, 'mini_admin_smart_rule_dto');
+$smartRuleFetch2d1 = fnSlice($miniapp, 'mini_admin_smart_rule_fetch');
+$smartRulesList2d1 = fnSlice($miniapp, 'mini_admin_smart_rules_list');
+$smartRuleDetail2d1 = fnSlice($miniapp, 'mini_admin_smart_rule_detail');
+checkAdminGate($miniapp, 'mini_admin_smart_rules_list', 'GET');
+checkAdminGate($miniapp, 'mini_admin_smart_rule_detail', 'GET');
+check('2D1 GET parser: rule_id scalar int key', strpos($miniapp, "'rule_id' => isset(\$_GET['rule_id']) && is_numeric(\$_GET['rule_id']) ? (int) \$_GET['rule_id'] : 0,") !== false);
+check('2D1 smart rule summary: 8 allow-listed keys, bool active, no message/secret', $smartRuleSummary2d1 !== '' && strpos($smartRuleSummary2d1, "'id' => (int) (\$row['id'] ?? 0)") !== false && strpos($smartRuleSummary2d1, "'segment_param' => (int) (\$row['segment_param'] ?? 0)") !== false && strpos($smartRuleSummary2d1, "'active' => ((int) (\$row['active'] ?? 0)) === 1") !== false && strpos($smartRuleSummary2d1, "'message' =>") === false && strpos($smartRuleSummary2d1, 'SELECT') === false);
+check('2D1 smart rule DTO: summary merge + message/button/targets/sent counts', $smartRuleDto2d1 !== '' && strpos($smartRuleDto2d1, 'array_merge(mini_admin_smart_rule_summary($row), [') !== false && strpos($smartRuleDto2d1, "'targets' => \$targets") !== false && strpos($smartRuleDto2d1, "'sent_recent' => \$sentRecent") !== false && strpos($smartRuleDto2d1, "'sent_total' => \$sentTotal") !== false);
+check('2D1 smart rule fetch: explicit columns by id, no SELECT *', $smartRuleFetch2d1 !== '' && strpos($smartRuleFetch2d1, 'SELECT id, title, segment, segment_param, message, button, frequency, active, last_run, last_count FROM message_rules WHERE id = :rule_id LIMIT 1') !== false && strpos($smartRuleFetch2d1, 'SELECT *') === false);
+check('2D1 smart rules list: explicit columns, DTO map, items envelope, no secrets', $smartRulesList2d1 !== '' && strpos($smartRulesList2d1, 'SELECT id, title, segment, segment_param, frequency, active, last_run, last_count FROM message_rules ORDER BY id DESC') !== false && strpos($smartRulesList2d1, 'mini_admin_smart_rule_summary($row)') !== false && strpos($smartRulesList2d1, "'items' => \$items") !== false && strpos($smartRulesList2d1, 'SELECT *') === false && strpos($smartRulesList2d1, "'message' =>") === false);
+check('2D1 smart rule detail: 422 id, 404 missing, segment preview + sent window, DTO obj', $smartRuleDetail2d1 !== '' && strpos($smartRuleDetail2d1, "mini_scalar_int(\$data, 'rule_id', 0)") !== false && strpos($smartRuleDetail2d1, 'if ($ruleId <= 0)') !== false && strpos($smartRuleDetail2d1, 'http_response_code(404)') !== false && strpos($smartRuleDetail2d1, 'smart_segment_query($segment, $segmentParam, $params)') !== false && strpos($smartRuleDetail2d1, "'SELECT COUNT(*) FROM message_rule_sent WHERE rule_id = ? AND (? = 0 OR sent_at > ?)'") !== false && strpos($smartRuleDetail2d1, 'mini_admin_smart_rule_dto($row, $targets, $sentRecent, $sentTotal)') !== false && strpos($smartRuleDetail2d1, 'SELECT *') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
