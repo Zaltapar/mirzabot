@@ -14334,7 +14334,7 @@ function mini_admin_broadcast_send(array $data, string $method): void
         // file, may still be draining and must never be overwritten.
         if (is_file($paths['manual_queue']) || is_file($paths['manual_info'])) {
             $manualQueue = is_file($paths['manual_queue']) ? json_decode((string) @file_get_contents($paths['manual_queue']), true) : [];
-            if (!is_file($paths['manual_queue']) || !is_array($manualQueue) || count($manualQueue) > 0) {
+            if (is_file($paths['manual_info']) || !is_array($manualQueue) || count($manualQueue) > 0) {
                 http_response_code(409);
                 echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
                 return;
@@ -14342,7 +14342,7 @@ function mini_admin_broadcast_send(array $data, string $method): void
         }
         if (is_file($paths['smart_queue']) || is_file($paths['smart_info'])) {
             $smartQueue = is_file($paths['smart_queue']) ? json_decode((string) @file_get_contents($paths['smart_queue']), true) : [];
-            if (!is_file($paths['smart_queue']) || !is_array($smartQueue) || count($smartQueue) > 0) {
+            if (is_file($paths['smart_info']) || !is_array($smartQueue) || count($smartQueue) > 0) {
                 http_response_code(409);
                 echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
                 return;
