@@ -14288,7 +14288,7 @@ function mini_admin_broadcast_send(array $data, string $method): void
     if ($type !== 'unpinmessage') {
         $message = mini_scalar_str($data, 'message');
         $messageLength = function_exists('mb_strlen') ? mb_strlen($message) : strlen($message);
-        if (trim($message) === '' || $messageLength > 4096) {
+        if (trim($message) === '' || $messageLength > 4096 || preg_match('//u', $message) !== 1) {
             http_response_code(422);
             echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
             return;
@@ -14317,65 +14317,113 @@ function mini_admin_broadcast_send(array $data, string $method): void
     }
 
     $paths = mini_admin_broadcast_paths();
-    if (is_file($paths['manual_queue'])) {
-        $manualQueue = json_decode((string) @file_get_contents($paths['manual_queue']), true);
-        if (is_array($manualQueue) && count($manualQueue) > 0) {
-            http_response_code(409);
-            echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
-            return;
+    // Serialize producers on a lock file so the busy check and the two-file
+    // handoff below cannot interleave with another miniapp send.
+    $lockHandle = @fopen($paths['manual_queue'] . '.lock', 'c');
+    if ($lockHandle === false || !@flock($lockHandle, LOCK_EX)) {
+        if (is_resource($lockHandle)) {
+            @fclose($lockHandle);
         }
-    }
-    if (is_file($paths['smart_queue'])) {
-        $smartQueue = json_decode((string) @file_get_contents($paths['smart_queue']), true);
-        if (is_array($smartQueue) && count($smartQueue) > 0) {
-            http_response_code(409);
-            echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
-            return;
-        }
-    }
-
-    $rows = mini_admin_broadcast_recipients($pdo, $filters);
-    if ($rows === null) {
-        http_response_code(422);
-        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
-        return;
-    }
-    $ids = [];
-    foreach ($rows as $row) {
-        $uid = (string) ($row['id'] ?? '');
-        if ($uid !== '') {
-            $ids[] = $uid;
-        }
-    }
-    $queued = count($ids);
-    if ($queued === 0) {
-        http_response_code(422);
-        echo json_encode(['status' => false, 'msg' => 'no_recipients', 'obj' => []]);
-        return;
-    }
-
-    $queuePayload = json_encode($rows);
-    if ($type !== 'unpinmessage' && strpos($message, '{') !== false) {
-        $queuePayload = smart_render_messages_for($ids, $message);
-    }
-    $info = ['id_admin' => (int) $actorId, 'type' => $type, 'id_message' => 0];
-    if ($type !== 'unpinmessage') {
-        $info['message'] = $message;
-        $info['pingmessage'] = $pin ? 'yes' : 'no';
-        $info['btnmessage'] = $button;
-    }
-    if (@file_put_contents($paths['manual_queue'], $queuePayload) === false || @file_put_contents($paths['manual_info'], json_encode($info)) === false) {
-        @unlink($paths['manual_queue']);
-        @unlink($paths['manual_info']);
         http_response_code(500);
         echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
         return;
     }
 
-    logApiRequest($headers, ['type' => $type, 'audience' => $filters['audience'], 'agent' => $filters['agent'], 'panel' => $filters['panel_code'], 'days' => $filters['days'], 'queued' => $queued, 'actor_id' => $actorId], 'admin_broadcast_send');
-    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['queued' => $queued]]);
-    mini_idempotency_store($pdo, $actorId, 'admin_broadcast_send', $idemKey, $responseJson);
-    echo $responseJson;
+    try {
+        // Fail closed: an existing queue we cannot decode, or a pending info
+        // file, may still be draining and must never be overwritten.
+        if (is_file($paths['manual_queue']) || is_file($paths['manual_info'])) {
+            $manualQueue = is_file($paths['manual_queue']) ? json_decode((string) @file_get_contents($paths['manual_queue']), true) : [];
+            if (!is_file($paths['manual_queue']) || !is_array($manualQueue) || count($manualQueue) > 0) {
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+                return;
+            }
+        }
+        if (is_file($paths['smart_queue']) || is_file($paths['smart_info'])) {
+            $smartQueue = is_file($paths['smart_queue']) ? json_decode((string) @file_get_contents($paths['smart_queue']), true) : [];
+            if (!is_file($paths['smart_queue']) || !is_array($smartQueue) || count($smartQueue) > 0) {
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+                return;
+            }
+        }
+
+        $rows = mini_admin_broadcast_recipients($pdo, $filters);
+        if ($rows === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $ids = [];
+        foreach ($rows as $row) {
+            $uid = (string) ($row['id'] ?? '');
+            if ($uid !== '') {
+                $ids[] = $uid;
+            }
+        }
+        $queued = count($ids);
+        if ($queued === 0) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'no_recipients', 'obj' => []]);
+            return;
+        }
+
+        $queuePayload = json_encode($rows);
+        if ($type !== 'unpinmessage' && strpos($message, '{') !== false) {
+            $queuePayload = smart_render_messages_for($ids, $message);
+        }
+        $info = ['id_admin' => (int) $actorId, 'type' => $type, 'id_message' => 0];
+        if ($type !== 'unpinmessage') {
+            $info['message'] = $message;
+            $info['pingmessage'] = $pin ? 'yes' : 'no';
+            $info['btnmessage'] = $button;
+        }
+        $infoJson = json_encode($info);
+        // A failed encode must never reach file_put_contents: false is written
+        // as a 0-byte file that still "succeeds" and would be stored as a 200.
+        if (!is_string($queuePayload) || $queuePayload === '' || !is_string($infoJson) || $infoJson === '') {
+            http_response_code(500);
+            echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
+            return;
+        }
+        $queueTmp = $paths['manual_queue'] . '.tmp';
+        $infoTmp = $paths['manual_info'] . '.tmp';
+        $queueWritten = @file_put_contents($queueTmp, $queuePayload);
+        $infoWritten = @file_put_contents($infoTmp, $infoJson);
+        if ($queueWritten !== strlen($queuePayload) || $infoWritten !== strlen($infoJson)) {
+            @unlink($queueTmp);
+            @unlink($infoTmp);
+            http_response_code(500);
+            echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
+            return;
+        }
+        // Commit the queue first: a cron tick that sees rows without info
+        // aborts without dequeuing, whereas info without rows sends "done".
+        if (!@rename($queueTmp, $paths['manual_queue'])) {
+            @unlink($queueTmp);
+            @unlink($infoTmp);
+            http_response_code(500);
+            echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
+            return;
+        }
+        if (!@rename($infoTmp, $paths['manual_info'])) {
+            // Only the queue this attempt just committed is removed.
+            @unlink($infoTmp);
+            @unlink($paths['manual_queue']);
+            http_response_code(500);
+            echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
+            return;
+        }
+
+        logApiRequest($headers, ['type' => $type, 'audience' => $filters['audience'], 'agent' => $filters['agent'], 'panel' => $filters['panel_code'], 'days' => $filters['days'], 'queued' => $queued, 'actor_id' => $actorId], 'admin_broadcast_send');
+        $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['queued' => $queued]]);
+        mini_idempotency_store($pdo, $actorId, 'admin_broadcast_send', $idemKey, $responseJson);
+        echo $responseJson;
+    } finally {
+        @flock($lockHandle, LOCK_UN);
+        @fclose($lockHandle);
+    }
 }
 
 /** Stop the shared manual bulk queue; a cancel stops the next tick, not sends already in flight. */
