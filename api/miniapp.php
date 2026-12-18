@@ -12639,6 +12639,110 @@ function mini_admin_user_card_visibility(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_user_card_visibility_batch(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_card_visibility_batch', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    // Enable-only, mirroring the admin chat batch flow: ids that no longer
+    // resolve to a user row are reported as skipped, the rest are enabled.
+    $raw = trim(mini_scalar_str($data, 'user_ids'));
+    if ($raw === '' || strlen($raw) > 4000) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $parts = preg_split('/[\s,]+/', $raw);
+    if (!is_array($parts)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $ids = [];
+    foreach ($parts as $part) {
+        $candidate = trim((string) $part);
+        if ($candidate === '') {
+            continue;
+        }
+        if (preg_match('/^[1-9]\d{0,19}$/', $candidate) !== 1) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $ids[] = $candidate;
+    }
+    $ids = array_values(array_unique($ids));
+    if ($ids === [] || count($ids) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $updated = [];
+    $skipped = [];
+    try {
+        $pdo->beginTransaction();
+        $selectStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id FOR UPDATE');
+        $updateStmt = $pdo->prepare('UPDATE user SET cardpayment = :cardpayment WHERE id = :target_user_id');
+        foreach ($ids as $targetId) {
+            $selectStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+            $selectStmt->execute();
+            if ($selectStmt->fetchColumn() === false) {
+                $skipped[] = $targetId;
+                continue;
+            }
+            $updateStmt->bindValue(':cardpayment', '1', PDO::PARAM_STR);
+            $updateStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+            $updateStmt->execute();
+            $updated[] = $targetId;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_user_card_visibility_batch: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('user');
+    logApiRequest($headers, ['updated_count' => count($updated), 'skipped_count' => count($skipped), 'actor_id' => $actorId], 'admin_user_card_visibility_batch');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['updated' => $updated, 'skipped' => $skipped]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_card_visibility_batch', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -12763,6 +12867,7 @@ match ($action) {
     'admin_card_settings_set' => mini_admin_card_settings_set($data, $method),
     'admin_card_showcard_set' => mini_admin_card_showcard_set($data, $method),
     'admin_user_card_visibility' => mini_admin_user_card_visibility($data, $method),
+    'admin_user_card_visibility_batch' => mini_admin_user_card_visibility_batch($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
