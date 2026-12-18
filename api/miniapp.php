@@ -14378,6 +14378,72 @@ function mini_admin_broadcast_send(array $data, string $method): void
     echo $responseJson;
 }
 
+/** Stop the shared manual bulk queue; a cancel stops the next tick, not sends already in flight. */
+function mini_admin_broadcast_cancel(array $data, string $method): void
+{
+    global $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $paths = mini_admin_broadcast_paths();
+    $cancelled = false;
+    if (is_file($paths['manual_queue']) || is_file($paths['manual_info'])) {
+        @unlink($paths['manual_queue']);
+        @unlink($paths['manual_info']);
+        $cancelled = true;
+    }
+    logApiRequest($headers, ['cancelled' => $cancelled, 'actor_id' => $actorId], 'admin_broadcast_cancel');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['cancelled' => $cancelled]]);
+}
+
+/** Stop the smart-messaging queue; mirrors the bot's smcancel. */
+function mini_admin_smart_cancel(array $data, string $method): void
+{
+    global $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $paths = mini_admin_broadcast_paths();
+    $cancelled = false;
+    if (is_file($paths['smart_queue']) || is_file($paths['smart_info'])) {
+        @unlink($paths['smart_queue']);
+        @unlink($paths['smart_info']);
+        $cancelled = true;
+    }
+    logApiRequest($headers, ['cancelled' => $cancelled, 'actor_id' => $actorId], 'admin_smart_cancel');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['cancelled' => $cancelled]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -14524,6 +14590,8 @@ match ($action) {
     'admin_broadcast_status' => mini_admin_broadcast_status($data, $method),
     'admin_broadcast_preview' => mini_admin_broadcast_preview($data, $method),
     'admin_broadcast_send' => mini_admin_broadcast_send($data, $method),
+    'admin_broadcast_cancel' => mini_admin_broadcast_cancel($data, $method),
+    'admin_smart_cancel' => mini_admin_smart_cancel($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

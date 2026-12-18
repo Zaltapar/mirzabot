@@ -3602,7 +3602,7 @@ $t20Phase2cAdmin = ['admin_accounts_list', 'admin_account_create', 'admin_accoun
 $t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
 $t20Phase2c3Admin = ['admin_test_limits_get', 'admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_get', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_get', 'admin_rewards_settings_set'];
 $t20Phase2d1Admin = ['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rule_run', 'admin_smart_rule_delete', 'admin_departments_list', 'admin_department_create', 'admin_department_delete'];
-$t20Phase2d2Admin = ['admin_broadcast_meta', 'admin_broadcast_status', 'admin_broadcast_preview', 'admin_broadcast_send'];
+$t20Phase2d2Admin = ['admin_broadcast_meta', 'admin_broadcast_status', 'admin_broadcast_preview', 'admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
@@ -6086,6 +6086,14 @@ check('2D2 broadcast send: personalization reuses smart_render_messages_for', $b
 $broadcastSendAudit2d2 = between($broadcastSend2d2, 'logApiRequest(', 'admin_broadcast_send');
 check('2D2 broadcast send: audit carries no message body or user ids', $broadcastSendAudit2d2 !== '' && strpos($broadcastSendAudit2d2, 'message') === false && strpos($broadcastSendAudit2d2, 'id_user') === false && strpos($broadcastSendAudit2d2, 'actor_id') !== false);
 check('2D2 broadcast consumer: progress edit/delete guarded without a Telegram message id', substr_count($sendmessageCron2d2, "if (!empty(\$info['id_message'])) {") === 2 && strpos($sendmessageCron2d2, "(\$info['message'] ?? '')") !== false);
+
+// --- Phase 2D2 Task 4: queue cancels ---
+$broadcastCancel2d2 = fnSlice($miniapp, 'mini_admin_broadcast_cancel');
+$smartCancel2d2 = fnSlice($miniapp, 'mini_admin_smart_cancel');
+checkAdminGate($miniapp, 'mini_admin_broadcast_cancel', 'POST');
+checkAdminGate($miniapp, 'mini_admin_smart_cancel', 'POST');
+check('2D2 broadcast cancel: unlinks both manual queue files, reports bool, audited', $broadcastCancel2d2 !== '' && strpos($broadcastCancel2d2, "\$paths['manual_queue']") !== false && strpos($broadcastCancel2d2, "\$paths['manual_info']") !== false && substr_count($broadcastCancel2d2, '@unlink(') === 2 && strpos($broadcastCancel2d2, "'cancelled' => \$cancelled") !== false && strpos($broadcastCancel2d2, 'admin_broadcast_cancel') !== false && strpos($broadcastCancel2d2, 'mini_idempotency') === false && strpos($broadcastCancel2d2, "\$data['user_id']") === false);
+check('2D2 smart cancel: unlinks both smart queue files, reports bool, audited', $smartCancel2d2 !== '' && strpos($smartCancel2d2, "\$paths['smart_queue']") !== false && strpos($smartCancel2d2, "\$paths['smart_info']") !== false && substr_count($smartCancel2d2, '@unlink(') === 2 && strpos($smartCancel2d2, "'cancelled' => \$cancelled") !== false && strpos($smartCancel2d2, 'admin_smart_cancel') !== false && strpos($smartCancel2d2, 'mini_idempotency') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
