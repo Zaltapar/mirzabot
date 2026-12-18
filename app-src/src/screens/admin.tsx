@@ -31,6 +31,7 @@ import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings
 import { AdminServices } from '../components/admin/admin-services'
 import { AdminSettings } from '../components/admin/admin-settings'
 import { AdminShopSettings } from '../components/admin/admin-shop-settings'
+import { AdminSmartMessaging } from '../components/admin/admin-smart-messaging'
 import { AdminTickets } from '../components/admin/admin-tickets'
 import { AdminUsers } from '../components/admin/admin-users'
 import { Page } from '../components/layout/page'
@@ -148,6 +149,7 @@ export function AdminScreen() {
                 <AdminCardSettings />
                 <AdminLimitSettings />
                 <AdminRewardsSettings />
+                <AdminSmartMessaging />
               </div>
             ) : tab === 'content' ? (
               <div className="space-y-6">

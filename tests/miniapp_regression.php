@@ -5969,5 +5969,19 @@ foreach (['adminSmartRuleCreate', 'adminSmartRuleToggle', 'adminSmartRuleRun', '
 check('2D1 admin-actions: smart allow-lists and guards, no raw uuid', $actions2d1 !== '' && strpos($actions2d1, 'SMART_SEGMENTS') !== false && strpos($actions2d1, 'SMART_BUTTONS') !== false && strpos($actions2d1, 'SMART_FREQUENCIES') !== false && strpos($actions2d1, 'crypto.randomUUID') === false);
 check('2D1 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d1, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 38 && substr_count($actions2d1, 'return response.obj') === 67);
 
+// --- Phase 2D1 Task 8: smart messaging settings UI ---
+$smartUi2d1 = src($root . '/app-src/src/components/admin/admin-smart-messaging.tsx');
+$adminScreen2d1 = src($root . '/app-src/src/screens/admin.tsx');
+$i18n2d1 = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D1 smart messaging UI: list/detail/create/toggle/run/delete controls', $smartUi2d1 !== '' && strpos($smartUi2d1, 'data-testid="admin-smart-messaging"') !== false && strpos($smartUi2d1, 'data-testid="admin-smart-create"') !== false && strpos($smartUi2d1, 'id="admin-smart-segment"') !== false && strpos($smartUi2d1, 'id="admin-smart-param"') !== false && strpos($smartUi2d1, 'id="admin-smart-message"') !== false && strpos($smartUi2d1, 'id="admin-smart-button"') !== false && strpos($smartUi2d1, 'id="admin-smart-frequency"') !== false && strpos($smartUi2d1, 'admin-smart-toggle-') !== false && strpos($smartUi2d1, 'admin-smart-run-') !== false && strpos($smartUi2d1, 'admin-smart-delete-') !== false && strpos($smartUi2d1, 'ConfirmSheet') !== false);
+check('2D1 smart messaging UI: persistent keyed attempts, no raw uuid/key minting', $smartUi2d1 !== '' && strpos($smartUi2d1, 'persistentIdempotencyKey(') !== false && strpos($smartUi2d1, 'clearIdempotencyKey(') !== false && strpos($smartUi2d1, 'crypto.randomUUID') === false && strpos($smartUi2d1, 'newIdempotencyKey(') === false);
+check('2D1 smart messaging UI: server allow-lists mirrored in selects', $smartUi2d1 !== '' && strpos($smartUi2d1, 'newuser') !== false && strpos($smartUi2d1, 'nonecustomer') !== false && strpos($smartUi2d1, 'usertestbtn') !== false && strpos($smartUi2d1, 'monthly') !== false);
+check('2D1 smart messaging mounted under Settings', strpos($adminScreen2d1, "import { AdminSmartMessaging } from '../components/admin/admin-smart-messaging'") !== false && strpos($adminScreen2d1, '<AdminSmartMessaging />') !== false);
+$usedKeys2d1 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $smartUi2d1, $used2d1)) { $usedKeys2d1 = array_values(array_unique($used2d1[1])); }
+$missingKeys2d1 = [];
+foreach ($usedKeys2d1 as $usedKey2d1) { if (substr_count($i18n2d1, "'{$usedKey2d1}'") !== 2) { $missingKeys2d1[] = $usedKey2d1; } }
+check('2D1 smart messaging i18n: every admin.* key exists in fa and en', $usedKeys2d1 !== [] && $missingKeys2d1 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
