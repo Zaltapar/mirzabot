@@ -20,6 +20,7 @@ import { AdminBotTexts } from '../components/admin/admin-bot-texts'
 import { AdminCardSettings } from '../components/admin/admin-card-settings'
 import { AdminCategories } from '../components/admin/admin-categories'
 import { AdminChannels } from '../components/admin/admin-channels'
+import { AdminDepartments } from '../components/admin/admin-departments'
 import { AdminDepositSettings } from '../components/admin/admin-deposit-settings'
 import { AdminDiscounts } from '../components/admin/admin-discounts'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
@@ -31,6 +32,7 @@ import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings
 import { AdminServices } from '../components/admin/admin-services'
 import { AdminSettings } from '../components/admin/admin-settings'
 import { AdminShopSettings } from '../components/admin/admin-shop-settings'
+import { AdminSmartMessaging } from '../components/admin/admin-smart-messaging'
 import { AdminTickets } from '../components/admin/admin-tickets'
 import { AdminUsers } from '../components/admin/admin-users'
 import { Page } from '../components/layout/page'
@@ -139,7 +141,10 @@ export function AdminScreen() {
                 <AdminDiscounts />
               </div>
             ) : tab === 'support' ? (
-              <AdminTickets />
+              <div className="space-y-6">
+                <AdminTickets />
+                <AdminDepartments />
+              </div>
             ) : tab === 'settings' ? (
               <div className="space-y-6">
                 <AdminSettings />
@@ -148,6 +153,7 @@ export function AdminScreen() {
                 <AdminCardSettings />
                 <AdminLimitSettings />
                 <AdminRewardsSettings />
+                <AdminSmartMessaging />
               </div>
             ) : tab === 'content' ? (
               <div className="space-y-6">

@@ -7,6 +7,8 @@ import type {
   AdminCardSettings,
   AdminCardShowcardResult,
   AdminChangeLocationLimits,
+  AdminDepartment,
+  AdminDepartmentDeleteResult,
   AdminDepositSettings,
   AdminLocationResetResult,
   AdminRemoveRequestDecideResult,
@@ -14,6 +16,9 @@ import type {
   AdminRewardsSettings,
   AdminSettingsGroup,
   AdminShopSettings,
+  AdminSmartRuleDeleteResult,
+  AdminSmartRuleRunResult,
+  AdminSmartRuleSummary,
   AdminTestLimits,
   AdminUserCardBatchResult,
   AdminUserCardVisibilityResult,
@@ -223,6 +228,28 @@ function requireRewardValue(key: AdminRewardsSettingKey, value: unknown): boolea
   const clean = value.trim()
   const max = key === 'affiliate_banner_media' ? 300 : 1024
   if (clean.length > max) fail('Invalid rewards text.')
+  return clean
+}
+
+const SMART_SEGMENTS = ['newuser', 'away', 'active', 'power', 'expiring', 'expired', 'balance', 'all', 'customer', 'nonecustomer'] as const
+const SMART_BUTTONS = ['none', 'buy', 'start', 'usertestbtn', 'helpbtn', 'affiliatesbtn', 'addbalance'] as const
+const SMART_FREQUENCIES = ['once', 'daily', 'weekly', 'monthly'] as const
+
+function requireSmartSegment(value: unknown): string {
+  const clean = guardText(value, 50)
+  if (!(SMART_SEGMENTS as readonly string[]).includes(clean)) fail('Invalid smart segment.')
+  return clean
+}
+
+function requireSmartButton(value: unknown): string {
+  const clean = guardText(value, 50)
+  if (!(SMART_BUTTONS as readonly string[]).includes(clean)) fail('Invalid smart button.')
+  return clean
+}
+
+function requireSmartFrequency(value: unknown): string {
+  const clean = guardText(value, 20)
+  if (!(SMART_FREQUENCIES as readonly string[]).includes(clean)) fail('Invalid smart frequency.')
   return clean
 }
 
@@ -1831,6 +1858,93 @@ export async function adminRewardsSettingsSet(
   const response = await action<AdminRewardsSettings>(
     'admin_rewards_settings_set',
     { key: cleanKey, value: cleanValue },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminSmartRuleCreate(input: {
+  segment: string
+  segment_param: number
+  message: string
+  button: string
+  frequency: string
+}): Promise<AdminSmartRuleSummary> {
+  const segment = requireSmartSegment(input.segment)
+  const button = requireSmartButton(input.button)
+  const frequency = requireSmartFrequency(input.frequency)
+  const message = guardText(input.message, 4096)
+  if (!message) fail('A message is required.')
+  const segmentParam = requireSettingInt(input.segment_param, 'segment parameter')
+  const response = await action<AdminSmartRuleSummary>(
+    'admin_smart_rule_create',
+    { segment, segment_param: segmentParam, message, button, frequency },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminSmartRuleToggle(
+  ruleId: unknown,
+  active: unknown,
+): Promise<AdminSmartRuleSummary> {
+  const id = requirePositiveInt(ruleId, 'rule id')
+  if (typeof active !== 'boolean') fail('Invalid active state.')
+  const response = await action<AdminSmartRuleSummary>(
+    'admin_smart_rule_toggle',
+    { rule_id: id, active },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminSmartRuleRun(
+  ruleId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminSmartRuleRunResult> {
+  const response = await action<AdminSmartRuleRunResult>(
+    'admin_smart_rule_run',
+    { rule_id: requirePositiveInt(ruleId, 'rule id'), idempotency_key: resolveIdempotencyKey(idempotencyKey) },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminSmartRuleDelete(
+  ruleId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminSmartRuleDeleteResult> {
+  const response = await action<AdminSmartRuleDeleteResult>(
+    'admin_smart_rule_delete',
+    { rule_id: requirePositiveInt(ruleId, 'rule id'), idempotency_key: resolveIdempotencyKey(idempotencyKey) },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminDepartmentCreate(
+  idsupport: unknown,
+  name: unknown,
+): Promise<AdminDepartment> {
+  const cleanId = guardText(idsupport, 20)
+  if (!/^\d{1,20}$/.test(cleanId)) fail('Invalid support id.')
+  const cleanName = guardText(name, 600)
+  if (!cleanName) fail('A department name is required.')
+  const response = await action<AdminDepartment>(
+    'admin_department_create',
+    { idsupport: cleanId, name: cleanName },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminDepartmentDelete(
+  departmentId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminDepartmentDeleteResult> {
+  const response = await action<AdminDepartmentDeleteResult>(
+    'admin_department_delete',
+    { department_id: requirePositiveInt(departmentId, 'department id'), idempotency_key: resolveIdempotencyKey(idempotencyKey) },
     { method: 'POST' },
   )
   return response.obj

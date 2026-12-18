@@ -13,6 +13,7 @@ import type {
   AdminCategoryPage,
   AdminChangeLocationLimits,
   AdminChannelsData,
+  AdminDepartmentsData,
   AdminDepositSettings,
   AdminDiscount,
   AdminDiscountPage,
@@ -28,6 +29,8 @@ import type {
   AdminServiceSummary,
   AdminSettings,
   AdminShopSettings,
+  AdminSmartRuleDetail,
+  AdminSmartRulesData,
   AdminStatsOverview,
   AdminTestLimits,
   AdminTicketPage,
@@ -133,6 +136,9 @@ export const queryKeys = {
   adminTestLimits: () => ['admin', 'test-limits'] as const,
   adminChangeLocationLimits: () => ['admin', 'change-location-limits'] as const,
   adminRewardsSettings: () => ['admin', 'rewards-settings'] as const,
+  adminSmartRules: () => ['admin', 'smart-rules'] as const,
+  adminSmartRuleDetail: (ruleId: number) => ['admin', 'smart-rule', ruleId] as const,
+  adminDepartments: () => ['admin', 'departments'] as const,
 }
 
 export interface InvoicesData {
@@ -1193,6 +1199,60 @@ export function useAdminRewardsSettings(enabled: boolean) {
       (
         await action<AdminRewardsSettings>(
           'admin_rewards_settings_get',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Smart messaging rules list. */
+export function useAdminSmartRules(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminSmartRules(),
+    queryFn: async () =>
+      (
+        await action<AdminSmartRulesData>(
+          'admin_smart_rules_list',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** One smart messaging rule with message/button and send counters (positive numeric id). */
+export function useAdminSmartRuleDetail(enabled: boolean, ruleId: number) {
+  return useQuery({
+    queryKey: queryKeys.adminSmartRuleDetail(ruleId),
+    queryFn: async () =>
+      (
+        await action<AdminSmartRuleDetail>(
+          'admin_smart_rule_detail',
+          { rule_id: ruleId },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && ruleId > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Support departments for smart-rule targeting and tickets. */
+export function useAdminDepartments(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminDepartments(),
+    queryFn: async () =>
+      (
+        await action<AdminDepartmentsData>(
+          'admin_departments_list',
           {},
           { method: 'GET' },
         )

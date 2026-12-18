@@ -56,6 +56,7 @@ if ($method == "GET") {
         'discount_id' => isset($_GET['discount_id']) && is_numeric($_GET['discount_id']) ? (int) $_GET['discount_id'] : 0,
         'tracking' => isset($_GET['tracking']) && is_string($_GET['tracking']) ? $_GET['tracking'] : '',
         'article_id' => isset($_GET['article_id']) && is_numeric($_GET['article_id']) ? (int) $_GET['article_id'] : 0,
+        'rule_id' => isset($_GET['rule_id']) && is_numeric($_GET['rule_id']) ? (int) $_GET['rule_id'] : 0,
         'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : ''
     );
 } elseif ($method == "POST") {
@@ -13393,6 +13394,623 @@ function mini_admin_rewards_settings_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
 }
 
+function mini_admin_smart_rule_summary(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'title' => (string) ($row['title'] ?? ''),
+        'segment' => (string) ($row['segment'] ?? ''),
+        'segment_param' => (int) ($row['segment_param'] ?? 0),
+        'frequency' => (string) ($row['frequency'] ?? 'once'),
+        'active' => ((int) ($row['active'] ?? 0)) === 1,
+        'last_run' => (int) ($row['last_run'] ?? 0),
+        'last_count' => (int) ($row['last_count'] ?? 0),
+    ];
+}
+
+function mini_admin_smart_rule_dto(array $row, int $targets, int $sentRecent, int $sentTotal): array
+{
+    return array_merge(mini_admin_smart_rule_summary($row), ['message' => (string) ($row['message'] ?? ''), 'button' => (string) ($row['button'] ?? 'none'), 'targets' => $targets, 'sent_recent' => $sentRecent, 'sent_total' => $sentTotal]);
+}
+
+function mini_admin_smart_rule_fetch(PDO $pdo, int $ruleId): ?array
+{
+    $stmt = $pdo->prepare('SELECT id, title, segment, segment_param, message, button, frequency, active, last_run, last_count FROM message_rules WHERE id = :rule_id LIMIT 1');
+    $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : null;
+}
+
+function mini_admin_smart_rules_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, title, segment, segment_param, frequency, active, last_run, last_count FROM message_rules ORDER BY id DESC');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_smart_rule_summary($row);
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['items' => $items]]);
+}
+
+function mini_admin_smart_rule_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $ruleId = mini_scalar_int($data, 'rule_id', 0);
+    if ($ruleId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $row = mini_admin_smart_rule_fetch($pdo, $ruleId);
+    if ($row === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $segment = (string) ($row['segment'] ?? '');
+    $segmentParam = (int) ($row['segment_param'] ?? 0);
+    $params = [];
+    $where = smart_segment_query($segment, $segmentParam, $params);
+    $countStmt = $pdo->prepare("SELECT COUNT(*) FROM user u WHERE {$where}");
+    $countStmt->execute($params);
+    $targets = (int) $countStmt->fetchColumn();
+
+    $interval = smart_rule_frequency_seconds((string) ($row['frequency'] ?? 'once'));
+    $window = $interval === PHP_INT_MAX ? 0 : time() - $interval;
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM message_rule_sent WHERE rule_id = ? AND (? = 0 OR sent_at > ?)');
+    $stmt->execute([$ruleId, $window, $window]);
+    $sentRecent = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM message_rule_sent WHERE rule_id = :rule_id');
+    $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+    $stmt->execute();
+    $sentTotal = (int) $stmt->fetchColumn();
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_smart_rule_dto($row, $targets, $sentRecent, $sentTotal)]);
+}
+
+function mini_admin_smart_rule_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $segment = trim(mini_scalar_str($data, 'segment'));
+    if (!in_array($segment, smart_rule_segments(), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $segmentParam = mini_scalar_int($data, 'segment_param', 0);
+    if ($segmentParam < 0 || $segmentParam > 2147483647) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!in_array($segment, ['away', 'active', 'power'], true)) { $segmentParam = 0; }
+    $message = trim(mini_scalar_str($data, 'message'));
+    if ($message === '' || mb_strlen($message) > 4096) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $button = trim(mini_scalar_str($data, 'button', 'none'));
+    if (!in_array($button, ['none', 'buy', 'start', 'usertestbtn', 'helpbtn', 'affiliatesbtn', 'addbalance'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $frequency = trim(mini_scalar_str($data, 'frequency', 'once'));
+    if (!in_array($frequency, ['once', 'daily', 'weekly', 'monthly'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $title = mb_substr($segment . ($segmentParam > 0 ? ' (' . $segmentParam . ')' : ''), 0, 200);
+
+    $now = time();
+    try {
+        smart_msg_ensure_tables();
+        $stmt = $pdo->prepare('INSERT INTO message_rules (title, segment, segment_param, message, button, frequency, active, last_run, last_count, created_at, updated_at) VALUES (:title, :segment, :segment_param, :message, :button, :frequency, 1, 0, 0, :created_at, :updated_at)');
+        $stmt->bindValue(':title', $title, PDO::PARAM_STR);
+        $stmt->bindValue(':segment', $segment, PDO::PARAM_STR);
+        $stmt->bindValue(':segment_param', $segmentParam, PDO::PARAM_INT);
+        $stmt->bindValue(':message', $message, PDO::PARAM_STR);
+        $stmt->bindValue(':button', $button, PDO::PARAM_STR);
+        $stmt->bindValue(':frequency', $frequency, PDO::PARAM_STR);
+        $stmt->bindValue(':created_at', $now, PDO::PARAM_INT);
+        $stmt->bindValue(':updated_at', $now, PDO::PARAM_INT);
+        $stmt->execute();
+        $ruleId = (int) $pdo->lastInsertId();
+    } catch (Throwable $e) {
+        error_log('admin_smart_rule_create: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('message_rules');
+    logApiRequest($headers, ['rule_id' => $ruleId, 'segment' => $segment, 'segment_param' => $segmentParam, 'frequency' => $frequency, 'actor_id' => $actorId], 'admin_smart_rule_create');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_smart_rule_summary(['id' => $ruleId, 'title' => $title, 'segment' => $segment, 'segment_param' => $segmentParam, 'frequency' => $frequency, 'active' => 1, 'last_run' => 0, 'last_count' => 0])]);
+}
+
+function mini_admin_smart_rule_toggle(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $ruleId = mini_scalar_int($data, 'rule_id', 0);
+    if ($ruleId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!array_key_exists('active', $data) || !is_scalar($data['active'])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $activeRaw = $data['active'];
+    if (is_string($activeRaw) && trim($activeRaw) === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $active = filter_var($activeRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+    if ($active === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $row = mini_admin_smart_rule_fetch($pdo, $ruleId);
+    if ($row === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('UPDATE message_rules SET active = :active, updated_at = :updated_at WHERE id = :rule_id');
+    $stmt->bindValue(':active', $active ? 1 : 0, PDO::PARAM_INT);
+    $stmt->bindValue(':updated_at', time(), PDO::PARAM_INT);
+    $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+    $stmt->execute();
+
+    clearSelectCache('message_rules');
+    logApiRequest($headers, ['rule_id' => $ruleId, 'active' => $active, 'actor_id' => $actorId], 'admin_smart_rule_toggle');
+    $row['active'] = $active ? 1 : 0;
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_smart_rule_summary($row)]);
+}
+
+function mini_admin_smart_rule_run(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_smart_rule_run', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful runs are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $ruleId = mini_scalar_int($data, 'rule_id', 0);
+    if ($ruleId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $row = mini_admin_smart_rule_fetch($pdo, $ruleId);
+    if ($row === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $manualQueuePath = __DIR__ . '/../cronbot/users.json';
+    $queuePath = __DIR__ . '/../cronbot/smart_queue.json';
+    $infoPath = __DIR__ . '/../cronbot/smart_info';
+    // Best-effort single-flight guard: the cron makes the same check-then-act
+    // read, so a cross-admin race can still slip one run through (accepted).
+    if (is_file($manualQueuePath)) {
+        $manualQueue = json_decode((string) @file_get_contents($manualQueuePath), true);
+        if (is_array($manualQueue) && count($manualQueue) > 0) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+            return;
+        }
+    }
+    if (is_file($queuePath)) {
+        $smartQueue = json_decode((string) @file_get_contents($queuePath), true);
+        if (is_array($smartQueue) && count($smartQueue) > 0) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+            return;
+        }
+    }
+
+    // Same candidate/window/batch math as cronbot/smartmessage.php phase 2:
+    // this only hands the batch to the existing drain, it never sends itself.
+    $segment = (string) ($row['segment'] ?? '');
+    $segmentParam = (int) ($row['segment_param'] ?? 0);
+    $candidates = smart_segment_users($segment, $segmentParam, 500);
+
+    $interval = smart_rule_frequency_seconds((string) ($row['frequency'] ?? 'once'));
+    $window = $interval === PHP_INT_MAX ? 0 : time() - $interval;
+    $sentStmt = $pdo->prepare('SELECT id_user FROM message_rule_sent WHERE rule_id = ? AND (? = 0 OR sent_at > ?)');
+    $sentStmt->execute([$ruleId, $window, $window]);
+    $already = array_map('strval', $sentStmt->fetchAll(PDO::FETCH_COLUMN));
+
+    $batch = [];
+    foreach ($candidates as $candidate) {
+        $uid = (string) ($candidate['id'] ?? '');
+        if ($uid !== '' && !in_array($uid, $already, true)) {
+            $batch[] = $uid;
+        }
+    }
+    $batch = array_slice($batch, 0, 200);
+    $queued = count($batch);
+    if ($queued > 0) {
+        $info = json_encode(['rule_id' => $ruleId, 'message' => (string) ($row['message'] ?? ''), 'button' => (string) ($row['button'] ?? 'none')]);
+        if (@file_put_contents($queuePath, json_encode($batch)) === false || @file_put_contents($infoPath, $info) === false) {
+            @unlink($queuePath);
+            @unlink($infoPath);
+            http_response_code(500);
+            echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('UPDATE message_rules SET last_run = :last_run, last_count = 0 WHERE id = :rule_id');
+        $stmt->bindValue(':last_run', time(), PDO::PARAM_INT);
+        $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+        $stmt->execute();
+        clearSelectCache('message_rules');
+    }
+
+    logApiRequest($headers, ['rule_id' => $ruleId, 'queued' => $queued, 'actor_id' => $actorId], 'admin_smart_rule_run');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['queued' => $queued]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_smart_rule_run', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+function mini_admin_smart_rule_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_smart_rule_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful deletes are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $ruleId = mini_scalar_int($data, 'rule_id', 0);
+    if ($ruleId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $row = mini_admin_smart_rule_fetch($pdo, $ruleId);
+    if ($row === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('DELETE FROM message_rule_sent WHERE rule_id = :rule_id');
+        $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+        $stmt->execute();
+        $stmt = $pdo->prepare('DELETE FROM message_rules WHERE id = :rule_id');
+        $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+        $stmt->execute();
+        if ($stmt->rowCount() < 1) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+            return;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_smart_rule_delete: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    $queuePath = __DIR__ . '/../cronbot/smart_queue.json';
+    $infoPath = __DIR__ . '/../cronbot/smart_info';
+    $infoNow = json_decode((string) @file_get_contents($infoPath), true);
+    if (is_array($infoNow) && (int) ($infoNow['rule_id'] ?? 0) === $ruleId) {
+        @unlink($queuePath);
+        @unlink($infoPath);
+    }
+
+    clearSelectCache('message_rules');
+    clearSelectCache('message_rule_sent');
+    logApiRequest($headers, ['rule_id' => $ruleId, 'actor_id' => $actorId], 'admin_smart_rule_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_smart_rule_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+// Support departments: list/create/delete only. No update surface is exposed
+// (the bot flow only adds and removes departments), and delete deliberately has
+// no in-use guard (preflight decision; see the Phase 2D1 plan).
+function mini_admin_department_dto(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'idsupport' => (string) ($row['idsupport'] ?? ''),
+        'name' => (string) ($row['name_departman'] ?? ''),
+    ];
+}
+
+function mini_admin_departments_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, idsupport, name_departman FROM departman ORDER BY id ASC');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_department_dto($row);
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['items' => $items]]);
+}
+
+function mini_admin_department_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idsupport = trim(mini_scalar_str($data, 'idsupport'));
+    if (preg_match('/^\d{1,20}$/', $idsupport) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $name = trim(mini_scalar_str($data, 'name'));
+    if ($name === '' || mb_strlen($name) > 600) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT id FROM departman WHERE name_departman = :name LIMIT 1');
+    $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() !== false) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'department_exists', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('INSERT INTO departman (idsupport, name_departman) VALUES (:idsupport, :name)');
+    $stmt->bindValue(':idsupport', $idsupport, PDO::PARAM_STR);
+    $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    $departmentId = (int) $pdo->lastInsertId();
+
+    clearSelectCache('departman');
+    logApiRequest($headers, ['department_id' => $departmentId, 'actor_id' => $actorId], 'admin_department_create');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_department_dto(['id' => $departmentId, 'idsupport' => $idsupport, 'name_departman' => $name])]);
+}
+
+function mini_admin_department_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_department_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful deletes are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $departmentId = mini_scalar_int($data, 'department_id', 0);
+    if ($departmentId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT id FROM departman WHERE id = :department_id LIMIT 1');
+    $stmt->bindValue(':department_id', $departmentId, PDO::PARAM_INT);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('DELETE FROM departman WHERE id = :department_id');
+    $stmt->bindValue(':department_id', $departmentId, PDO::PARAM_INT);
+    $stmt->execute();
+    if ($stmt->rowCount() < 1) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('departman');
+    logApiRequest($headers, ['department_id' => $departmentId, 'actor_id' => $actorId], 'admin_department_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_department_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13526,6 +14144,15 @@ match ($action) {
     'admin_user_location_limit_reset' => mini_admin_user_location_limit_reset($data, $method),
     'admin_rewards_settings_get' => mini_admin_rewards_settings_get($data, $method),
     'admin_rewards_settings_set' => mini_admin_rewards_settings_set($data, $method),
+    'admin_smart_rules_list' => mini_admin_smart_rules_list($data, $method),
+    'admin_smart_rule_detail' => mini_admin_smart_rule_detail($data, $method),
+    'admin_smart_rule_create' => mini_admin_smart_rule_create($data, $method),
+    'admin_smart_rule_toggle' => mini_admin_smart_rule_toggle($data, $method),
+    'admin_smart_rule_run' => mini_admin_smart_rule_run($data, $method),
+    'admin_smart_rule_delete' => mini_admin_smart_rule_delete($data, $method),
+    'admin_departments_list' => mini_admin_departments_list($data, $method),
+    'admin_department_create' => mini_admin_department_create($data, $method),
+    'admin_department_delete' => mini_admin_department_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

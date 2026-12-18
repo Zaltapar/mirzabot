@@ -776,3 +776,12 @@ export interface AdminUserTestLimitResult { limit: number }
 export interface AdminLocationResetResult { reset: boolean }
 export type AdminRewardsSettingKey = 'lottery_enabled' | 'lottery_agent_enabled' | 'lottery_prize_one' | 'lottery_prize_two' | 'lottery_prize_three' | 'wheel_first_purchase_enabled' | 'wheel_agent_enabled' | 'wheel_dice_enabled' | 'wheel_prize' | 'affiliate_commission_enabled' | 'affiliate_first_buy_enabled' | 'affiliate_start_gift_enabled' | 'affiliate_commission_percent' | 'affiliate_start_gift_amount' | 'affiliate_referral_enabled' | 'affiliate_referral_threshold' | 'affiliate_referral_volume' | 'affiliate_referral_time' | 'affiliate_banner_media' | 'affiliate_banner_text'
 export interface AdminRewardsSettings { lottery_enabled: boolean; lottery_agent_enabled: boolean; lottery_prize_one: number; lottery_prize_two: number; lottery_prize_three: number; wheel_first_purchase_enabled: boolean; wheel_agent_enabled: boolean; wheel_dice_enabled: boolean; wheel_prize: number; affiliate_commission_enabled: boolean; affiliate_first_buy_enabled: boolean; affiliate_start_gift_enabled: boolean; affiliate_commission_percent: number; affiliate_start_gift_amount: number; affiliate_referral_enabled: boolean; affiliate_referral_threshold: number; affiliate_referral_volume: number; affiliate_referral_time: number; affiliate_banner_media: string; affiliate_banner_text: string }
+
+export interface AdminSmartRuleSummary { id: number; title: string; segment: string; segment_param: number; frequency: string; active: boolean; last_run: number; last_count: number }
+export interface AdminSmartRuleDetail extends AdminSmartRuleSummary { message: string; button: string; targets: number; sent_recent: number; sent_total: number }
+export interface AdminSmartRulesData { items: AdminSmartRuleSummary[] }
+export interface AdminDepartment { id: number; idsupport: string; name: string }
+export interface AdminDepartmentsData { items: AdminDepartment[] }
+export interface AdminSmartRuleRunResult { queued: number }
+export interface AdminSmartRuleDeleteResult { deleted: boolean }
+export interface AdminDepartmentDeleteResult { deleted: boolean }

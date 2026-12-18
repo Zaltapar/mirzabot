@@ -245,6 +245,11 @@ const ADMIN_REWARDS_SETTINGS = {
   affiliate_banner_media: 'none',
   affiliate_banner_text: 'none',
 }
+// Phase 2D1 smart messaging + support departments fixtures (integer row ids).
+const ADMIN_SMART_RULES = [
+  { id: 1, title: 'away (7)', segment: 'away', segment_param: 7, message: 'We miss you {name}', button: 'none', frequency: 'weekly', active: true, last_run: 0, last_count: 0 },
+]
+const ADMIN_DEPARTMENTS = [{ id: 1, idsupport: '9001', name: 'General' }]
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -297,6 +302,8 @@ const state = {
   testLimits: structuredClone(ADMIN_TEST_LIMITS),
   changeLocationLimits: structuredClone(ADMIN_CHANGE_LOCATION_LIMITS),
   rewardsSettings: structuredClone(ADMIN_REWARDS_SETTINGS),
+  smartRules: ADMIN_SMART_RULES.map((row) => ({ ...row })),
+  departments: ADMIN_DEPARTMENTS.map((row) => ({ ...row })),
   accounts: ADMIN_ACCOUNTS.map((row) => ({ ...row })),
   accountDeleteConflictOnce: true,
   cardDeleteConflictOnce: true,
@@ -329,6 +336,9 @@ const SLOW_ACTIONS = new Set([
   'admin_card_showcard_set',
   'admin_test_limits_set',
   'admin_user_location_limit_reset',
+  'admin_smart_rule_run',
+  'admin_smart_rule_delete',
+  'admin_department_delete',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -2092,6 +2102,156 @@ function handleAction(action, params) {
       state.rewardsSettings[key] =
         typeof params.value === 'string' ? params.value.trim() : params.value
       return ok({ ...state.rewardsSettings })
+    }
+
+    // --- admin smart messaging + support departments (Phase 2D1) -----------
+    case 'admin_smart_rules_list':
+      return ok({
+        items: state.smartRules.map(({ message, button, ...summary }) => summary),
+      })
+    case 'admin_smart_rule_detail': {
+      const ruleId = Number(params.rule_id)
+      if (!Number.isSafeInteger(ruleId) || ruleId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const rule = state.smartRules.find((item) => item.id === ruleId)
+      if (!rule) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      return ok({ ...rule, targets: state.users.length, sent_recent: 0, sent_total: 0 })
+    }
+    case 'admin_smart_rule_create': {
+      const segment = String(params.segment ?? '')
+      const button = String(params.button ?? '')
+      const frequency = String(params.frequency ?? '')
+      const message = String(params.message ?? '').trim()
+      const param = Number(params.segment_param)
+      const segments = [
+        'newuser',
+        'away',
+        'active',
+        'power',
+        'expiring',
+        'expired',
+        'balance',
+        'all',
+        'customer',
+        'nonecustomer',
+      ]
+      const buttons = [
+        'none',
+        'buy',
+        'start',
+        'usertestbtn',
+        'helpbtn',
+        'affiliatesbtn',
+        'addbalance',
+      ]
+      const frequencies = ['once', 'daily', 'weekly', 'monthly']
+      if (
+        !segments.includes(segment) ||
+        !buttons.includes(button) ||
+        !frequencies.includes(frequency) ||
+        message.length < 1 ||
+        message.length > 4096 ||
+        !Number.isSafeInteger(param) ||
+        param < 0 ||
+        param > 2147483647
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const created = {
+        id: nextId(state.smartRules),
+        title: `${segment}${param > 0 ? ` (${param})` : ''}`,
+        ...params,
+        active: true,
+        last_run: 0,
+        last_count: 0,
+      }
+      state.smartRules.push(created)
+      const { message: _message, button: _button, ...summary } = created
+      return ok(summary)
+    }
+    case 'admin_smart_rule_toggle': {
+      const ruleId = Number(params.rule_id)
+      if (!Number.isSafeInteger(ruleId) || ruleId <= 0 || typeof params.active !== 'boolean') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const rule = state.smartRules.find((item) => item.id === ruleId)
+      if (!rule) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      rule.active = params.active
+      const { message, button, ...summary } = rule
+      return ok(summary)
+    }
+    case 'admin_smart_rule_run': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const ruleId = Number(params.rule_id)
+      if (!Number.isSafeInteger(ruleId) || ruleId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (!state.smartRules.some((rule) => rule.id === ruleId)) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      return ok({ queued: state.users.length })
+    }
+    case 'admin_smart_rule_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const index = state.smartRules.findIndex((rule) => rule.id === Number(params.rule_id))
+      if (index === -1) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      state.smartRules.splice(index, 1)
+      return ok({ deleted: true })
+    }
+    case 'admin_departments_list':
+      return ok({ items: state.departments })
+    case 'admin_department_create': {
+      const idsupport = String(params.idsupport ?? '').trim()
+      const name = String(params.name ?? '').trim()
+      if (!/^\d{1,20}$/.test(idsupport) || name.length < 1 || name.length > 600) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.departments.some((department) => department.name === name)) {
+        return {
+          __httpStatus: 409,
+          body: { status: false, msg: 'department_exists', obj: [] },
+        }
+      }
+      const department = { id: nextId(state.departments), idsupport, name }
+      state.departments.push(department)
+      return ok(department)
+    }
+    case 'admin_department_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const departmentId = Number(params.department_id)
+      if (!Number.isSafeInteger(departmentId) || departmentId <= 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const index = state.departments.findIndex(
+        (department) => department.id === departmentId,
+      )
+      if (index === -1) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      state.departments.splice(index, 1)
+      return ok({ deleted: true })
     }
     default:
       return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
@@ -4461,6 +4621,157 @@ async function run() {
       await en.keyboard.press('Escape')
       await waitDialogs(en, 0)
       await snap(en, 'task-11-admin-user-test-limit')
+    })
+
+    // ------------------------------------------------------------------
+    // Smart messaging rules + support departments (Phase 2D1): create,
+    // detail/toggle, keyed run and delete confirms, department create and
+    // keyed delete. Toggle/run/delete live inside the rule detail sheet, so
+    // the detail is opened first (preflight F1).
+    // ------------------------------------------------------------------
+    await step('smart messaging rules and support departments manage through keyed confirms', async () => {
+      const smartGets = () =>
+        state.requests.filter(
+          (request) => request.action === 'admin_smart_rules_list' && request.method === 'GET',
+        )
+      await openAdminTab('Settings')
+      const smart = en.locator('[data-testid="admin-smart-messaging"]')
+      await smart.waitFor()
+      assert.ok(smartGets().length > 0, 'admin_smart_rules_list GET not called')
+      assert.deepEqual(payloadOf(smartGets().at(-1)), {})
+      await en.locator('[data-testid="admin-smart-rule-1"]').waitFor()
+
+      await smart.getByRole('button', { name: 'Create rule', exact: true }).click()
+      await en.locator('#admin-smart-segment').selectOption('away')
+      await en.locator('#admin-smart-param').fill('7')
+      await en.locator('#admin-smart-message').fill('Hello {name}')
+      await en.locator('#admin-smart-button').selectOption('buy')
+      await en.locator('#admin-smart-frequency').selectOption('daily')
+      await en.locator('[data-testid="admin-smart-create"]').click()
+      const createCall = await waitForPost('admin_smart_rule_create', {
+        segment: 'away',
+        segment_param: 7,
+      })
+      assert.deepEqual(Object.keys(payloadOf(createCall)).sort(), [
+        'button',
+        'frequency',
+        'message',
+        'segment',
+        'segment_param',
+      ])
+      const createdRule = state.smartRules.find((rule) => rule.id === 2)
+      assert.ok(createdRule, 'smart rule create must append the new row')
+      assert.equal(createdRule.segment, 'away')
+      assert.equal(createdRule.segment_param, 7)
+      assert.equal(createdRule.message, 'Hello {name}')
+      assert.equal(createdRule.button, 'buy')
+      assert.equal(createdRule.frequency, 'daily')
+      assert.equal(createdRule.active, true)
+
+      await en.locator('[data-testid="admin-smart-rule-2"]').waitFor()
+      await en.locator('[data-testid="admin-smart-rule-2"]').click()
+      assert.ok(
+        state.requests.some(
+          (request) =>
+            request.action === 'admin_smart_rule_detail' &&
+            request.method === 'GET' &&
+            // GET query params arrive as strings from URLSearchParams.
+            String(request.params.rule_id) === '2',
+        ),
+        'admin_smart_rule_detail GET with rule_id=2 not sent',
+      )
+      const toggle = en.locator('[data-testid="admin-smart-toggle-2"]')
+      await toggle.waitFor()
+      await toggle.click()
+      await waitForPost('admin_smart_rule_toggle', { rule_id: 2, active: false })
+      assert.equal(state.smartRules.find((rule) => rule.id === 2).active, false)
+
+      await en.locator('[data-testid="admin-smart-run-2"]').click()
+      // The detail sheet stays open under the run confirm.
+      await waitDialogs(en, 2)
+      const runConfirm = topDialog(en).getByRole('button', { name: 'Send now', exact: true })
+      await runConfirm.click()
+      await assertDisabledWhilePending(
+        runConfirm,
+        'smart rule run confirm must be disabled while pending',
+      )
+      await successToast(en)
+      // Run success closes only the confirm; the detail sheet remains.
+      await waitDialogs(en, 1)
+      const runCall = await waitForPost('admin_smart_rule_run', { rule_id: 2 })
+      const runPayload = payloadOf(runCall)
+      assert.deepEqual(Object.keys(runPayload).sort(), ['idempotency_key', 'rule_id'])
+      assert.ok(
+        typeof runPayload.idempotency_key === 'string' && runPayload.idempotency_key.trim(),
+        'smart rule run must send a non-empty string idempotency_key',
+      )
+
+      await en.locator('[data-testid="admin-smart-delete-2"]').click()
+      await waitDialogs(en, 2)
+      const deleteConfirm = topDialog(en).getByRole('button', {
+        name: 'Delete rule',
+        exact: true,
+      })
+      await deleteConfirm.click()
+      await assertDisabledWhilePending(
+        deleteConfirm,
+        'smart rule delete confirm must be disabled while pending',
+      )
+      await successToast(en)
+      // Delete success closes the confirm and the detail sheet.
+      await waitDialogs(en, 0)
+      const deleteCall = await waitForPost('admin_smart_rule_delete', { rule_id: 2 })
+      const deletePayload = payloadOf(deleteCall)
+      assert.deepEqual(Object.keys(deletePayload).sort(), ['idempotency_key', 'rule_id'])
+      assert.ok(
+        typeof deletePayload.idempotency_key === 'string' && deletePayload.idempotency_key.trim(),
+        'smart rule delete must send a non-empty string idempotency_key',
+      )
+      assert.equal(state.smartRules.some((rule) => rule.id === 2), false)
+      await snap(en, 'task-10-admin-smart-messaging')
+
+      await openAdminTab('Support')
+      const departments = en.locator('[data-testid="admin-departments"]')
+      await departments.waitFor()
+      const departmentGets = state.requests.filter(
+        (request) => request.action === 'admin_departments_list' && request.method === 'GET',
+      )
+      assert.ok(departmentGets.length > 0, 'admin_departments_list GET not called')
+      assert.deepEqual(payloadOf(departmentGets.at(-1)), {})
+      await en.locator('#admin-department-support').fill('9002')
+      await en.locator('#admin-department-name').fill('Billing')
+      await en.locator('[data-testid="admin-department-create"]').click()
+      await waitForPost('admin_department_create', { idsupport: '9002', name: 'Billing' })
+      const departmentDelete = en.locator('[data-testid="admin-department-delete-2"]')
+      await departmentDelete.waitFor()
+      await departmentDelete.click()
+      await waitDialogs(en, 1)
+      const departmentConfirm = topDialog(en).getByRole('button', {
+        name: 'Delete department',
+        exact: true,
+      })
+      await departmentConfirm.click()
+      await assertDisabledWhilePending(
+        departmentConfirm,
+        'department delete confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const departmentDeleteCall = await waitForPost('admin_department_delete', {
+        department_id: 2,
+      })
+      const departmentDeletePayload = payloadOf(departmentDeleteCall)
+      assert.deepEqual(Object.keys(departmentDeletePayload).sort(), [
+        'department_id',
+        'idempotency_key',
+      ])
+      assert.ok(
+        typeof departmentDeletePayload.idempotency_key === 'string' &&
+          departmentDeletePayload.idempotency_key.trim(),
+        'department delete must send a non-empty string idempotency_key',
+      )
+      assert.equal(state.departments.some((department) => department.id === 2), false)
+      await snap(en, 'task-10-admin-departments')
     })
 
     await enContext.close()
