@@ -14011,6 +14011,95 @@ function mini_admin_department_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_broadcast_paths(): array
+{
+    return [
+        'manual_queue' => __DIR__ . '/../cronbot/users.json',
+        'manual_info' => __DIR__ . '/../cronbot/info',
+        'smart_queue' => __DIR__ . '/../cronbot/smart_queue.json',
+        'smart_info' => __DIR__ . '/../cronbot/smart_info',
+    ];
+}
+
+function mini_admin_broadcast_meta(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT code_panel, name_panel FROM marzban_panel ORDER BY display_order, id');
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $panels[] = ['code' => (string) ($row['code_panel'] ?? ''), 'name' => (string) ($row['name_panel'] ?? '')];
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => [
+        'types' => ['sendmessage', 'xdaynotmessage', 'unpinmessage'],
+        'audiences' => ['all', 'customer', 'nonecustomer'],
+        'agents' => ['all', 'f', 'n', 'n2'],
+        'buttons' => ['none', 'buy', 'start', 'usertestbtn', 'helpbtn', 'affiliatesbtn', 'addbalance'],
+        'panels' => $panels,
+        'max_message_length' => 4096,
+        'max_days' => 3650,
+    ]]);
+}
+
+function mini_admin_broadcast_status(array $data, string $method): void
+{
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $paths = mini_admin_broadcast_paths();
+    $manualRows = is_file($paths['manual_queue']) ? json_decode((string) @file_get_contents($paths['manual_queue']), true) : [];
+    $manualCount = is_array($manualRows) ? count($manualRows) : 0;
+    $manualInfo = is_file($paths['manual_info']) ? json_decode((string) @file_get_contents($paths['manual_info']), true) : [];
+    $manualType = is_array($manualInfo) ? (string) ($manualInfo['type'] ?? '') : '';
+    if (!in_array($manualType, ['sendmessage', 'forwardmessage', 'xdaynotmessage', 'unpinmessage'], true)) {
+        $manualType = '';
+    }
+    $smartRows = is_file($paths['smart_queue']) ? json_decode((string) @file_get_contents($paths['smart_queue']), true) : [];
+    $smartCount = is_array($smartRows) ? count($smartRows) : 0;
+    $smartInfo = is_file($paths['smart_info']) ? json_decode((string) @file_get_contents($paths['smart_info']), true) : [];
+    $smartRuleId = is_array($smartInfo) ? (int) ($smartInfo['rule_id'] ?? 0) : 0;
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => [
+        'manual_active' => $manualCount > 0,
+        'manual_type' => $manualType,
+        'manual_remaining' => $manualCount,
+        'smart_active' => $smartCount > 0,
+        'smart_rule_id' => $smartRuleId,
+        'smart_remaining' => $smartCount,
+    ]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -14153,6 +14242,8 @@ match ($action) {
     'admin_departments_list' => mini_admin_departments_list($data, $method),
     'admin_department_create' => mini_admin_department_create($data, $method),
     'admin_department_delete' => mini_admin_department_delete($data, $method),
+    'admin_broadcast_meta' => mini_admin_broadcast_meta($data, $method),
+    'admin_broadcast_status' => mini_admin_broadcast_status($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

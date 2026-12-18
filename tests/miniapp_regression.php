@@ -3602,13 +3602,15 @@ $t20Phase2cAdmin = ['admin_accounts_list', 'admin_account_create', 'admin_accoun
 $t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
 $t20Phase2c3Admin = ['admin_test_limits_get', 'admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_get', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_get', 'admin_rewards_settings_set'];
 $t20Phase2d1Admin = ['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rule_run', 'admin_smart_rule_delete', 'admin_departments_list', 'admin_department_create', 'admin_department_delete'];
+$t20Phase2d2Admin = ['admin_broadcast_meta', 'admin_broadcast_status'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin));
-$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin));
+$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3623,6 +3625,8 @@ check('Task20 dispatch Phase 2C3 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c3) === $t20Sorted($t20Phase2c3Admin));
 check('Task20 dispatch Phase 2D1 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d1) === $t20Sorted($t20Phase2d1Admin));
+check('Task20 dispatch Phase 2D2 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2d2) === $t20Sorted($t20Phase2d2Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -6051,6 +6055,16 @@ foreach (['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_department
     check("2D1 browser authed: {$phase2d1BrowserGet}", strpos($authedLine2d1, "'{$phase2d1BrowserGet}'") !== false);
 }
 check('2D1 browser count labels refreshed to 84 authed / 91 token-less', strpos($browserSrc2d1, 'all 84 authed actions') !== false && strpos($browserSrc2d1, 'all 91 actions') !== false);
+
+// --- Phase 2D2 Task 1: broadcast meta + status ---
+$broadcastPaths2d2 = fnSlice($miniapp, 'mini_admin_broadcast_paths');
+$broadcastMeta2d2 = fnSlice($miniapp, 'mini_admin_broadcast_meta');
+$broadcastStatus2d2 = fnSlice($miniapp, 'mini_admin_broadcast_status');
+checkAdminGate($miniapp, 'mini_admin_broadcast_meta', 'GET');
+checkAdminGate($miniapp, 'mini_admin_broadcast_status', 'GET');
+check('2D2 broadcast paths: four queue files resolved from __DIR__', $broadcastPaths2d2 !== '' && strpos($broadcastPaths2d2, "'manual_queue' => __DIR__ . '/../cronbot/users.json'") !== false && strpos($broadcastPaths2d2, "'manual_info' => __DIR__ . '/../cronbot/info'") !== false && strpos($broadcastPaths2d2, "'smart_queue' => __DIR__ . '/../cronbot/smart_queue.json'") !== false && strpos($broadcastPaths2d2, "'smart_info' => __DIR__ . '/../cronbot/smart_info'") !== false);
+check('2D2 broadcast meta: code allow-lists and explicit panel columns', $broadcastMeta2d2 !== '' && strpos($broadcastMeta2d2, "'types' => ['sendmessage', 'xdaynotmessage', 'unpinmessage']") !== false && strpos($broadcastMeta2d2, "'audiences' => ['all', 'customer', 'nonecustomer']") !== false && strpos($broadcastMeta2d2, "'agents' => ['all', 'f', 'n', 'n2']") !== false && strpos($broadcastMeta2d2, "'max_message_length' => 4096") !== false && strpos($broadcastMeta2d2, "'max_days' => 3650") !== false && strpos($broadcastMeta2d2, 'SELECT code_panel, name_panel FROM marzban_panel ORDER BY display_order, id') !== false && strpos($broadcastMeta2d2, 'SELECT *') === false && strpos($broadcastMeta2d2, 'password') === false && strpos($broadcastMeta2d2, 'secret') === false);
+check('2D2 broadcast status: queue DTO allow-list, no message body or admin ids', $broadcastStatus2d2 !== '' && strpos($broadcastStatus2d2, "'manual_active' => \$manualCount > 0") !== false && strpos($broadcastStatus2d2, "'manual_type' => \$manualType") !== false && strpos($broadcastStatus2d2, "'manual_remaining' => \$manualCount") !== false && strpos($broadcastStatus2d2, "'smart_active' => \$smartCount > 0") !== false && strpos($broadcastStatus2d2, "'smart_rule_id' => \$smartRuleId") !== false && strpos($broadcastStatus2d2, "'smart_remaining' => \$smartCount") !== false && strpos($broadcastStatus2d2, "'message' =>") === false && strpos($broadcastStatus2d2, "'id_admin' =>") === false && strpos($broadcastStatus2d2, "'id_message' =>") === false && strpos($broadcastStatus2d2, 'SELECT') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
