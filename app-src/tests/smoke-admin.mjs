@@ -250,6 +250,16 @@ const ADMIN_SMART_RULES = [
   { id: 1, title: 'away (7)', segment: 'away', segment_param: 7, message: 'We miss you {name}', button: 'none', frequency: 'weekly', active: true, last_run: 0, last_count: 0 },
 ]
 const ADMIN_DEPARTMENTS = [{ id: 1, idsupport: '9001', name: 'General' }]
+// Phase 2D2 broadcast composer options + limits (mirrors admin_broadcast_meta).
+const ADMIN_BROADCAST_META = {
+  types: ['sendmessage', 'xdaynotmessage', 'unpinmessage'],
+  audiences: ['all', 'customer', 'nonecustomer'],
+  agents: ['all', 'f', 'n', 'n2'],
+  buttons: ['none', 'buy', 'start', 'usertestbtn', 'helpbtn', 'affiliatesbtn', 'addbalance'],
+  panels: [{ code: 'panel-a', name: 'Panel A' }],
+  max_message_length: 4096,
+  max_days: 3650,
+}
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -304,6 +314,8 @@ const state = {
   rewardsSettings: structuredClone(ADMIN_REWARDS_SETTINGS),
   smartRules: ADMIN_SMART_RULES.map((row) => ({ ...row })),
   departments: ADMIN_DEPARTMENTS.map((row) => ({ ...row })),
+  broadcastQueue: { manual_active: false, manual_type: '', manual_remaining: 0, smart_active: false, smart_rule_id: 0, smart_remaining: 0 },
+  broadcastSendConflictOnce: true,
   accounts: ADMIN_ACCOUNTS.map((row) => ({ ...row })),
   accountDeleteConflictOnce: true,
   cardDeleteConflictOnce: true,
@@ -339,6 +351,9 @@ const SLOW_ACTIONS = new Set([
   'admin_smart_rule_run',
   'admin_smart_rule_delete',
   'admin_department_delete',
+  'admin_broadcast_send',
+  'admin_broadcast_cancel',
+  'admin_smart_cancel',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -2252,6 +2267,96 @@ function handleAction(action, params) {
       }
       state.departments.splice(index, 1)
       return ok({ deleted: true })
+    }
+
+    // --- admin broadcast composer + queue (Phase 2D2) -----------------------
+    case 'admin_broadcast_meta':
+      return ok(ADMIN_BROADCAST_META)
+    case 'admin_broadcast_status':
+      return ok({ ...state.broadcastQueue })
+    case 'admin_broadcast_preview': {
+      const type = String(params.type ?? '')
+      const audience = String(params.audience ?? '')
+      const agent = String(params.agent ?? '')
+      const days = Number(params.days)
+      if (
+        !ADMIN_BROADCAST_META.types.includes(type) ||
+        !ADMIN_BROADCAST_META.audiences.includes(audience) ||
+        !ADMIN_BROADCAST_META.agents.includes(agent) ||
+        !Number.isSafeInteger(days) ||
+        days < 0 ||
+        days > ADMIN_BROADCAST_META.max_days
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      return ok({ count: state.users.length })
+    }
+    case 'admin_broadcast_send': {
+      if (typeof params.idempotency_key !== 'string' || !params.idempotency_key.trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const type = String(params.type ?? '')
+      const audience = String(params.audience ?? '')
+      const agent = String(params.agent ?? '')
+      const days = Number(params.days)
+      const message = String(params.message ?? '')
+      const button = String(params.button ?? '')
+      if (
+        !ADMIN_BROADCAST_META.types.includes(type) ||
+        !ADMIN_BROADCAST_META.audiences.includes(audience) ||
+        !ADMIN_BROADCAST_META.agents.includes(agent) ||
+        !Number.isSafeInteger(days) ||
+        days < 0 ||
+        days > ADMIN_BROADCAST_META.max_days ||
+        (type !== 'unpinmessage' &&
+          (message.length < 1 || message.length > ADMIN_BROADCAST_META.max_message_length)) ||
+        !ADMIN_BROADCAST_META.buttons.includes(button)
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.broadcastSendConflictOnce) {
+        // One-shot 409 without touching the queue: the client must keep the
+        // confirm open and retry with the same stored idempotency key.
+        state.broadcastSendConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'conflict', obj: [] } }
+      }
+      state.broadcastQueue = {
+        manual_active: true,
+        manual_type: type,
+        manual_remaining: state.users.length,
+        smart_active: false,
+        smart_rule_id: 0,
+        smart_remaining: 0,
+      }
+      return ok({ queued: state.users.length })
+    }
+    case 'admin_broadcast_cancel': {
+      const cancelled = state.broadcastQueue.manual_active
+      // The post-cancel status refetch exposes the smart queue for the next assert.
+      state.broadcastQueue = {
+        manual_active: false,
+        manual_type: '',
+        manual_remaining: 0,
+        smart_active: true,
+        smart_rule_id: 1,
+        smart_remaining: 1,
+      }
+      return ok({ cancelled })
+    }
+    case 'admin_smart_cancel': {
+      const cancelled = state.broadcastQueue.smart_active
+      state.broadcastQueue = {
+        manual_active: false,
+        manual_type: '',
+        manual_remaining: 0,
+        smart_active: false,
+        smart_rule_id: 0,
+        smart_remaining: 0,
+      }
+      return ok({ cancelled })
     }
     default:
       return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
@@ -4772,6 +4877,159 @@ async function run() {
       )
       assert.equal(state.departments.some((department) => department.id === 2), false)
       await snap(en, 'task-10-admin-departments')
+    })
+
+    // ------------------------------------------------------------------
+    // Broadcast composer (Phase 2D2): targeting selects, preview, explicit
+    // send confirm with a keyed payload, then the manual and smart queue
+    // stops and the empty-state card.
+    // ------------------------------------------------------------------
+    await step('broadcast composer previews, sends and stops the queue', async () => {
+      await openAdminTab('Settings')
+      const broadcast = en.locator('[data-testid="admin-broadcast"]')
+      await broadcast.waitFor()
+      const metaGets = state.requests.filter(
+        (request) => request.action === 'admin_broadcast_meta' && request.method === 'GET',
+      )
+      assert.ok(metaGets.length > 0, 'admin_broadcast_meta GET not called')
+      assert.deepEqual(payloadOf(metaGets.at(-1)), {})
+      const statusGets = state.requests.filter(
+        (request) => request.action === 'admin_broadcast_status' && request.method === 'GET',
+      )
+      assert.ok(statusGets.length > 0, 'admin_broadcast_status GET not called')
+
+      await en.locator('#admin-broadcast-type').selectOption('sendmessage')
+      await en.locator('#admin-broadcast-message').fill('Hello {name}')
+      assert.equal(await en.locator('#admin-broadcast-audience').inputValue(), 'all')
+      assert.equal(await en.locator('#admin-broadcast-agent').inputValue(), 'all')
+      await en.locator('[data-testid="admin-broadcast-preview"]').click()
+      const previewCall = await waitForPost('admin_broadcast_preview', {
+        type: 'sendmessage',
+        audience: 'all',
+        agent: 'all',
+        panel_code: 'all',
+        days: 0,
+      })
+      assert.deepEqual(Object.keys(payloadOf(previewCall)).sort(), [
+        'agent',
+        'audience',
+        'days',
+        'panel_code',
+        'type',
+      ])
+
+      await waitDialogs(en, 1)
+      const sendConfirm = topDialog(en).getByRole('button', {
+        name: 'Send broadcast',
+        exact: true,
+      })
+      // The first attempt conflicts (one-shot mock 409): the sheet stays open
+      // with the inline error, the confirm re-enables, and the retry must
+      // replay the same stored idempotency key.
+      await sendConfirm.click()
+      await assertDisabledWhilePending(
+        sendConfirm,
+        'broadcast send confirm must be disabled while pending',
+      )
+      await topDialog(en).getByText('conflict', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'send sheet must stay open after the 409')
+      assert.equal(await sendConfirm.isEnabled(), true, 'send confirm must re-enable after the 409')
+      const conflictPayload = payloadOf(
+        await waitForPost('admin_broadcast_send', { type: 'sendmessage' }),
+      )
+      const sendPosts = () =>
+        state.requests.filter(
+          (request) => request.action === 'admin_broadcast_send' && request.method === 'POST',
+        )
+      assert.equal(sendPosts().length, 1, 'expected exactly one send POST after the 409')
+      assert.equal(
+        state.broadcastQueue.manual_active,
+        false,
+        'a conflicted send must not mutate the queue',
+      )
+      assert.ok(
+        typeof conflictPayload.idempotency_key === 'string' &&
+          conflictPayload.idempotency_key.trim(),
+        'conflicted send must carry a non-empty string idempotency_key',
+      )
+
+      await sendConfirm.click()
+      await assertDisabledWhilePending(
+        sendConfirm,
+        'broadcast send confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const sendCall = await waitForPost('admin_broadcast_send', { type: 'sendmessage' })
+      const sendPayload = payloadOf(sendCall)
+      assert.equal(sendPosts().length, 2, 'expected exactly two send POSTs after the retry')
+      assert.deepEqual(
+        sendPayload,
+        conflictPayload,
+        'send retry must replay the same keyed payload',
+      )
+      assert.equal(
+        sendPayload.idempotency_key,
+        conflictPayload.idempotency_key,
+        'send retry must reuse the same idempotency_key after the 409',
+      )
+      assert.deepEqual(Object.keys(sendPayload).sort(), [
+        'agent',
+        'audience',
+        'button',
+        'days',
+        'idempotency_key',
+        'message',
+        'panel_code',
+        'pin',
+        'type',
+      ])
+      assert.ok(
+        typeof sendPayload.idempotency_key === 'string' && sendPayload.idempotency_key.trim(),
+        'broadcast send must include a non-empty string idempotency_key',
+      )
+      assert.equal(sendPayload.message, 'Hello {name}')
+      assert.equal(sendPayload.pin, false)
+
+      // The status refetch after the send shows the active manual queue.
+      const cancelButton = en.locator('[data-testid="admin-broadcast-cancel"]')
+      await cancelButton.waitFor()
+      await cancelButton.click()
+      await waitDialogs(en, 1)
+      const cancelConfirm = topDialog(en).getByRole('button', {
+        name: 'Stop sending',
+        exact: true,
+      })
+      await cancelConfirm.click()
+      await assertDisabledWhilePending(
+        cancelConfirm,
+        'broadcast cancel confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await waitForPost('admin_broadcast_cancel', {})
+      // The post-cancel status refetch exposes the smart queue instead.
+      await en.locator('[data-testid="admin-broadcast-smart-cancel"]').waitFor()
+      await cancelButton.waitFor({ state: 'detached' })
+
+      const smartCancelButton = en.locator('[data-testid="admin-broadcast-smart-cancel"]')
+      await smartCancelButton.click()
+      await waitDialogs(en, 1)
+      const smartCancelConfirm = topDialog(en).getByRole('button', {
+        name: 'Stop smart sending',
+        exact: true,
+      })
+      await smartCancelConfirm.click()
+      await assertDisabledWhilePending(
+        smartCancelConfirm,
+        'smart cancel confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await waitForPost('admin_smart_cancel', {})
+      await smartCancelButton.waitFor({ state: 'detached' })
+      await broadcast.getByText('Nothing is queued right now.', { exact: true }).waitFor()
+      await snap(en, 'task-8-admin-broadcast')
     })
 
     await enContext.close()

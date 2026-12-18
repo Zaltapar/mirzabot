@@ -9,6 +9,8 @@ import type {
   AdminArticlePage,
   AdminBalanceLogPage,
   AdminBotTextsData,
+  AdminBroadcastMeta,
+  AdminBroadcastStatus,
   AdminCardSettings,
   AdminCategoryPage,
   AdminChangeLocationLimits,
@@ -139,6 +141,8 @@ export const queryKeys = {
   adminSmartRules: () => ['admin', 'smart-rules'] as const,
   adminSmartRuleDetail: (ruleId: number) => ['admin', 'smart-rule', ruleId] as const,
   adminDepartments: () => ['admin', 'departments'] as const,
+  adminBroadcastMeta: () => ['admin', 'broadcast-meta'] as const,
+  adminBroadcastStatus: () => ['admin', 'broadcast-status'] as const,
 }
 
 export interface InvoicesData {
@@ -1260,5 +1264,30 @@ export function useAdminDepartments(enabled: boolean) {
     enabled,
     retry: false,
     staleTime: 30_000,
+  })
+}
+
+/** Broadcast composer options: message types, audiences, agents, buttons, panels and limits. */
+export function useAdminBroadcastMeta(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminBroadcastMeta(),
+    queryFn: async () =>
+      (await action<AdminBroadcastMeta>('admin_broadcast_meta', {}, { method: 'GET' })).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Live state of the manual and smart broadcast queues, polled while visible. */
+export function useAdminBroadcastStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminBroadcastStatus(),
+    queryFn: async () =>
+      (await action<AdminBroadcastStatus>('admin_broadcast_status', {}, { method: 'GET' })).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+    refetchInterval: 15_000,
   })
 }

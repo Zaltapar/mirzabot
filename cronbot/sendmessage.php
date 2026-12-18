@@ -24,7 +24,9 @@ $info = is_array($decodedInfo) ? $decodedInfo : [];
 $count = 0;
 if(count($userid) == 0){
     if(isset($info['id_admin'])){
+    if (!empty($info['id_message'])) {
     deletemessage($info['id_admin'], $info['id_message']);
+    }
     sendmessage($info['id_admin'], $textbotlang['Admin']['messageBulk']['done'], null, 'HTML');
     unlink('info');
     unlink('users.json');
@@ -33,6 +35,18 @@ if(count($userid) == 0){
     
 }
 $count_remein = count($userid);
+// Never dequeue against a missing or corrupt broadcast record: a stale info
+// file would send the wrong text to 20 users, so wait for the next tick.
+$infoType = (string) ($info['type'] ?? '');
+if (!in_array($infoType, ['sendmessage', 'xdaynotmessage', 'unpinmessage', 'forwardmessage'], true)) {
+    return;
+}
+$infoAdmin = (int) ($info['id_admin'] ?? 0);
+$infoPing = (string) ($info['pingmessage'] ?? 'no');
+$infoBtn = (string) ($info['btnmessage'] ?? 'none');
+if (!in_array($infoBtn, ['none', 'buy', 'start', 'usertestbtn', 'helpbtn', 'affiliatesbtn', 'addbalance'], true)) {
+    $infoBtn = 'none';
+}
 $textprocces = sprintf($textbotlang['Admin']['messageBulk']['progress'], $count_remein);
 $cancelmessage = json_encode([
         'inline_keyboard' => [
@@ -41,7 +55,9 @@ $cancelmessage = json_encode([
             ],
         ]
     ]);
-Editmessagetext($info['id_admin'], $info['id_message'],$textprocces, $cancelmessage);
+if (!empty($info['id_message'])) {
+Editmessagetext($infoAdmin, $info['id_message'],$textprocces, $cancelmessage);
+}
 $keyboardbuy = json_encode([
         'inline_keyboard' => [
             [
@@ -91,23 +107,23 @@ for ($i = 0; $i < 20; $i++) {
     $iduser = $userid[0];
     unset($userid[0]);
     $userid = array_values($userid);
-    $msgtext = (isset($iduser->text) && is_string($iduser->text) && $iduser->text !== '') ? $iduser->text : $info['message'];
-    if ($info['type'] == "unpinmessage") {
+    $msgtext = (isset($iduser->text) && is_string($iduser->text) && $iduser->text !== '') ? $iduser->text : ($info['message'] ?? '');
+    if ($infoType == "unpinmessage") {
         unpinmessage($iduser->id);
-    } elseif ($info['type'] == "sendmessage" or $info['type'] == "xdaynotmessage") {
-        if ($info['btnmessage'] == "none") {
+    } elseif ($infoType == "sendmessage" or $infoType == "xdaynotmessage") {
+        if ($infoBtn == "none") {
             $meesage = sendmessage($iduser->id, $msgtext, null, 'HTML');
-        } elseif ($info['btnmessage'] == "buy") {
+        } elseif ($infoBtn == "buy") {
             $meesage = sendmessage($iduser->id, $msgtext, $keyboardbuy, 'HTML');
-        } elseif ($info['btnmessage'] == "start") {
+        } elseif ($infoBtn == "start") {
             $meesage = sendmessage($iduser->id, $msgtext, $keyboardstart, 'HTML');
-        } elseif ($info['btnmessage'] == "usertestbtn") {
+        } elseif ($infoBtn == "usertestbtn") {
             $meesage = sendmessage($iduser->id, $msgtext, $keyboardusertest, 'HTML');
-        } elseif ($info['btnmessage'] == "helpbtn") {
+        } elseif ($infoBtn == "helpbtn") {
             $meesage = sendmessage($iduser->id, $msgtext, $keyboardhelpbtn, 'HTML');
-        } elseif ($info['btnmessage'] == "affiliatesbtn") {
+        } elseif ($infoBtn == "affiliatesbtn") {
             $meesage = sendmessage($iduser->id, $msgtext, $keyboardaffiliates, 'HTML');
-        } elseif ($info['btnmessage'] == "addbalance") {
+        } elseif ($infoBtn == "addbalance") {
             $meesage = sendmessage($iduser->id, $msgtext, $keyboardaddbalance, 'HTML');
         }
 
@@ -121,12 +137,12 @@ for ($i = 0; $i < 20; $i++) {
             }
         }
 
-        if ($meesage['ok'] and $info['pingmessage'] == "yes") {
+        if ($meesage['ok'] and $infoPing == "yes") {
             pinmessage($iduser->id, $meesage['result']['message_id']);
         }
-    } elseif ($info['type'] == "forwardmessage") {
-        $meesage = forwardMessage($info['id_admin'], $info['message'], $iduser->id);
-        if ($meesage['ok'] and $info['pingmessage'] == "yes") {
+    } elseif ($infoType == "forwardmessage") {
+        $meesage = forwardMessage($infoAdmin, ($info['message'] ?? ''), $iduser->id);
+        if ($meesage['ok'] and $infoPing == "yes") {
             pinmessage($iduser->id, $meesage['result']['message_id']);
         }
     }
