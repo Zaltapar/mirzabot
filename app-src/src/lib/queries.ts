@@ -9,6 +9,7 @@ import type {
   AdminArticlePage,
   AdminBalanceLogPage,
   AdminBotTextsData,
+  AdminCardSettings,
   AdminCategoryPage,
   AdminChannelsData,
   AdminDepositSettings,
@@ -125,6 +126,7 @@ export const queryKeys = {
   adminAccounts: () => ['admin', 'accounts'] as const,
   adminShopSettings: () => ['admin', 'shop-settings'] as const,
   adminDepositSettings: () => ['admin', 'deposit-settings'] as const,
+  adminCardSettings: () => ['admin', 'card-settings'] as const,
 }
 
 export interface InvoicesData {
@@ -1113,6 +1115,24 @@ export function useAdminDepositSettings(enabled: boolean) {
       (
         await action<AdminDepositSettings>(
           'admin_deposit_settings_get',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Admin card-to-card settings plus masked card list. */
+export function useAdminCardSettings(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminCardSettings(),
+    queryFn: async () =>
+      (
+        await action<AdminCardSettings>(
+          'admin_card_settings_get',
           {},
           { method: 'GET' },
         )
