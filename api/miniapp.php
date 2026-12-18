@@ -12447,6 +12447,106 @@ function mini_admin_card_settings_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
 }
 
+function mini_admin_card_showcard_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_card_showcard_set', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    if (!array_key_exists('enabled', $data) || !is_scalar($data['enabled'])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $enabledRaw = $data['enabled'];
+    if (is_string($enabledRaw) && trim($enabledRaw) === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $enabled = filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+    if ($enabled === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $scope = trim(mini_scalar_str($data, 'scope'));
+    if (!in_array($scope, ['all', 'non_agents', 'setting_only'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stored = $enabled ? '1' : '0';
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT showcard FROM setting LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        if ($stmt->fetch(PDO::FETCH_ASSOC) === false) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if ($scope === 'all') {
+            $stmt = $pdo->prepare('UPDATE user SET cardpayment = :cardpayment');
+            $stmt->bindValue(':cardpayment', $stored, PDO::PARAM_STR);
+            $stmt->execute();
+        } elseif ($scope === 'non_agents') {
+            $stmt = $pdo->prepare("UPDATE user SET cardpayment = :cardpayment WHERE agent = 'f'");
+            $stmt->bindValue(':cardpayment', $stored, PDO::PARAM_STR);
+            $stmt->execute();
+        }
+        $stmt = $pdo->prepare('UPDATE setting SET showcard = :value');
+        $stmt->bindValue(':value', $stored, PDO::PARAM_STR);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_card_showcard_set: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('setting');
+    clearSelectCache('user');
+    logApiRequest($headers, ['enabled' => $enabled, 'scope' => $scope, 'actor_id' => $actorId], 'admin_card_showcard_set');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['showcard' => $enabled, 'scope' => $scope]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_card_showcard_set', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -12569,6 +12669,7 @@ match ($action) {
     'admin_card_add' => mini_admin_card_add($data, $method),
     'admin_card_delete' => mini_admin_card_delete($data, $method),
     'admin_card_settings_set' => mini_admin_card_settings_set($data, $method),
+    'admin_card_showcard_set' => mini_admin_card_showcard_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
