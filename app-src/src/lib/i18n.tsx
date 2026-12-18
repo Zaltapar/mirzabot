@@ -1122,6 +1122,17 @@ const fa = {
   'admin.enableCardPayment': 'فعال‌کردن پرداخت کارتی',
   'admin.disableCardPayment': 'غیرفعال‌کردن پرداخت کارتی',
   'admin.cardVisibilityDesc': 'نمایش پرداخت کارت‌به‌کارت برای این کاربر: {action}',
+  'admin.limitSettingsTitle': 'محدودیت‌های تست و تغییر موقعیت',
+  'admin.testLimitTitle': 'محدودیت حساب تست',
+  'admin.testLimitDesc': 'مقدار پیش‌فرض برای کاربران جدید و با ذخیره، برای همه کاربران فعلی اعمال می‌شود.',
+  'admin.testLimitValue': 'حساب‌های تست',
+  'admin.testLimitConfirmTitle': 'اعمال برای همه کاربران',
+  'admin.changeLocationLimitsTitle': 'محدودیت‌های تغییر موقعیت',
+  'admin.changeLocationFree': 'تغییرات رایگان',
+  'admin.changeLocationAll': 'کل تغییرات',
+  'admin.locationResetButton': 'بازنشانی همه کاربران',
+  'admin.locationResetTitle': 'بازنشانی شمارنده تغییر موقعیت',
+  'admin.locationResetDesc': 'شمارنده تغییر موقعیت مصرف‌شده همه کاربران صفر می‌شود. این کار قابل بازگشت نیست.',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -2232,6 +2243,17 @@ const en: Record<TranslationKey, string> = {
   'admin.enableCardPayment': 'Enable card payment',
   'admin.disableCardPayment': 'Disable card payment',
   'admin.cardVisibilityDesc': 'Card-to-card payment visibility will be {action} for this user.',
+  'admin.limitSettingsTitle': 'Test & location limits',
+  'admin.testLimitTitle': 'Test account limit',
+  'admin.testLimitDesc': 'Default for new users and applied to every existing user when saved.',
+  'admin.testLimitValue': 'Test accounts',
+  'admin.testLimitConfirmTitle': 'Apply to all users',
+  'admin.changeLocationLimitsTitle': 'Change-location limits',
+  'admin.changeLocationFree': 'Free changes',
+  'admin.changeLocationAll': 'Total changes',
+  'admin.locationResetButton': 'Reset all users',
+  'admin.locationResetTitle': 'Reset change-location counts',
+  'admin.locationResetDesc': "Every user's used location-change counter becomes 0. This cannot be undone.",
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

@@ -5787,5 +5787,23 @@ foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_locati
 }
 check('2C3 admin-actions: keyed mutations resolve idempotency and limits/reward guards enforce bounds', $adminActions2c3 !== '' && substr_count($adminActions2c3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2c3, 'REWARD_SETTING_KEYS') !== false && strpos($adminActions2c3, "'lottery_enabled'") !== false && strpos($adminActions2c3, "'affiliate_banner_text'") !== false && strpos($adminActions2c3, 'requireSettingInt') !== false && strpos($adminActions2c3, 'MAX_SETTING_INT') !== false && strpos($adminActions2c3, 'clean.length >') !== false && strpos($adminActions2c3, '300') !== false && strpos($adminActions2c3, '1024') !== false && strpos($adminActions2c3, 'crypto.randomUUID') === false);
 
+// --- Phase 2C3 Task 8: limits settings admin screen + i18n ---
+$limitComponentSrc2c3 = src($root . '/app-src/src/components/admin/admin-limit-settings.tsx');
+check('2C3 limit component: exists with root testid and uses hooks/mutations', $limitComponentSrc2c3 !== '' && strpos($limitComponentSrc2c3, 'data-testid="admin-limit-settings"') !== false && strpos($limitComponentSrc2c3, 'useAdminTestLimits(true)') !== false && strpos($limitComponentSrc2c3, 'useAdminChangeLocationLimits(true)') !== false && strpos($limitComponentSrc2c3, 'adminTestLimitsSet(') !== false && strpos($limitComponentSrc2c3, 'adminChangeLocationLimitsSet(') !== false && strpos($limitComponentSrc2c3, 'adminUserLocationLimitReset(') !== false && strpos($limitComponentSrc2c3, 'useMutation(') !== false && strpos($limitComponentSrc2c3, 'ConfirmSheet') !== false);
+check('2C3 limit component: persistent attempt keys only, never raw key minting', $limitComponentSrc2c3 !== '' && strpos($limitComponentSrc2c3, 'persistentIdempotencyKey(') !== false && strpos($limitComponentSrc2c3, 'clearIdempotencyKey(') !== false && strpos($limitComponentSrc2c3, 'newIdempotencyKey') === false && strpos($limitComponentSrc2c3, 'crypto.randomUUID') === false);
+check('2C3 limit component: exact controls/testids for default/free/all/reset', $limitComponentSrc2c3 !== '' && strpos($limitComponentSrc2c3, 'id="admin-test-default-limit"') !== false && strpos($limitComponentSrc2c3, 'data-testid="admin-test-default-save"') !== false && strpos($limitComponentSrc2c3, 'id="admin-change-location-free"') !== false && strpos($limitComponentSrc2c3, 'data-testid="admin-change-location-free-save"') !== false && strpos($limitComponentSrc2c3, 'id="admin-change-location-all"') !== false && strpos($limitComponentSrc2c3, 'data-testid="admin-change-location-all-save"') !== false && strpos($limitComponentSrc2c3, 'data-testid="admin-change-location-reset"') !== false);
+$adminScreen2c3 = src($root . '/app-src/src/screens/admin.tsx');
+check('2C3 admin screen: Settings tab composes AdminLimitSettings', $adminScreen2c3 !== '' && strpos($adminScreen2c3, "import { AdminLimitSettings } from '../components/admin/admin-limit-settings'") !== false && strpos($adminScreen2c3, '<AdminCardSettings') !== false && strpos($adminScreen2c3, '<AdminLimitSettings') !== false);
+$i18nSrc2c3 = src($root . '/app-src/src/lib/i18n.tsx');
+$i18nRequired2c3 = ['admin.limitSettingsTitle', 'admin.testLimitTitle', 'admin.testLimitDesc', 'admin.testLimitValue', 'admin.testLimitConfirmTitle', 'admin.changeLocationLimitsTitle', 'admin.changeLocationFree', 'admin.changeLocationAll', 'admin.locationResetButton', 'admin.locationResetTitle', 'admin.locationResetDesc'];
+foreach ($i18nRequired2c3 as $i18nKey2c3) {
+    check("2C3 limits i18n {$i18nKey2c3} fa+en", substr_count($i18nSrc2c3, "'{$i18nKey2c3}'") === 2);
+}
+$usedLimitKeys2c3 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $limitComponentSrc2c3, $usedLimitMatches2c3)) { $usedLimitKeys2c3 = array_values(array_unique($usedLimitMatches2c3[1])); }
+$missingLimitKeys2c3 = [];
+foreach ($usedLimitKeys2c3 as $usedLimitKey2c3) { if (substr_count($i18nSrc2c3, "'{$usedLimitKey2c3}'") !== 2) { $missingLimitKeys2c3[] = $usedLimitKey2c3; } }
+check('2C3 limits i18n: every admin.* key referenced by limit UI exists in fa and en', $usedLimitKeys2c3 !== [] && $missingLimitKeys2c3 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
