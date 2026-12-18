@@ -12746,6 +12746,132 @@ function mini_admin_user_card_visibility_batch(array $data, string $method): voi
     echo $responseJson;
 }
 
+function mini_admin_test_limits_dto(array $row): array
+{
+    $defaultLimit = normalize_non_negative_amount($row['limit_usertest_all'] ?? '');
+    if ($defaultLimit === null) {
+        $defaultLimit = 0;
+    }
+    if ($defaultLimit > 2147483647) {
+        $defaultLimit = 2147483647;
+    }
+    return ['default_limit' => $defaultLimit];
+}
+
+function mini_admin_test_limits_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT limit_usertest_all FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $snapshot = mini_admin_test_limits_dto($row);
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_test_limits_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_test_limits_set', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $key = trim(mini_scalar_str($data, 'key'));
+    if ($key !== 'default_limit') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $value = normalize_non_negative_amount($data['value'] ?? null);
+    if ($value === null || $value > 2147483647) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT limit_usertest_all FROM setting LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        if ($stmt->fetchColumn() === false) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('UPDATE user SET limit_usertest = :value');
+        $stmt->bindValue(':value', (string) $value, PDO::PARAM_STR);
+        $stmt->execute();
+        $stmt = $pdo->prepare('UPDATE setting SET limit_usertest_all = :value');
+        $stmt->bindValue(':value', (string) $value, PDO::PARAM_STR);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_test_limits_set: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('setting');
+    clearSelectCache('user');
+    logApiRequest($headers, ['value' => $value, 'actor_id' => $actorId], 'admin_test_limits_set');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_test_limits_dto(['limit_usertest_all' => (string) $value])]);
+    mini_idempotency_store($pdo, $actorId, 'admin_test_limits_set', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -12871,6 +12997,8 @@ match ($action) {
     'admin_card_showcard_set' => mini_admin_card_showcard_set($data, $method),
     'admin_user_card_visibility' => mini_admin_user_card_visibility($data, $method),
     'admin_user_card_visibility_batch' => mini_admin_user_card_visibility_batch($data, $method),
+    'admin_test_limits_get' => mini_admin_test_limits_get($data, $method),
+    'admin_test_limits_set' => mini_admin_test_limits_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

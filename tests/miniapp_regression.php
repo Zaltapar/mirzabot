@@ -3598,11 +3598,13 @@ $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_produc
 $t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_buttons_list', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channels_list', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
 $t20Phase2cAdmin = ['admin_accounts_list', 'admin_account_create', 'admin_account_update', 'admin_account_delete', 'admin_shop_settings_get', 'admin_shop_settings_set', 'admin_deposit_settings_get', 'admin_deposit_settings_set'];
 $t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
+$t20Phase2c3Admin = ['admin_test_limits_get', 'admin_test_limits_set'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3613,6 +3615,8 @@ check('Task20 dispatch Phase 2C delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c) === $t20Sorted($t20Phase2cAdmin));
 check('Task20 dispatch Phase 2C2 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c2) === $t20Sorted($t20Phase2c2Admin));
+check('Task20 dispatch Phase 2C3 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2c3) === $t20Sorted($t20Phase2c3Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -5684,6 +5688,19 @@ $browserSrc2c2 = src($root . '/tests/browser_mode_regression.php');
 $authedLine2c2 = between($browserSrc2c2, '$authedActions = [', '];');
 check('2C2 browser authed: admin_card_settings_get', strpos($authedLine2c2, "'admin_card_settings_get'") !== false);
 check('2C2 browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2c2, 'all 78 authed actions') !== false && strpos($browserSrc2c2, 'all 85 actions') !== false);
+
+// --- Phase 2C3 Task 1: global test-account limits ---
+$testLimitsDto2c3 = fnSlice($miniapp, 'mini_admin_test_limits_dto');
+$testLimitsGet2c3 = fnSlice($miniapp, 'mini_admin_test_limits_get');
+$testLimitsSet2c3 = fnSlice($miniapp, 'mini_admin_test_limits_set');
+checkAdminGate($miniapp, 'mini_admin_test_limits_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_test_limits_set', 'POST');
+check('2C3 test limits DTO: normalized default_limit only, missing/blank -> 0, clamp max', $testLimitsDto2c3 !== '' && strpos($testLimitsDto2c3, "normalize_non_negative_amount(\$row['limit_usertest_all'] ?? '')") !== false && strpos($testLimitsDto2c3, "['default_limit' => \$defaultLimit]") !== false && strpos($testLimitsDto2c3, '$defaultLimit === null') !== false && strpos($testLimitsDto2c3, '$defaultLimit > 2147483647') !== false && strpos($testLimitsDto2c3, 'SELECT') === false);
+check('2C3 test limits get: explicit column, 404 missing setting, snapshot obj, no SELECT *', $testLimitsGet2c3 !== '' && strpos($testLimitsGet2c3, 'SELECT limit_usertest_all FROM setting LIMIT 1') !== false && strpos($testLimitsGet2c3, "'not_found'") !== false && strpos($testLimitsGet2c3, "'obj' => \$snapshot") !== false && strpos($testLimitsGet2c3, 'SELECT *') === false);
+check('2C3 test limits set: keyed 422-before-claim + replay + single store/echo, actor context', $testLimitsSet2c3 !== '' && strpos($testLimitsSet2c3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($testLimitsSet2c3, 'mini_idempotency_key($data)') !== false && strpos($testLimitsSet2c3, 'mini_idempotency_key($data)') < strpos($testLimitsSet2c3, 'mini_idempotency_claim') && strpos($testLimitsSet2c3, 'idempotency_key_required') !== false && strpos($testLimitsSet2c3, 'idempotency_key_required') < strpos($testLimitsSet2c3, 'mini_idempotency_claim') && strpos($testLimitsSet2c3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_test_limits_set', \$idemKey)") !== false && substr_count($testLimitsSet2c3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($testLimitsSet2c3));
+check('2C3 test limits set: default_limit allow-list, bounds, locked setting, mass user + setting writes in transaction', $testLimitsSet2c3 !== '' && strpos($testLimitsSet2c3, "\$key = trim(mini_scalar_str(\$data, 'key'));") !== false && strpos($testLimitsSet2c3, "if (\$key !== 'default_limit')") !== false && strpos($testLimitsSet2c3, "normalize_non_negative_amount(\$data['value'] ?? null)") !== false && strpos($testLimitsSet2c3, '$value > 2147483647') !== false && strpos($testLimitsSet2c3, 'SELECT limit_usertest_all FROM setting LIMIT 1 FOR UPDATE') !== false && strpos($testLimitsSet2c3, 'UPDATE user SET limit_usertest = :value') !== false && strpos($testLimitsSet2c3, 'UPDATE setting SET limit_usertest_all = :value') !== false && strpos($testLimitsSet2c3, 'beginTransaction()') !== false && strpos($testLimitsSet2c3, 'commit()') !== false && strpos($testLimitsSet2c3, 'rollBack()') !== false && strpos($testLimitsSet2c3, "clearSelectCache('setting')") !== false && strpos($testLimitsSet2c3, "clearSelectCache('user')") !== false && strpos($testLimitsSet2c3, 'SELECT *') === false && strpos($testLimitsSet2c3, 'update("') === false && strpos($testLimitsSet2c3, "\$data['user_id']") === false);
+$testLimitsAudit2c3 = between($testLimitsSet2c3, 'logApiRequest($headers,', "'admin_test_limits_set'");
+check('2C3 test limits set audit: value + actor_id only, no secrets', $testLimitsAudit2c3 !== '' && strpos($testLimitsAudit2c3, "'value' => \$value") !== false && strpos($testLimitsAudit2c3, "'actor_id' => \$actorId") !== false && strpos($testLimitsAudit2c3, 'password') === false && strpos($testLimitsAudit2c3, 'secret') === false && strpos($testLimitsAudit2c3, 'token') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
