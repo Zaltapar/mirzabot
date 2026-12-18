@@ -17,6 +17,7 @@ import { AdminAccounts } from '../components/admin/admin-accounts'
 import { AdminAppButtons } from '../components/admin/admin-app-buttons'
 import { AdminArticles } from '../components/admin/admin-articles'
 import { AdminBotTexts } from '../components/admin/admin-bot-texts'
+import { AdminCardSettings } from '../components/admin/admin-card-settings'
 import { AdminCategories } from '../components/admin/admin-categories'
 import { AdminChannels } from '../components/admin/admin-channels'
 import { AdminDepositSettings } from '../components/admin/admin-deposit-settings'
@@ -142,6 +143,7 @@ export function AdminScreen() {
                 <AdminSettings />
                 <AdminShopSettings />
                 <AdminDepositSettings />
+                <AdminCardSettings />
               </div>
             ) : tab === 'content' ? (
               <div className="space-y-6">

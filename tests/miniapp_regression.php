@@ -5585,5 +5585,31 @@ foreach (['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'adm
 check('2C2 admin-actions: card number/ref/role/scope guards and no raw crypto.randomUUID', $adminActions2c2 !== '' && strpos($adminActions2c2, '/^\\d{6,32}$/') !== false && strpos($adminActions2c2, '/^[a-f0-9]{64}$/') !== false && strpos($adminActions2c2, "['all', 'non_agents', 'setting_only']") !== false && strpos($adminActions2c2, "['f', 'n', 'n2', 'allusers']") !== false && strpos($adminActions2c2, 'crypto.randomUUID') === false);
 check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
 
+// --- Phase 2C2 Task 9: card settings admin screen + i18n ---
+$cardComponentSrc2c2 = src($root . '/app-src/src/components/admin/admin-card-settings.tsx');
+check('2C2 card component: exists with root testid and uses card hook/mutations', $cardComponentSrc2c2 !== '' && strpos($cardComponentSrc2c2, 'data-testid="admin-card-settings"') !== false && strpos($cardComponentSrc2c2, 'useAdminCardSettings(true)') !== false && strpos($cardComponentSrc2c2, 'adminCardAdd(') !== false && strpos($cardComponentSrc2c2, 'adminCardDelete(') !== false && strpos($cardComponentSrc2c2, 'adminCardSettingsSet(') !== false && strpos($cardComponentSrc2c2, 'adminCardShowcardSet(') !== false && strpos($cardComponentSrc2c2, 'adminUserCardVisibilityBatch(') !== false && strpos($cardComponentSrc2c2, 'useMutation(') !== false && strpos($cardComponentSrc2c2, 'ConfirmSheet') !== false);
+check('2C2 card component: persistent attempt keys only, never raw key minting, masked display only', $cardComponentSrc2c2 !== '' && strpos($cardComponentSrc2c2, 'persistentIdempotencyKey(') !== false && strpos($cardComponentSrc2c2, 'clearIdempotencyKey(') !== false && strpos($cardComponentSrc2c2, 'newIdempotencyKey') === false && strpos($cardComponentSrc2c2, 'crypto.randomUUID') === false && strpos($cardComponentSrc2c2, 'card.cardnumber') === false && strpos($cardComponentSrc2c2, 'card.card_number') === false);
+check('2C2 card component: exact controls/testids for cards/settings/showcard/limits/batch', $cardComponentSrc2c2 !== '' && strpos($cardComponentSrc2c2, 'data-testid="admin-card-row"') !== false && strpos($cardComponentSrc2c2, 'data-testid={`admin-card-delete-${card.ref}`}') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-number"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-name"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-add"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-support-username"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-support-username-save"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-support-id"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-support-id-save"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-offline-pv"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-showcard-scope"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-showcard"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-min-role"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-min-value"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-min-save"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-max"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-max-save"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-batch-user-ids"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-batch-enable"') !== false);
+$adminScreen2c2 = src($root . '/app-src/src/screens/admin.tsx');
+check('2C2 admin screen: Settings tab composes AdminCardSettings', $adminScreen2c2 !== '' && strpos($adminScreen2c2, "import { AdminCardSettings } from '../components/admin/admin-card-settings'") !== false && strpos($adminScreen2c2, '<AdminShopSettings') !== false && strpos($adminScreen2c2, '<AdminDepositSettings') !== false && strpos($adminScreen2c2, '<AdminCardSettings') !== false);
+$i18nSrc2c2 = src($root . '/app-src/src/lib/i18n.tsx');
+$i18nRequired2c2 = [
+    'admin.cardSettingsTitle', 'admin.cardsTitle', 'admin.cardsEmpty', 'admin.cardNumber', 'admin.cardName',
+    'admin.cardAdd', 'admin.cardDelete', 'admin.cardDeleteTitle', 'admin.cardDeleteDesc', 'admin.cardExists',
+    'admin.cardSupportUsername', 'admin.cardSupportId', 'admin.cardOfflinePv', 'admin.cardHandleInvalid',
+    'admin.cardShowcardTitle', 'admin.cardShowcardDesc', 'admin.cardShowcardEnable', 'admin.cardShowcardDisable',
+    'admin.cardShowcardScopeLabel', 'admin.cardShowcardScope.all', 'admin.cardShowcardScope.non_agents', 'admin.cardShowcardScope.setting_only',
+    'admin.cardMinTitle', 'admin.cardMinValue', 'admin.cardMax',
+    'admin.cardBatchTitle', 'admin.cardBatchPlaceholder', 'admin.cardBatchEnable',
+];
+foreach ($i18nRequired2c2 as $i18nKey2c2) {
+    check("2C2 i18n {$i18nKey2c2} fa+en", substr_count($i18nSrc2c2, "'{$i18nKey2c2}'") === 2);
+}
+$usedAdminKeys2c2 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminScreen2c2 . "\n" . $cardComponentSrc2c2, $usedMatches2c2)) { $usedAdminKeys2c2 = array_values(array_unique($usedMatches2c2[1])); }
+$missingAdminKeys2c2 = [];
+foreach ($usedAdminKeys2c2 as $usedKey2c2) { if (substr_count($i18nSrc2c2, "'{$usedKey2c2}'") !== 2) { $missingAdminKeys2c2[] = $usedKey2c2; } }
+check('2C2 i18n: every admin.* key referenced by Settings/Card UI exists in fa and en', $usedAdminKeys2c2 !== [] && $missingAdminKeys2c2 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
