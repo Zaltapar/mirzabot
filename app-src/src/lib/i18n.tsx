@@ -1204,6 +1204,18 @@ const fa = {
   'admin.queueBusy': 'صف ارسال مشغول است؛ کمی بعد دوباره تلاش کنید.',
   'admin.queueFailed': 'نوشتن در صف ارسال ناموفق بود.',
   'admin.notFound': 'مورد پیدا نشد.',
+  'admin.departmentsTitle': 'دپارتمان‌های پشتیبانی',
+  'admin.departmentsEmpty': 'هنوز دپارتمانی تعریف نشده است.',
+  'admin.departmentSupportId': 'شناسه پشتیبانی',
+  'admin.departmentName': 'نام دپارتمان',
+  'admin.departmentCreate': 'افزودن دپارتمان',
+  'admin.departmentDelete': 'حذف دپارتمان',
+  'admin.departmentDeleteTitle': 'حذف دپارتمان',
+  'admin.departmentDeleteDesc': 'دپارتمان «{name}» حذف می‌شود. این کار قابل بازگشت نیست.',
+  'admin.departmentExists': 'دپارتمانی با این نام قبلاً ثبت شده است.',
+  'admin.departmentNotFound': 'دپارتمان پیدا نشد یا قبلاً حذف شده است.',
+  'admin.departmentSupportIdInvalid': 'شناسه پشتیبانی باید عددی باشد.',
+  'admin.departmentNameRequired': 'نام دپارتمان الزامی است.',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -2396,6 +2408,18 @@ const en: Record<TranslationKey, string> = {
   'admin.queueBusy': 'The send queue is busy; try again shortly.',
   'admin.queueFailed': 'Failed to queue the message.',
   'admin.notFound': 'Item not found.',
+  'admin.departmentsTitle': 'Support departments',
+  'admin.departmentsEmpty': 'No departments yet.',
+  'admin.departmentSupportId': 'Support ID',
+  'admin.departmentName': 'Department name',
+  'admin.departmentCreate': 'Add department',
+  'admin.departmentDelete': 'Delete department',
+  'admin.departmentDeleteTitle': 'Delete department',
+  'admin.departmentDeleteDesc': 'Department “{name}” will be deleted. This cannot be undone.',
+  'admin.departmentExists': 'A department with this name already exists.',
+  'admin.departmentNotFound': 'Department not found or already deleted.',
+  'admin.departmentSupportIdInvalid': 'Support ID must be numeric.',
+  'admin.departmentNameRequired': 'Department name is required.',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

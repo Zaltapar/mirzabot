@@ -5985,5 +5985,16 @@ check('2D1 smart messaging i18n: every admin.* key exists in fa and en', $usedKe
 $smartRemove2d1 = between($smartUi2d1, 'const remove = useMutation', 'const openCreate');
 check('2D1 smart messaging UI: delete success closes detail, detail error hides footer', $smartRemove2d1 !== '' && strpos($smartRemove2d1, 'closeDetail()') !== false && strpos($smartUi2d1, 'selectedRule && !detail.isError') !== false);
 
+// --- Phase 2D1 Task 9: departments UI ---
+$departmentsUi2d1 = src($root . '/app-src/src/components/admin/admin-departments.tsx');
+check('2D1 departments UI: list/create/delete controls and confirm', $departmentsUi2d1 !== '' && strpos($departmentsUi2d1, 'data-testid="admin-departments"') !== false && strpos($departmentsUi2d1, 'id="admin-department-support"') !== false && strpos($departmentsUi2d1, 'id="admin-department-name"') !== false && strpos($departmentsUi2d1, 'data-testid="admin-department-create"') !== false && strpos($departmentsUi2d1, 'admin-department-delete-') !== false && strpos($departmentsUi2d1, 'ConfirmSheet') !== false && strpos($departmentsUi2d1, 'adminDepartmentCreate') !== false && strpos($departmentsUi2d1, 'adminDepartmentDelete') !== false);
+check('2D1 departments UI: persistent keyed delete, no raw uuid', $departmentsUi2d1 !== '' && strpos($departmentsUi2d1, 'persistentIdempotencyKey(') !== false && strpos($departmentsUi2d1, 'clearIdempotencyKey(') !== false && strpos($departmentsUi2d1, 'crypto.randomUUID') === false && strpos($departmentsUi2d1, 'newIdempotencyKey(') === false);
+check('2D1 departments mounted under Support', strpos($adminScreen2d1, "import { AdminDepartments } from '../components/admin/admin-departments'") !== false && strpos($adminScreen2d1, '<AdminDepartments />') !== false);
+$usedDeptKeys2d1 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $departmentsUi2d1, $usedDept2d1)) { $usedDeptKeys2d1 = array_values(array_unique($usedDept2d1[1])); }
+$missingDeptKeys2d1 = [];
+foreach ($usedDeptKeys2d1 as $usedDeptKey2d1) { if (substr_count($i18n2d1, "'{$usedDeptKey2d1}'") !== 2) { $missingDeptKeys2d1[] = $usedDeptKey2d1; } }
+check('2D1 departments i18n: every admin.* key exists in fa and en', $usedDeptKeys2d1 !== [] && $missingDeptKeys2d1 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
