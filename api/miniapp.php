@@ -13506,6 +13506,149 @@ function mini_admin_smart_rule_detail(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_smart_rule_dto($row, $targets, $sentRecent, $sentTotal)]);
 }
 
+function mini_admin_smart_rule_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $segment = trim(mini_scalar_str($data, 'segment'));
+    if (!in_array($segment, smart_rule_segments(), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $segmentParam = mini_scalar_int($data, 'segment_param', 0);
+    if ($segmentParam < 0 || $segmentParam > 2147483647) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!in_array($segment, ['away', 'active', 'power'], true)) { $segmentParam = 0; }
+    $message = trim(mini_scalar_str($data, 'message'));
+    if ($message === '' || mb_strlen($message) > 4096) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $button = trim(mini_scalar_str($data, 'button', 'none'));
+    if (!in_array($button, ['none', 'buy', 'start', 'usertestbtn', 'helpbtn', 'affiliatesbtn', 'addbalance'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $frequency = trim(mini_scalar_str($data, 'frequency', 'once'));
+    if (!in_array($frequency, ['once', 'daily', 'weekly', 'monthly'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $title = mb_substr($segment . ($segmentParam > 0 ? ' (' . $segmentParam . ')' : ''), 0, 200);
+
+    $now = time();
+    try {
+        smart_msg_ensure_tables();
+        $stmt = $pdo->prepare('INSERT INTO message_rules (title, segment, segment_param, message, button, frequency, active, last_run, last_count, created_at, updated_at) VALUES (:title, :segment, :segment_param, :message, :button, :frequency, 1, 0, 0, :created_at, :updated_at)');
+        $stmt->bindValue(':title', $title, PDO::PARAM_STR);
+        $stmt->bindValue(':segment', $segment, PDO::PARAM_STR);
+        $stmt->bindValue(':segment_param', $segmentParam, PDO::PARAM_INT);
+        $stmt->bindValue(':message', $message, PDO::PARAM_STR);
+        $stmt->bindValue(':button', $button, PDO::PARAM_STR);
+        $stmt->bindValue(':frequency', $frequency, PDO::PARAM_STR);
+        $stmt->bindValue(':created_at', $now, PDO::PARAM_INT);
+        $stmt->bindValue(':updated_at', $now, PDO::PARAM_INT);
+        $stmt->execute();
+        $ruleId = (int) $pdo->lastInsertId();
+    } catch (Throwable $e) {
+        error_log('admin_smart_rule_create: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('message_rules');
+    logApiRequest($headers, ['rule_id' => $ruleId, 'segment' => $segment, 'segment_param' => $segmentParam, 'frequency' => $frequency, 'actor_id' => $actorId], 'admin_smart_rule_create');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_smart_rule_summary(['id' => $ruleId, 'title' => $title, 'segment' => $segment, 'segment_param' => $segmentParam, 'frequency' => $frequency, 'active' => 1, 'last_run' => 0, 'last_count' => 0])]);
+}
+
+function mini_admin_smart_rule_toggle(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $ruleId = mini_scalar_int($data, 'rule_id', 0);
+    if ($ruleId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!array_key_exists('active', $data) || !is_scalar($data['active'])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $activeRaw = $data['active'];
+    if (is_string($activeRaw) && trim($activeRaw) === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $active = filter_var($activeRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+    if ($active === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $row = mini_admin_smart_rule_fetch($pdo, $ruleId);
+    if ($row === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('UPDATE message_rules SET active = :active, updated_at = :updated_at WHERE id = :rule_id');
+    $stmt->bindValue(':active', $active ? 1 : 0, PDO::PARAM_INT);
+    $stmt->bindValue(':updated_at', time(), PDO::PARAM_INT);
+    $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+    $stmt->execute();
+
+    clearSelectCache('message_rules');
+    logApiRequest($headers, ['rule_id' => $ruleId, 'active' => $active, 'actor_id' => $actorId], 'admin_smart_rule_toggle');
+    $row['active'] = $active ? 1 : 0;
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_smart_rule_summary($row)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13641,6 +13784,8 @@ match ($action) {
     'admin_rewards_settings_set' => mini_admin_rewards_settings_set($data, $method),
     'admin_smart_rules_list' => mini_admin_smart_rules_list($data, $method),
     'admin_smart_rule_detail' => mini_admin_smart_rule_detail($data, $method),
+    'admin_smart_rule_create' => mini_admin_smart_rule_create($data, $method),
+    'admin_smart_rule_toggle' => mini_admin_smart_rule_toggle($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
