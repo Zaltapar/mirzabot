@@ -1,9 +1,12 @@
 import { ApiError, action } from './api'
 import { newIdempotencyKey } from './buying'
 import type {
+  AdminAccount,
   AdminBotTextLang,
+  AdminDepositSettings,
   AdminRemoveRequestDecideResult,
   AdminSettingsGroup,
+  AdminShopSettings,
 } from './types'
 
 /**
@@ -116,6 +119,24 @@ function requireReason(value: unknown): string {
 function requirePanelName(value: unknown): string {
   const clean = guardText(value, MAX_PANEL_NAME)
   if (!clean) fail('Invalid panel name.')
+  return clean
+}
+
+const ADMIN_RULES = ['administrator', 'Seller', 'support'] as const
+
+/** Positive safe-integer admin id from a number or a decimal string. */
+function requireAccountId(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim()
+    : typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value)
+    : ''
+  if (!/^[1-9]\d{0,19}$/.test(clean)) fail('Invalid admin id.')
+  return clean
+}
+
+/** Admin rule from the fixed allow-list. */
+function requireAdminRule(value: unknown): string {
+  const clean = guardText(value, 32)
+  if (!(ADMIN_RULES as readonly string[]).includes(clean)) fail('Invalid admin rule.')
   return clean
 }
 
@@ -1433,6 +1454,93 @@ export async function adminReportChannelSet(
   const response = await action<AdminReportChannelSetResult>(
     'admin_report_channel_set',
     { channel_id: clean },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminAccountCreate(
+  idAdmin: unknown,
+  rule: unknown,
+): Promise<AdminAccount> {
+  const response = await action<AdminAccount>(
+    'admin_account_create',
+    { id_admin: requireAccountId(idAdmin), rule: requireAdminRule(rule) },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminAccountUpdate(
+  idAdmin: unknown,
+  rule: unknown,
+): Promise<AdminAccount> {
+  const response = await action<AdminAccount>(
+    'admin_account_update',
+    { id_admin: requireAccountId(idAdmin), rule: requireAdminRule(rule) },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminAccountDeleteResult {
+  deleted: boolean
+}
+
+export async function adminAccountDelete(
+  idAdmin: unknown,
+  idempotencyKey?: string,
+): Promise<AdminAccountDeleteResult> {
+  const response = await action<AdminAccountDeleteResult>(
+    'admin_account_delete',
+    {
+      id_admin: requireAccountId(idAdmin),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminShopSettingsSet(
+  key: unknown,
+  value: unknown,
+): Promise<AdminShopSettings> {
+  const cleanKey = guardText(key, 64)
+  if (!cleanKey) fail('Invalid shop setting key.')
+  let cleanValue: boolean | number
+  if (typeof value === 'boolean') cleanValue = value
+  else if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 100) cleanValue = value
+  else fail('Invalid shop setting value.')
+  const response = await action<AdminShopSettings>(
+    'admin_shop_settings_set',
+    { key: cleanKey, value: cleanValue },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminDepositSettingsSet(
+  key: unknown,
+  value: unknown,
+  role?: unknown,
+): Promise<AdminDepositSettings> {
+  const cleanKey = guardText(key, 64)
+  if (!cleanKey) fail('Invalid deposit setting key.')
+  let cleanValue: boolean | number | string
+  if (typeof value === 'boolean') cleanValue = value
+  else if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 2147483647) cleanValue = value
+  else if (typeof value === 'string' && value.trim() && value.trim().length <= 64) cleanValue = value.trim()
+  else fail('Invalid deposit setting value.')
+  const payload: { key: string; value: boolean | number | string; role?: string } = { key: cleanKey, value: cleanValue }
+  if (role !== undefined) {
+    const cleanRole = guardText(role, 16)
+    if (!['f', 'n', 'n2', 'allusers'].includes(cleanRole)) fail('Invalid deposit role.')
+    payload.role = cleanRole
+  }
+  const response = await action<AdminDepositSettings>(
+    'admin_deposit_settings_set',
+    payload,
     { method: 'POST' },
   )
   return response.obj
