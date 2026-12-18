@@ -13851,6 +13851,166 @@ function mini_admin_smart_rule_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+// Support departments: list/create/delete only. No update surface is exposed
+// (the bot flow only adds and removes departments), and delete deliberately has
+// no in-use guard (preflight decision; see the Phase 2D1 plan).
+function mini_admin_department_dto(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'idsupport' => (string) ($row['idsupport'] ?? ''),
+        'name' => (string) ($row['name_departman'] ?? ''),
+    ];
+}
+
+function mini_admin_departments_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, idsupport, name_departman FROM departman ORDER BY id ASC');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_department_dto($row);
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['items' => $items]]);
+}
+
+function mini_admin_department_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idsupport = trim(mini_scalar_str($data, 'idsupport'));
+    if (preg_match('/^\d{1,20}$/', $idsupport) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $name = trim(mini_scalar_str($data, 'name'));
+    if ($name === '' || mb_strlen($name) > 600) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT id FROM departman WHERE name_departman = :name LIMIT 1');
+    $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() !== false) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'department_exists', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('INSERT INTO departman (idsupport, name_departman) VALUES (:idsupport, :name)');
+    $stmt->bindValue(':idsupport', $idsupport, PDO::PARAM_STR);
+    $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    $departmentId = (int) $pdo->lastInsertId();
+
+    clearSelectCache('departman');
+    logApiRequest($headers, ['department_id' => $departmentId, 'actor_id' => $actorId], 'admin_department_create');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_department_dto(['id' => $departmentId, 'idsupport' => $idsupport, 'name_departman' => $name])]);
+}
+
+function mini_admin_department_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_department_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful deletes are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $departmentId = mini_scalar_int($data, 'department_id', 0);
+    if ($departmentId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT id FROM departman WHERE id = :department_id LIMIT 1');
+    $stmt->bindValue(':department_id', $departmentId, PDO::PARAM_INT);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('DELETE FROM departman WHERE id = :department_id');
+    $stmt->bindValue(':department_id', $departmentId, PDO::PARAM_INT);
+    $stmt->execute();
+    if ($stmt->rowCount() < 1) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('departman');
+    logApiRequest($headers, ['department_id' => $departmentId, 'actor_id' => $actorId], 'admin_department_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_department_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13990,6 +14150,9 @@ match ($action) {
     'admin_smart_rule_toggle' => mini_admin_smart_rule_toggle($data, $method),
     'admin_smart_rule_run' => mini_admin_smart_rule_run($data, $method),
     'admin_smart_rule_delete' => mini_admin_smart_rule_delete($data, $method),
+    'admin_departments_list' => mini_admin_departments_list($data, $method),
+    'admin_department_create' => mini_admin_department_create($data, $method),
+    'admin_department_delete' => mini_admin_department_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
