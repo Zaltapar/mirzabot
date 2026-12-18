@@ -315,6 +315,7 @@ const state = {
   smartRules: ADMIN_SMART_RULES.map((row) => ({ ...row })),
   departments: ADMIN_DEPARTMENTS.map((row) => ({ ...row })),
   broadcastQueue: { manual_active: false, manual_type: '', manual_remaining: 0, smart_active: false, smart_rule_id: 0, smart_remaining: 0 },
+  broadcastSendConflictOnce: true,
   accounts: ADMIN_ACCOUNTS.map((row) => ({ ...row })),
   accountDeleteConflictOnce: true,
   cardDeleteConflictOnce: true,
@@ -2315,6 +2316,12 @@ function handleAction(action, params) {
         !ADMIN_BROADCAST_META.buttons.includes(button)
       ) {
         return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.broadcastSendConflictOnce) {
+        // One-shot 409 without touching the queue: the client must keep the
+        // confirm open and retry with the same stored idempotency key.
+        state.broadcastSendConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'conflict', obj: [] } }
       }
       state.broadcastQueue = {
         manual_active: true,
@@ -4916,6 +4923,36 @@ async function run() {
         name: 'Send broadcast',
         exact: true,
       })
+      // The first attempt conflicts (one-shot mock 409): the sheet stays open
+      // with the inline error, the confirm re-enables, and the retry must
+      // replay the same stored idempotency key.
+      await sendConfirm.click()
+      await assertDisabledWhilePending(
+        sendConfirm,
+        'broadcast send confirm must be disabled while pending',
+      )
+      await topDialog(en).getByText('conflict', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'send sheet must stay open after the 409')
+      assert.equal(await sendConfirm.isEnabled(), true, 'send confirm must re-enable after the 409')
+      const conflictPayload = payloadOf(
+        await waitForPost('admin_broadcast_send', { type: 'sendmessage' }),
+      )
+      const sendPosts = () =>
+        state.requests.filter(
+          (request) => request.action === 'admin_broadcast_send' && request.method === 'POST',
+        )
+      assert.equal(sendPosts().length, 1, 'expected exactly one send POST after the 409')
+      assert.equal(
+        state.broadcastQueue.manual_active,
+        false,
+        'a conflicted send must not mutate the queue',
+      )
+      assert.ok(
+        typeof conflictPayload.idempotency_key === 'string' &&
+          conflictPayload.idempotency_key.trim(),
+        'conflicted send must carry a non-empty string idempotency_key',
+      )
+
       await sendConfirm.click()
       await assertDisabledWhilePending(
         sendConfirm,
@@ -4925,6 +4962,17 @@ async function run() {
       await waitDialogs(en, 0)
       const sendCall = await waitForPost('admin_broadcast_send', { type: 'sendmessage' })
       const sendPayload = payloadOf(sendCall)
+      assert.equal(sendPosts().length, 2, 'expected exactly two send POSTs after the retry')
+      assert.deepEqual(
+        sendPayload,
+        conflictPayload,
+        'send retry must replay the same keyed payload',
+      )
+      assert.equal(
+        sendPayload.idempotency_key,
+        conflictPayload.idempotency_key,
+        'send retry must reuse the same idempotency_key after the 409',
+      )
       assert.deepEqual(Object.keys(sendPayload).sort(), [
         'agent',
         'audience',
