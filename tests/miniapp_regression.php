@@ -3225,8 +3225,8 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
 check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 32
-    && substr_count($adminActions16, 'return response.obj') === 56
+    substr_count($adminActions16, 'idempotency_key:') === 35
+    && substr_count($adminActions16, 'return response.obj') === 61
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3763,7 +3763,7 @@ $t20Phase2cFrontendMutations = ['admin_account_create', 'admin_account_update', 
 $t20Phase2c2FrontendReads = ['admin_card_settings_get'];
 $t20Phase2c2FrontendMutations = ['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
 $t20Phase2c3FrontendReads = ['admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get'];
-$t20Phase2c3FrontendMutations = [];
+$t20Phase2c3FrontendMutations = ['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations));
 $t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
@@ -5168,7 +5168,7 @@ foreach (['adminSettingsSet', 'adminBotTextSet', 'adminArticleCreate', 'adminArt
 foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'] as $actionLiteral2b) {
     check("2B admin-actions: literal {$actionLiteral2b} once", substr_count($adminActions2b, "'{$actionLiteral2b}'") === 1);
 }
-check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
+check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
 check('2B admin-actions: no raw crypto.randomUUID', strpos($adminActions2b, 'crypto.randomUUID') === false);
 check('2B admin-actions: channel id validation regex', strpos($adminActions2b, '/^-?\\d{1,20}$/') !== false);
 
@@ -5412,7 +5412,7 @@ foreach (['admin_account_create', 'admin_account_update', 'admin_account_delete'
     check("2C admin-actions: literal {$actionLiteral2c} once", substr_count($adminActions2c, "'{$actionLiteral2c}'") === 1);
 }
 check('2C admin-actions: account id regex and rule allow-list', strpos($adminActions2c, '/^[1-9]\\d{0,19}$/') !== false && strpos($adminActions2c, "['administrator', 'Seller', 'support']") !== false);
-check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
+check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
 check('2C admin-actions: shop/deposit guards and returns, no raw crypto.randomUUID', strpos($adminActions2c, 'crypto.randomUUID') === false && strpos($adminActions2c, 'return response.obj') !== false && strpos($adminActions2c, 'adminDepositSettingsSet') !== false);
 
 // --- Phase 2C Task 7: account/shop/deposit admin screens ---
@@ -5596,7 +5596,7 @@ foreach (['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'adm
     check("2C2 admin-actions: literal {$actionLiteral2c2} once", substr_count($adminActions2c2, "'{$actionLiteral2c2}'") === 1);
 }
 check('2C2 admin-actions: card number/ref/role/scope guards and no raw crypto.randomUUID', $adminActions2c2 !== '' && strpos($adminActions2c2, '/^\\d{6,32}$/') !== false && strpos($adminActions2c2, '/^[a-f0-9]{64}$/') !== false && strpos($adminActions2c2, "['all', 'non_agents', 'setting_only']") !== false && strpos($adminActions2c2, "['f', 'n', 'n2', 'allusers']") !== false && strpos($adminActions2c2, 'crypto.randomUUID') === false);
-check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
+check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
 
 // --- Phase 2C2 Task 9: card settings admin screen + i18n ---
 $cardComponentSrc2c2 = src($root . '/app-src/src/components/admin/admin-card-settings.tsx');
@@ -5776,6 +5776,16 @@ foreach ($hookSpecs2c3 as $hookFn2c3 => [$hookAction2c3, $hookType2c3]) {
 foreach (['adminTestLimits', 'adminChangeLocationLimits', 'adminRewardsSettings'] as $keyName2c3) {
     check("2C3 queries: {$keyName2c3} key is admin-namespaced", preg_match('/' . $keyName2c3 . ':\s*\(\)\s*=>\s*\[\'admin\',/', $adminQueries2c3) === 1);
 }
+
+// --- Phase 2C3 Task 7: admin-actions.ts limits/rewards mutations ---
+$adminActions2c3 = src($root . '/app-src/src/lib/admin-actions.ts');
+foreach (['adminTestLimitsSet', 'adminUserTestLimit', 'adminChangeLocationLimitsSet', 'adminUserLocationLimitReset', 'adminRewardsSettingsSet'] as $fn2c3) {
+    check("2C3 admin-actions: {$fn2c3}", strpos($adminActions2c3, "export async function {$fn2c3}(") !== false);
+}
+foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'] as $actionLiteral2c3) {
+    check("2C3 admin-actions: literal {$actionLiteral2c3} once", substr_count($adminActions2c3, "'{$actionLiteral2c3}'") === 1);
+}
+check('2C3 admin-actions: keyed mutations resolve idempotency and limits/reward guards enforce bounds', $adminActions2c3 !== '' && substr_count($adminActions2c3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2c3, 'REWARD_SETTING_KEYS') !== false && strpos($adminActions2c3, "'lottery_enabled'") !== false && strpos($adminActions2c3, "'affiliate_banner_text'") !== false && strpos($adminActions2c3, 'requireSettingInt') !== false && strpos($adminActions2c3, 'MAX_SETTING_INT') !== false && strpos($adminActions2c3, 'clean.length >') !== false && strpos($adminActions2c3, '300') !== false && strpos($adminActions2c3, '1024') !== false && strpos($adminActions2c3, 'crypto.randomUUID') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
