@@ -220,6 +220,31 @@ const ADMIN_CARD_SETTINGS = {
   card_min: { f: 20000, n: 20000, n2: 20000, allusers: 20000 },
   card_max: 1000000,
 }
+// Phase 2C3 limits + rewards fixtures (seeded PHP state values).
+const ADMIN_TEST_LIMITS = { default_limit: 1 }
+const ADMIN_CHANGE_LOCATION_LIMITS = { free: 100, all: 100 }
+const ADMIN_REWARDS_SETTINGS = {
+  lottery_enabled: false,
+  lottery_agent_enabled: false,
+  lottery_prize_one: 0,
+  lottery_prize_two: 0,
+  lottery_prize_three: 0,
+  wheel_first_purchase_enabled: true,
+  wheel_agent_enabled: false,
+  wheel_dice_enabled: false,
+  wheel_prize: 0,
+  affiliate_commission_enabled: true,
+  affiliate_first_buy_enabled: false,
+  affiliate_start_gift_enabled: true,
+  affiliate_commission_percent: 0,
+  affiliate_start_gift_amount: 0,
+  affiliate_referral_enabled: false,
+  affiliate_referral_threshold: 0,
+  affiliate_referral_volume: 0,
+  affiliate_referral_time: 0,
+  affiliate_banner_media: 'none',
+  affiliate_banner_text: 'none',
+}
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -235,8 +260,8 @@ const state = {
   balanceConflictOnce: true,
   heldReceiptHeldOnce: true,
   users: [
-    { id: '7001', username: 'alice', balance: 125000, agent: 'f', user_status: 'normal', phone: '09121111111', register: 1700000000, affiliatescount: 3, limitchangeloc: 2, hide_panel: null, cardpayment: true },
-    { id: '7002', username: 'bob', balance: 80000, agent: 'f', user_status: 'normal', phone: '09122222222', register: 1710000000, affiliatescount: 0, limitchangeloc: 0, hide_panel: null, cardpayment: true },
+    { id: '7001', username: 'alice', balance: 125000, agent: 'f', user_status: 'normal', phone: '09121111111', register: 1700000000, affiliatescount: 3, limitchangeloc: 2, limit_usertest: 1, hide_panel: null, cardpayment: true },
+    { id: '7002', username: 'bob', balance: 80000, agent: 'f', user_status: 'normal', phone: '09122222222', register: 1710000000, affiliatescount: 0, limitchangeloc: 0, limit_usertest: 0, hide_panel: null, cardpayment: true },
   ],
   services: ADMIN_SERVICES.map((row) => ({ ...row })),
   receipts: RECEIPTS.map((row) => ({ ...row })),
@@ -269,6 +294,9 @@ const state = {
   shopSettings: { ...ADMIN_SHOP_SETTINGS },
   depositSettings: structuredClone(ADMIN_DEPOSIT_SETTINGS),
   cardSettings: structuredClone(ADMIN_CARD_SETTINGS),
+  testLimits: structuredClone(ADMIN_TEST_LIMITS),
+  changeLocationLimits: structuredClone(ADMIN_CHANGE_LOCATION_LIMITS),
+  rewardsSettings: structuredClone(ADMIN_REWARDS_SETTINGS),
   accounts: ADMIN_ACCOUNTS.map((row) => ({ ...row })),
   accountDeleteConflictOnce: true,
   cardDeleteConflictOnce: true,
@@ -299,6 +327,8 @@ const SLOW_ACTIONS = new Set([
   'admin_account_delete',
   'admin_card_delete',
   'admin_card_showcard_set',
+  'admin_test_limits_set',
+  'admin_user_location_limit_reset',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -520,7 +550,7 @@ function handleAction(action, params) {
           (!params.phone || user.phone === String(params.phone)) &&
           (!params.uuid || user.id === String(params.uuid)),
       )
-      return pageOf(rows.map(({ affiliatescount, limitchangeloc, hide_panel, cardpayment, ...summary }) => summary), params)
+      return pageOf(rows.map(({ affiliatescount, limitchangeloc, limit_usertest, hide_panel, cardpayment, ...summary }) => summary), params)
     }
     case 'admin_user_detail': {
       const user = state.users.find((item) => item.id === String(params.target_user_id))
@@ -1956,6 +1986,112 @@ function handleAction(action, params) {
         }
       }
       return ok({ updated, skipped })
+    }
+
+    // --- admin limits and rewards settings ----------------------------------
+    case 'admin_test_limits_get':
+      return ok({ default_limit: state.testLimits.default_limit })
+    case 'admin_test_limits_set': {
+      const idemKey = String(params.idempotency_key ?? '').trim()
+      if (!idemKey) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const invalid = { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      if (String(params.key ?? '') !== 'default_limit') return invalid
+      const value = Number(params.value)
+      if (!Number.isSafeInteger(value) || value < 0 || value > 2147483647) return invalid
+      state.testLimits.default_limit = value
+      for (const user of state.users) user.limit_usertest = value
+      return ok({ default_limit: state.testLimits.default_limit })
+    }
+    case 'admin_user_test_limit': {
+      const idemKey = String(params.idempotency_key ?? '').trim()
+      if (!idemKey) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const invalid = { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      const targetId = Number(params.target_user_id)
+      const limit = Number(params.limit)
+      if (!Number.isSafeInteger(targetId) || targetId <= 0) return invalid
+      if (!Number.isSafeInteger(limit) || limit < 0 || limit > 2147483647) return invalid
+      const user = state.users.find((item) => item.id === String(targetId))
+      if (!user) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      user.limit_usertest = limit
+      return ok({ limit })
+    }
+    case 'admin_change_location_limits_get':
+      return ok({ ...state.changeLocationLimits })
+    case 'admin_change_location_limits_set': {
+      const invalid = { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      const key = String(params.key ?? '')
+      if (!['free', 'all'].includes(key)) return invalid
+      const value = Number(params.value)
+      if (!Number.isSafeInteger(value) || value < 0 || value > 2147483647) return invalid
+      state.changeLocationLimits[key] = value
+      return ok({ ...state.changeLocationLimits })
+    }
+    case 'admin_user_location_limit_reset': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      for (const user of state.users) user.limitchangeloc = 0
+      return ok({ reset: true })
+    }
+    case 'admin_rewards_settings_get':
+      return ok({ ...state.rewardsSettings })
+    case 'admin_rewards_settings_set': {
+      const invalid = { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      const key = String(params.key ?? '')
+      const boolKeys = [
+        'lottery_enabled',
+        'lottery_agent_enabled',
+        'wheel_first_purchase_enabled',
+        'wheel_agent_enabled',
+        'wheel_dice_enabled',
+        'affiliate_commission_enabled',
+        'affiliate_first_buy_enabled',
+        'affiliate_start_gift_enabled',
+        'affiliate_referral_enabled',
+      ]
+      const intKeys = [
+        'lottery_prize_one',
+        'lottery_prize_two',
+        'lottery_prize_three',
+        'wheel_prize',
+        'affiliate_commission_percent',
+        'affiliate_start_gift_amount',
+        'affiliate_referral_threshold',
+        'affiliate_referral_volume',
+        'affiliate_referral_time',
+      ]
+      const textKeys = ['affiliate_banner_media', 'affiliate_banner_text']
+      if (boolKeys.includes(key)) {
+        if (typeof params.value !== 'boolean') return invalid
+      } else if (intKeys.includes(key)) {
+        const value = Number(params.value)
+        const max = key === 'affiliate_commission_percent' ? 100 : 2147483647
+        if (!Number.isSafeInteger(value) || value < 0 || value > max) return invalid
+      } else if (textKeys.includes(key)) {
+        if (typeof params.value !== 'string') return invalid
+        const max = key === 'affiliate_banner_media' ? 300 : 1024
+        if (params.value.trim().length > max) return invalid
+      } else {
+        return invalid
+      }
+      state.rewardsSettings[key] =
+        typeof params.value === 'string' ? params.value.trim() : params.value
+      return ok({ ...state.rewardsSettings })
     }
     default:
       return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
@@ -4114,6 +4250,217 @@ async function run() {
       await waitDialogs(en, 1)
       await en.keyboard.press('Escape')
       await waitDialogs(en, 0)
+    })
+
+    // ------------------------------------------------------------------
+    // Limits + rewards settings and the per-user test limit
+    // ------------------------------------------------------------------
+    await step('limits and rewards settings flows read, confirm, save, and update user test limit', async () => {
+      await openAdminTab('Overview')
+      const getCalls = (action) =>
+        state.requests.filter((request) => request.action === action && request.method === 'GET')
+      const getCountsBefore = {
+        test: getCalls('admin_test_limits_get').length,
+        location: getCalls('admin_change_location_limits_get').length,
+        rewards: getCalls('admin_rewards_settings_get').length,
+      }
+      await openAdminTab('Settings')
+      const limitSection = en.locator('[data-testid="admin-limit-settings"]')
+      const rewardsSection = en.locator('[data-testid="admin-rewards-settings"]')
+      await limitSection.waitFor()
+      await rewardsSection.waitFor()
+      // The sections render a skeleton before their data lands; wait for the
+      // seeded forms so the refresh GETs below are already recorded.
+      await en.locator('#admin-test-default-limit').waitFor()
+      await en.locator('#admin-rewards-lottery_prize_one').waitFor()
+      for (const [action, before] of [
+        ['admin_test_limits_get', getCountsBefore.test],
+        ['admin_change_location_limits_get', getCountsBefore.location],
+        ['admin_rewards_settings_get', getCountsBefore.rewards],
+      ]) {
+        const calls = getCalls(action)
+        assert.ok(calls.length > before, `${action} GET must refresh when Settings opens`)
+        assert.deepEqual(payloadOf(calls.at(-1)), {})
+      }
+
+      await en.locator('#admin-test-default-limit').fill('3')
+      await limitSection.locator('[data-testid="admin-test-default-save"]').click()
+      await topDialog(en).waitFor()
+      const applyAll = topDialog(en).getByRole('button', { name: 'Apply to all users', exact: true })
+      await applyAll.click()
+      await assertDisabledWhilePending(
+        applyAll,
+        'test limit confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      let call = await waitForPost('admin_test_limits_set', { key: 'default_limit', value: 3 })
+      let payload = payloadOf(call)
+      assert.deepEqual(Object.keys(payload).sort(), ['idempotency_key', 'key', 'value'])
+      assert.ok(
+        typeof payload.idempotency_key === 'string' && payload.idempotency_key.trim(),
+        'test limit set must send a non-empty string idempotency_key',
+      )
+      assert.equal(state.testLimits.default_limit, 3)
+      for (const user of state.users) {
+        assert.equal(user.limit_usertest, 3, `user ${user.id} test limit must become 3`)
+      }
+
+      await en.locator('#admin-change-location-free').fill('50')
+      await limitSection.locator('[data-testid="admin-change-location-free-save"]').click()
+      await successToast(en)
+      call = await waitForPost('admin_change_location_limits_set', { key: 'free', value: 50 })
+      assert.deepEqual(payloadOf(call), { key: 'free', value: 50 })
+      assert.equal(state.changeLocationLimits.free, 50)
+
+      await en.locator('#admin-change-location-all').fill('200')
+      await limitSection.locator('[data-testid="admin-change-location-all-save"]').click()
+      await successToast(en)
+      call = await waitForPost('admin_change_location_limits_set', { key: 'all', value: 200 })
+      assert.deepEqual(payloadOf(call), { key: 'all', value: 200 })
+      assert.equal(state.changeLocationLimits.all, 200)
+
+      await limitSection.locator('[data-testid="admin-change-location-reset"]').click()
+      await topDialog(en).waitFor()
+      const resetAll = topDialog(en).getByRole('button', { name: 'Reset all users', exact: true })
+      await resetAll.click()
+      await assertDisabledWhilePending(
+        resetAll,
+        'location reset confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      call = await waitForPost('admin_user_location_limit_reset', {})
+      payload = payloadOf(call)
+      assert.deepEqual(Object.keys(payload), ['idempotency_key'])
+      assert.ok(
+        typeof payload.idempotency_key === 'string' && payload.idempotency_key.trim(),
+        'location reset must send a non-empty string idempotency_key',
+      )
+      for (const user of state.users) {
+        assert.equal(user.limitchangeloc, 0, `user ${user.id} location counter must reset to 0`)
+      }
+
+      const lotteryToggle = rewardsSection.locator(
+        '[data-testid="admin-rewards-toggle-lottery_enabled"]',
+      )
+      assert.equal(await lotteryToggle.getAttribute('aria-checked'), 'false')
+      await lotteryToggle.click()
+      await en.waitForFunction(
+        (selector) =>
+          document.querySelector(selector)?.getAttribute('aria-checked') === 'true',
+        '[data-testid="admin-rewards-toggle-lottery_enabled"]',
+      )
+      await successToast(en)
+      call = await waitForPost('admin_rewards_settings_set', {
+        key: 'lottery_enabled',
+        value: true,
+      })
+      assert.deepEqual(payloadOf(call), { key: 'lottery_enabled', value: true })
+      assert.equal(state.rewardsSettings.lottery_enabled, true)
+
+      await en.locator('#admin-rewards-lottery_prize_one').fill('50000')
+      await rewardsSection.locator('[data-testid="admin-rewards-save-lottery_prize_one"]').click()
+      await successToast(en)
+      call = await waitForPost('admin_rewards_settings_set', {
+        key: 'lottery_prize_one',
+        value: 50000,
+      })
+      assert.deepEqual(payloadOf(call), { key: 'lottery_prize_one', value: 50000 })
+      assert.equal(state.rewardsSettings.lottery_prize_one, 50000)
+
+      await rewardsSection
+        .locator('[data-testid="admin-rewards-toggle-wheel_dice_enabled"]')
+        .click()
+      await successToast(en)
+      call = await waitForPost('admin_rewards_settings_set', {
+        key: 'wheel_dice_enabled',
+        value: true,
+      })
+      assert.deepEqual(payloadOf(call), { key: 'wheel_dice_enabled', value: true })
+      assert.equal(state.rewardsSettings.wheel_dice_enabled, true)
+
+      await en.locator('#admin-rewards-affiliate_commission_percent').fill('25')
+      await rewardsSection
+        .locator('[data-testid="admin-rewards-save-affiliate_commission_percent"]')
+        .click()
+      await successToast(en)
+      call = await waitForPost('admin_rewards_settings_set', {
+        key: 'affiliate_commission_percent',
+        value: 25,
+      })
+      assert.deepEqual(payloadOf(call), { key: 'affiliate_commission_percent', value: 25 })
+      assert.equal(state.rewardsSettings.affiliate_commission_percent, 25)
+
+      await en.locator('#admin-rewards-affiliate_banner_media').fill('smoke-media-id')
+      await rewardsSection
+        .locator('[data-testid="admin-rewards-save-affiliate_banner_media"]')
+        .click()
+      await successToast(en)
+      call = await waitForPost('admin_rewards_settings_set', {
+        key: 'affiliate_banner_media',
+        value: 'smoke-media-id',
+      })
+      assert.deepEqual(payloadOf(call), { key: 'affiliate_banner_media', value: 'smoke-media-id' })
+      assert.equal(state.rewardsSettings.affiliate_banner_media, 'smoke-media-id')
+
+      await en.locator('#admin-rewards-affiliate_banner_text').fill('Smoke banner')
+      await rewardsSection
+        .locator('[data-testid="admin-rewards-save-affiliate_banner_text"]')
+        .click()
+      await successToast(en)
+      call = await waitForPost('admin_rewards_settings_set', {
+        key: 'affiliate_banner_text',
+        value: 'Smoke banner',
+      })
+      assert.deepEqual(payloadOf(call), { key: 'affiliate_banner_text', value: 'Smoke banner' })
+      assert.equal(state.rewardsSettings.affiliate_banner_text, 'Smoke banner')
+      await snap(en, 'task-11-admin-limit-rewards-settings')
+
+      await openAdminTab('Users')
+      const users = en.locator('[data-testid="admin-users"]')
+      await users.getByText('alice', { exact: true }).waitFor()
+      await users.getByText('alice', { exact: true }).click()
+      const detail = en.locator('[data-testid="admin-user-detail"]')
+      await detail.waitFor()
+      // The row label and the action button share the "Test account limit"
+      // text: scope to the first (row) match before reading its value.
+      const testLimitRow = detail
+        .getByText('Test account limit', { exact: true })
+        .first()
+        .locator('..')
+      await testLimitRow.getByText('3', { exact: true }).waitFor()
+      await en.locator('[data-testid="admin-user-test-limit"]').click()
+      await en.locator('#admin-user-test-limit-input').waitFor()
+      assert.equal(
+        await en.locator('#admin-user-test-limit-input').inputValue(),
+        '3',
+        'test limit form must prefill the current per-user limit',
+      )
+      await en.locator('#admin-user-test-limit-input').fill('7')
+      await topDialog(en).getByRole('button', { name: 'Confirm', exact: true }).click()
+      await successToast(en)
+      call = await waitForPost('admin_user_test_limit', { target_user_id: 7001, limit: 7 })
+      payload = payloadOf(call)
+      assert.deepEqual(Object.keys(payload).sort(), [
+        'idempotency_key',
+        'limit',
+        'target_user_id',
+      ])
+      assert.ok(
+        typeof payload.idempotency_key === 'string' && payload.idempotency_key.trim(),
+        'user test limit must send a non-empty string idempotency_key',
+      )
+      assert.equal(state.users.find((user) => user.id === '7001').limit_usertest, 7)
+      assert.equal(
+        state.users.find((user) => user.id === '7002').limit_usertest,
+        3,
+        'per-user test limit must not touch other users',
+      )
+      await testLimitRow.getByText('7', { exact: true }).waitFor()
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
+      await snap(en, 'task-11-admin-user-test-limit')
     })
 
     await enContext.close()

@@ -1065,7 +1065,12 @@ async function run() {
     await step('orphaned service: Panel Not Found detail still offers delete with the list id_invoice', async () => {
       state.panelMissing.delta = true
       await orphan.goto(`${BASE_URL}/services/delta`)
-      await orphan.getByText('The panel for this service is unavailable', { exact: false }).waitFor()
+      // The error state and the fallback delete card both repeat this message;
+      // scope to the alert so the locator stays strict-mode safe.
+      await orphan
+        .getByRole('alert')
+        .getByText('The panel for this service is unavailable', { exact: false })
+        .waitFor()
       // The success-branch danger zone never renders: this button is the
       // fallback card under the 404 error state.
       await orphan.getByRole('button', { name: 'Delete expired service' }).click()

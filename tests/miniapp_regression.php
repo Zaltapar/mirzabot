@@ -1450,6 +1450,7 @@ check(
     strpos($userDetailDtoSrc, 'mini_admin_user_summary($row)') !== false
     && strpos($userDetailDtoSrc, "\$dto['affiliatescount'] = (int) (\$row['affiliatescount'] ?? 0);") !== false
     && strpos($userDetailDtoSrc, "\$dto['limitchangeloc'] = (int) (\$row['limitchangeloc'] ?? 0);") !== false
+    && strpos($userDetailDtoSrc, "\$dto['limit_usertest'] = (int) (\$row['limit_usertest'] ?? 0);") !== false
     && strpos($userDetailDtoSrc, "\$dto['hide_panel'] = null;") !== false
     && strpos($userDetailDtoSrc, "\$dto['cardpayment'] = (string) (\$row['cardpayment'] ?? '0') === '1';") !== false
     && strpos($userDetailDtoSrc, "'code_invitation'") === false
@@ -1576,7 +1577,7 @@ check(
     && strpos($userDetailSrc, 'if ($targetUserId <= 0)') !== false
     && strpos($userDetailSrc, 'http_response_code(422)') !== false
     && strpos($userDetailSrc, "'invalid'") !== false
-    && strpos($userDetailSrc, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, cardpayment FROM user') !== false
+    && strpos($userDetailSrc, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, limit_usertest, cardpayment FROM user') !== false
     && strpos($userDetailSrc, 'http_response_code(404)') !== false
     && strpos($userDetailSrc, "'not_found'") !== false
     && strpos($userDetailSrc, "'obj' => mini_admin_user_detail_dto(\$row)") !== false
@@ -3096,6 +3097,7 @@ check('Task15 AdminUserDetail extends summary + affiliatescount/limitchangeloc n
     strpos($t15UserDetailSrc, 'extends AdminUserSummary') !== false
     && strpos($t15UserDetailSrc, 'affiliatescount: number') !== false
     && strpos($t15UserDetailSrc, 'limitchangeloc: number') !== false
+    && strpos($t15UserDetailSrc, 'limit_usertest: number') !== false
     && strpos($t15UserDetailSrc, 'hide_panel: null') !== false
     && strpos($t15UserDetailSrc, 'hide_panel: boolean') === false
     && strpos($t15UserDetailSrc, 'cardpayment: boolean') !== false
@@ -3223,8 +3225,8 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
 check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 32
-    && substr_count($adminActions16, 'return response.obj') === 56
+    substr_count($adminActions16, 'idempotency_key:') === 35
+    && substr_count($adminActions16, 'return response.obj') === 61
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3598,11 +3600,13 @@ $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_produc
 $t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_buttons_list', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channels_list', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
 $t20Phase2cAdmin = ['admin_accounts_list', 'admin_account_create', 'admin_account_update', 'admin_account_delete', 'admin_shop_settings_get', 'admin_shop_settings_set', 'admin_deposit_settings_get', 'admin_deposit_settings_set'];
 $t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
+$t20Phase2c3Admin = ['admin_test_limits_get', 'admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_get', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_get', 'admin_rewards_settings_set'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3613,6 +3617,8 @@ check('Task20 dispatch Phase 2C delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c) === $t20Sorted($t20Phase2cAdmin));
 check('Task20 dispatch Phase 2C2 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c2) === $t20Sorted($t20Phase2c2Admin));
+check('Task20 dispatch Phase 2C3 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2c3) === $t20Sorted($t20Phase2c3Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -3756,8 +3762,10 @@ $t20Phase2cFrontendReads = ['admin_accounts_list', 'admin_shop_settings_get', 'a
 $t20Phase2cFrontendMutations = ['admin_account_create', 'admin_account_update', 'admin_account_delete', 'admin_shop_settings_set', 'admin_deposit_settings_set'];
 $t20Phase2c2FrontendReads = ['admin_card_settings_get'];
 $t20Phase2c2FrontendMutations = ['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
-$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads));
+$t20Phase2c3FrontendReads = ['admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get'];
+$t20Phase2c3FrontendMutations = ['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3776,6 +3784,10 @@ check('Task20 frontend parity: admin-actions.ts Phase 2C2 literals match allow-l
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2c2Admin))) === $t20Sorted($t20Phase2c2FrontendMutations));
 check('Task20 frontend parity: queries.ts Phase 2C2 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2c2Admin))) === $t20Sorted($t20Phase2c2FrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 2C3 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2c3Admin))) === $t20Sorted($t20Phase2c3FrontendMutations));
+check('Task20 frontend parity: queries.ts Phase 2C3 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2c3Admin))) === $t20Sorted($t20Phase2c3FrontendReads));
 $t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
 $t20FrontendPhase2aUnion = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20Phase2aAdmin));
 check('Task20 frontend parity: admin-actions + queries union equals frozen Phase 1 admin set, delete_service once in service-actions.ts',
@@ -4850,7 +4862,7 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2, 'all 78 authed actions') !== false && strpos($browserSrc2, 'all 85 actions') !== false);
+check('2A browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2, 'all 81 authed actions') !== false && strpos($browserSrc2, 'all 88 actions') !== false);
 
 // --- Phase 2B: settings & content ---
 $settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
@@ -5156,7 +5168,7 @@ foreach (['adminSettingsSet', 'adminBotTextSet', 'adminArticleCreate', 'adminArt
 foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'] as $actionLiteral2b) {
     check("2B admin-actions: literal {$actionLiteral2b} once", substr_count($adminActions2b, "'{$actionLiteral2b}'") === 1);
 }
-check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
+check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
 check('2B admin-actions: no raw crypto.randomUUID', strpos($adminActions2b, 'crypto.randomUUID') === false);
 check('2B admin-actions: channel id validation regex', strpos($adminActions2b, '/^-?\\d{1,20}$/') !== false);
 
@@ -5284,7 +5296,7 @@ $authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
 foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
     check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
 }
-check('2B browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2b, 'all 78 authed actions') !== false && strpos($browserSrc2b, 'all 85 actions') !== false);
+check('2B browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2b, 'all 81 authed actions') !== false && strpos($browserSrc2b, 'all 88 actions') !== false);
 
 // --- Auto-renew technical retry: manual clear paths + DTO allow-list pins ---
 $techRenewStatusPos = strpos($renewSrc, 'update("invoice", "Status", "active", "id_invoice", $invoice[\'id_invoice\']);');
@@ -5400,7 +5412,7 @@ foreach (['admin_account_create', 'admin_account_update', 'admin_account_delete'
     check("2C admin-actions: literal {$actionLiteral2c} once", substr_count($adminActions2c, "'{$actionLiteral2c}'") === 1);
 }
 check('2C admin-actions: account id regex and rule allow-list', strpos($adminActions2c, '/^[1-9]\\d{0,19}$/') !== false && strpos($adminActions2c, "['administrator', 'Seller', 'support']") !== false);
-check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
+check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
 check('2C admin-actions: shop/deposit guards and returns, no raw crypto.randomUUID', strpos($adminActions2c, 'crypto.randomUUID') === false && strpos($adminActions2c, 'return response.obj') !== false && strpos($adminActions2c, 'adminDepositSettingsSet') !== false);
 
 // --- Phase 2C Task 7: account/shop/deposit admin screens ---
@@ -5512,7 +5524,7 @@ $authedLine2c = between($browserSrc2c, '$authedActions = [', '];');
 foreach (['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'] as $phase2cReadAction) {
     check("2C browser authed: {$phase2cReadAction}", strpos($authedLine2c, "'{$phase2cReadAction}'") !== false);
 }
-check('2C browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2c, 'all 78 authed actions') !== false && strpos($browserSrc2c, 'all 85 actions') !== false);
+check('2C browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2c, 'all 81 authed actions') !== false && strpos($browserSrc2c, 'all 88 actions') !== false);
 
 // --- Phase 2C2: card settings and visibility ---
 $cardItem2c2 = fnSlice($miniapp, 'mini_admin_card_item');
@@ -5551,7 +5563,7 @@ $cardVis2c2 = fnSlice($miniapp, 'mini_admin_user_card_visibility');
 $userDetailDto2c2 = fnSlice($miniapp, 'mini_admin_user_detail_dto');
 $userDetailHandler2c2 = fnSlice($miniapp, 'mini_admin_user_detail');
 checkAdminGate($miniapp, 'mini_admin_user_card_visibility', 'POST');
-check('2C2 user detail DTO adds cardpayment boolean only', $userDetailDto2c2 !== '' && strpos($userDetailDto2c2, "\$dto['cardpayment'] = (string) (\$row['cardpayment'] ?? '0') === '1';") !== false && strpos($userDetailHandler2c2, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, cardpayment FROM user WHERE id = :target_user_id LIMIT 1') !== false && strpos($userDetailHandler2c2, 'SELECT *') === false);
+check('2C2/2C3 user detail DTO adds limit_usertest and cardpayment; SELECT includes both', $userDetailDto2c2 !== '' && strpos($userDetailDto2c2, "\$dto['cardpayment'] = (string) (\$row['cardpayment'] ?? '0') === '1';") !== false && strpos($userDetailHandler2c2, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, limit_usertest, cardpayment FROM user WHERE id = :target_user_id LIMIT 1') !== false && strpos($userDetailHandler2c2, 'SELECT *') === false);
 check('2C2 user card visibility: keyed shape, target-id/enabled validation, existence + race guard, pinned update, audit', $cardVis2c2 !== '' && strpos($cardVis2c2, 'mini_idempotency_key($data)') !== false && strpos($cardVis2c2, 'mini_idempotency_key($data)') < strpos($cardVis2c2, 'mini_idempotency_claim') && strpos($cardVis2c2, 'idempotency_key_required') !== false && strpos($cardVis2c2, 'idempotency_key_required') < strpos($cardVis2c2, 'mini_idempotency_claim') && strpos($cardVis2c2, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_user_card_visibility', \$idemKey)") !== false && substr_count($cardVis2c2, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($cardVis2c2) && strpos($cardVis2c2, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($cardVis2c2, "mini_scalar_int(\$data, 'target_user_id', 0)") !== false && strpos($cardVis2c2, 'if ($targetUserId <= 0)') !== false && strpos($cardVis2c2, "!array_key_exists('enabled', \$data) || !is_scalar(\$data['enabled'])") !== false && strpos($cardVis2c2, 'filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($cardVis2c2, 'SELECT id FROM user WHERE id = :target_user_id LIMIT 1') !== false && strpos($cardVis2c2, 'UPDATE user SET cardpayment = :cardpayment WHERE id = :target_user_id') !== false && strpos($cardVis2c2, 'rowCount() !== 1') !== false && strpos($cardVis2c2, "clearSelectCache('user')") !== false && strpos($cardVis2c2, "'target_user_id' => \$targetId") !== false && strpos($cardVis2c2, "'enabled' => \$enabled") !== false && strpos($cardVis2c2, "'admin_user_card_visibility'") !== false && strpos($cardVis2c2, "'cardpayment' => \$enabled") !== false && strpos($cardVis2c2, 'SELECT *') === false && strpos($cardVis2c2, "\$data['user_id']") === false && strpos($cardVis2c2, 'update("') === false);
 
 $cardBatch2c2 = fnSlice($miniapp, 'mini_admin_user_card_visibility_batch');
@@ -5584,7 +5596,7 @@ foreach (['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'adm
     check("2C2 admin-actions: literal {$actionLiteral2c2} once", substr_count($adminActions2c2, "'{$actionLiteral2c2}'") === 1);
 }
 check('2C2 admin-actions: card number/ref/role/scope guards and no raw crypto.randomUUID', $adminActions2c2 !== '' && strpos($adminActions2c2, '/^\\d{6,32}$/') !== false && strpos($adminActions2c2, '/^[a-f0-9]{64}$/') !== false && strpos($adminActions2c2, "['all', 'non_agents', 'setting_only']") !== false && strpos($adminActions2c2, "['f', 'n', 'n2', 'allusers']") !== false && strpos($adminActions2c2, 'crypto.randomUUID') === false);
-check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
+check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
 
 // --- Phase 2C2 Task 9: card settings admin screen + i18n ---
 $cardComponentSrc2c2 = src($root . '/app-src/src/components/admin/admin-card-settings.tsx');
@@ -5683,7 +5695,201 @@ check('2C2 sweep: user.cardpayment column exists with default 1', strpos($phase2
 $browserSrc2c2 = src($root . '/tests/browser_mode_regression.php');
 $authedLine2c2 = between($browserSrc2c2, '$authedActions = [', '];');
 check('2C2 browser authed: admin_card_settings_get', strpos($authedLine2c2, "'admin_card_settings_get'") !== false);
-check('2C2 browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2c2, 'all 78 authed actions') !== false && strpos($browserSrc2c2, 'all 85 actions') !== false);
+check('2C2 browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2c2, 'all 81 authed actions') !== false && strpos($browserSrc2c2, 'all 88 actions') !== false);
+
+// --- Phase 2C3 Task 1: global test-account limits ---
+$testLimitsDto2c3 = fnSlice($miniapp, 'mini_admin_test_limits_dto');
+$testLimitsGet2c3 = fnSlice($miniapp, 'mini_admin_test_limits_get');
+$testLimitsSet2c3 = fnSlice($miniapp, 'mini_admin_test_limits_set');
+checkAdminGate($miniapp, 'mini_admin_test_limits_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_test_limits_set', 'POST');
+check('2C3 test limits DTO: normalized default_limit only, missing/blank -> 0, clamp max', $testLimitsDto2c3 !== '' && strpos($testLimitsDto2c3, "normalize_non_negative_amount(\$row['limit_usertest_all'] ?? '')") !== false && strpos($testLimitsDto2c3, "['default_limit' => \$defaultLimit]") !== false && strpos($testLimitsDto2c3, '$defaultLimit === null') !== false && strpos($testLimitsDto2c3, '$defaultLimit > 2147483647') !== false && strpos($testLimitsDto2c3, 'SELECT') === false);
+check('2C3 test limits get: explicit column, 404 missing setting, snapshot obj, no SELECT *', $testLimitsGet2c3 !== '' && strpos($testLimitsGet2c3, 'SELECT limit_usertest_all FROM setting LIMIT 1') !== false && strpos($testLimitsGet2c3, "'not_found'") !== false && strpos($testLimitsGet2c3, "'obj' => \$snapshot") !== false && strpos($testLimitsGet2c3, 'SELECT *') === false);
+check('2C3 test limits set: keyed 422-before-claim + replay + single store/echo, actor context', $testLimitsSet2c3 !== '' && strpos($testLimitsSet2c3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($testLimitsSet2c3, 'mini_idempotency_key($data)') !== false && strpos($testLimitsSet2c3, 'mini_idempotency_key($data)') < strpos($testLimitsSet2c3, 'mini_idempotency_claim') && strpos($testLimitsSet2c3, 'idempotency_key_required') !== false && strpos($testLimitsSet2c3, 'idempotency_key_required') < strpos($testLimitsSet2c3, 'mini_idempotency_claim') && strpos($testLimitsSet2c3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_test_limits_set', \$idemKey)") !== false && substr_count($testLimitsSet2c3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($testLimitsSet2c3));
+check('2C3 test limits set: default_limit allow-list, bounds, locked setting, mass user + setting writes in transaction', $testLimitsSet2c3 !== '' && strpos($testLimitsSet2c3, "\$key = trim(mini_scalar_str(\$data, 'key'));") !== false && strpos($testLimitsSet2c3, "if (\$key !== 'default_limit')") !== false && strpos($testLimitsSet2c3, "normalize_non_negative_amount(\$data['value'] ?? null)") !== false && strpos($testLimitsSet2c3, '$value > 2147483647') !== false && strpos($testLimitsSet2c3, 'SELECT limit_usertest_all FROM setting LIMIT 1 FOR UPDATE') !== false && strpos($testLimitsSet2c3, 'UPDATE user SET limit_usertest = :value') !== false && strpos($testLimitsSet2c3, 'UPDATE setting SET limit_usertest_all = :value') !== false && strpos($testLimitsSet2c3, 'beginTransaction()') !== false && strpos($testLimitsSet2c3, 'commit()') !== false && strpos($testLimitsSet2c3, 'rollBack()') !== false && strpos($testLimitsSet2c3, "clearSelectCache('setting')") !== false && strpos($testLimitsSet2c3, "clearSelectCache('user')") !== false && strpos($testLimitsSet2c3, 'SELECT *') === false && strpos($testLimitsSet2c3, 'update("') === false && strpos($testLimitsSet2c3, "\$data['user_id']") === false);
+$testLimitsAudit2c3 = between($testLimitsSet2c3, 'logApiRequest($headers,', "'admin_test_limits_set'");
+check('2C3 test limits set audit: value + actor_id only, no secrets', $testLimitsAudit2c3 !== '' && strpos($testLimitsAudit2c3, "'value' => \$value") !== false && strpos($testLimitsAudit2c3, "'actor_id' => \$actorId") !== false && strpos($testLimitsAudit2c3, 'password') === false && strpos($testLimitsAudit2c3, 'secret') === false && strpos($testLimitsAudit2c3, 'token') === false);
+
+// --- Phase 2C3 Task 2: per-user test limit + user detail field ---
+$userTestLimit2c3 = fnSlice($miniapp, 'mini_admin_user_test_limit');
+$userDetailDto2c3 = fnSlice($miniapp, 'mini_admin_user_detail_dto');
+$userDetailHandler2c3 = fnSlice($miniapp, 'mini_admin_user_detail');
+checkAdminGate($miniapp, 'mini_admin_user_test_limit', 'POST');
+check('2C3 user detail DTO/SELECT adds limit_usertest integer alongside existing columns', $userDetailDto2c3 !== '' && strpos($userDetailDto2c3, "\$dto['limit_usertest'] = (int) (\$row['limit_usertest'] ?? 0);") !== false && $userDetailHandler2c3 !== '' && strpos($userDetailHandler2c3, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, limit_usertest, cardpayment FROM user WHERE id = :target_user_id LIMIT 1') !== false && strpos($userDetailHandler2c3, 'SELECT *') === false);
+check('2C3 user test limit: keyed 422-before-claim + replay + single store/echo, actor context', $userTestLimit2c3 !== '' && strpos($userTestLimit2c3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($userTestLimit2c3, 'mini_idempotency_key($data)') !== false && strpos($userTestLimit2c3, 'mini_idempotency_key($data)') < strpos($userTestLimit2c3, 'mini_idempotency_claim') && strpos($userTestLimit2c3, 'idempotency_key_required') !== false && strpos($userTestLimit2c3, 'idempotency_key_required') < strpos($userTestLimit2c3, 'mini_idempotency_claim') && strpos($userTestLimit2c3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_user_test_limit', \$idemKey)") !== false && substr_count($userTestLimit2c3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($userTestLimit2c3));
+check('2C3 user test limit: positive target, bounded limit, existence + pinned update + race recheck, {limit} obj', $userTestLimit2c3 !== '' && strpos($userTestLimit2c3, "mini_scalar_int(\$data, 'target_user_id', 0)") !== false && strpos($userTestLimit2c3, 'if ($targetUserId <= 0)') !== false && strpos($userTestLimit2c3, "normalize_non_negative_amount(\$data['limit'] ?? null)") !== false && strpos($userTestLimit2c3, '$limit > 2147483647') !== false && strpos($userTestLimit2c3, 'SELECT id FROM user WHERE id = :target_user_id LIMIT 1') !== false && strpos($userTestLimit2c3, "UPDATE user SET limit_usertest = :limit WHERE id = :target_user_id") !== false && strpos($userTestLimit2c3, 'rowCount() !== 1') !== false && strpos($userTestLimit2c3, "clearSelectCache('user')") !== false && strpos($userTestLimit2c3, "'target_user_id' => \$targetId") !== false && strpos($userTestLimit2c3, "'limit' => \$limit") !== false && strpos($userTestLimit2c3, "'actor_id' => \$actorId") !== false && strpos($userTestLimit2c3, "'admin_user_test_limit'") !== false && strpos($userTestLimit2c3, "'obj' => ['limit' => \$limit]") !== false && strpos($userTestLimit2c3, 'SELECT *') === false && strpos($userTestLimit2c3, "\$data['user_id']") === false && strpos($userTestLimit2c3, 'update("') === false);
+
+// --- Phase 2C3 Task 3: change-location caps + reset-all ---
+$changelocDto2c3 = fnSlice($miniapp, 'mini_admin_change_location_limits_dto');
+$changelocRead2c3 = fnSlice($miniapp, 'mini_admin_change_location_limits_read');
+$changelocGet2c3 = fnSlice($miniapp, 'mini_admin_change_location_limits_get');
+$changelocSet2c3 = fnSlice($miniapp, 'mini_admin_change_location_limits_set');
+$changelocReset2c3 = fnSlice($miniapp, 'mini_admin_user_location_limit_reset');
+checkAdminGate($miniapp, 'mini_admin_change_location_limits_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_change_location_limits_set', 'POST');
+checkAdminGate($miniapp, 'mini_admin_user_location_limit_reset', 'POST');
+check('2C3 change-location DTO: JSON decode with 100/100 fallback, clamp max, {free,all} only', $changelocDto2c3 !== '' && strpos($changelocDto2c3, "json_decode((string) (\$row['limitnumber'] ?? ''), true)") !== false && strpos($changelocDto2c3, "normalize_non_negative_amount(\$decoded['free'] ?? null)") !== false && strpos($changelocDto2c3, "normalize_non_negative_amount(\$decoded['all'] ?? null)") !== false && strpos($changelocDto2c3, '$free = 100') !== false && strpos($changelocDto2c3, '$all = 100') !== false && strpos($changelocDto2c3, '$free > 2147483647') !== false && strpos($changelocDto2c3, '$all > 2147483647') !== false && strpos($changelocDto2c3, "['free' => \$free, 'all' => \$all]") !== false && strpos($changelocDto2c3, 'SELECT') === false);
+check('2C3 change-location read: explicit limitnumber column, null missing row, no SELECT *', $changelocRead2c3 !== '' && strpos($changelocRead2c3, 'SELECT limitnumber FROM setting LIMIT 1') !== false && strpos($changelocRead2c3, 'return is_array($row) ? mini_admin_change_location_limits_dto($row) : null;') !== false && strpos($changelocRead2c3, 'SELECT *') === false);
+check('2C3 change-location get: gate + read helper + 404 + snapshot obj', $changelocGet2c3 !== '' && strpos($changelocGet2c3, 'mini_admin_change_location_limits_read($pdo)') !== false && strpos($changelocGet2c3, "'not_found'") !== false && strpos($changelocGet2c3, "'obj' => \$snapshot") !== false);
+check('2C3 change-location set: free/all allow-list, bounded int, locked JSON preserve, literal update, audit', $changelocSet2c3 !== '' && strpos($changelocSet2c3, "['free', 'all']") !== false && strpos($changelocSet2c3, "normalize_non_negative_amount(\$data['value'] ?? null)") !== false && strpos($changelocSet2c3, '$value > 2147483647') !== false && strpos($changelocSet2c3, 'SELECT limitnumber FROM setting LIMIT 1 FOR UPDATE') !== false && strpos($changelocSet2c3, "json_decode((string) (\$row['limitnumber'] ?? ''), true)") !== false && strpos($changelocSet2c3, '$decoded[$key] = $value;') !== false && strpos($changelocSet2c3, 'json_encode($decoded)') !== false && strpos($changelocSet2c3, 'UPDATE setting SET limitnumber = :value') !== false && strpos($changelocSet2c3, 'beginTransaction()') !== false && strpos($changelocSet2c3, 'commit()') !== false && strpos($changelocSet2c3, 'rollBack()') !== false && strpos($changelocSet2c3, "clearSelectCache('setting')") !== false && strpos($changelocSet2c3, "'key' => \$key") !== false && strpos($changelocSet2c3, "'value' => \$value") !== false && strpos($changelocSet2c3, "'actor_id' => \$actorId") !== false && strpos($changelocSet2c3, "'admin_change_location_limits_set'") !== false && strpos($changelocSet2c3, 'mini_admin_change_location_limits_read($pdo)') !== false && strpos($changelocSet2c3, 'SELECT *') === false && strpos($changelocSet2c3, "\$data['user_id']") === false && strpos($changelocSet2c3, 'update("') === false);
+check('2C3 change-location reset: keyed 422-before-claim, literal mass reset transaction, cache + audit, {reset:true}', $changelocReset2c3 !== '' && strpos($changelocReset2c3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($changelocReset2c3, 'mini_idempotency_key($data)') !== false && strpos($changelocReset2c3, 'mini_idempotency_key($data)') < strpos($changelocReset2c3, 'mini_idempotency_claim') && strpos($changelocReset2c3, 'idempotency_key_required') !== false && strpos($changelocReset2c3, 'idempotency_key_required') < strpos($changelocReset2c3, 'mini_idempotency_claim') && strpos($changelocReset2c3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_user_location_limit_reset', \$idemKey)") !== false && strpos($changelocReset2c3, "UPDATE user SET limitchangeloc = '0'") !== false && strpos($changelocReset2c3, 'beginTransaction()') !== false && strpos($changelocReset2c3, 'commit()') !== false && strpos($changelocReset2c3, 'rollBack()') !== false && strpos($changelocReset2c3, "clearSelectCache('user')") !== false && strpos($changelocReset2c3, "logApiRequest(\$headers, ['actor_id' => \$actorId], 'admin_user_location_limit_reset')") !== false && strpos($changelocReset2c3, "['reset' => true]") !== false && substr_count($changelocReset2c3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($changelocReset2c3) && strpos($changelocReset2c3, 'SELECT *') === false && strpos($changelocReset2c3, "\$data['user_id']") === false && strpos($changelocReset2c3, 'update("') === false);
+
+// --- Phase 2C3 Task 4: rewards settings read DTO + GET ---
+$rewardsInt2c3 = fnSlice($miniapp, 'mini_admin_rewards_int');
+$rewardsDto2c3 = fnSlice($miniapp, 'mini_admin_rewards_settings_dto');
+$rewardsRead2c3 = fnSlice($miniapp, 'mini_admin_rewards_settings_read');
+$rewardsGet2c3 = fnSlice($miniapp, 'mini_admin_rewards_settings_get');
+checkAdminGate($miniapp, 'mini_admin_rewards_settings_get', 'GET');
+check('2C3 rewards int helper: normalize, null -> 0, clamp 2147483647', $rewardsInt2c3 !== '' && strpos($rewardsInt2c3, 'normalize_non_negative_amount($value)') !== false && strpos($rewardsInt2c3, '$amount === null') !== false && strpos($rewardsInt2c3, '$amount > 2147483647') !== false);
+check('2C3 rewards DTO: exact 20 allow-listed keys and frozen interpretations', $rewardsDto2c3 !== '' && strpos($rewardsDto2c3, "'lottery_enabled' =>") !== false && strpos($rewardsDto2c3, "'lottery_agent_enabled' =>") !== false && strpos($rewardsDto2c3, "'lottery_prize_one' =>") !== false && strpos($rewardsDto2c3, "'lottery_prize_two' =>") !== false && strpos($rewardsDto2c3, "'lottery_prize_three' =>") !== false && strpos($rewardsDto2c3, "'wheel_first_purchase_enabled' =>") !== false && strpos($rewardsDto2c3, "'wheel_agent_enabled' =>") !== false && strpos($rewardsDto2c3, "'wheel_dice_enabled' =>") !== false && strpos($rewardsDto2c3, "'wheel_prize' =>") !== false && strpos($rewardsDto2c3, "'affiliate_commission_enabled' =>") !== false && strpos($rewardsDto2c3, "'affiliate_first_buy_enabled' =>") !== false && strpos($rewardsDto2c3, "'affiliate_start_gift_enabled' =>") !== false && strpos($rewardsDto2c3, "'affiliate_commission_percent' =>") !== false && strpos($rewardsDto2c3, "'affiliate_start_gift_amount' =>") !== false && strpos($rewardsDto2c3, "'affiliate_referral_enabled' =>") !== false && strpos($rewardsDto2c3, "'affiliate_referral_threshold' =>") !== false && strpos($rewardsDto2c3, "'affiliate_referral_volume' =>") !== false && strpos($rewardsDto2c3, "'affiliate_referral_time' =>") !== false && strpos($rewardsDto2c3, "'affiliate_banner_media' =>") !== false && strpos($rewardsDto2c3, "'affiliate_banner_text' =>") !== false && stripos($rewardsDto2c3, 'SELECT') === false && strpos($rewardsDto2c3, 'password') === false && strpos($rewardsDto2c3, 'secret') === false && strpos($rewardsDto2c3, 'token') === false);
+check('2C3 rewards DTO: exact source mappings/defaults and JSON preservation keys', $rewardsDto2c3 !== '' && strpos($rewardsDto2c3, "\$settingRow['scorestatus'] ?? '0'") !== false && strpos($rewardsDto2c3, "\$settingRow['Lotteryagent'] ?? '0'") !== false && strpos($rewardsDto2c3, "\$settingRow['Lottery_prize'] ?? ''") !== false && strpos($rewardsDto2c3, "\$settingRow['statusfirstwheel'] ?? '0'") !== false && strpos($rewardsDto2c3, "\$settingRow['wheelagent'] ?? '0'") !== false && strpos($rewardsDto2c3, "\$settingRow['Dice'] ?? '0'") !== false && strpos($rewardsDto2c3, "\$settingRow['wheelـluck_price'] ?? '0'") !== false && strpos($rewardsDto2c3, "\$settingRow['affiliatespercentage'] ?? '0'") !== false && strpos($rewardsDto2c3, "\$settingRow['referral_rewards'] ?? ''") !== false && strpos($rewardsDto2c3, "\$affiliateRow['status_commission'] ?? ''") !== false && strpos($rewardsDto2c3, "\$affiliateRow['porsant_one_buy'] ?? ''") !== false && strpos($rewardsDto2c3, "\$affiliateRow['Discount'] ?? ''") !== false && strpos($rewardsDto2c3, "\$affiliateRow['price_Discount'] ?? '0'") !== false && strpos($rewardsDto2c3, "\$affiliateRow['id_media'] ?? ''") !== false && strpos($rewardsDto2c3, "\$affiliateRow['description'] ?? ''") !== false && strpos($rewardsDto2c3, "=== 'oncommission'") !== false && strpos($rewardsDto2c3, "=== 'on_buy_porsant'") !== false && strpos($rewardsDto2c3, "=== 'onDiscountaffiliates'") !== false && strpos($rewardsDto2c3, "=== 'on'") !== false && strpos($rewardsDto2c3, "['one'] ?? 0") !== false && strpos($rewardsDto2c3, "['tow'] ?? 0") !== false && strpos($rewardsDto2c3, "['theree'] ?? 0") !== false && strpos($rewardsDto2c3, "['threshold'] ?? 0") !== false && strpos($rewardsDto2c3, "['volume'] ?? 0") !== false && strpos($rewardsDto2c3, "['time'] ?? 0") !== false);
+check('2C3 rewards read: exact explicit columns for setting + affiliates, LIMIT 1, null if either missing', $rewardsRead2c3 !== '' && strpos($rewardsRead2c3, 'SELECT scorestatus, Lotteryagent, Lottery_prize, statusfirstwheel, wheelagent, Dice, wheelـluck_price, affiliatespercentage, referral_rewards FROM setting LIMIT 1') !== false && strpos($rewardsRead2c3, 'SELECT status_commission, porsant_one_buy, Discount, price_Discount, id_media, description FROM affiliates LIMIT 1') !== false && strpos($rewardsRead2c3, 'if (!is_array($settingRow) || !is_array($affiliateRow)) { return null; }') !== false && strpos($rewardsRead2c3, 'mini_admin_rewards_settings_dto($settingRow, $affiliateRow)') !== false && strpos($rewardsRead2c3, 'SELECT *') === false);
+check('2C3 rewards get: gate + read helper + 404 + snapshot obj', $rewardsGet2c3 !== '' && strpos($rewardsGet2c3, 'mini_admin_rewards_settings_read($pdo)') !== false && strpos($rewardsGet2c3, "'not_found'") !== false && strpos($rewardsGet2c3, "'obj' => \$snapshot") !== false);
+
+// --- Phase 2C3 Task 5: rewards settings write ---
+$rewardsSet2c3 = fnSlice($miniapp, 'mini_admin_rewards_settings_set');
+checkAdminGate($miniapp, 'mini_admin_rewards_settings_set', 'POST');
+$rewardsKeys2c3 = ['lottery_enabled', 'lottery_agent_enabled', 'lottery_prize_one', 'lottery_prize_two', 'lottery_prize_three', 'wheel_first_purchase_enabled', 'wheel_agent_enabled', 'wheel_dice_enabled', 'wheel_prize', 'affiliate_commission_enabled', 'affiliate_first_buy_enabled', 'affiliate_start_gift_enabled', 'affiliate_commission_percent', 'affiliate_start_gift_amount', 'affiliate_referral_enabled', 'affiliate_referral_threshold', 'affiliate_referral_volume', 'affiliate_referral_time', 'affiliate_banner_media', 'affiliate_banner_text'];
+$rewardsKeyList2c3 = "['" . implode("', '", $rewardsKeys2c3) . "']";
+check('2C3 rewards set: exact 20-key allow-list, actor context, no key/idempotency requirement', $rewardsSet2c3 !== '' && strpos($rewardsSet2c3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($rewardsSet2c3, $rewardsKeyList2c3) !== false && strpos($rewardsSet2c3, 'mini_idempotency_key') === false && strpos($rewardsSet2c3, 'mini_idempotency_claim') === false && strpos($rewardsSet2c3, 'mini_idempotency_store') === false);
+check('2C3 rewards set: fixed maps cover all mappings, JSON keys mapped exactly, banner scalar guards', $rewardsSet2c3 !== '' && strpos($rewardsSet2c3, "'lottery_enabled' => ['table' => 'setting', 'column' => 'scorestatus', 'on' => '1', 'off' => '0']") !== false && strpos($rewardsSet2c3, "'lottery_agent_enabled' => ['table' => 'setting', 'column' => 'Lotteryagent', 'on' => '1', 'off' => '0']") !== false && strpos($rewardsSet2c3, "'wheel_first_purchase_enabled' => ['table' => 'setting', 'column' => 'statusfirstwheel', 'on' => '1', 'off' => '0']") !== false && strpos($rewardsSet2c3, "'wheel_agent_enabled' => ['table' => 'setting', 'column' => 'wheelagent', 'on' => '1', 'off' => '0']") !== false && strpos($rewardsSet2c3, "'wheel_dice_enabled' => ['table' => 'setting', 'column' => 'Dice', 'on' => '1', 'off' => '0']") !== false && strpos($rewardsSet2c3, "'affiliate_commission_enabled' => ['table' => 'affiliates', 'column' => 'status_commission', 'on' => 'oncommission', 'off' => 'offcommission']") !== false && strpos($rewardsSet2c3, "'affiliate_first_buy_enabled' => ['table' => 'affiliates', 'column' => 'porsant_one_buy', 'on' => 'on_buy_porsant', 'off' => 'off_buy_porsant']") !== false && strpos($rewardsSet2c3, "'affiliate_start_gift_enabled' => ['table' => 'affiliates', 'column' => 'Discount', 'on' => 'onDiscountaffiliates', 'off' => 'offDiscountaffiliates']") !== false && strpos($rewardsSet2c3, "'wheel_prize' => ['table' => 'setting', 'column' => 'wheelـluck_price', 'max' => 2147483647]") !== false && strpos($rewardsSet2c3, "'affiliate_commission_percent' => ['table' => 'setting', 'column' => 'affiliatespercentage', 'max' => 100]") !== false && strpos($rewardsSet2c3, "'affiliate_start_gift_amount' => ['table' => 'affiliates', 'column' => 'price_Discount', 'max' => 2147483647]") !== false && strpos($rewardsSet2c3, "'lottery_prize_one' => 'one'") !== false && strpos($rewardsSet2c3, "'lottery_prize_two' => 'tow'") !== false && strpos($rewardsSet2c3, "'lottery_prize_three' => 'theree'") !== false && strpos($rewardsSet2c3, "'affiliate_referral_threshold' => 'threshold'") !== false && strpos($rewardsSet2c3, "'affiliate_referral_volume' => 'volume'") !== false && strpos($rewardsSet2c3, "'affiliate_referral_time' => 'time'") !== false && strpos($rewardsSet2c3, 'mb_strlen($text) > 300') !== false && strpos($rewardsSet2c3, 'mb_strlen($text) > 1024') !== false && strpos($rewardsSet2c3, "UPDATE affiliates SET id_media = :value") !== false && strpos($rewardsSet2c3, "UPDATE affiliates SET description = :value") !== false);
+check('2C3 rewards set: locks both rows before write, 404 on missing, JSON preserve + fixed updates, transaction, cache, audit, snapshot', $rewardsSet2c3 !== '' && strpos($rewardsSet2c3, 'SELECT scorestatus, Lotteryagent, Lottery_prize, statusfirstwheel, wheelagent, Dice, wheelـluck_price, affiliatespercentage, referral_rewards FROM setting LIMIT 1 FOR UPDATE') !== false && strpos($rewardsSet2c3, 'SELECT status_commission, porsant_one_buy, Discount, price_Discount, id_media, description FROM affiliates LIMIT 1 FOR UPDATE') !== false && strpos($rewardsSet2c3, 'if (!is_array($settingRow) || !is_array($affiliateRow))') !== false && strpos($rewardsSet2c3, 'beginTransaction()') !== false && strpos($rewardsSet2c3, 'commit()') !== false && strpos($rewardsSet2c3, 'rollBack()') !== false && strpos($rewardsSet2c3, 'UPDATE setting SET Lottery_prize = :value') !== false && strpos($rewardsSet2c3, 'UPDATE setting SET referral_rewards = :value') !== false && strpos($rewardsSet2c3, "UPDATE {\$def['table']} SET {\$def['column']} = :value") !== false && strpos($rewardsSet2c3, "\$decoded[\$member] = \$amount;") !== false && strpos($rewardsSet2c3, "clearSelectCache('setting')") !== false && strpos($rewardsSet2c3, "clearSelectCache('affiliates')") !== false && strpos($rewardsSet2c3, "['key' => \$key, 'value' => \$logValue, 'actor_id' => \$actorId]") !== false && strpos($rewardsSet2c3, "'admin_rewards_settings_set'") !== false && strpos($rewardsSet2c3, 'mini_admin_rewards_settings_read($pdo)') !== false && strpos($rewardsSet2c3, 'SELECT *') === false && strpos($rewardsSet2c3, 'information_schema') === false && strpos($rewardsSet2c3, 'update("') === false && strpos($rewardsSet2c3, "\$data['column']") === false && strpos($rewardsSet2c3, "\$data['user_id']") === false);
+
+// --- Phase 2C3 Task 6: frontend types + read hooks ---
+$adminTypes2c3 = src($root . '/app-src/src/lib/types.ts');
+foreach ([['AdminTestLimits', 'interface'], ['AdminChangeLocationLimits', 'interface'], ['AdminUserTestLimitResult', 'interface'], ['AdminLocationResetResult', 'interface'], ['AdminRewardsSettingKey', 'type'], ['AdminRewardsSettings', 'interface']] as $typeSpec2c3) {
+    check("2C3 types: {$typeSpec2c3[0]}", strpos($adminTypes2c3, "export {$typeSpec2c3[1]} {$typeSpec2c3[0]}") !== false);
+}
+check('2C3 types: AdminUserDetail adds limit_usertest and rewards DTO has exact 20 keys', $adminTypes2c3 !== '' && strpos($adminTypes2c3, 'limit_usertest: number') !== false && strpos($adminTypes2c3, 'default_limit: number') !== false && strpos($adminTypes2c3, 'free: number') !== false && strpos($adminTypes2c3, 'all: number') !== false && strpos($adminTypes2c3, 'lottery_enabled: boolean') !== false && strpos($adminTypes2c3, 'affiliate_banner_media: string') !== false && strpos($adminTypes2c3, 'affiliate_banner_text: string') !== false && strpos($adminTypes2c3, 'cardpayment: boolean') !== false);
+$adminQueries2c3 = src($root . '/app-src/src/lib/queries.ts');
+$adminHook2c3 = static function (string $source, string $fn): string {
+    $start = strpos($source, 'export function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $next = strpos($source, "\nexport function ", $start + 1);
+    return $next === false ? substr($source, $start) : substr($source, $start, $next - $start);
+};
+$hookSpecs2c3 = ['useAdminTestLimits' => ['admin_test_limits_get', 'AdminTestLimits'], 'useAdminChangeLocationLimits' => ['admin_change_location_limits_get', 'AdminChangeLocationLimits'], 'useAdminRewardsSettings' => ['admin_rewards_settings_get', 'AdminRewardsSettings']];
+foreach ($hookSpecs2c3 as $hookFn2c3 => [$hookAction2c3, $hookType2c3]) {
+    $hookSrc2c3 = $adminHook2c3($adminQueries2c3, $hookFn2c3);
+    check("2C3 queries: {$hookFn2c3} GET payload + staleTime/retry", $hookSrc2c3 !== '' && strpos($hookSrc2c3, "'{$hookAction2c3}'") !== false && strpos($hookSrc2c3, "{ method: 'GET' }") !== false && strpos($hookSrc2c3, 'staleTime: 30_000') !== false && strpos($hookSrc2c3, 'retry: false') !== false && strpos($hookSrc2c3, '{}') !== false && strpos($hookSrc2c3, $hookType2c3) !== false);
+}
+foreach (['adminTestLimits', 'adminChangeLocationLimits', 'adminRewardsSettings'] as $keyName2c3) {
+    check("2C3 queries: {$keyName2c3} key is admin-namespaced", preg_match('/' . $keyName2c3 . ':\s*\(\)\s*=>\s*\[\'admin\',/', $adminQueries2c3) === 1);
+}
+
+// --- Phase 2C3 Task 7: admin-actions.ts limits/rewards mutations ---
+$adminActions2c3 = src($root . '/app-src/src/lib/admin-actions.ts');
+foreach (['adminTestLimitsSet', 'adminUserTestLimit', 'adminChangeLocationLimitsSet', 'adminUserLocationLimitReset', 'adminRewardsSettingsSet'] as $fn2c3) {
+    check("2C3 admin-actions: {$fn2c3}", strpos($adminActions2c3, "export async function {$fn2c3}(") !== false);
+}
+foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'] as $actionLiteral2c3) {
+    check("2C3 admin-actions: literal {$actionLiteral2c3} once", substr_count($adminActions2c3, "'{$actionLiteral2c3}'") === 1);
+}
+check('2C3 admin-actions: keyed mutations resolve idempotency and limits/reward guards enforce bounds', $adminActions2c3 !== '' && substr_count($adminActions2c3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 35 && strpos($adminActions2c3, 'REWARD_SETTING_KEYS') !== false && strpos($adminActions2c3, "'lottery_enabled'") !== false && strpos($adminActions2c3, "'affiliate_banner_text'") !== false && strpos($adminActions2c3, 'requireSettingInt') !== false && strpos($adminActions2c3, 'MAX_SETTING_INT') !== false && strpos($adminActions2c3, 'clean.length >') !== false && strpos($adminActions2c3, '300') !== false && strpos($adminActions2c3, '1024') !== false && strpos($adminActions2c3, 'crypto.randomUUID') === false);
+
+// --- Phase 2C3 Task 8: limits settings admin screen + i18n ---
+$limitComponentSrc2c3 = src($root . '/app-src/src/components/admin/admin-limit-settings.tsx');
+check('2C3 limit component: exists with root testid and uses hooks/mutations', $limitComponentSrc2c3 !== '' && strpos($limitComponentSrc2c3, 'data-testid="admin-limit-settings"') !== false && strpos($limitComponentSrc2c3, 'useAdminTestLimits(true)') !== false && strpos($limitComponentSrc2c3, 'useAdminChangeLocationLimits(true)') !== false && strpos($limitComponentSrc2c3, 'adminTestLimitsSet(') !== false && strpos($limitComponentSrc2c3, 'adminChangeLocationLimitsSet(') !== false && strpos($limitComponentSrc2c3, 'adminUserLocationLimitReset(') !== false && strpos($limitComponentSrc2c3, 'useMutation(') !== false && strpos($limitComponentSrc2c3, 'ConfirmSheet') !== false);
+check('2C3 limit component: persistent attempt keys only, never raw key minting', $limitComponentSrc2c3 !== '' && strpos($limitComponentSrc2c3, 'persistentIdempotencyKey(') !== false && strpos($limitComponentSrc2c3, 'clearIdempotencyKey(') !== false && strpos($limitComponentSrc2c3, 'newIdempotencyKey') === false && strpos($limitComponentSrc2c3, 'crypto.randomUUID') === false);
+check('2C3 limit component: exact controls/testids for default/free/all/reset', $limitComponentSrc2c3 !== '' && strpos($limitComponentSrc2c3, 'id="admin-test-default-limit"') !== false && strpos($limitComponentSrc2c3, 'data-testid="admin-test-default-save"') !== false && strpos($limitComponentSrc2c3, 'id="admin-change-location-free"') !== false && strpos($limitComponentSrc2c3, 'data-testid="admin-change-location-free-save"') !== false && strpos($limitComponentSrc2c3, 'id="admin-change-location-all"') !== false && strpos($limitComponentSrc2c3, 'data-testid="admin-change-location-all-save"') !== false && strpos($limitComponentSrc2c3, 'data-testid="admin-change-location-reset"') !== false);
+$adminScreen2c3 = src($root . '/app-src/src/screens/admin.tsx');
+check('2C3 admin screen: Settings tab composes AdminLimitSettings', $adminScreen2c3 !== '' && strpos($adminScreen2c3, "import { AdminLimitSettings } from '../components/admin/admin-limit-settings'") !== false && strpos($adminScreen2c3, '<AdminCardSettings') !== false && strpos($adminScreen2c3, '<AdminLimitSettings') !== false);
+$i18nSrc2c3 = src($root . '/app-src/src/lib/i18n.tsx');
+$i18nRequired2c3 = ['admin.limitSettingsTitle', 'admin.testLimitTitle', 'admin.testLimitDesc', 'admin.testLimitValue', 'admin.testLimitConfirmTitle', 'admin.changeLocationLimitsTitle', 'admin.changeLocationFree', 'admin.changeLocationAll', 'admin.locationResetButton', 'admin.locationResetTitle', 'admin.locationResetDesc'];
+foreach ($i18nRequired2c3 as $i18nKey2c3) {
+    check("2C3 limits i18n {$i18nKey2c3} fa+en", substr_count($i18nSrc2c3, "'{$i18nKey2c3}'") === 2);
+}
+$usedLimitKeys2c3 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $limitComponentSrc2c3, $usedLimitMatches2c3)) { $usedLimitKeys2c3 = array_values(array_unique($usedLimitMatches2c3[1])); }
+$missingLimitKeys2c3 = [];
+foreach ($usedLimitKeys2c3 as $usedLimitKey2c3) { if (substr_count($i18nSrc2c3, "'{$usedLimitKey2c3}'") !== 2) { $missingLimitKeys2c3[] = $usedLimitKey2c3; } }
+check('2C3 limits i18n: every admin.* key referenced by limit UI exists in fa and en', $usedLimitKeys2c3 !== [] && $missingLimitKeys2c3 === []);
+
+// --- Phase 2C3 Task 9: rewards settings admin screen + i18n ---
+$rewardsComponentSrc2c3 = src($root . '/app-src/src/components/admin/admin-rewards-settings.tsx');
+check('2C3 rewards component: exists, hook + mutation usage, root testid', $rewardsComponentSrc2c3 !== '' && strpos($rewardsComponentSrc2c3, 'data-testid="admin-rewards-settings"') !== false && strpos($rewardsComponentSrc2c3, 'useAdminRewardsSettings(true)') !== false && strpos($rewardsComponentSrc2c3, 'adminRewardsSettingsSet(') !== false && strpos($rewardsComponentSrc2c3, 'useMutation(') !== false);
+check('2C3 rewards component: all 20 keys wired to generic toggle/number/text controls', $rewardsComponentSrc2c3 !== '' && strpos($rewardsComponentSrc2c3, 'data-testid={`admin-rewards-toggle-${itemKey}`}') !== false && strpos($rewardsComponentSrc2c3, 'id={`admin-rewards-${itemKey}`}') !== false && strpos($rewardsComponentSrc2c3, 'data-testid={`admin-rewards-save-${itemKey}`}') !== false && strpos($rewardsComponentSrc2c3, "'lottery_enabled'") !== false && strpos($rewardsComponentSrc2c3, "'affiliate_banner_text'") !== false && strpos($rewardsComponentSrc2c3, 'ConfirmSheet') === false && strpos($rewardsComponentSrc2c3, 'newIdempotencyKey') === false && strpos($rewardsComponentSrc2c3, 'crypto.randomUUID') === false);
+$adminScreen2c3b = src($root . '/app-src/src/screens/admin.tsx');
+check('2C3 admin screen: Settings tab composes AdminRewardsSettings', $adminScreen2c3b !== '' && strpos($adminScreen2c3b, "import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings'") !== false && strpos($adminScreen2c3b, '<AdminLimitSettings') !== false && strpos($adminScreen2c3b, '<AdminRewardsSettings') !== false);
+$i18nSrc2c3b = src($root . '/app-src/src/lib/i18n.tsx');
+$rewardsKeysUi2c3 = ['lottery_enabled', 'lottery_agent_enabled', 'lottery_prize_one', 'lottery_prize_two', 'lottery_prize_three', 'wheel_first_purchase_enabled', 'wheel_agent_enabled', 'wheel_dice_enabled', 'wheel_prize', 'affiliate_commission_enabled', 'affiliate_first_buy_enabled', 'affiliate_start_gift_enabled', 'affiliate_commission_percent', 'affiliate_start_gift_amount', 'affiliate_referral_enabled', 'affiliate_referral_threshold', 'affiliate_referral_volume', 'affiliate_referral_time', 'affiliate_banner_media', 'affiliate_banner_text'];
+$rewardsI18n2c3 = array_merge(['admin.rewardsSettingsTitle', 'admin.rewardsLotteryTitle', 'admin.rewardsWheelTitle', 'admin.rewardsAffiliateTitle'], array_map(static fn (string $key): string => 'admin.rewards.' . $key, $rewardsKeysUi2c3));
+foreach ($rewardsI18n2c3 as $i18nKey2c3b) {
+    check("2C3 rewards i18n {$i18nKey2c3b} fa+en", substr_count($i18nSrc2c3b, "'{$i18nKey2c3b}'") === 2);
+}
+$usedRewardsKeys2c3 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $rewardsComponentSrc2c3, $usedRewardsMatches2c3)) { $usedRewardsKeys2c3 = array_values(array_unique($usedRewardsMatches2c3[1])); }
+$missingRewardsKeys2c3 = [];
+foreach ($usedRewardsKeys2c3 as $usedRewardsKey2c3) { if (substr_count($i18nSrc2c3b, "'{$usedRewardsKey2c3}'") !== 2) { $missingRewardsKeys2c3[] = $usedRewardsKey2c3; } }
+check('2C3 rewards i18n: every admin.* key referenced by rewards UI exists in fa and en', $usedRewardsKeys2c3 !== [] && $missingRewardsKeys2c3 === []);
+
+// --- Phase 2C3 Task 10: user detail test-limit form + i18n ---
+$adminUserDetail2c3 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+check('2C3 user detail: limit_usertest status, testLimit form/mutation, keyed attempt, action button', $adminUserDetail2c3 !== '' && strpos($adminUserDetail2c3, 'adminUserTestLimit') !== false && strpos($adminUserDetail2c3, 'detail.data.limit_usertest') !== false && strpos($adminUserDetail2c3, "'testLimit'") !== false && strpos($adminUserDetail2c3, "testLimit: 'user-test-limit'") !== false && strpos($adminUserDetail2c3, "keys.attemptKey('user-test-limit'") !== false && strpos($adminUserDetail2c3, "finishSuccess('user-test-limit'") !== false && strpos($adminUserDetail2c3, 'data-testid="admin-user-test-limit"') !== false && strpos($adminUserDetail2c3, 'id="admin-user-test-limit-input"') !== false && strpos($adminUserDetail2c3, "t('admin.testAccountLimit')") !== false && strpos($adminUserDetail2c3, 'ConfirmSheet') !== false);
+$i18nSrc2c3c = src($root . '/app-src/src/lib/i18n.tsx');
+check('2C3 user-detail i18n admin.testAccountLimit fa+en', substr_count($i18nSrc2c3c, "'admin.testAccountLimit'") === 2);
+$usedUserDetailKeys2c3 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminUserDetail2c3, $usedUserDetailMatches2c3)) { $usedUserDetailKeys2c3 = array_values(array_unique($usedUserDetailMatches2c3[1])); }
+$missingUserDetailKeys2c3 = [];
+foreach ($usedUserDetailKeys2c3 as $usedUserDetailKey2c3) { if (substr_count($i18nSrc2c3c, "'{$usedUserDetailKey2c3}'") !== 2) { $missingUserDetailKeys2c3[] = $usedUserDetailKey2c3; } }
+check('2C3 user-detail i18n: every admin.* key referenced by user detail exists in fa and en', $usedUserDetailKeys2c3 !== [] && $missingUserDetailKeys2c3 === []);
+
+// --- Phase 2C3 Task 12: cross-cutting regression sweep ---
+$phase2c3Handlers = [
+    'admin_test_limits_get' => ['mini_admin_test_limits_get', 'GET'],
+    'admin_test_limits_set' => ['mini_admin_test_limits_set', 'POST'],
+    'admin_user_test_limit' => ['mini_admin_user_test_limit', 'POST'],
+    'admin_change_location_limits_get' => ['mini_admin_change_location_limits_get', 'GET'],
+    'admin_change_location_limits_set' => ['mini_admin_change_location_limits_set', 'POST'],
+    'admin_user_location_limit_reset' => ['mini_admin_user_location_limit_reset', 'POST'],
+    'admin_rewards_settings_get' => ['mini_admin_rewards_settings_get', 'GET'],
+    'admin_rewards_settings_set' => ['mini_admin_rewards_settings_set', 'POST'],
+];
+$phase2c3Public = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2c3Dispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2c3Handlers as $phase2c3Action => [$phase2c3Fn, $phase2c3Method]) {
+    $phase2c3Slice = fnSlice($miniapp, $phase2c3Fn);
+    check("2C3 sweep: {$phase2c3Action} dispatched once", substr_count($phase2c3Dispatch, "'{$phase2c3Action}' =>") === 1);
+    check("2C3 sweep: {$phase2c3Action} not public", strpos($phase2c3Public, $phase2c3Action) === false);
+    check("2C3 sweep: {$phase2c3Action} method-first {$phase2c3Method}", $phase2c3Slice !== '' && strpos($phase2c3Slice, "if (\$method !== '{$phase2c3Method}')") !== false && strpos($phase2c3Slice, "if (\$method !== '{$phase2c3Method}')") < strpos($phase2c3Slice, 'mini_admin_context()'));
+    check("2C3 sweep: {$phase2c3Action} 403 not_admin then 402 fresh blocked", $phase2c3Slice !== '' && strpos($phase2c3Slice, "'msg' => 'not_admin'") !== false && strpos($phase2c3Slice, "\$ctx['user']['User_Status']") !== false && strpos($phase2c3Slice, 'http_response_code(402)') !== false);
+    check("2C3 sweep: {$phase2c3Action} never reads client-supplied user_id", $phase2c3Slice !== '' && strpos($phase2c3Slice, "\$data['user_id']") === false);
+}
+foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_user_location_limit_reset'] as $phase2c3KeyedAction) {
+    $phase2c3KeyedSlice = fnSlice($miniapp, $phase2c3Handlers[$phase2c3KeyedAction][0]);
+    $phase2c3KeyPos = strpos($phase2c3KeyedSlice, 'idempotency_key_required');
+    $phase2c3ClaimPos = strpos($phase2c3KeyedSlice, 'mini_idempotency_claim');
+    check("2C3 sweep: {$phase2c3KeyedAction} keyed 422-before-claim, single store, store-before-echo", $phase2c3KeyedSlice !== '' && strpos($phase2c3KeyedSlice, 'mini_idempotency_key($data)') !== false && $phase2c3KeyPos !== false && $phase2c3ClaimPos !== false && $phase2c3KeyPos < $phase2c3ClaimPos && substr_count($phase2c3KeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2c3KeyedSlice) && strpos($phase2c3KeyedSlice, "mini_idempotency_claim(\$pdo, \$actorId, '{$phase2c3KeyedAction}', \$idemKey)") !== false);
+}
+foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'] as $phase2c3ActorAction) {
+    $phase2c3ActorSlice = fnSlice($miniapp, $phase2c3Handlers[$phase2c3ActorAction][0]);
+    check("2C3 sweep: {$phase2c3ActorAction} actor id from fresh context only", $phase2c3ActorSlice !== '' && strpos($phase2c3ActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+}
+$phase2c3Region = between($miniapp, 'function mini_admin_test_limits_dto', 'match ($action)');
+check('2C3 sweep: no legacy update() writer in Phase 2C3 handlers', $phase2c3Region !== '' && strpos($phase2c3Region, 'update("') === false && strpos($phase2c3Region, "update('") === false);
+check('2C3 sweep: no SELECT * in Phase 2C3 handlers', $phase2c3Region !== '' && strpos($phase2c3Region, 'SELECT *') === false);
+check('2C3 sweep: no generic settings/deposit writers or column discovery', $phase2c3Region !== '' && strpos($phase2c3Region, 'information_schema') === false && strpos($phase2c3Region, 'setShopSettingValue(') === false && strpos($phase2c3Region, 'admin_deposit_group_save(') === false);
+check('2C3 sweep: no credential columns referenced in Phase 2C3 handlers', $phase2c3Region !== '' && strpos($phase2c3Region, 'webhook_secret') === false && strpos($phase2c3Region, 'oidc_client_secret') === false && strpos($phase2c3Region, 'oidc_client_id') === false && strpos($phase2c3Region, 'password_panel') === false && strpos($phase2c3Region, 'url_panel') === false && strpos($phase2c3Region, 'bot_token') === false && strpos($phase2c3Region, 'walletaddress') === false);
+foreach (['mini_admin_test_limits_dto', 'mini_admin_change_location_limits_dto', 'mini_admin_rewards_settings_dto', 'mini_admin_user_detail_dto'] as $phase2c3DtoFn) {
+    $phase2c3Dto = fnSlice($miniapp, $phase2c3DtoFn);
+    check("2C3 sweep: {$phase2c3DtoFn} hides secrets", $phase2c3Dto !== '' && strpos($phase2c3Dto, 'password') === false && strpos($phase2c3Dto, 'secret') === false && strpos($phase2c3Dto, 'token') === false && strpos($phase2c3Dto, 'url_panel') === false && strpos($phase2c3Dto, 'SELECT *') === false);
+}
+$phase2c3SettingSchema = src($root . '/db/tables/setting.php');
+$phase2c3AffiliateSchema = src($root . '/db/tables/affiliates.php');
+$phase2c3UserSchema = src($root . '/db/tables/user.php');
+foreach (['limit_usertest_all', 'limitnumber', 'scorestatus', 'Lottery_prize', 'Lotteryagent', 'statusfirstwheel', 'wheelagent', 'Dice', 'wheelـluck_price', 'affiliatespercentage', 'referral_rewards'] as $phase2c3SettingColumn) {
+    check("2C3 sweep: setting schema contains {$phase2c3SettingColumn}", strpos($phase2c3SettingSchema, $phase2c3SettingColumn) !== false);
+}
+foreach (['status_commission', 'porsant_one_buy', 'Discount', 'price_Discount', 'id_media', 'description'] as $phase2c3AffiliateColumn) {
+    check("2C3 sweep: affiliates schema contains {$phase2c3AffiliateColumn}", strpos($phase2c3AffiliateSchema, $phase2c3AffiliateColumn) !== false);
+}
+check('2C3 sweep: user schema contains limit_usertest and limitchangeloc', strpos($phase2c3UserSchema, 'limit_usertest') !== false && strpos($phase2c3UserSchema, 'limitchangeloc') !== false);
+$browserSrc2c3 = src($root . '/tests/browser_mode_regression.php');
+$authedLine2c3 = between($browserSrc2c3, '$authedActions = [', '];');
+foreach (['admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get'] as $phase2c3BrowserGet) {
+    check("2C3 browser authed: {$phase2c3BrowserGet}", strpos($authedLine2c3, "'{$phase2c3BrowserGet}'") !== false);
+}
+check('2C3 browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2c3, 'all 81 authed actions') !== false && strpos($browserSrc2c3, 'all 88 actions') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

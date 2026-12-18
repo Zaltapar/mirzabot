@@ -3958,6 +3958,7 @@ function mini_admin_user_detail_dto(array $row): array
     $dto = mini_admin_user_summary($row);
     $dto['affiliatescount'] = (int) ($row['affiliatescount'] ?? 0);
     $dto['limitchangeloc'] = (int) ($row['limitchangeloc'] ?? 0);
+    $dto['limit_usertest'] = (int) ($row['limit_usertest'] ?? 0);
     $dto['hide_panel'] = null;
     $dto['cardpayment'] = (string) ($row['cardpayment'] ?? '0') === '1';
     return $dto;
@@ -4104,7 +4105,7 @@ function mini_admin_user_detail(array $data, string $method): void
         return;
     }
 
-    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, cardpayment FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, limit_usertest, cardpayment FROM user WHERE id = :target_user_id LIMIT 1');
     $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
     $stmt->execute();
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -12746,6 +12747,652 @@ function mini_admin_user_card_visibility_batch(array $data, string $method): voi
     echo $responseJson;
 }
 
+function mini_admin_test_limits_dto(array $row): array
+{
+    $defaultLimit = normalize_non_negative_amount($row['limit_usertest_all'] ?? '');
+    if ($defaultLimit === null) {
+        $defaultLimit = 0;
+    }
+    if ($defaultLimit > 2147483647) {
+        $defaultLimit = 2147483647;
+    }
+    return ['default_limit' => $defaultLimit];
+}
+
+function mini_admin_test_limits_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT limit_usertest_all FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $snapshot = mini_admin_test_limits_dto($row);
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_test_limits_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_test_limits_set', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $key = trim(mini_scalar_str($data, 'key'));
+    if ($key !== 'default_limit') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $value = normalize_non_negative_amount($data['value'] ?? null);
+    if ($value === null || $value > 2147483647) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT limit_usertest_all FROM setting LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        if ($stmt->fetchColumn() === false) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('UPDATE user SET limit_usertest = :value');
+        $stmt->bindValue(':value', (string) $value, PDO::PARAM_STR);
+        $stmt->execute();
+        $stmt = $pdo->prepare('UPDATE setting SET limit_usertest_all = :value');
+        $stmt->bindValue(':value', (string) $value, PDO::PARAM_STR);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_test_limits_set: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('setting');
+    clearSelectCache('user');
+    logApiRequest($headers, ['value' => $value, 'actor_id' => $actorId], 'admin_test_limits_set');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_test_limits_dto(['limit_usertest_all' => (string) $value])]);
+    mini_idempotency_store($pdo, $actorId, 'admin_test_limits_set', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+function mini_admin_user_test_limit(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_test_limit', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $limit = normalize_non_negative_amount($data['limit'] ?? null);
+    if ($limit === null || $limit > 2147483647) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('UPDATE user SET limit_usertest = :limit WHERE id = :target_user_id');
+    $stmt->bindValue(':limit', (string) $limit, PDO::PARAM_STR);
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        if ($checkStmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+    }
+    clearSelectCache('user');
+    logApiRequest($headers, ['target_user_id' => $targetId, 'limit' => $limit, 'actor_id' => $actorId], 'admin_user_test_limit');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['limit' => $limit]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_test_limit', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+function mini_admin_change_location_limits_dto(array $row): array
+{
+    $decoded = json_decode((string) ($row['limitnumber'] ?? ''), true);
+    if (!is_array($decoded)) {
+        $decoded = [];
+    }
+    $free = normalize_non_negative_amount($decoded['free'] ?? null);
+    $all = normalize_non_negative_amount($decoded['all'] ?? null);
+    if ($free === null) {
+        $free = 100;
+    }
+    if ($all === null) {
+        $all = 100;
+    }
+    if ($free > 2147483647) {
+        $free = 2147483647;
+    }
+    if ($all > 2147483647) {
+        $all = 2147483647;
+    }
+    return ['free' => $free, 'all' => $all];
+}
+
+function mini_admin_change_location_limits_read(PDO $pdo): ?array
+{
+    $stmt = $pdo->prepare('SELECT limitnumber FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? mini_admin_change_location_limits_dto($row) : null;
+}
+
+function mini_admin_change_location_limits_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $snapshot = mini_admin_change_location_limits_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_change_location_limits_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $key = trim(mini_scalar_str($data, 'key'));
+    if (!in_array($key, ['free', 'all'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $value = normalize_non_negative_amount($data['value'] ?? null);
+    if ($value === null || $value > 2147483647) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT limitnumber FROM setting LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $decoded = json_decode((string) ($row['limitnumber'] ?? ''), true);
+        if (!is_array($decoded)) {
+            $decoded = [];
+        }
+        $decoded[$key] = $value;
+        $stmt = $pdo->prepare('UPDATE setting SET limitnumber = :value');
+        $stmt->bindValue(':value', json_encode($decoded), PDO::PARAM_STR);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_change_location_limits_set: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('setting');
+    logApiRequest($headers, ['key' => $key, 'value' => $value, 'actor_id' => $actorId], 'admin_change_location_limits_set');
+    $snapshot = mini_admin_change_location_limits_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_user_location_limit_reset(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_location_limit_reset', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare("UPDATE user SET limitchangeloc = '0'");
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_user_location_limit_reset: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('user');
+    logApiRequest($headers, ['actor_id' => $actorId], 'admin_user_location_limit_reset');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['reset' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_location_limit_reset', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+function mini_admin_rewards_int($value): int
+{
+    $amount = normalize_non_negative_amount($value);
+    if ($amount === null) {
+        $amount = 0;
+    }
+    if ($amount > 2147483647) {
+        $amount = 2147483647;
+    }
+    return $amount;
+}
+
+function mini_admin_rewards_settings_dto(array $settingRow, array $affiliateRow): array
+{
+    $lotteryPrizes = json_decode((string) ($settingRow['Lottery_prize'] ?? ''), true);
+    if (!is_array($lotteryPrizes)) {
+        $lotteryPrizes = [];
+    }
+    $referral = json_decode((string) ($settingRow['referral_rewards'] ?? ''), true);
+    if (!is_array($referral)) {
+        $referral = [];
+    }
+    return [
+        'lottery_enabled' => (string) ($settingRow['scorestatus'] ?? '0') === '1',
+        'lottery_agent_enabled' => (string) ($settingRow['Lotteryagent'] ?? '0') === '1',
+        'lottery_prize_one' => mini_admin_rewards_int($lotteryPrizes['one'] ?? 0),
+        'lottery_prize_two' => mini_admin_rewards_int($lotteryPrizes['tow'] ?? 0),
+        'lottery_prize_three' => mini_admin_rewards_int($lotteryPrizes['theree'] ?? 0),
+        'wheel_first_purchase_enabled' => (string) ($settingRow['statusfirstwheel'] ?? '0') === '1',
+        'wheel_agent_enabled' => (string) ($settingRow['wheelagent'] ?? '0') === '1',
+        'wheel_dice_enabled' => (string) ($settingRow['Dice'] ?? '0') === '1',
+        'wheel_prize' => mini_admin_rewards_int($settingRow['wheelـluck_price'] ?? '0'),
+        'affiliate_commission_enabled' => (string) ($affiliateRow['status_commission'] ?? '') === 'oncommission',
+        'affiliate_first_buy_enabled' => (string) ($affiliateRow['porsant_one_buy'] ?? '') === 'on_buy_porsant',
+        'affiliate_start_gift_enabled' => (string) ($affiliateRow['Discount'] ?? '') === 'onDiscountaffiliates',
+        'affiliate_commission_percent' => mini_admin_rewards_int($settingRow['affiliatespercentage'] ?? '0'),
+        'affiliate_start_gift_amount' => mini_admin_rewards_int($affiliateRow['price_Discount'] ?? '0'),
+        'affiliate_referral_enabled' => (string) ($referral['status'] ?? 'off') === 'on',
+        'affiliate_referral_threshold' => mini_admin_rewards_int($referral['threshold'] ?? 0),
+        'affiliate_referral_volume' => mini_admin_rewards_int($referral['volume'] ?? 0),
+        'affiliate_referral_time' => mini_admin_rewards_int($referral['time'] ?? 0),
+        'affiliate_banner_media' => (string) ($affiliateRow['id_media'] ?? ''),
+        'affiliate_banner_text' => (string) ($affiliateRow['description'] ?? ''),
+    ];
+}
+
+function mini_admin_rewards_settings_read(PDO $pdo): ?array
+{
+    $stmt = $pdo->prepare('SELECT scorestatus, Lotteryagent, Lottery_prize, statusfirstwheel, wheelagent, Dice, wheelـluck_price, affiliatespercentage, referral_rewards FROM setting LIMIT 1');
+    $stmt->execute();
+    $settingRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt = $pdo->prepare('SELECT status_commission, porsant_one_buy, Discount, price_Discount, id_media, description FROM affiliates LIMIT 1');
+    $stmt->execute();
+    $affiliateRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($settingRow) || !is_array($affiliateRow)) { return null; }
+    return mini_admin_rewards_settings_dto($settingRow, $affiliateRow);
+}
+
+function mini_admin_rewards_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $snapshot = mini_admin_rewards_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_rewards_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $key = trim(mini_scalar_str($data, 'key'));
+
+    $allowedKeys = ['lottery_enabled', 'lottery_agent_enabled', 'lottery_prize_one', 'lottery_prize_two', 'lottery_prize_three', 'wheel_first_purchase_enabled', 'wheel_agent_enabled', 'wheel_dice_enabled', 'wheel_prize', 'affiliate_commission_enabled', 'affiliate_first_buy_enabled', 'affiliate_start_gift_enabled', 'affiliate_commission_percent', 'affiliate_start_gift_amount', 'affiliate_referral_enabled', 'affiliate_referral_threshold', 'affiliate_referral_volume', 'affiliate_referral_time', 'affiliate_banner_media', 'affiliate_banner_text'];
+    $boolMap = [
+        'lottery_enabled' => ['table' => 'setting', 'column' => 'scorestatus', 'on' => '1', 'off' => '0'],
+        'lottery_agent_enabled' => ['table' => 'setting', 'column' => 'Lotteryagent', 'on' => '1', 'off' => '0'],
+        'wheel_first_purchase_enabled' => ['table' => 'setting', 'column' => 'statusfirstwheel', 'on' => '1', 'off' => '0'],
+        'wheel_agent_enabled' => ['table' => 'setting', 'column' => 'wheelagent', 'on' => '1', 'off' => '0'],
+        'wheel_dice_enabled' => ['table' => 'setting', 'column' => 'Dice', 'on' => '1', 'off' => '0'],
+        'affiliate_commission_enabled' => ['table' => 'affiliates', 'column' => 'status_commission', 'on' => 'oncommission', 'off' => 'offcommission'],
+        'affiliate_first_buy_enabled' => ['table' => 'affiliates', 'column' => 'porsant_one_buy', 'on' => 'on_buy_porsant', 'off' => 'off_buy_porsant'],
+        'affiliate_start_gift_enabled' => ['table' => 'affiliates', 'column' => 'Discount', 'on' => 'onDiscountaffiliates', 'off' => 'offDiscountaffiliates'],
+    ];
+    $scalarMap = [
+        'wheel_prize' => ['table' => 'setting', 'column' => 'wheelـluck_price', 'max' => 2147483647],
+        'affiliate_commission_percent' => ['table' => 'setting', 'column' => 'affiliatespercentage', 'max' => 100],
+        'affiliate_start_gift_amount' => ['table' => 'affiliates', 'column' => 'price_Discount', 'max' => 2147483647],
+    ];
+    $prizeKeys = ['lottery_prize_one' => 'one', 'lottery_prize_two' => 'tow', 'lottery_prize_three' => 'theree'];
+    $referralIntKeys = ['affiliate_referral_threshold' => 'threshold', 'affiliate_referral_volume' => 'volume', 'affiliate_referral_time' => 'time'];
+
+    if (!in_array($key, $allowedKeys, true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $enabled = null;
+    $logValue = null;
+    if (isset($boolMap[$key]) || $key === 'affiliate_referral_enabled') {
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $enabledRaw = $data['value'];
+        if (is_string($enabledRaw) && trim($enabledRaw) === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $enabled = filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($enabled === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $logValue = $enabled;
+    } elseif (isset($scalarMap[$key]) || isset($prizeKeys[$key]) || isset($referralIntKeys[$key])) {
+        $amount = normalize_non_negative_amount($data['value'] ?? null);
+        $max = isset($scalarMap[$key]) ? $scalarMap[$key]['max'] : (int) (in_array($key, ['affiliate_commission_percent'], true) ? 100 : 2147483647);
+        if ($amount === null || $amount > $max) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $logValue = $amount;
+    } else {
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $text = trim((string) $data['value']);
+        if ($key === 'affiliate_banner_media') {
+            if (mb_strlen($text) > 300) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        } else {
+            if (mb_strlen($text) > 1024) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $logValue = $text;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT scorestatus, Lotteryagent, Lottery_prize, statusfirstwheel, wheelagent, Dice, wheelـluck_price, affiliatespercentage, referral_rewards FROM setting LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        $settingRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        $stmt = $pdo->prepare('SELECT status_commission, porsant_one_buy, Discount, price_Discount, id_media, description FROM affiliates LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        $affiliateRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($settingRow) || !is_array($affiliateRow)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if (isset($boolMap[$key])) {
+            $def = $boolMap[$key];
+            $stored = $enabled ? $def['on'] : $def['off'];
+            $stmt = $pdo->prepare("UPDATE {$def['table']} SET {$def['column']} = :value");
+            $stmt->bindValue(':value', $stored, PDO::PARAM_STR);
+            $stmt->execute();
+        } elseif (isset($scalarMap[$key])) {
+            $def = $scalarMap[$key];
+            $stmt = $pdo->prepare("UPDATE {$def['table']} SET {$def['column']} = :value");
+            $stmt->bindValue(':value', (string) $amount, PDO::PARAM_STR);
+            $stmt->execute();
+        } elseif (isset($prizeKeys[$key]) || isset($referralIntKeys[$key]) || $key === 'affiliate_referral_enabled') {
+            $isReferral = $key === 'affiliate_referral_enabled' || isset($referralIntKeys[$key]);
+            $lockedColumn = $isReferral ? 'referral_rewards' : 'Lottery_prize';
+            $decoded = json_decode((string) ($settingRow[$lockedColumn] ?? ''), true);
+            if (!is_array($decoded)) {
+                $decoded = [];
+            }
+            $member = $prizeKeys[$key] ?? $referralIntKeys[$key] ?? 'status';
+            $amount = $key === 'affiliate_referral_enabled' ? ($enabled ? 'on' : 'off') : $logValue;
+            $decoded[$member] = $amount;
+            $stmt = $pdo->prepare($isReferral ? 'UPDATE setting SET referral_rewards = :value' : 'UPDATE setting SET Lottery_prize = :value');
+            $stmt->bindValue(':value', json_encode($decoded), PDO::PARAM_STR);
+            $stmt->execute();
+        } else {
+            $stmt = $pdo->prepare($key === 'affiliate_banner_media' ? 'UPDATE affiliates SET id_media = :value' : 'UPDATE affiliates SET description = :value');
+            $stmt->bindValue(':value', $logValue, PDO::PARAM_STR);
+            $stmt->execute();
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_rewards_settings_set: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('setting');
+    clearSelectCache('affiliates');
+    logApiRequest($headers, ['key' => $key, 'value' => $logValue, 'actor_id' => $actorId], 'admin_rewards_settings_set');
+    $snapshot = mini_admin_rewards_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -12871,6 +13518,14 @@ match ($action) {
     'admin_card_showcard_set' => mini_admin_card_showcard_set($data, $method),
     'admin_user_card_visibility' => mini_admin_user_card_visibility($data, $method),
     'admin_user_card_visibility_batch' => mini_admin_user_card_visibility_batch($data, $method),
+    'admin_test_limits_get' => mini_admin_test_limits_get($data, $method),
+    'admin_test_limits_set' => mini_admin_test_limits_set($data, $method),
+    'admin_user_test_limit' => mini_admin_user_test_limit($data, $method),
+    'admin_change_location_limits_get' => mini_admin_change_location_limits_get($data, $method),
+    'admin_change_location_limits_set' => mini_admin_change_location_limits_set($data, $method),
+    'admin_user_location_limit_reset' => mini_admin_user_location_limit_reset($data, $method),
+    'admin_rewards_settings_get' => mini_admin_rewards_settings_get($data, $method),
+    'admin_rewards_settings_set' => mini_admin_rewards_settings_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

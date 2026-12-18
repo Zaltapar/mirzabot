@@ -6,12 +6,18 @@ import type {
   AdminCard,
   AdminCardSettings,
   AdminCardShowcardResult,
+  AdminChangeLocationLimits,
   AdminDepositSettings,
+  AdminLocationResetResult,
   AdminRemoveRequestDecideResult,
+  AdminRewardsSettingKey,
+  AdminRewardsSettings,
   AdminSettingsGroup,
   AdminShopSettings,
+  AdminTestLimits,
   AdminUserCardBatchResult,
   AdminUserCardVisibilityResult,
+  AdminUserTestLimitResult,
 } from './types'
 
 /**
@@ -164,6 +170,59 @@ function requireCardRef(value: unknown): string {
 function requireCardHandle(value: unknown): string {
   const clean = guardText(value, 64)
   if (!/^@?[A-Za-z0-9_]{1,64}$/.test(clean)) fail('Invalid support username.')
+  return clean
+}
+
+const MAX_SETTING_INT = 2147483647
+const REWARD_SETTING_KEYS: readonly AdminRewardsSettingKey[] = [
+  'lottery_enabled',
+  'lottery_agent_enabled',
+  'lottery_prize_one',
+  'lottery_prize_two',
+  'lottery_prize_three',
+  'wheel_first_purchase_enabled',
+  'wheel_agent_enabled',
+  'wheel_dice_enabled',
+  'wheel_prize',
+  'affiliate_commission_enabled',
+  'affiliate_first_buy_enabled',
+  'affiliate_start_gift_enabled',
+  'affiliate_commission_percent',
+  'affiliate_start_gift_amount',
+  'affiliate_referral_enabled',
+  'affiliate_referral_threshold',
+  'affiliate_referral_volume',
+  'affiliate_referral_time',
+  'affiliate_banner_media',
+  'affiliate_banner_text',
+] as const
+const REWARD_BOOL_KEYS = ['lottery_enabled', 'lottery_agent_enabled', 'wheel_first_purchase_enabled', 'wheel_agent_enabled', 'wheel_dice_enabled', 'affiliate_commission_enabled', 'affiliate_first_buy_enabled', 'affiliate_start_gift_enabled', 'affiliate_referral_enabled'] as const
+const REWARD_INT_KEYS = ['lottery_prize_one', 'lottery_prize_two', 'lottery_prize_three', 'wheel_prize', 'affiliate_commission_percent', 'affiliate_start_gift_amount', 'affiliate_referral_threshold', 'affiliate_referral_volume', 'affiliate_referral_time'] as const
+
+function requireSettingInt(value: unknown, label: string, max = MAX_SETTING_INT): number {
+  const clean = requireNonNegativeInt(value, label)
+  if (clean > max) fail(label)
+  return clean
+}
+
+function requireRewardKey(value: unknown): AdminRewardsSettingKey {
+  const clean = guardText(value, 64)
+  if (!(REWARD_SETTING_KEYS as readonly string[]).includes(clean)) fail('Invalid rewards setting key.')
+  return clean as AdminRewardsSettingKey
+}
+
+function requireRewardValue(key: AdminRewardsSettingKey, value: unknown): boolean | number | string {
+  if ((REWARD_BOOL_KEYS as readonly string[]).includes(key)) {
+    if (typeof value !== 'boolean') fail('Invalid rewards setting.')
+    return value
+  }
+  if ((REWARD_INT_KEYS as readonly string[]).includes(key)) {
+    return requireSettingInt(value, 'Invalid rewards setting.', key === 'affiliate_commission_percent' ? 100 : MAX_SETTING_INT)
+  }
+  if (typeof value !== 'string') fail('Invalid rewards text.')
+  const clean = value.trim()
+  const max = key === 'affiliate_banner_media' ? 300 : 1024
+  if (clean.length > max) fail('Invalid rewards text.')
   return clean
 }
 
@@ -1696,6 +1755,82 @@ export async function adminUserCardVisibilityBatch(
       user_ids: cleanIds,
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminTestLimitsSet(
+  value: unknown,
+  idempotencyKey?: string,
+): Promise<AdminTestLimits> {
+  const cleanValue = requireSettingInt(value, 'Invalid test limit.')
+  const response = await action<AdminTestLimits>(
+    'admin_test_limits_set',
+    {
+      key: 'default_limit',
+      value: cleanValue,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminUserTestLimit(
+  targetUserId: unknown,
+  limit: unknown,
+  idempotencyKey?: string,
+): Promise<AdminUserTestLimitResult> {
+  const targetId = requireTargetUserId(targetUserId)
+  const cleanLimit = requireSettingInt(limit, 'Invalid test limit.')
+  const response = await action<AdminUserTestLimitResult>(
+    'admin_user_test_limit',
+    {
+      target_user_id: targetId,
+      limit: cleanLimit,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminChangeLocationLimitsSet(
+  key: unknown,
+  value: unknown,
+): Promise<AdminChangeLocationLimits> {
+  const cleanKey = guardText(key, 16)
+  if (!['free', 'all'].includes(cleanKey)) fail('Invalid location limit key.')
+  const cleanValue = requireSettingInt(value, 'Invalid location limit.')
+  const response = await action<AdminChangeLocationLimits>(
+    'admin_change_location_limits_set',
+    { key: cleanKey, value: cleanValue },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminUserLocationLimitReset(
+  idempotencyKey?: string,
+): Promise<AdminLocationResetResult> {
+  const response = await action<AdminLocationResetResult>(
+    'admin_user_location_limit_reset',
+    { idempotency_key: resolveIdempotencyKey(idempotencyKey) },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminRewardsSettingsSet(
+  key: unknown,
+  value: unknown,
+): Promise<AdminRewardsSettings> {
+  const cleanKey = requireRewardKey(key)
+  const cleanValue = requireRewardValue(cleanKey, value)
+  const response = await action<AdminRewardsSettings>(
+    'admin_rewards_settings_set',
+    { key: cleanKey, value: cleanValue },
     { method: 'POST' },
   )
   return response.obj
