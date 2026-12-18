@@ -620,7 +620,8 @@ check('post-call claim re-check aborts on a reclaimed claim', strpos($engineSrcT
 check('autoextend shares the engine claim TTL', strpos($autoextendSrc, 'PanelMigrator::CLAIM_TTL') !== false && strpos($autoextendSrc, 'panels/PanelMigrator.php') !== false);
 check('autoextend selection skips only FRESH claims (TTL-aware)', strpos($autoextendSrc, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim') !== false);
 $autoProcessPos = strpos($autoextendSrc, 'function autoExtendProcess');
-$autoProcessSegment = $autoProcessPos === false ? '' : substr($autoextendSrc, $autoProcessPos, 12000);
+$autoProcessEnd = $autoProcessPos === false ? false : strpos($autoextendSrc, "\nfunction ", $autoProcessPos + 10);
+$autoProcessSegment = $autoProcessPos === false ? '' : substr($autoextendSrc, $autoProcessPos, ($autoProcessEnd === false ? strlen($autoextendSrc) : $autoProcessEnd) - $autoProcessPos);
 check('autoExtendProcess guard is TTL-aware (claimIsActive)', strpos($autoProcessSegment, 'PanelMigrator::claimIsActive') !== false);
 check('autoExtendProcess takes the claim atomically + releases in finally', strpos($autoProcessSegment, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < ?') !== false && strpos($autoProcessSegment, 'autoExtendReleaseClaim') !== false);
 check('cleanup candidate query skips only FRESH claims (TTL-aware)', strpos($cleanupSrc, 'migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim') !== false && strpos($cleanupSrc, 'PanelMigrator::CLAIM_TTL') !== false && strpos($cleanupSrc, 'panels/PanelMigrator.php') !== false);
