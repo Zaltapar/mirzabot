@@ -11577,6 +11577,188 @@ function mini_admin_account_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_shop_switch_map(): array
+{
+    return [
+        'globalsale' => ['store' => 'shopSetting', 'name' => 'statusglobalsale', 'on' => 'onglobalsale', 'off' => 'offglobalsale', 'default_on' => false],
+        'discount_code_entry' => ['store' => 'shopSetting', 'name' => 'statusdiscountcode', 'on' => 'ondiscountcode', 'off' => 'offdiscountcode', 'default_on' => true],
+        'extra_volume' => ['store' => 'shopSetting', 'name' => 'statusextra', 'on' => 'onextra', 'off' => 'offextra', 'default_on' => false],
+        'direct_buy' => ['store' => 'shopSetting', 'name' => 'statusdirectpabuy', 'on' => 'ondirectbuy', 'off' => 'offdirectbuy', 'default_on' => false],
+        'time_extra' => ['store' => 'shopSetting', 'name' => 'statustimeextra', 'on' => 'ontimeextraa', 'off' => 'offtimeextraa', 'default_on' => false],
+        'disorder_report' => ['store' => 'shopSetting', 'name' => 'statusdisorder', 'on' => 'ondisorder', 'off' => 'offdisorder', 'default_on' => false],
+        'change_service_status' => ['store' => 'shopSetting', 'name' => 'statuschangeservice', 'on' => 'onstatus', 'off' => 'offstatus', 'default_on' => false],
+        'show_price' => ['store' => 'shopSetting', 'name' => 'statusshowprice', 'on' => 'onshowprice', 'off' => 'offshowprice', 'default_on' => false],
+        'show_config' => ['store' => 'shopSetting', 'name' => 'configshow', 'on' => 'onconfig', 'off' => 'offconfig', 'default_on' => false],
+        'refund_button' => ['store' => 'shopSetting', 'name' => 'backserviecstatus', 'on' => 'on', 'off' => 'off', 'default_on' => false],
+        'general_category' => ['store' => 'setting', 'name' => 'statuscategorygenral', 'on' => 'oncategorys', 'off' => 'offcategorys', 'default_on' => false],
+        'category_time' => ['store' => 'setting', 'name' => 'statuscategory', 'on' => 'oncategory', 'off' => 'offcategory', 'default_on' => false],
+    ];
+}
+
+function mini_admin_shop_setting_write(PDO $pdo, string $name, string $value): void
+{
+    $stmt = $pdo->prepare('SELECT value FROM shopSetting WHERE Namevalue = :namevalue LIMIT 1');
+    $stmt->bindValue(':namevalue', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    $exists = $stmt->fetchColumn() !== false;
+    if ($exists) {
+        $stmt = $pdo->prepare('UPDATE shopSetting SET value = :value WHERE Namevalue = :namevalue');
+    } else {
+        $stmt = $pdo->prepare('INSERT INTO shopSetting (Namevalue, value) VALUES (:namevalue, :value)');
+    }
+    $stmt->bindValue(':value', $value, PDO::PARAM_STR);
+    $stmt->bindValue(':namevalue', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    clearSelectCache('shopSetting');
+}
+
+function mini_admin_shop_settings_dto(array $settingRow, array $shopValues): array
+{
+    $rawPercent = $shopValues['globalsalepercent'] ?? '0';
+    $percent = normalize_non_negative_amount($rawPercent);
+    if ($percent === null) {
+        $percent = 0;
+    }
+    if ($percent > 100) {
+        $percent = 100;
+    }
+    $result = ['globalsale_percent' => $percent];
+    foreach (mini_admin_shop_switch_map() as $key => $def) {
+        if ($def['store'] === 'shopSetting') {
+            $stored = $shopValues[$def['name']] ?? null;
+            $result[$key] = $stored === null ? (bool) $def['default_on'] : ((string) $stored === $def['on']);
+        } else {
+            $result[$key] = (string) ($settingRow[$def['name']] ?? '') === $def['on'];
+        }
+    }
+    return $result;
+}
+
+function mini_admin_shop_settings_read(PDO $pdo): ?array
+{
+    $stmt = $pdo->prepare('SELECT statuscategorygenral, statuscategory FROM setting LIMIT 1');
+    $stmt->execute();
+    $settingRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($settingRow)) {
+        return null;
+    }
+    $stmt = $pdo->prepare("SELECT Namevalue, value FROM shopSetting WHERE Namevalue IN ('statusglobalsale', 'globalsalepercent', 'statusdiscountcode', 'statusextra', 'statusdirectpabuy', 'statustimeextra', 'statusdisorder', 'statuschangeservice', 'statusshowprice', 'configshow', 'backserviecstatus')");
+    $stmt->execute();
+    $shopValues = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $shopValues[(string) ($row['Namevalue'] ?? '')] = (string) ($row['value'] ?? '');
+    }
+    return mini_admin_shop_settings_dto($settingRow, $shopValues);
+}
+
+function mini_admin_shop_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $snapshot = mini_admin_shop_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_shop_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $switchMap = mini_admin_shop_switch_map();
+    $key = trim(mini_scalar_str($data, 'key'));
+    $logValue = null;
+    if ($key === 'globalsale_percent') {
+        $percent = normalize_non_negative_amount($data['value'] ?? null);
+        if ($percent === null || $percent > 100) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        mini_admin_shop_setting_write($pdo, 'globalsalepercent', (string) $percent);
+        $logValue = $percent;
+    } else {
+        $def = $switchMap[$key] ?? null;
+        if ($def === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $valueRaw = $data['value'];
+        if (is_string($valueRaw) && trim($valueRaw) === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $enabled = filter_var($valueRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($enabled === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $storedValue = $enabled ? $def['on'] : $def['off'];
+        if ($def['store'] === 'shopSetting') {
+            mini_admin_shop_setting_write($pdo, $def['name'], $storedValue);
+        } else {
+            $column = $def['name'];
+            $stmt = $pdo->prepare("UPDATE setting SET {$column} = :value");
+            $stmt->bindValue(':value', $storedValue, PDO::PARAM_STR);
+            $stmt->execute();
+            clearSelectCache('setting');
+        }
+        $logValue = $enabled;
+    }
+    logApiRequest($headers, ['key' => $key, 'value' => $logValue, 'actor_id' => $actorId], 'admin_shop_settings_set');
+    $snapshot = mini_admin_shop_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -11691,6 +11873,8 @@ match ($action) {
     'admin_account_create' => mini_admin_account_create($data, $method),
     'admin_account_update' => mini_admin_account_update($data, $method),
     'admin_account_delete' => mini_admin_account_delete($data, $method),
+    'admin_shop_settings_get' => mini_admin_shop_settings_get($data, $method),
+    'admin_shop_settings_set' => mini_admin_shop_settings_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
