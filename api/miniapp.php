@@ -14492,6 +14492,89 @@ function mini_admin_smart_cancel(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['cancelled' => $cancelled]]);
 }
 
+/**
+ * admin_user_channel_exempt clones confirmchannel- (admin.php:8884-8892):
+ * it exempts one user from the forced-join gate by setting
+ * user.joinchannel='active'. The bot answers alreadyVerified when the value
+ * is already active; the API reports changed=false instead of writing.
+ * Monotonic: there is no un-exempt branch (channel_check re-evaluates).
+ */
+function mini_admin_user_channel_exempt(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_channel_exempt', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id, joinchannel FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    $targetRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($targetRow)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $changed = false;
+    if ((string) ($targetRow['joinchannel'] ?? '') !== 'active') {
+        $stmt = $pdo->prepare("UPDATE user SET joinchannel = 'active' WHERE id = :target_user_id AND (joinchannel IS NULL OR joinchannel <> 'active')");
+        $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $stmt->execute();
+        $changed = $stmt->rowCount() === 1;
+        if (!$changed) {
+            // Race guard: a concurrent writer may have set it active, or the
+            // row may have vanished; only a vanished row is a 404.
+            $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+            $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+            $checkStmt->execute();
+            if ($checkStmt->fetchColumn() === false) {
+                http_response_code(404);
+                echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+                return;
+            }
+        }
+        clearSelectCache('user');
+    }
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['joinchannel' => 'active', 'changed' => $changed]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_channel_exempt', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -14640,6 +14723,7 @@ match ($action) {
     'admin_broadcast_send' => mini_admin_broadcast_send($data, $method),
     'admin_broadcast_cancel' => mini_admin_broadcast_cancel($data, $method),
     'admin_smart_cancel' => mini_admin_smart_cancel($data, $method),
+    'admin_user_channel_exempt' => mini_admin_user_channel_exempt($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

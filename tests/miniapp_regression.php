@@ -3603,14 +3603,16 @@ $t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_de
 $t20Phase2c3Admin = ['admin_test_limits_get', 'admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_get', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_get', 'admin_rewards_settings_set'];
 $t20Phase2d1Admin = ['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rule_run', 'admin_smart_rule_delete', 'admin_departments_list', 'admin_department_create', 'admin_department_delete'];
 $t20Phase2d2Admin = ['admin_broadcast_meta', 'admin_broadcast_status', 'admin_broadcast_preview', 'admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'];
+$t20Phase2d3Admin = ['admin_user_channel_exempt'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3627,6 +3629,8 @@ check('Task20 dispatch Phase 2D1 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d1) === $t20Sorted($t20Phase2d1Admin));
 check('Task20 dispatch Phase 2D2 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d2) === $t20Sorted($t20Phase2d2Admin));
+check('Task20 dispatch Phase 2D3 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2d3) === $t20Sorted($t20Phase2d3Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -6183,6 +6187,12 @@ foreach (['admin_broadcast_meta', 'admin_broadcast_status'] as $phase2d2BrowserG
     check("2D2 browser authed: {$phase2d2BrowserGet}", strpos($authedLine2d2, "'{$phase2d2BrowserGet}'") !== false);
 }
 check('2D2 browser count labels refreshed to 86 authed / 93 token-less', strpos($browserSrc2d2, 'all 86 authed actions') !== false && strpos($browserSrc2d2, 'all 93 actions') !== false);
+
+// --- Phase 2D3 Task 1: user channel exemption ---
+$channelExempt2d3 = fnSlice($miniapp, 'mini_admin_user_channel_exempt');
+checkAdminGate($miniapp, 'mini_admin_user_channel_exempt', 'POST');
+check('2D3 channel exempt: keyed 422-before-claim, single store, store-before-echo', $channelExempt2d3 !== '' && strpos($channelExempt2d3, 'mini_idempotency_key($data)') !== false && strpos($channelExempt2d3, 'idempotency_key_required') !== false && strpos($channelExempt2d3, 'idempotency_key_required') < strpos($channelExempt2d3, 'mini_idempotency_claim($pdo,') && strpos($channelExempt2d3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_user_channel_exempt', \$idemKey)") !== false && substr_count($channelExempt2d3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($channelExempt2d3) && strpos($channelExempt2d3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+check('2D3 channel exempt: validated target, NULL-safe conditional active update, monotonic no-op', $channelExempt2d3 !== '' && strpos($channelExempt2d3, "mini_scalar_int(\$data, 'target_user_id', 0)") !== false && strpos($channelExempt2d3, "'SELECT id, joinchannel FROM user WHERE id = :target_user_id LIMIT 1'") !== false && strpos($channelExempt2d3, "UPDATE user SET joinchannel = 'active' WHERE id = :target_user_id AND (joinchannel IS NULL OR joinchannel <> 'active')") !== false && strpos($channelExempt2d3, "'changed' => \$changed") !== false && strpos($channelExempt2d3, "clearSelectCache('user')") !== false && strpos($channelExempt2d3, "'not_found'") !== false && strpos($channelExempt2d3, 'verify =') === false && strpos($channelExempt2d3, 'update("') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
