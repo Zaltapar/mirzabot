@@ -3959,6 +3959,7 @@ function mini_admin_user_detail_dto(array $row): array
     $dto['affiliatescount'] = (int) ($row['affiliatescount'] ?? 0);
     $dto['limitchangeloc'] = (int) ($row['limitchangeloc'] ?? 0);
     $dto['hide_panel'] = null;
+    $dto['cardpayment'] = (string) ($row['cardpayment'] ?? '0') === '1';
     return $dto;
 }
 
@@ -4103,7 +4104,7 @@ function mini_admin_user_detail(array $data, string $method): void
         return;
     }
 
-    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, cardpayment FROM user WHERE id = :target_user_id LIMIT 1');
     $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
     $stmt->execute();
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -12547,6 +12548,97 @@ function mini_admin_card_showcard_set(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_user_card_visibility(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_card_visibility', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if (!array_key_exists('enabled', $data) || !is_scalar($data['enabled'])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $enabledRaw = $data['enabled'];
+    if (is_string($enabledRaw) && trim($enabledRaw) === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $enabled = filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+    if ($enabled === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+    $stored = $enabled ? '1' : '0';
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('UPDATE user SET cardpayment = :cardpayment WHERE id = :target_user_id');
+    $stmt->bindValue(':cardpayment', $stored, PDO::PARAM_STR);
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        // Race guard: no CLIENT_FOUND_ROWS is configured, so rowCount 0 with a
+        // live row means the value was already set; only a vanished row is 404.
+        $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        if ($checkStmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+    }
+    clearSelectCache('user');
+    logApiRequest($headers, ['target_user_id' => $targetId, 'enabled' => $enabled, 'actor_id' => $actorId], 'admin_user_card_visibility');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['cardpayment' => $enabled]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_card_visibility', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -12670,6 +12762,7 @@ match ($action) {
     'admin_card_delete' => mini_admin_card_delete($data, $method),
     'admin_card_settings_set' => mini_admin_card_settings_set($data, $method),
     'admin_card_showcard_set' => mini_admin_card_showcard_set($data, $method),
+    'admin_user_card_visibility' => mini_admin_user_card_visibility($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
