@@ -13762,6 +13762,95 @@ function mini_admin_smart_rule_run(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_smart_rule_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_smart_rule_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful deletes are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $ruleId = mini_scalar_int($data, 'rule_id', 0);
+    if ($ruleId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $row = mini_admin_smart_rule_fetch($pdo, $ruleId);
+    if ($row === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('DELETE FROM message_rule_sent WHERE rule_id = :rule_id');
+        $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+        $stmt->execute();
+        $stmt = $pdo->prepare('DELETE FROM message_rules WHERE id = :rule_id');
+        $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+        $stmt->execute();
+        if ($stmt->rowCount() < 1) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
+            return;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_smart_rule_delete: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    $queuePath = __DIR__ . '/../cronbot/smart_queue.json';
+    $infoPath = __DIR__ . '/../cronbot/smart_info';
+    $infoNow = json_decode((string) @file_get_contents($infoPath), true);
+    if (is_array($infoNow) && (int) ($infoNow['rule_id'] ?? 0) === $ruleId) {
+        @unlink($queuePath);
+        @unlink($infoPath);
+    }
+
+    clearSelectCache('message_rules');
+    clearSelectCache('message_rule_sent');
+    logApiRequest($headers, ['rule_id' => $ruleId, 'actor_id' => $actorId], 'admin_smart_rule_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_smart_rule_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13900,6 +13989,7 @@ match ($action) {
     'admin_smart_rule_create' => mini_admin_smart_rule_create($data, $method),
     'admin_smart_rule_toggle' => mini_admin_smart_rule_toggle($data, $method),
     'admin_smart_rule_run' => mini_admin_smart_rule_run($data, $method),
+    'admin_smart_rule_delete' => mini_admin_smart_rule_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
