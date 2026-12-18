@@ -154,6 +154,10 @@ function select($table, $field, $whereField = null, $whereValue = null, $type = 
 
 function update($table, $field, $newValue, $whereField = null, $whereValue = null)
 {
+    $throwOn = (string) ($GLOBALS['TEST']['throw_on_sql'] ?? '');
+    if ($throwOn !== '' && stripos($table . '.' . $field, $throwOn) !== false) {
+        throw new RuntimeException('forced database failure for: ' . $throwOn);
+    }
     $GLOBALS['TEST']['updates'][] = [$table, $field, $newValue, $whereField, $whereValue];
     if ($whereField === null || !isset($GLOBALS['TEST']['rows'][$table])) {
         return;
@@ -190,10 +194,11 @@ function languagechange($dir, $lang)
         'autoRenewExtendFailed', 'autoRenewDisabled', 'autoRenewSuccess',
         'autoRenewPriceNote', 'autoRenewRecharged', 'autoRenewReasonBalance',
         'autoRenewReasonPanel', 'autoRenewReasonConfig',
+        'autoRenewTechRetry', 'autoRenewTechExpired', 'autoRenewReasonBot',
     ];
     $extend = [];
     foreach ($keys as $key) {
-        $extend[$key] = '{key:' . $key . '} username={username}';
+        $extend[$key] = '{key:' . $key . '} username={username} reason={reason}';
     }
     return [
         'users' => [
@@ -341,6 +346,8 @@ function mkInvoice(array $overrides = []): array
         'auto_extend_retries' => 1,
         'auto_extend_attempts' => 0,
         'auto_extend_last_attempt' => 0,
+        'auto_extend_tech_started_at' => 0,
+        'auto_extend_next_retry_at' => 0,
         'time_cron' => 0,
         'Status' => 'active',
         'bottype' => null,
@@ -497,11 +504,12 @@ PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'temporary p
 for ($i = 0; $i < 4; $i++) {
     runProcess(currentInvoice());
 }
-check('transient extend failures disable auto-renew after bounded retries', currentInvoice()['auto_extend'] === '0');
-check('exactly one final disable notification is sent', messagesContaining('autoRenewDisabled') === 1);
-check('no report uses the stale English "panel extend failed" label', reportsContaining('panel extend failed') === 0);
-check('failure reports use the Persian "تمدید ناموفق" label', reportsContaining('تمدید ناموفق') >= 1);
-check('failure reports are throttled (at most one across 4 runs)', count($GLOBALS['TEST']['reports']) <= 1);
+$techExtendLoopInv = currentInvoice();
+check('transient extend failures keep auto-renew enabled', (string) $techExtendLoopInv['auto_extend'] === '1');
+check('transient extend failures do not consume attempts or last attempt', (int) $techExtendLoopInv['auto_extend_attempts'] === 0 && (int) $techExtendLoopInv['auto_extend_last_attempt'] === 0);
+check('transient extend failures start technical state and schedule retry', (int) $techExtendLoopInv['auto_extend_tech_started_at'] > 0 && (int) $techExtendLoopInv['auto_extend_next_retry_at'] > (int) $techExtendLoopInv['auto_extend_tech_started_at']);
+check('transient extend failures send exactly one first-failure notice and no disable notice', messagesContaining('autoRenewTechRetry') === 1 && messagesContaining('autoRenewDisabled') === 0);
+check('transient extend failures report localized technical label at most once', reportsContaining('خطای فنی') === 1 && reportsContaining('تمدید ناموفق') === 0 && reportsContaining('panel extend failed') === 0 && count($GLOBALS['TEST']['reports']) <= 1);
 
 setupWorking();
 PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'data not found'];
@@ -510,10 +518,13 @@ check('deterministic config error disables auto-renew immediately', currentInvoi
 check('deterministic config error is explicitly labelled in Persian', reportsContaining('خطای پیکربندی') >= 1);
 check('deterministic config error no longer uses the English "config error" label', reportsContaining('config error') === 0);
 
-setupWorking();
+setupWorking(['auto_extend_attempts' => 1, 'auto_extend_last_attempt' => 12345]);
 PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Connection timed out'];
 runProcess(currentInvoice());
-check('transient panel outage does not disable auto-renew', currentInvoice()['auto_extend'] === '1');
+$outageInv = currentInvoice();
+check('transient panel outage does not disable auto-renew', (string) $outageInv['auto_extend'] === '1');
+check('transient panel outage starts technical state without consuming a try', (int) $outageInv['auto_extend_tech_started_at'] > 0 && (int) $outageInv['auto_extend_next_retry_at'] > 0 && (int) $outageInv['auto_extend_attempts'] === 1 && (int) $outageInv['auto_extend_last_attempt'] === 12345);
+check('transient panel outage sends one technical retry notice, not panel-down business notice', messagesContaining('autoRenewTechRetry') === 1 && messagesContaining('autoRenewPanelDown') === 0);
 
 /* ------------------------------------------------------------------ *
  * (c) No premature renewals
@@ -731,12 +742,26 @@ check('selection still gates on time_cron', strpos($autoextendSrc2, '(time_cron 
 check('selection uses a 4-minute window (now - 240)', strpos($autoextendSrc2, '$now - 240') !== false);
 check('the old 26-minute window (now - 1600) is gone', strpos($autoextendSrc2, '$now - 1600') === false);
 check(
-    'autoextend claims the invoice with a conditional atomic update',
-    strpos($autoextendSrc2, "UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?)") !== false
+    'autoextend claims the invoice with a conditional atomic update honoring retry gate',
+    strpos($autoextendSrc2, "UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?) AND (auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= ?)") !== false
 );
 check(
-    'the claim uses the same 4-minute cutoff as selection',
-    strpos($autoextendSrc2, '$claimStmt->execute([$now, $invoice[\'id_invoice\'], $now - 240]);') !== false
+    'the claim uses the same 4-minute cutoff and honors next_retry_at',
+    strpos($autoextendSrc2, '$claimStmt->execute([$now, $invoice[\'id_invoice\'], $now - 240, $now]);') !== false
+);
+check(
+    'selection honors next_retry_at and binds :now_retry',
+    strpos($autoextendSrc2, "(auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= :now_retry)") !== false
+    && strpos($autoextendSrc2, "\$stmt->execute([':t' => \$now - 240, ':now_retry' => \$now, ':stale_claim' => \$now - PanelMigrator::CLAIM_TTL]);") !== false
+);
+$techSelBase = strpos($autoextendSrc2, "SELECT * FROM invoice WHERE auto_extend = '1'");
+$techTimeGate = strpos($autoextendSrc2, '(time_cron <= :t OR time_cron IS NULL)');
+$techRetryGate = strpos($autoextendSrc2, "(auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= :now_retry)");
+$techClaimGate = strpos($autoextendSrc2, "(migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim)");
+check(
+    'selection keeps time_cron and fresh migrate-claim guards around the retry predicate',
+    $techSelBase !== false && $techTimeGate !== false && $techRetryGate !== false && $techClaimGate !== false
+    && $techTimeGate > $techSelBase && $techRetryGate > $techTimeGate && $techClaimGate > $techRetryGate
 );
 $claimStart = strpos($autoextendSrc2, '$claimStmt->execute');
 $processStart = strpos($autoextendSrc2, 'autoExtendProcess($invoice');
@@ -831,15 +856,17 @@ check('effective price applies the discount after the sale', autoExtendEffective
 check('effective price skips the sale when already applied', autoExtendEffectivePrice(100000, true, 10) === 90000.0);
 $GLOBALS['TEST']['global_sale_percent'] = 0;
 
-// One retry: the second failure exhausts the budget.
+// One retry: the second failure exhausts the budget. Panel-disabled is a
+// business failure, so it still exercises the attempt budget now that
+// transient panel errors are classified as technical.
 setupWorking(['auto_extend_retries' => 1]);
-PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'temporary panel error'];
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'disabled';
 runProcess(currentInvoice());
 check('a failed renewal increments auto_extend_attempts', (int) currentInvoice()['auto_extend_attempts'] === 1);
-check('auto-renew stays on while a retry remains', currentInvoice()['auto_extend'] === '1');
+check('auto-renew stays on while a retry remains', (string) currentInvoice()['auto_extend'] === '1');
 runProcess(currentInvoice());
 check('the retry budget stops at retries + 1 attempts', (int) currentInvoice()['auto_extend_attempts'] === 2);
-check('auto-renew is disabled once the retry budget is exhausted', currentInvoice()['auto_extend'] === '0');
+check('auto-renew is disabled once the retry budget is exhausted', (string) currentInvoice()['auto_extend'] === '0');
 check('the exhaustion notice is sent exactly once', messagesContaining('autoRenewDisabled') === 1);
 runProcess(currentInvoice());
 check(
@@ -849,26 +876,26 @@ check(
 
 // Zero retries: the first failure disables.
 setupWorking(['auto_extend_retries' => 0]);
-PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'timeout'];
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'disabled';
 runProcess(currentInvoice());
 check(
     'zero retries disables auto-renew after the first failure',
-    currentInvoice()['auto_extend'] === '0' && (int) currentInvoice()['auto_extend_attempts'] === 1
+    (string) currentInvoice()['auto_extend'] === '0' && (int) currentInvoice()['auto_extend_attempts'] === 1
 );
 
 // A stored value above the hard cap must still behave like 2.
 setupWorking(['auto_extend_retries' => 5]);
-PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'timeout'];
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'disabled';
 runProcess(currentInvoice());
 runProcess(currentInvoice());
 check(
     'a stored value above the cap still allows only the capped retries',
-    currentInvoice()['auto_extend'] === '1' && (int) currentInvoice()['auto_extend_attempts'] === 2
+    (string) currentInvoice()['auto_extend'] === '1' && (int) currentInvoice()['auto_extend_attempts'] === 2
 );
 runProcess(currentInvoice());
 check(
     'the hard cap disables after 2 retries (3 attempts)',
-    currentInvoice()['auto_extend'] === '0' && (int) currentInvoice()['auto_extend_attempts'] === 3
+    (string) currentInvoice()['auto_extend'] === '0' && (int) currentInvoice()['auto_extend_attempts'] === 3
 );
 
 // A success resets the counter.
@@ -915,26 +942,28 @@ section('(h2) retry budget window / post-renewal exceptions');
 check('the attempt window is 24h', defined('AUTOEXTEND_ATTEMPT_WINDOW') && AUTOEXTEND_ATTEMPT_WINDOW === 86400);
 
 setupWorking(['auto_extend_retries' => 1, 'auto_extend_attempts' => 1, 'auto_extend_last_attempt' => time() - 90000]);
-PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'timeout'];
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'disabled';
 runProcess(currentInvoice());
 check('an attempt older than 24h starts a new retry episode', (int) currentInvoice()['auto_extend_attempts'] === 1);
 check('the stale episode does not disable auto-renew', currentInvoice()['auto_extend'] === '1');
 check('the failure records a fresh last-attempt timestamp', (int) currentInvoice()['auto_extend_last_attempt'] >= time() - 5);
 
 setupWorking(['auto_extend_retries' => 1, 'auto_extend_attempts' => 1, 'auto_extend_last_attempt' => time() - 60]);
-PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'timeout'];
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'disabled';
 runProcess(currentInvoice());
 check('an attempt within 24h keeps the same episode', (int) currentInvoice()['auto_extend_attempts'] === 2);
 check('the same episode still disables at the cap', currentInvoice()['auto_extend'] === '0');
 
-// A panel outage counts as an attempt, but the 24h window bounds it.
-setupWorking(['auto_extend_retries' => 1, 'auto_extend_attempts' => 1, 'auto_extend_last_attempt' => time() - 90000]);
+// A panel outage starts a technical retry episode without consuming a try.
+$techOutageSeededLast = time() - 90000;
+setupWorking(['auto_extend_retries' => 1, 'auto_extend_attempts' => 1, 'auto_extend_last_attempt' => $techOutageSeededLast]);
 PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Connection timed out'];
 runProcess(currentInvoice());
-check('a panel outage after 24h does not exhaust the old episode', currentInvoice()['auto_extend'] === '1');
+$techOutageInv = currentInvoice();
+check('a panel outage starts technical state without consuming or resetting attempts/last', (string) $techOutageInv['auto_extend'] === '1' && (int) $techOutageInv['auto_extend_attempts'] === 1 && (int) $techOutageInv['auto_extend_last_attempt'] === $techOutageSeededLast && (int) $techOutageInv['auto_extend_tech_started_at'] > 0 && (int) $techOutageInv['auto_extend_next_retry_at'] > 0);
 
 // Exception AFTER the panel accepted the renewal: not a failed attempt.
-setupWorking(['auto_extend_retries' => 0]);
+setupWorking(['auto_extend_retries' => 0, 'auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
 $GLOBALS['TEST']['throw_on_sql'] = 'INSERT INTO service_other';
 runProcess(currentInvoice());
 check('the panel renewal still happened', extendCalls() === 1);
@@ -944,8 +973,267 @@ check('no false balance-not-deducted notice is sent', messagesContaining('autoRe
 check('no disable notice is sent after a successful renewal', messagesContaining('autoRenewDisabled') === 0);
 check('no refund is issued after a successful renewal', count($GLOBALS['TEST']['adds']) === 0);
 check('the post-renewal failure is still reported', reportsContaining('post-processing failed') >= 1);
+check('a post-renewal exception clears technical retry state best-effort', (int) currentInvoice()['auto_extend_tech_started_at'] === 0 && (int) currentInvoice()['auto_extend_next_retry_at'] === 0);
 
+/* ------------------------------------------------------------------ *
+ * (h3) Technical-failure wrapper, redaction, report labels
+ * ------------------------------------------------------------------ */
 
+section('(h3) technical failure wrapper');
+
+check('redaction masks URL userinfo', strpos(autoExtendRedactErrorText('https://user:pass@panel.example/api failed'), 'user:pass') === false && strpos(autoExtendRedactErrorText('https://user:pass@panel.example/api failed'), 'https://[redacted]@') !== false);
+check('redaction masks Bearer tokens', strpos(autoExtendRedactErrorText('Bearer abcDEF123'), 'abcDEF123') === false && strpos(autoExtendRedactErrorText('Bearer abcDEF123'), 'Bearer [redacted]') !== false);
+check('redaction masks Telegram bot-token shapes', strpos(autoExtendRedactErrorText('123456789:ABCDEFGHIJKLMNOP'), '123456789:ABCDEFGHIJKLMNOP') === false && strpos(autoExtendRedactErrorText('123456789:ABCDEFGHIJKLMNOP'), '[redacted]') !== false);
+check('redaction truncates error summaries to 300 characters', strlen(autoExtendRedactErrorText(str_repeat('a', 500))) === 300);
+
+setupWorking();
+check('autoExtendReasonLabel maps bot to autoRenewReasonBot', strpos(autoExtendReasonLabel(currentInvoice(), 'bot'), 'autoRenewReasonBot') !== false);
+
+setupWorking(['auto_extend_attempts' => 1, 'auto_extend_last_attempt' => 12345, 'auto_extend_msg_at' => time() - 10]);
+$techBefore = time();
+autoExtendHandleTechnicalFailure(currentInvoice(), 'temporary panel error https://user:pass@panel.example Bearer tok123 123456789:ABCDEFGHIJKLMNOP', 3 * 86400, 'p1', 'panel');
+$techAfter = time();
+$techInv = currentInvoice();
+$techStarted = (int) $techInv['auto_extend_tech_started_at'];
+$techNext = (int) $techInv['auto_extend_next_retry_at'];
+$techTick = intdiv($techStarted, 300) * 300;
+check('first technical failure sets started_at in the current second', $techStarted >= $techBefore && $techStarted <= $techAfter);
+check('first technical failure schedules 3-5 cron runs ahead and stays within expiry tick', $techNext % 300 === 0 && $techNext >= $techTick + 900 && $techNext <= $techTick + 1500 && $techNext <= $techStarted + 86400 + 300);
+check('first technical failure leaves attempts and last_attempt untouched', (int) $techInv['auto_extend_attempts'] === 1 && (int) $techInv['auto_extend_last_attempt'] === 12345);
+check('first technical failure keeps auto_extend enabled', (string) $techInv['auto_extend'] === '1');
+check('first technical failure sends exactly one forced notice with username and localized reason', messagesContaining('autoRenewTechRetry') === 1 && count($GLOBALS['TEST']['messages']) === 1 && messagesContaining('username=alice') >= 1 && messagesContaining('autoRenewReasonPanel') >= 1);
+check('first technical failure never puts raw error or secrets in the user notice', messagesContaining('temporary panel error') === 0 && messagesContaining('tok123') === 0 && messagesContaining('pass@') === 0);
+check('first technical failure updates auto_extend_msg_at despite recent msg_at', (int) $techInv['auto_extend_msg_at'] >= $techBefore);
+check('first technical failure reports localized retrying label with redaction', count($GLOBALS['TEST']['reports']) === 1 && reportsContaining('خطای فنی') === 1 && reportsContaining('تلاش مجدد خودکار') === 1 && reportsContaining('[redacted]') >= 1 && reportsContaining('pass@') === 0 && reportsContaining('tok123') === 0 && reportsContaining('123456789:ABCDEFGHIJKLMNOP') === 0);
+
+$techTestStarted = time() - 100;
+setupWorking(['auto_extend_attempts' => 2, 'auto_extend_last_attempt' => 777, 'auto_extend_tech_started_at' => $techTestStarted, 'auto_extend_next_retry_at' => 1, 'auto_extend_msg_at' => time() - 10]);
+persistSpec(json_encode(['renew_report_at' => time() - 60]));
+autoExtendHandleTechnicalFailure(currentInvoice(), 'network timeout', 3 * 86400, 'p1', 'panel');
+$techRepeatInv = currentInvoice();
+check('repeat technical failure keeps started_at and advances next_retry_at', (int) $techRepeatInv['auto_extend_tech_started_at'] === $techTestStarted && (int) $techRepeatInv['auto_extend_next_retry_at'] > time() && (int) $techRepeatInv['auto_extend_next_retry_at'] % 300 === 0);
+check('repeat technical failure leaves attempts and last_attempt untouched', (int) $techRepeatInv['auto_extend_attempts'] === 2 && (int) $techRepeatInv['auto_extend_last_attempt'] === 777);
+check('repeat technical failure sends no user notice at all', count($GLOBALS['TEST']['messages']) === 0);
+check('repeat technical failure report is suppressed by renew_report_at throttle', count($GLOBALS['TEST']['reports']) === 0);
+
+setupWorking();
+autoExtendHandleTechnicalFailure(currentInvoice(), 'first failure', 3 * 86400, 'p1', 'panel');
+$firstReportCount = count($GLOBALS['TEST']['reports']);
+$episodeStarted = (int) currentInvoice()['auto_extend_tech_started_at'];
+autoExtendHandleTechnicalFailure(currentInvoice(), 'second failure', 3 * 86400, 'p1', 'panel');
+check('one episode sends one user notice across repeated failures', messagesContaining('autoRenewTechRetry') === 1);
+check('one episode keeps started_at and throttles repeated admin reports', (int) currentInvoice()['auto_extend_tech_started_at'] === $episodeStarted && $firstReportCount === 1 && count($GLOBALS['TEST']['reports']) === 1);
+
+$expiredTechStarted = time() - 86400;
+setupWorking(['auto_extend_attempts' => 2, 'auto_extend_last_attempt' => 123, 'auto_extend_tech_started_at' => $expiredTechStarted, 'auto_extend_next_retry_at' => 1, 'auto_extend_msg_at' => time() - 10]);
+persistSpec(json_encode(['renew_report_at' => time() - 60]));
+autoExtendHandleTechnicalFailure(currentInvoice(), 'still down', 3 * 86400, 'p1', 'panel');
+$expiredTechInv = currentInvoice();
+check('24h technical failure disables auto-renew and clears tech columns', (string) $expiredTechInv['auto_extend'] === '0' && (int) $expiredTechInv['auto_extend_tech_started_at'] === 0 && (int) $expiredTechInv['auto_extend_next_retry_at'] === 0);
+check('24h technical failure never consumes a try or changes last_attempt', (int) $expiredTechInv['auto_extend_attempts'] === 2 && (int) $expiredTechInv['auto_extend_last_attempt'] === 123);
+check('24h technical failure sends one forced expired notice without disable-attempt notice', count($GLOBALS['TEST']['messages']) === 1 && messagesContaining('autoRenewTechExpired') === 1 && messagesContaining('autoRenewDisabled') === 0 && messagesContaining('username=alice') >= 1);
+check('24h technical failure updates msg_at', (int) $expiredTechInv['auto_extend_msg_at'] >= time() - 5);
+check('24h technical failure sends one unthrottled terminal report', count($GLOBALS['TEST']['reports']) === 1 && reportsContaining('تمدید خودکار پس از ۲۴ ساعت خطای فنی غیرفعال شد') === 1);
+$messagesBeforeExpiredSkip = count($GLOBALS['TEST']['messages']);
+$reportsBeforeExpiredSkip = count($GLOBALS['TEST']['reports']);
+runProcess(currentInvoice());
+check('expired technical invoice is skipped on later runs', (int) currentInvoice()['auto_extend_attempts'] === 2 && (int) currentInvoice()['auto_extend_tech_started_at'] === 0 && count($GLOBALS['TEST']['messages']) === $messagesBeforeExpiredSkip && count($GLOBALS['TEST']['reports']) === $reportsBeforeExpiredSkip && extendCalls() === 0);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 86401]);
+autoExtendHandleTechnicalFailure(currentInvoice(), 'still down', 3 * 86400, 'p1', 'panel');
+check('technical failure past the 24h boundary also expires and clears state', (string) currentInvoice()['auto_extend'] === '0' && (int) currentInvoice()['auto_extend_tech_started_at'] === 0 && (int) currentInvoice()['auto_extend_next_retry_at'] === 0);
+
+setupWorking();
+autoExtendHandleTechnicalFailure(currentInvoice(), 'exception: boom', 3 * 86400, 'p1', 'bot');
+check('bot technical failure uses localized bot reason label and report reason', messagesContaining('autoRenewTechRetry') === 1 && messagesContaining('autoRenewReasonBot') >= 1 && reportsContaining('(bot)') === 1);
+
+check('report translate maps technical failure labels', strpos(autoExtendReportTranslate('technical failure (panel): timeout; retrying automatically'), 'خطای فنی') !== false && strpos(autoExtendReportTranslate('technical failure (panel): timeout; retrying automatically'), 'تلاش مجدد خودکار') !== false && strpos(autoExtendReportTranslate('technical failure (panel): timeout; retry scheduled'), 'تلاش مجدد زمان‌بندی شد') !== false && strpos(autoExtendReportTranslate('auto-renew disabled after 24h technical failure (panel): timeout'), 'تمدید خودکار پس از ۲۴ ساعت خطای فنی غیرفعال شد') !== false);
+
+setupWorking();
+$GLOBALS['TEST']['throw_on_sql'] = 'invoice.auto_extend_tech_started_at';
+$techBookkeepingThrew = false;
+try {
+    autoExtendHandleTechnicalFailure(currentInvoice(), 'exception: boom', 3 * 86400, 'p1', 'bot');
+} catch (Throwable $e) {
+    $techBookkeepingThrew = strpos($e->getMessage(), 'forced database failure') !== false;
+}
+check('bookkeeping DB failure propagates without consuming a try', $techBookkeepingThrew && (int) currentInvoice()['auto_extend_attempts'] === 0 && (int) currentInvoice()['auto_extend_last_attempt'] === 0);
+
+/* ------------------------------------------------------------------ *
+ * (h4) Technical state clears on business/config/success paths
+ * ------------------------------------------------------------------ */
+
+section('(h4) technical state clears on business/config/success');
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+autoExtendHandleFailure(currentInvoice(), 'panel disabled', false, 3 * 86400, 'p1', 'panel', 'panelDown');
+$businessClearInv = currentInvoice();
+check('business failure clears technical columns while consuming an attempt', (int) $businessClearInv['auto_extend_tech_started_at'] === 0 && (int) $businessClearInv['auto_extend_next_retry_at'] === 0 && (int) $businessClearInv['auto_extend_attempts'] === 1 && (int) $businessClearInv['auto_extend_last_attempt'] > 0);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['user'][7]['Balance'] = 10;
+$GLOBALS['TEST']['deduct_ok'] = false;
+runProcess(currentInvoice());
+$balanceClearInv = currentInvoice();
+$balanceClearMeta = json_decode((string) $balanceClearInv['auto_extend_spec'], true);
+check('balance failure clears technical state and records balance attempt', (int) $balanceClearInv['auto_extend_tech_started_at'] === 0 && (int) $balanceClearInv['auto_extend_next_retry_at'] === 0 && (int) $balanceClearInv['auto_extend_attempts'] === 1 && ($balanceClearMeta['renew_fail_reason'] ?? '') === 'balance');
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'disabled';
+runProcess(currentInvoice());
+$panelDisabledClearInv = currentInvoice();
+check('panel-disabled failure stays business and clears technical state', (string) $panelDisabledClearInv['auto_extend'] === '1' && (int) $panelDisabledClearInv['auto_extend_attempts'] === 1 && (int) $panelDisabledClearInv['auto_extend_tech_started_at'] === 0 && (int) $panelDisabledClearInv['auto_extend_next_retry_at'] === 0);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'data not found'];
+runProcess(currentInvoice());
+$configClearInv = currentInvoice();
+check('config extend error disables immediately and clears technical state', (string) $configClearInv['auto_extend'] === '0' && (int) $configClearInv['auto_extend_attempts'] === 1 && (int) $configClearInv['auto_extend_tech_started_at'] === 0 && (int) $configClearInv['auto_extend_next_retry_at'] === 0);
+
+$configDisableCases = [
+    'panel removed' => static function (): void {
+        unset($GLOBALS['TEST']['rows']['marzban_panel']['p1']);
+    },
+    'panel not found' => static function (): void {
+        PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Panel Not Found'];
+    },
+    'user not found' => static function (): void {
+        PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'user not found'];
+    },
+    'product gone' => static function (): void {
+        $GLOBALS['TEST']['productsByCode'] = [];
+        $GLOBALS['TEST']['productsByName'] = [];
+        $GLOBALS['TEST']['productsBySpec'] = [];
+    },
+];
+foreach ($configDisableCases as $configCaseLabel => $configCaseSetup) {
+    setupWorking(['auto_extend_attempts' => 2, 'auto_extend_last_attempt' => 123, 'auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+    $configCaseSetup();
+    runProcess(currentInvoice());
+    $configCaseInv = currentInvoice();
+    check(
+        "$configCaseLabel disables and clears technical state without changing attempts",
+        (string) $configCaseInv['auto_extend'] === '0'
+        && (int) $configCaseInv['auto_extend_tech_started_at'] === 0
+        && (int) $configCaseInv['auto_extend_next_retry_at'] === 0
+        && (int) $configCaseInv['auto_extend_attempts'] === 2
+        && (int) $configCaseInv['auto_extend_last_attempt'] === 123
+    );
+}
+
+setupWorking([
+    'auto_extend_retries' => 2,
+    'auto_extend_attempts' => 2,
+    'auto_extend_last_attempt' => 123,
+    'auto_extend_tech_started_at' => time() - 50,
+    'auto_extend_next_retry_at' => time() + 300,
+    'auto_extend_spec' => json_encode(['price_lock' => 1, 'renew_fail_reason' => 'balance', 'renew_fail_count' => 2, 'renew_fail_at' => 123, 'recharge_hint_attempts' => 2]),
+]);
+PanelRegistry::$driver->extendResult = ['status' => true, 'msg' => 'ok'];
+runProcess(currentInvoice());
+$successClearInv = currentInvoice();
+$successClearMeta = json_decode((string) $successClearInv['auto_extend_spec'], true);
+check('successful renewal clears attempts, last_attempt, technical columns and failure meta', (int) $successClearInv['auto_extend_attempts'] === 0 && (int) $successClearInv['auto_extend_last_attempt'] === 0 && (int) $successClearInv['auto_extend_tech_started_at'] === 0 && (int) $successClearInv['auto_extend_next_retry_at'] === 0 && !isset($successClearMeta['renew_fail_reason']) && !isset($successClearMeta['renew_fail_count']) && !isset($successClearMeta['renew_fail_at']) && !isset($successClearMeta['recharge_hint_attempts']) && extendCalls() === 1);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300]);
+$GLOBALS['TEST']['throw_on_sql'] = 'INSERT INTO service_other';
+runProcess(currentInvoice());
+$postRenewClearInv = currentInvoice();
+check('post-renewal exception clears technical columns best-effort', extendCalls() === 1 && (int) $postRenewClearInv['auto_extend_tech_started_at'] === 0 && (int) $postRenewClearInv['auto_extend_next_retry_at'] === 0 && (int) $postRenewClearInv['auto_extend_attempts'] === 0 && (string) $postRenewClearInv['auto_extend'] === '1' && reportsContaining('post-processing failed') >= 1);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 90000, 'auto_extend_next_retry_at' => 5, 'auto_extend_retries' => 2]);
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['rows']['user'][7]['Balance'] = 10;
+$GLOBALS['TEST']['deduct_ok'] = false;
+runProcess(currentInvoice());
+check('business failure clears stale tech state', (int) currentInvoice()['auto_extend_tech_started_at'] === 0 && (int) currentInvoice()['auto_extend_next_retry_at'] === 0 && (string) currentInvoice()['auto_extend'] === '1');
+
+/* ------------------------------------------------------------------ *
+ * (h5) Technical classification behavior at cron call sites
+ * ------------------------------------------------------------------ */
+
+section('(h5) technical classification at cron call sites');
+
+setupWorking(['auto_extend_attempts' => 2, 'auto_extend_last_attempt' => 12345, 'auto_extend_msg_at' => time() - 10]);
+PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Connection timed out Bearer secret-token'];
+$dataUserTechBefore = time();
+runProcess(currentInvoice());
+$dataUserTechInv = currentInvoice();
+check('DataUser transient failure keeps auto-renew enabled with pre-existing attempts intact', (string) $dataUserTechInv['auto_extend'] === '1' && (int) $dataUserTechInv['auto_extend_attempts'] === 2 && (int) $dataUserTechInv['auto_extend_last_attempt'] === 12345);
+check('DataUser transient failure starts technical state and aligned retry schedule', (int) $dataUserTechInv['auto_extend_tech_started_at'] >= $dataUserTechBefore && (int) $dataUserTechInv['auto_extend_next_retry_at'] % 300 === 0 && (int) $dataUserTechInv['auto_extend_next_retry_at'] > $dataUserTechBefore && (int) $dataUserTechInv['auto_extend_msg_at'] >= $dataUserTechBefore);
+check('DataUser transient failure sends one forced notice without raw error or secret', count($GLOBALS['TEST']['messages']) === 1 && messagesContaining('autoRenewTechRetry') === 1 && messagesContaining('Connection timed out') === 0 && messagesContaining('secret-token') === 0);
+check('DataUser transient failure report is localized, redacted and throttled once', count($GLOBALS['TEST']['reports']) === 1 && reportsContaining('خطای فنی') === 1 && reportsContaining('secret-token') === 0 && reportsContaining('[redacted]') === 1);
+
+setupWorking(['auto_extend_retries' => 0, 'auto_extend_attempts' => 0]);
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+PanelRegistry::$driver->extendResult = ['status' => false, 'msg' => 'temporary panel error'];
+runProcess(currentInvoice());
+$extendTechInv = currentInvoice();
+check('extend transient failure refunds before technical classification', count($GLOBALS['TEST']['adds']) === 1 && (float) $GLOBALS['TEST']['adds'][0][1] === 100000.0);
+check('extend transient failure stays enabled without consuming a try even with zero retries configured', (string) $extendTechInv['auto_extend'] === '1' && (int) $extendTechInv['auto_extend_attempts'] === 0 && (int) $extendTechInv['auto_extend_tech_started_at'] > 0 && (int) $extendTechInv['auto_extend_next_retry_at'] > 0);
+
+$repeatSeededStarted = time() - 100;
+setupWorking(['auto_extend_tech_started_at' => $repeatSeededStarted, 'auto_extend_next_retry_at' => 1, 'auto_extend_msg_at' => time() - 10, 'auto_extend_attempts' => 2, 'auto_extend_last_attempt' => 555]);
+persistSpec(json_encode(['renew_report_at' => time() - 60]));
+PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Connection timed out'];
+runProcess(currentInvoice());
+$repeatProcessInv = currentInvoice();
+check('repeat process technical failure keeps started_at and advances aligned next_retry_at', (int) $repeatProcessInv['auto_extend_tech_started_at'] === $repeatSeededStarted && (int) $repeatProcessInv['auto_extend_next_retry_at'] > time() && (int) $repeatProcessInv['auto_extend_next_retry_at'] % 300 === 0);
+check('repeat process technical failure leaves attempts/last untouched', (int) $repeatProcessInv['auto_extend_attempts'] === 2 && (int) $repeatProcessInv['auto_extend_last_attempt'] === 555);
+check('repeat process technical failure sends no user notice and respects report throttle', count($GLOBALS['TEST']['messages']) === 0 && count($GLOBALS['TEST']['reports']) === 0);
+
+setupWorking(['auto_extend_attempts' => 2, 'auto_extend_last_attempt' => 123, 'auto_extend_tech_started_at' => time() - 86400, 'auto_extend_next_retry_at' => 1, 'auto_extend_msg_at' => time() - 10]);
+persistSpec(json_encode(['renew_report_at' => time() - 60]));
+PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Connection timed out'];
+runProcess(currentInvoice());
+$expiredProcessInv = currentInvoice();
+check('process technical failure at 24h disables, clears tech state and preserves attempts/last', (string) $expiredProcessInv['auto_extend'] === '0' && (int) $expiredProcessInv['auto_extend_tech_started_at'] === 0 && (int) $expiredProcessInv['auto_extend_next_retry_at'] === 0 && (int) $expiredProcessInv['auto_extend_attempts'] === 2 && (int) $expiredProcessInv['auto_extend_last_attempt'] === 123);
+check('process 24h expiry sends one forced expired notice and one terminal report', count($GLOBALS['TEST']['messages']) === 1 && messagesContaining('autoRenewTechExpired') === 1 && messagesContaining('autoRenewDisabled') === 0 && count($GLOBALS['TEST']['reports']) === 1 && reportsContaining('تمدید خودکار پس از ۲۴ ساعت خطای فنی غیرفعال شد') === 1);
+runProcess($expiredProcessInv);
+check('disabled technical invoice is not processed on later cron runs', count($GLOBALS['TEST']['messages']) === 1 && count($GLOBALS['TEST']['reports']) === 1 && extendCalls() === 0 && (int) currentInvoice()['auto_extend_attempts'] === 2);
+
+$catchPos = strpos($autoextendSrc2, '} catch (Throwable $e) {');
+$catchEndPos = strpos($autoextendSrc2, 'function autoExtendProcess', $catchPos === false ? 0 : $catchPos);
+$outerCatchSrc = ($catchPos !== false && $catchEndPos !== false) ? substr($autoextendSrc2, $catchPos, $catchEndPos - $catchPos) : '';
+check('outer cron Throwable routes to technical handler with bot reason', $outerCatchSrc !== '' && strpos($outerCatchSrc, "autoExtendHandleTechnicalFailure(\$current, 'exception: ' . \$e->getMessage(), \$throttleSeconds, (string) (\$current['Service_location'] ?? ''), 'bot');") !== false && strpos($outerCatchSrc, 'autoExtendHandleFailure(') === false);
+check('outer cron technical bookkeeping stays inside inner try/catch with log', $outerCatchSrc !== '' && strpos($outerCatchSrc, 'catch (Throwable $e2)') !== false && strpos($outerCatchSrc, "'mirza autoextend: failure bookkeeping failed: '") !== false);
+
+$silentBase = ['auto_extend_attempts' => 2, 'auto_extend_last_attempt' => 555, 'auto_extend_tech_started_at' => time() - 50, 'auto_extend_next_retry_at' => time() + 300];
+setupWorking($silentBase, ['status' => 'active', 'expire' => time() + 100 * 86400, 'data_limit' => 10737418240, 'used_traffic' => 1]);
+runProcess(currentInvoice());
+$notDueInv = currentInvoice();
+check('not-due silent path leaves attempts and technical state untouched', (int) $notDueInv['auto_extend_attempts'] === 2 && (int) $notDueInv['auto_extend_last_attempt'] === 555 && (int) $notDueInv['auto_extend_tech_started_at'] === $silentBase['auto_extend_tech_started_at'] && (int) $notDueInv['auto_extend_next_retry_at'] === $silentBase['auto_extend_next_retry_at'] && count($GLOBALS['TEST']['messages']) === 0 && count($GLOBALS['TEST']['reports']) === 0);
+
+setupWorking($silentBase);
+unset($GLOBALS['TEST']['rows']['user'][7]);
+runProcess(currentInvoice());
+$missingUserInv = currentInvoice();
+check('missing-user silent path leaves attempts, technical state and notifications untouched', (int) $missingUserInv['auto_extend_attempts'] === 2 && (int) $missingUserInv['auto_extend_last_attempt'] === 555 && (int) $missingUserInv['auto_extend_tech_started_at'] === $silentBase['auto_extend_tech_started_at'] && (int) $missingUserInv['auto_extend_next_retry_at'] === $silentBase['auto_extend_next_retry_at'] && count($GLOBALS['TEST']['messages']) === 0 && count($GLOBALS['TEST']['reports']) === 0);
+
+setupWorking(array_merge($silentBase, ['price_product' => '70000']), ['status' => 'active', 'expire' => time() + 1800, 'data_limit' => 10737418240, 'used_traffic' => 1]);
+$GLOBALS['TEST']['rows']['product']['PROD1']['price_product'] = '100000';
+$GLOBALS['TEST']['productsByCode']['PROD1']['price_product'] = '100000';
+persistSpec(json_encode(['price_lock' => 0]));
+runProcess(currentInvoice());
+$priceHoldInv = currentInvoice();
+check('price-hold silent path leaves attempts and technical state untouched', (int) $priceHoldInv['auto_extend_attempts'] === 2 && (int) $priceHoldInv['auto_extend_last_attempt'] === 555 && (int) $priceHoldInv['auto_extend_tech_started_at'] === $silentBase['auto_extend_tech_started_at'] && (int) $priceHoldInv['auto_extend_next_retry_at'] === $silentBase['auto_extend_next_retry_at'] && messagesContaining('autoRenewTechRetry') === 0 && messagesContaining('autoRenewDisabled') === 0);
+
+setupWorking(['auto_extend_tech_started_at' => time() - 90000, 'auto_extend_next_retry_at' => 5, 'auto_extend_retries' => 2]);
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'disabled';
+runProcess(currentInvoice());
+check('a business failure clears stale technical state before a later episode', (int) currentInvoice()['auto_extend_tech_started_at'] === 0 && (int) currentInvoice()['auto_extend_next_retry_at'] === 0 && (string) currentInvoice()['auto_extend'] === '1' && (int) currentInvoice()['auto_extend_attempts'] === 1);
+$GLOBALS['TEST']['rows']['marzban_panel']['p1']['status'] = 'active';
+$freshTechBefore = time();
+PanelRegistry::$driver->live = ['status' => 'Unsuccessful', 'msg' => 'Connection timed out'];
+runProcess(currentInvoice());
+$freshTechInv = currentInvoice();
+check('subsequent technical failure starts a fresh 24h episode', (int) $freshTechInv['auto_extend_tech_started_at'] >= $freshTechBefore && (int) $freshTechInv['auto_extend_next_retry_at'] > $freshTechBefore && (string) $freshTechInv['auto_extend'] === '1' && (int) $freshTechInv['auto_extend_attempts'] === 1);
+
+check('retry-policy comment documents technical-vs-business policy', strpos($autoextendSrc2, 'Panel outages do count as') === false && strpos($autoextendSrc2, 'technical failures') !== false);
 
 /* ------------------------------------------------------------------ *
  * (i) Setup asks for the retry budget (static checks)
@@ -1017,6 +1305,39 @@ check(
     && strpos($autoextendSrc2, 'AUTOEXTEND_ATTEMPT_WINDOW') !== false
 );
 
+$techSchemaSrc = (string) file_get_contents(__DIR__ . '/../db/tables/invoice.php');
+check(
+    'invoice schema declares tech started column default 0',
+    strpos($techSchemaSrc, "['auto_extend_tech_started_at', '0', 'INT NOT NULL DEFAULT 0']") !== false
+);
+check(
+    'invoice schema declares next retry column default 0',
+    strpos($techSchemaSrc, "['auto_extend_next_retry_at', '0', 'INT NOT NULL DEFAULT 0']") !== false
+);
+$techMigrationPath = __DIR__ . '/../db/migrations/030_invoice_auto_extend_tech_retry.php';
+$techMigrationSrc = is_file($techMigrationPath) ? (string) file_get_contents($techMigrationPath) : '';
+check('migration 030 exists', $techMigrationSrc !== '');
+check(
+    'migration 030 closure signature + tableExists guard',
+    strpos($techMigrationSrc, 'return static function (PDO $pdo, Schema $schema): void') !== false
+    && strpos($techMigrationSrc, "\$schema->tableExists('invoice')") !== false
+);
+check(
+    'migration 030 has guarded idempotent ADD COLUMN for both tech columns',
+    strpos($techMigrationSrc, 'auto_extend_tech_started_at') !== false
+    && strpos($techMigrationSrc, 'auto_extend_next_retry_at') !== false
+    && strpos($techMigrationSrc, "\$schema->hasColumn('invoice', \$column)") !== false
+    && substr_count($techMigrationSrc, 'ALTER TABLE `invoice` ADD COLUMN') === 1
+    && strpos($techMigrationSrc, '`$column` INT NOT NULL DEFAULT 0') !== false
+    && strpos($techMigrationSrc, '[db:migration:invoice_auto_extend_tech_retry:$scope]') !== false
+);
+$ciWorkflowSrc = (string) file_get_contents(__DIR__ . '/../.github/workflows/ci.yml');
+check(
+    'CI schema health asserts both technical retry columns',
+    strpos($ciWorkflowSrc, '"auto_extend_tech_started_at"') !== false
+    && strpos($ciWorkflowSrc, '"auto_extend_next_retry_at"') !== false
+);
+
 // #14: a successful manual renewal clears the auto-renew retry episode.
 $resetHelperAt = strpos($functionSrc, 'function resetAutoExtendRetryBudget');
 $resetHelper = $resetHelperAt === false ? '' : substr($functionSrc, $resetHelperAt, 1400);
@@ -1064,6 +1385,76 @@ foreach (['fa', 'en', 'ru', 'zh'] as $localeName) {
 }
 $faSrc = (string) file_get_contents(__DIR__ . '/../lang/fa.php');
 check('fa explains that renewal retries after the first wallet recharge', strpos($faSrc, 'پس از اولین شارژ کیف پول') !== false);
+
+$techLocaleKeys = ['autoRenewTechRetry', 'autoRenewTechExpired', 'autoRenewReasonBot'];
+foreach (['fa', 'en', 'ru', 'zh'] as $techLocaleName) {
+    $techLocaleSrc = (string) file_get_contents(__DIR__ . '/../lang/' . $techLocaleName . '.php');
+    foreach ($techLocaleKeys as $techLocaleKey) {
+        check(
+            "$techLocaleName defines $techLocaleKey",
+            (bool) preg_match('/\'' . preg_quote($techLocaleKey, '/') . '\'\s*=>/', $techLocaleSrc)
+        );
+    }
+    foreach (['autoRenewTechRetry', 'autoRenewTechExpired'] as $techNoticeKey) {
+        $techKeyAt = strpos($techLocaleSrc, "'" . $techNoticeKey . "' =>");
+        $techKeyBlock = $techKeyAt === false ? '' : substr($techLocaleSrc, $techKeyAt, 420);
+        check(
+            "$techLocaleName $techNoticeKey has {username} and {reason} placeholders and no raw error placeholder",
+            $techKeyBlock !== ''
+            && strpos($techKeyBlock, '{username}') !== false
+            && strpos($techKeyBlock, '{reason}') !== false
+            && strpos($techKeyBlock, '{error}') === false
+            && strpos($techKeyBlock, '{err}') === false
+        );
+    }
+    $techExpiredAt = strpos($techLocaleSrc, "'autoRenewTechExpired' =>");
+    // mb_strcut keeps the 500-byte window without splitting a multibyte character; preg_match with /u returns false on invalid UTF-8.
+    $techExpiredBlock = $techExpiredAt === false ? '' : mb_strcut($techLocaleSrc, $techExpiredAt, 500);
+    check(
+        "$techLocaleName expiry template tells the user to contact support",
+        $techExpiredBlock !== '' && preg_match('/(support|پشتیبانی|поддержк|客服)/ui', $techExpiredBlock) === 1
+    );
+}
+check('no ar bot dictionary exists (ar falls back to fa)', !is_file(__DIR__ . '/../lang/ar.php'));
+check(
+    'autoExtendUserTexts keeps the ar/fa file-exists fallback',
+    strpos($autoextendSrc2, "in_array(\$lang, ['fa', 'en', 'ar', 'ru', 'zh'], true)") !== false
+    && strpos($autoextendSrc2, "file_exists(__DIR__ . '/../lang/' . \$lang . '.php')") !== false
+);
+
+/* ------------------------------------------------------------------ *
+ * (j) Technical retry scheduling constants/helper
+ * ------------------------------------------------------------------ */
+
+section('(j) technical retry scheduling');
+
+check('AUTOEXTEND_TECH_RETRY_WINDOW is 86400', defined('AUTOEXTEND_TECH_RETRY_WINDOW') && AUTOEXTEND_TECH_RETRY_WINDOW === 86400);
+check('AUTOEXTEND_TECH_RETRY_MIN_RUNS is 3', defined('AUTOEXTEND_TECH_RETRY_MIN_RUNS') && AUTOEXTEND_TECH_RETRY_MIN_RUNS === 3);
+check('AUTOEXTEND_TECH_RETRY_MAX_RUNS is 5', defined('AUTOEXTEND_TECH_RETRY_MAX_RUNS') && AUTOEXTEND_TECH_RETRY_MAX_RUNS === 5);
+check('AUTOEXTEND_TECH_CRON_INTERVAL is 300', defined('AUTOEXTEND_TECH_CRON_INTERVAL') && AUTOEXTEND_TECH_CRON_INTERVAL === 300);
+check('scheduler run 3 aligns to the third future cron tick', autoExtendTechNextRetryAt(1700000250, 0, 3) === 1700001000);
+check('scheduler run 4 aligns to the fourth future cron tick', autoExtendTechNextRetryAt(1700000250, 0, 4) === 1700001300);
+check('scheduler run 5 aligns to the fifth future cron tick', autoExtendTechNextRetryAt(1700000250, 0, 5) === 1700001600);
+check('scheduler treats a tick-aligned now consistently', autoExtendTechNextRetryAt(1700000100, 0, 3) === 1700001000);
+check('scheduler treats the last second of a tick consistently', autoExtendTechNextRetryAt(1700000399, 0, 3) === 1700001000);
+check('scheduler random default stays within 3..5 runs', in_array(autoExtendTechNextRetryAt(1700000250, 0, null), [1700001000, 1700001300, 1700001600], true));
+check('scheduler clamps runs above 5', autoExtendTechNextRetryAt(1700000250, 0, 99) === 1700001600);
+check('scheduler clamps runs below 3', autoExtendTechNextRetryAt(1700000250, 0, -5) === 1700001000);
+check('scheduler clamps a retry to the expiry tick', autoExtendTechNextRetryAt(1700086200, 1700000200, 3) === 1700086800);
+check('scheduler does not clamp a retry before the expiry tick', autoExtendTechNextRetryAt(1700000250, 1700000200, 3) === 1700001000);
+
+$techResetAt = strpos($functionSrc, 'function resetAutoExtendRetryBudget');
+$techResetSlice = $techResetAt === false ? '' : substr($functionSrc, $techResetAt, 1800);
+check('reset helper clears technical retry columns', $techResetSlice !== '' && strpos($techResetSlice, 'update("invoice", "auto_extend_tech_started_at", "0"') !== false && strpos($techResetSlice, 'update("invoice", "auto_extend_next_retry_at", "0"') !== false);
+check('reset helper guards technical columns with array_key_exists', $techResetSlice !== '' && strpos($techResetSlice, "array_key_exists('auto_extend_tech_started_at', \$invoiceRow)") !== false && strpos($techResetSlice, "array_key_exists('auto_extend_next_retry_at', \$invoiceRow)") !== false);
+$techResetDocAt = strpos($functionSrc, "/**\n * Start a fresh auto-renew retry episode");
+$techResetDocSlice = $techResetDocAt === false ? '' : substr($functionSrc, $techResetDocAt, 2200);
+check('reset helper docblock references migration 030', $techResetDocSlice !== '' && strpos($techResetDocSlice, 'migration 030') !== false);
+$techSaveSpecAt = strpos($functionSrc, 'function saveAutoExtendSpec');
+$techUnsupportedAt = strpos($functionSrc, 'function autoExtendUnsupportedReason');
+$techSaveSpecSlice = ($techSaveSpecAt !== false && $techUnsupportedAt !== false && $techUnsupportedAt > $techSaveSpecAt) ? substr($functionSrc, $techSaveSpecAt, $techUnsupportedAt - $techSaveSpecAt) : '';
+check('saveAutoExtendSpec clears both technical columns owner-pinned', $techSaveSpecSlice !== '' && strpos($techSaveSpecSlice, 'update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $idInvoice, "id_user", $ownerId);') !== false && strpos($techSaveSpecSlice, 'update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $idInvoice, "id_user", $ownerId);') !== false && substr_count($techSaveSpecSlice, '"id_user", $ownerId') === 6);
+check('bot auto-renew off clears both technical columns', strpos($indexSrc, 'update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $id_invoice);') !== false && strpos($indexSrc, 'update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $id_invoice);') !== false);
 
 /* ------------------------------------------------------------------ *
  * Result

@@ -1,10 +1,11 @@
 <?php
-// Retry policy: a failed renewal is retried at most this many times, no matter
-// what the per-invoice setting says (AUTOEXTEND_MAX_RETRIES is a hard cap).
-// The attempt budget is per episode, not lifetime: it resets when the last
-// attempt is older than AUTOEXTEND_ATTEMPT_WINDOW, so unrelated failures hours
-// apart cannot permanently disable auto-renew. Panel outages do count as
-// attempts (they consume the budget too), but the 24h window bounds them.
+// Retry policy: technical failures (panel/network/bot outages) are retried
+// every 3-5 cron runs for up to 24h without consuming the business attempt
+// budget. Non-technical business/config failures keep a per-episode attempt
+// budget that resets when the last attempt is older than
+// AUTOEXTEND_ATTEMPT_WINDOW; deterministic config errors disable immediately
+// and a disabled panel counts as an attempt (AUTOEXTEND_MAX_RETRIES is the
+// hard cap).
 require_once __DIR__ . '/guard.php';
 mirza_cron_guard_or_exit();
 require_once __DIR__ . '/../lib/autoextend.php';
@@ -57,16 +58,21 @@ $throttleSeconds = AUTOEXTEND_REPORT_THROTTLE;
 // PanelMigrator::CLAIM_TTL). A claim left by a crashed migration worker
 // (SIGKILL/PHP fatal skip the engine's finally block) goes stale after the
 // TTL and the invoice becomes renewable again instead of blocked forever.
-$stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status IN ('active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume') AND (time_cron <= :t OR time_cron IS NULL) AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim) ORDER BY time_sell ASC LIMIT 50");
-$stmt->execute([':t' => $now - 240, ':stale_claim' => $now - PanelMigrator::CLAIM_TTL]);
+// Technical-retry backoff is a separate gate: auto_extend_next_retry_at = 0
+// means no episode, otherwise the row waits until that tick. time_cron keeps
+// its claim/notification-dedupe meaning and is not repurposed for backoff.
+$stmt = $pdo->prepare("SELECT * FROM invoice WHERE auto_extend = '1' AND Status IN ('active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume') AND (time_cron <= :t OR time_cron IS NULL) AND (auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= :now_retry) AND (migrate_state IS NULL OR migrate_claimed_at IS NULL OR migrate_claimed_at < :stale_claim) ORDER BY time_sell ASC LIMIT 50");
+$stmt->execute([':t' => $now - 240, ':now_retry' => $now, ':stale_claim' => $now - PanelMigrator::CLAIM_TTL]);
 $invoices = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 // Claim each row atomically. Setting time_cron to $now makes the row newer
 // than the 4-minute selection window, so a concurrent dispatcher's claim
-// misses and it skips the invoice instead of charging it twice.
-$claimStmt = $pdo->prepare("UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?)");
+// misses and it skips the invoice instead of charging it twice. The retry gate
+// is re-checked here too: a row rescheduled between selection and claim loses
+// the race and is skipped instead of being renewed early.
+$claimStmt = $pdo->prepare("UPDATE invoice SET time_cron = ? WHERE id_invoice = ? AND (time_cron IS NULL OR time_cron <= ?) AND (auto_extend_next_retry_at = 0 OR auto_extend_next_retry_at <= ?)");
 foreach ($invoices as $invoice) {
-    $claimStmt->execute([$now, $invoice['id_invoice'], $now - 240]);
+    $claimStmt->execute([$now, $invoice['id_invoice'], $now - 240, $now]);
     if ($claimStmt->rowCount() !== 1) {
         continue;
     }
@@ -80,10 +86,11 @@ foreach ($invoices as $invoice) {
         try {
             // Re-read the row: the snapshot may be stale if the exception was
             // thrown after a successful renewal/reset. An unexpected exception
-            // counts as a failed attempt too, so it can never retry forever.
+            // is a technical bot-side failure: it starts/continues the 24h
+            // retry episode instead of consuming a business attempt.
             $current = select("invoice", "*", "id_invoice", $invoice['id_invoice'], "select");
             if ($current && (string) ($current['auto_extend'] ?? '1') === '1') {
-                autoExtendHandleFailure($current, 'exception: ' . $e->getMessage(), false, $throttleSeconds, (string) ($current['Service_location'] ?? ''), 'panel', 'panelDown');
+                autoExtendHandleTechnicalFailure($current, 'exception: ' . $e->getMessage(), $throttleSeconds, (string) ($current['Service_location'] ?? ''), 'bot');
             }
         } catch (Throwable $e2) {
             error_log('mirza autoextend: failure bookkeeping failed: ' . $e2->getMessage());
@@ -151,6 +158,8 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
             autoExtendReport($invoice, 'config error: panel removed', $invoice['Service_location'], $throttleSeconds);
             update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             return;
         }
         if ($panel['status'] == "disabled") {
@@ -169,17 +178,21 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
                 autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
                 autoExtendReport($invoice, 'config error: panel not found', $panel['name_panel'], $throttleSeconds);
                 update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             } elseif (stripos($liveMsg, 'user not found') !== false) {
                 // Panels report this with differing casing ("User not found",
                 // "user not found"); match case-insensitively and stop retrying.
                 autoExtendNotify($invoice, 'autoRenewPanelGone', ['{username}' => $invoice['username']], $throttleSeconds);
                 autoExtendReport($invoice, 'config error: service missing on panel', $panel['name_panel'], $throttleSeconds);
                 update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             } else {
-                // Transient panel/network failure: counted like any other
-                // failed attempt, so it is retried only up to the invoice's
-                // retry budget.
-                autoExtendHandleFailure($invoice, $liveMsg !== '' ? $liveMsg : 'panel read failed', false, $throttleSeconds, $panel['name_panel'], 'panel', 'panelDown');
+                // Transient panel/network failure: a technical failure. It is
+                // retried for up to 24h without consuming the business
+                // attempt budget.
+                autoExtendHandleTechnicalFailure($invoice, $liveMsg !== '' ? $liveMsg : 'panel read failed', $throttleSeconds, $panel['name_panel'], 'panel');
             }
             return;
         }
@@ -208,6 +221,8 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             autoExtendNotify($invoice, 'autoRenewProductGone', ['{username}' => $invoice['username']], $throttleSeconds);
             autoExtendReport($invoice, 'config error: product no longer in shop', $panel['name_panel'], $throttleSeconds);
             update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+            update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             return;
         }
         if ($product === null) {
@@ -248,8 +263,8 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
         try {
             $extend = $panelObj->extend($panel['Methodextend'], $product['Volume_constraint'], $product['Service_time'], $invoice['username'], $product['code_product'], $panel['code_panel'], $panel, $product);
         } catch (Throwable $e) {
-            // A panel driver exception is a failed attempt, not an uncaught
-            // crash: refund below and route it through the retry budget.
+            // A panel driver exception is a technical failure, not an uncaught
+            // crash: refund below and route it through the 24h retry episode.
             $extend = ['status' => false, 'msg' => 'exception: ' . $e->getMessage()];
         }
         if (!is_array($extend) || empty($extend['status'])) {
@@ -259,7 +274,11 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             $rawMsg = is_array($extend) ? ($extend['msg'] ?? 'unknown') : 'unknown';
             $errMsg = is_scalar($rawMsg) ? (string) $rawMsg : json_encode($rawMsg, JSON_UNESCAPED_UNICODE);
             $configError = autoExtendIsConfigError($errMsg);
-            autoExtendHandleFailure($invoice, $errMsg, $configError, $throttleSeconds, $panel['name_panel'], $configError ? 'config' : 'panel');
+            if ($configError) {
+                autoExtendHandleFailure($invoice, $errMsg, true, $throttleSeconds, $panel['name_panel'], 'config');
+            } else {
+                autoExtendHandleTechnicalFailure($invoice, $errMsg, $throttleSeconds, $panel['name_panel'], 'panel');
+            }
             return;
         }
         // The renewal itself succeeded from here on. Post-processing
@@ -275,6 +294,8 @@ function autoExtendProcess($invoice, $panelObj, int $windowSeconds, int $now, in
             try {
                 update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
                 update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+                update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
             } catch (Throwable $e2) {
                 error_log('mirza autoextend: could not reset attempts after a successful renewal: ' . $e2->getMessage());
             }
@@ -318,6 +339,8 @@ function autoExtendFinishRenewal(array $invoice, array $panel, array $product, f
     // A successful renewal resets the consecutive-failure bookkeeping.
     update("invoice", "auto_extend_attempts", "0", "id_invoice", $invoice['id_invoice']);
     update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
     $meta = autoExtendMeta($invoice);
     unset($meta['renew_fail_count'], $meta['renew_fail_at'], $meta['renew_fail_reason'], $meta['recharge_hint_attempts']);
     autoExtendSaveMeta($invoice, $meta);
@@ -469,6 +492,7 @@ function autoExtendReasonLabel($invoice, string $reason): string
         'balance' => 'autoRenewReasonBalance',
         'panel' => 'autoRenewReasonPanel',
         'config' => 'autoRenewReasonConfig',
+        'bot' => 'autoRenewReasonBot',
     ];
     $texts = autoExtendUserTexts($invoice);
     $key = $keys[$reason] ?? $keys['panel'];
@@ -523,6 +547,64 @@ function autoExtendIsConfigError($msg): bool
 }
 
 /**
+ * Redact secrets from a raw panel/driver error before it is stored or sent to
+ * the admin report channel. URL userinfo, Bearer tokens and Telegram
+ * bot-token shapes are masked; the summary is trimmed and capped at 300
+ * characters. May return '' (callers substitute a fallback label).
+ */
+function autoExtendRedactErrorText(string $text): string
+{
+    $text = trim($text);
+    $text = (string) preg_replace('#https?://[^@\s/]+@#i', 'https://[redacted]@', $text);
+    $text = (string) preg_replace('/\bBearer\s+\S+/i', 'Bearer [redacted]', $text);
+    $text = (string) preg_replace('/\d{5,}:[A-Za-z0-9_-]{10,}/', '[redacted]', $text);
+    return mb_substr($text, 0, 300);
+}
+
+/**
+ * Technical (transient panel/network/bot) failure handling: never consumes the
+ * business attempt budget. The first failure of an episode starts the 24h
+ * retry window, sends one forced notice and schedules the next retry. Repeats
+ * only reschedule (no user notice). At/after 24h auto-renew is disabled,
+ * the technical state is cleared and a terminal unthrottled report is sent.
+ */
+function autoExtendHandleTechnicalFailure($invoice, string $errMsg, int $throttleSeconds, string $panelName, string $reason = 'panel'): void
+{
+    $now = time();
+    $startedAt = (int) ($invoice['auto_extend_tech_started_at'] ?? 0);
+    $safeErr = autoExtendRedactErrorText($errMsg);
+    if ($safeErr === '') {
+        $safeErr = 'unknown';
+    }
+    $params = [
+        '{username}' => (string) $invoice['username'],
+        '{reason}' => autoExtendReasonLabel($invoice, $reason),
+    ];
+    if ($startedAt <= 0) {
+        update("invoice", "auto_extend_tech_started_at", (string) $now, "id_invoice", $invoice['id_invoice']);
+        update("invoice", "auto_extend_next_retry_at", (string) autoExtendTechNextRetryAt($now, $now), "id_invoice", $invoice['id_invoice']);
+        // Forced: the episode's first notice must go out even if a recent
+        // message set auto_extend_msg_at.
+        autoExtendNotify($invoice, 'autoRenewTechRetry', $params, $throttleSeconds, true);
+        autoExtendReport($invoice, 'technical failure (' . $reason . '): ' . $safeErr . '; retrying automatically', $panelName, $throttleSeconds);
+        return;
+    }
+    if (($now - $startedAt) < AUTOEXTEND_TECH_RETRY_WINDOW) {
+        update("invoice", "auto_extend_next_retry_at", (string) autoExtendTechNextRetryAt($now, $startedAt), "id_invoice", $invoice['id_invoice']);
+        // No user notice on repeats: one notice per episode.
+        autoExtendReport($invoice, 'technical failure (' . $reason . '): ' . $safeErr . '; retry scheduled', $panelName, $throttleSeconds);
+        return;
+    }
+    update("invoice", "auto_extend", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
+    autoExtendNotify($invoice, 'autoRenewTechExpired', $params, $throttleSeconds, true);
+    // Throttle 0: the terminal report is sent once, unthrottled; auto_extend='0'
+    // keeps the row out of later runs.
+    autoExtendReport($invoice, 'auto-renew disabled after 24h technical failure (' . $reason . '): ' . $safeErr, $panelName, 0);
+}
+
+/**
  * Record one failed renewal attempt and decide whether auto-renew may retry.
  *
  * $reason is one of balance|panel|config (used for the final reason category),
@@ -531,6 +613,12 @@ function autoExtendIsConfigError($msg): bool
  */
 function autoExtendHandleFailure($invoice, string $errMsg, bool $configError, int $throttleSeconds, string $panelName, string $reason = 'panel', string $retryNotice = 'extend', array $extraParams = []): void
 {
+    // A business/config failure ends any technical retry episode: the retry
+    // backoff must not keep gating a row that just took a normal attempt.
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $invoice['id_invoice']);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $invoice['id_invoice']);
+    $invoice['auto_extend_tech_started_at'] = 0;
+    $invoice['auto_extend_next_retry_at'] = 0;
     $meta = autoExtendMeta($invoice);
     // The counter is per failure episode, not lifetime: it only resets on
     // success, when the user re-enables auto-renew, or when the previous
@@ -665,6 +753,10 @@ function autoExtendReportTranslate(string $text): string
         'renew failed after ' => 'تمدید ناموفق پس از ',
         ' attempts: ' => ' تلاش: ',
         'renew failed (' => 'تمدید ناموفق (',
+        'auto-renew disabled after 24h technical failure' => 'تمدید خودکار پس از ۲۴ ساعت خطای فنی غیرفعال شد',
+        'technical failure' => 'خطای فنی',
+        'retrying automatically' => 'تلاش مجدد خودکار',
+        'retry scheduled' => 'تلاش مجدد زمان‌بندی شد',
         'data not found' => 'داده یافت نشد',
         'panel not found' => 'پنل یافت نشد',
         'product not found' => 'محصول یافت نشد',
