@@ -4862,7 +4862,7 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2, 'all 78 authed actions') !== false && strpos($browserSrc2, 'all 85 actions') !== false);
+check('2A browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2, 'all 81 authed actions') !== false && strpos($browserSrc2, 'all 88 actions') !== false);
 
 // --- Phase 2B: settings & content ---
 $settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
@@ -5296,7 +5296,7 @@ $authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
 foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
     check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
 }
-check('2B browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2b, 'all 78 authed actions') !== false && strpos($browserSrc2b, 'all 85 actions') !== false);
+check('2B browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2b, 'all 81 authed actions') !== false && strpos($browserSrc2b, 'all 88 actions') !== false);
 
 // --- Auto-renew technical retry: manual clear paths + DTO allow-list pins ---
 $techRenewStatusPos = strpos($renewSrc, 'update("invoice", "Status", "active", "id_invoice", $invoice[\'id_invoice\']);');
@@ -5524,7 +5524,7 @@ $authedLine2c = between($browserSrc2c, '$authedActions = [', '];');
 foreach (['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'] as $phase2cReadAction) {
     check("2C browser authed: {$phase2cReadAction}", strpos($authedLine2c, "'{$phase2cReadAction}'") !== false);
 }
-check('2C browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2c, 'all 78 authed actions') !== false && strpos($browserSrc2c, 'all 85 actions') !== false);
+check('2C browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2c, 'all 81 authed actions') !== false && strpos($browserSrc2c, 'all 88 actions') !== false);
 
 // --- Phase 2C2: card settings and visibility ---
 $cardItem2c2 = fnSlice($miniapp, 'mini_admin_card_item');
@@ -5695,7 +5695,7 @@ check('2C2 sweep: user.cardpayment column exists with default 1', strpos($phase2
 $browserSrc2c2 = src($root . '/tests/browser_mode_regression.php');
 $authedLine2c2 = between($browserSrc2c2, '$authedActions = [', '];');
 check('2C2 browser authed: admin_card_settings_get', strpos($authedLine2c2, "'admin_card_settings_get'") !== false);
-check('2C2 browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2c2, 'all 78 authed actions') !== false && strpos($browserSrc2c2, 'all 85 actions') !== false);
+check('2C2 browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2c2, 'all 81 authed actions') !== false && strpos($browserSrc2c2, 'all 88 actions') !== false);
 
 // --- Phase 2C3 Task 1: global test-account limits ---
 $testLimitsDto2c3 = fnSlice($miniapp, 'mini_admin_test_limits_dto');
@@ -5833,6 +5833,63 @@ if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminUserDetail2c3, $usedUse
 $missingUserDetailKeys2c3 = [];
 foreach ($usedUserDetailKeys2c3 as $usedUserDetailKey2c3) { if (substr_count($i18nSrc2c3c, "'{$usedUserDetailKey2c3}'") !== 2) { $missingUserDetailKeys2c3[] = $usedUserDetailKey2c3; } }
 check('2C3 user-detail i18n: every admin.* key referenced by user detail exists in fa and en', $usedUserDetailKeys2c3 !== [] && $missingUserDetailKeys2c3 === []);
+
+// --- Phase 2C3 Task 12: cross-cutting regression sweep ---
+$phase2c3Handlers = [
+    'admin_test_limits_get' => ['mini_admin_test_limits_get', 'GET'],
+    'admin_test_limits_set' => ['mini_admin_test_limits_set', 'POST'],
+    'admin_user_test_limit' => ['mini_admin_user_test_limit', 'POST'],
+    'admin_change_location_limits_get' => ['mini_admin_change_location_limits_get', 'GET'],
+    'admin_change_location_limits_set' => ['mini_admin_change_location_limits_set', 'POST'],
+    'admin_user_location_limit_reset' => ['mini_admin_user_location_limit_reset', 'POST'],
+    'admin_rewards_settings_get' => ['mini_admin_rewards_settings_get', 'GET'],
+    'admin_rewards_settings_set' => ['mini_admin_rewards_settings_set', 'POST'],
+];
+$phase2c3Public = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2c3Dispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2c3Handlers as $phase2c3Action => [$phase2c3Fn, $phase2c3Method]) {
+    $phase2c3Slice = fnSlice($miniapp, $phase2c3Fn);
+    check("2C3 sweep: {$phase2c3Action} dispatched once", substr_count($phase2c3Dispatch, "'{$phase2c3Action}' =>") === 1);
+    check("2C3 sweep: {$phase2c3Action} not public", strpos($phase2c3Public, $phase2c3Action) === false);
+    check("2C3 sweep: {$phase2c3Action} method-first {$phase2c3Method}", $phase2c3Slice !== '' && strpos($phase2c3Slice, "if (\$method !== '{$phase2c3Method}')") !== false && strpos($phase2c3Slice, "if (\$method !== '{$phase2c3Method}')") < strpos($phase2c3Slice, 'mini_admin_context()'));
+    check("2C3 sweep: {$phase2c3Action} 403 not_admin then 402 fresh blocked", $phase2c3Slice !== '' && strpos($phase2c3Slice, "'msg' => 'not_admin'") !== false && strpos($phase2c3Slice, "\$ctx['user']['User_Status']") !== false && strpos($phase2c3Slice, 'http_response_code(402)') !== false);
+    check("2C3 sweep: {$phase2c3Action} never reads client-supplied user_id", $phase2c3Slice !== '' && strpos($phase2c3Slice, "\$data['user_id']") === false);
+}
+foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_user_location_limit_reset'] as $phase2c3KeyedAction) {
+    $phase2c3KeyedSlice = fnSlice($miniapp, $phase2c3Handlers[$phase2c3KeyedAction][0]);
+    $phase2c3KeyPos = strpos($phase2c3KeyedSlice, 'idempotency_key_required');
+    $phase2c3ClaimPos = strpos($phase2c3KeyedSlice, 'mini_idempotency_claim');
+    check("2C3 sweep: {$phase2c3KeyedAction} keyed 422-before-claim, single store, store-before-echo", $phase2c3KeyedSlice !== '' && strpos($phase2c3KeyedSlice, 'mini_idempotency_key($data)') !== false && $phase2c3KeyPos !== false && $phase2c3ClaimPos !== false && $phase2c3KeyPos < $phase2c3ClaimPos && substr_count($phase2c3KeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2c3KeyedSlice) && strpos($phase2c3KeyedSlice, "mini_idempotency_claim(\$pdo, \$actorId, '{$phase2c3KeyedAction}', \$idemKey)") !== false);
+}
+foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'] as $phase2c3ActorAction) {
+    $phase2c3ActorSlice = fnSlice($miniapp, $phase2c3Handlers[$phase2c3ActorAction][0]);
+    check("2C3 sweep: {$phase2c3ActorAction} actor id from fresh context only", $phase2c3ActorSlice !== '' && strpos($phase2c3ActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+}
+$phase2c3Region = between($miniapp, 'function mini_admin_test_limits_dto', 'match ($action)');
+check('2C3 sweep: no legacy update() writer in Phase 2C3 handlers', $phase2c3Region !== '' && strpos($phase2c3Region, 'update("') === false && strpos($phase2c3Region, "update('") === false);
+check('2C3 sweep: no SELECT * in Phase 2C3 handlers', $phase2c3Region !== '' && strpos($phase2c3Region, 'SELECT *') === false);
+check('2C3 sweep: no generic settings/deposit writers or column discovery', $phase2c3Region !== '' && strpos($phase2c3Region, 'information_schema') === false && strpos($phase2c3Region, 'setShopSettingValue(') === false && strpos($phase2c3Region, 'admin_deposit_group_save(') === false);
+check('2C3 sweep: no credential columns referenced in Phase 2C3 handlers', $phase2c3Region !== '' && strpos($phase2c3Region, 'webhook_secret') === false && strpos($phase2c3Region, 'oidc_client_secret') === false && strpos($phase2c3Region, 'oidc_client_id') === false && strpos($phase2c3Region, 'password_panel') === false && strpos($phase2c3Region, 'url_panel') === false && strpos($phase2c3Region, 'bot_token') === false && strpos($phase2c3Region, 'walletaddress') === false);
+foreach (['mini_admin_test_limits_dto', 'mini_admin_change_location_limits_dto', 'mini_admin_rewards_settings_dto', 'mini_admin_user_detail_dto'] as $phase2c3DtoFn) {
+    $phase2c3Dto = fnSlice($miniapp, $phase2c3DtoFn);
+    check("2C3 sweep: {$phase2c3DtoFn} hides secrets", $phase2c3Dto !== '' && strpos($phase2c3Dto, 'password') === false && strpos($phase2c3Dto, 'secret') === false && strpos($phase2c3Dto, 'token') === false && strpos($phase2c3Dto, 'url_panel') === false && strpos($phase2c3Dto, 'SELECT *') === false);
+}
+$phase2c3SettingSchema = src($root . '/db/tables/setting.php');
+$phase2c3AffiliateSchema = src($root . '/db/tables/affiliates.php');
+$phase2c3UserSchema = src($root . '/db/tables/user.php');
+foreach (['limit_usertest_all', 'limitnumber', 'scorestatus', 'Lottery_prize', 'Lotteryagent', 'statusfirstwheel', 'wheelagent', 'Dice', 'wheelـluck_price', 'affiliatespercentage', 'referral_rewards'] as $phase2c3SettingColumn) {
+    check("2C3 sweep: setting schema contains {$phase2c3SettingColumn}", strpos($phase2c3SettingSchema, $phase2c3SettingColumn) !== false);
+}
+foreach (['status_commission', 'porsant_one_buy', 'Discount', 'price_Discount', 'id_media', 'description'] as $phase2c3AffiliateColumn) {
+    check("2C3 sweep: affiliates schema contains {$phase2c3AffiliateColumn}", strpos($phase2c3AffiliateSchema, $phase2c3AffiliateColumn) !== false);
+}
+check('2C3 sweep: user schema contains limit_usertest and limitchangeloc', strpos($phase2c3UserSchema, 'limit_usertest') !== false && strpos($phase2c3UserSchema, 'limitchangeloc') !== false);
+$browserSrc2c3 = src($root . '/tests/browser_mode_regression.php');
+$authedLine2c3 = between($browserSrc2c3, '$authedActions = [', '];');
+foreach (['admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get'] as $phase2c3BrowserGet) {
+    check("2C3 browser authed: {$phase2c3BrowserGet}", strpos($authedLine2c3, "'{$phase2c3BrowserGet}'") !== false);
+}
+check('2C3 browser count labels refreshed to 81 authed / 88 token-less', strpos($browserSrc2c3, 'all 81 authed actions') !== false && strpos($browserSrc2c3, 'all 88 actions') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
