@@ -556,6 +556,7 @@ export interface AdminUserSummary {
 export interface AdminUserDetail extends AdminUserSummary {
   affiliatescount: number
   limitchangeloc: number
+  cardpayment: boolean
   /** Panel-scoped storage: always null on the read side, never a boolean. */
   hide_panel: null
 }
@@ -759,3 +760,12 @@ export type AdminDepositRole = 'f' | 'n' | 'n2' | 'allusers'
 export interface AdminDepositLimitGroup { f: number; n: number; n2: number; allusers: number }
 export type AdminDepositLimitKey = 'daily_limit' | 'wallet_limit' | 'balance_min' | 'balance_max'
 export interface AdminDepositSettings { autoconfirm_cart: boolean; autoconfirm_max: number; autoconfirm_minutes: number; excluded_user_ids: string[]; daily_limit: AdminDepositLimitGroup; wallet_limit: AdminDepositLimitGroup; balance_min: AdminDepositLimitGroup; balance_max: AdminDepositLimitGroup }
+export interface AdminCard { ref: string; hint: string; namecard: string }
+export type AdminCardRole = 'f' | 'n' | 'n2' | 'allusers'
+export interface AdminCardLimitGroup { f: number; n: number; n2: number; allusers: number }
+export type AdminCardSettingKey = 'support_username' | 'support_id' | 'offline_pv' | 'card_min' | 'card_max'
+export interface AdminCardSettings { cards: AdminCard[]; support_username: string; support_id: string; offline_pv: boolean; showcard: boolean; card_min: AdminCardLimitGroup; card_max: number }
+export type AdminCardVisibilityScope = 'all' | 'non_agents' | 'setting_only'
+export interface AdminCardShowcardResult { showcard: boolean; scope: AdminCardVisibilityScope }
+export interface AdminUserCardVisibilityResult { cardpayment: boolean }
+export interface AdminUserCardBatchResult { updated: string[]; skipped: string[] }

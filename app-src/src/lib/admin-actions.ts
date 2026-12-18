@@ -3,10 +3,15 @@ import { newIdempotencyKey } from './buying'
 import type {
   AdminAccount,
   AdminBotTextLang,
+  AdminCard,
+  AdminCardSettings,
+  AdminCardShowcardResult,
   AdminDepositSettings,
   AdminRemoveRequestDecideResult,
   AdminSettingsGroup,
   AdminShopSettings,
+  AdminUserCardBatchResult,
+  AdminUserCardVisibilityResult,
 } from './types'
 
 /**
@@ -137,6 +142,28 @@ function requireAccountId(value: unknown): string {
 function requireAdminRule(value: unknown): string {
   const clean = guardText(value, 32)
   if (!(ADMIN_RULES as readonly string[]).includes(clean)) fail('Invalid admin rule.')
+  return clean
+}
+
+const CARD_SCOPES = ['all', 'non_agents', 'setting_only'] as const
+const CARD_ROLES = ['f', 'n', 'n2', 'allusers'] as const
+const CARD_SETTING_KEYS = ['support_username', 'support_id', 'offline_pv', 'card_min', 'card_max'] as const
+
+function requireCardNumber(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim() : ''
+  if (!/^\d{6,32}$/.test(clean)) fail('Invalid card number.')
+  return clean
+}
+
+function requireCardRef(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim() : ''
+  if (!/^[a-f0-9]{64}$/.test(clean)) fail('Invalid card reference.')
+  return clean
+}
+
+function requireCardHandle(value: unknown): string {
+  const clean = guardText(value, 64)
+  if (!/^@?[A-Za-z0-9_]{1,64}$/.test(clean)) fail('Invalid support username.')
   return clean
 }
 
@@ -1541,6 +1568,134 @@ export async function adminDepositSettingsSet(
   const response = await action<AdminDepositSettings>(
     'admin_deposit_settings_set',
     payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminCardAdd(
+  cardNumber: unknown,
+  namecard: unknown,
+): Promise<AdminCard> {
+  const number = requireCardNumber(cardNumber)
+  const name = guardText(namecard, 1000)
+  if (!name) fail('Card holder is required.')
+  const response = await action<AdminCard>(
+    'admin_card_add',
+    { card_number: number, namecard: name },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminCardDeleteResult {
+  deleted: boolean
+}
+
+export async function adminCardDelete(
+  cardRef: unknown,
+  idempotencyKey?: string,
+): Promise<AdminCardDeleteResult> {
+  const response = await action<AdminCardDeleteResult>(
+    'admin_card_delete',
+    {
+      card_ref: requireCardRef(cardRef),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminCardSettingsSet(
+  key: unknown,
+  value: unknown,
+  role?: unknown,
+): Promise<AdminCardSettings> {
+  const cleanKey = guardText(key, 64)
+  if (!(CARD_SETTING_KEYS as readonly string[]).includes(cleanKey)) fail('Invalid card setting key.')
+  let cleanValue: string | boolean | number
+  if (cleanKey === 'support_username' || cleanKey === 'support_id') {
+    cleanValue = requireCardHandle(value)
+  } else if (cleanKey === 'offline_pv') {
+    if (typeof value !== 'boolean') fail('Invalid card setting value.')
+    cleanValue = value
+  } else if (cleanKey === 'card_min' || cleanKey === 'card_max') {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 2147483647) {
+      fail('Invalid card setting value.')
+    }
+    cleanValue = value
+  } else {
+    fail('Invalid card setting key.')
+  }
+  let cleanRole: string | undefined
+  if (role !== undefined) {
+    cleanRole = guardText(role, 16)
+    if (!(CARD_ROLES as readonly string[]).includes(cleanRole)) fail('Invalid card role.')
+  } else if (cleanKey === 'card_min') {
+    fail('Invalid card role.')
+  }
+  const payload: { key: string; value: string | boolean | number; role?: string } = { key: cleanKey, value: cleanValue }
+  if (cleanRole) payload.role = cleanRole
+  const response = await action<AdminCardSettings>(
+    'admin_card_settings_set',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminCardShowcardSet(
+  enabled: unknown,
+  scope: unknown,
+  idempotencyKey?: string,
+): Promise<AdminCardShowcardResult> {
+  if (typeof enabled !== 'boolean') fail('Invalid showcard enabled flag.')
+  const cleanScope = guardText(scope, 32)
+  if (!(CARD_SCOPES as readonly string[]).includes(cleanScope)) fail('Invalid showcard scope.')
+  const response = await action<AdminCardShowcardResult>(
+    'admin_card_showcard_set',
+    {
+      enabled,
+      scope: cleanScope,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminUserCardVisibility(
+  targetUserId: unknown,
+  enabled: unknown,
+  idempotencyKey?: string,
+): Promise<AdminUserCardVisibilityResult> {
+  const targetId = requireTargetUserId(targetUserId)
+  if (typeof enabled !== 'boolean') fail('Invalid card visibility flag.')
+  const response = await action<AdminUserCardVisibilityResult>(
+    'admin_user_card_visibility',
+    {
+      target_user_id: targetId,
+      enabled,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminUserCardVisibilityBatch(
+  userIds: unknown,
+  idempotencyKey?: string,
+): Promise<AdminUserCardBatchResult> {
+  const cleanIds = guardText(userIds, 4000)
+  if (!cleanIds) fail('User ids are required.')
+  const response = await action<AdminUserCardBatchResult>(
+    'admin_user_card_visibility_batch',
+    {
+      user_ids: cleanIds,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
     { method: 'POST' },
   )
   return response.obj

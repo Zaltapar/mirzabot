@@ -1451,6 +1451,7 @@ check(
     && strpos($userDetailDtoSrc, "\$dto['affiliatescount'] = (int) (\$row['affiliatescount'] ?? 0);") !== false
     && strpos($userDetailDtoSrc, "\$dto['limitchangeloc'] = (int) (\$row['limitchangeloc'] ?? 0);") !== false
     && strpos($userDetailDtoSrc, "\$dto['hide_panel'] = null;") !== false
+    && strpos($userDetailDtoSrc, "\$dto['cardpayment'] = (string) (\$row['cardpayment'] ?? '0') === '1';") !== false
     && strpos($userDetailDtoSrc, "'code_invitation'") === false
     && strpos($userDetailDtoSrc, 'codeInvitation') === false
 );
@@ -1575,7 +1576,7 @@ check(
     && strpos($userDetailSrc, 'if ($targetUserId <= 0)') !== false
     && strpos($userDetailSrc, 'http_response_code(422)') !== false
     && strpos($userDetailSrc, "'invalid'") !== false
-    && strpos($userDetailSrc, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc FROM user') !== false
+    && strpos($userDetailSrc, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, cardpayment FROM user') !== false
     && strpos($userDetailSrc, 'http_response_code(404)') !== false
     && strpos($userDetailSrc, "'not_found'") !== false
     && strpos($userDetailSrc, "'obj' => mini_admin_user_detail_dto(\$row)") !== false
@@ -3097,6 +3098,7 @@ check('Task15 AdminUserDetail extends summary + affiliatescount/limitchangeloc n
     && strpos($t15UserDetailSrc, 'limitchangeloc: number') !== false
     && strpos($t15UserDetailSrc, 'hide_panel: null') !== false
     && strpos($t15UserDetailSrc, 'hide_panel: boolean') === false
+    && strpos($t15UserDetailSrc, 'cardpayment: boolean') !== false
 );
 $t15ReceiptSrc = between($types15, 'interface AdminReceiptSummary', 'interface AdminBalanceLogItem');
 check('Task15 AdminReceiptSummary from mini_admin_receipt_summary (id_order/id_invoice strings never number, id_invoice string|null)',
@@ -3221,8 +3223,8 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
 check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 28
-    && substr_count($adminActions16, 'return response.obj') === 50
+    substr_count($adminActions16, 'idempotency_key:') === 32
+    && substr_count($adminActions16, 'return response.obj') === 56
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3595,10 +3597,12 @@ $t20Sorted = static function (array $values): array {
 $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
 $t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_buttons_list', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channels_list', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
 $t20Phase2cAdmin = ['admin_accounts_list', 'admin_account_create', 'admin_account_update', 'admin_account_delete', 'admin_shop_settings_get', 'admin_shop_settings_set', 'admin_deposit_settings_get', 'admin_deposit_settings_set'];
+$t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3607,6 +3611,8 @@ check('Task20 dispatch Phase 2B delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2b) === $t20Sorted($t20Phase2bAdmin));
 check('Task20 dispatch Phase 2C delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c) === $t20Sorted($t20Phase2cAdmin));
+check('Task20 dispatch Phase 2C2 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2c2) === $t20Sorted($t20Phase2c2Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -3748,8 +3754,10 @@ $t20Phase2bFrontendReads = ['admin_settings_get', 'admin_bot_texts_get', 'admin_
 $t20Phase2bFrontendMutations = ['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
 $t20Phase2cFrontendReads = ['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'];
 $t20Phase2cFrontendMutations = ['admin_account_create', 'admin_account_update', 'admin_account_delete', 'admin_shop_settings_set', 'admin_deposit_settings_set'];
-$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads));
+$t20Phase2c2FrontendReads = ['admin_card_settings_get'];
+$t20Phase2c2FrontendMutations = ['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3764,6 +3772,10 @@ check('Task20 frontend parity: admin-actions.ts Phase 2C literals match allow-li
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2cAdmin))) === $t20Sorted($t20Phase2cFrontendMutations));
 check('Task20 frontend parity: queries.ts Phase 2C literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2cAdmin))) === $t20Sorted($t20Phase2cFrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 2C2 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2c2Admin))) === $t20Sorted($t20Phase2c2FrontendMutations));
+check('Task20 frontend parity: queries.ts Phase 2C2 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2c2Admin))) === $t20Sorted($t20Phase2c2FrontendReads));
 $t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
 $t20FrontendPhase2aUnion = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20Phase2aAdmin));
 check('Task20 frontend parity: admin-actions + queries union equals frozen Phase 1 admin set, delete_service once in service-actions.ts',
@@ -4838,7 +4850,7 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 77 authed / 84 token-less', strpos($browserSrc2, 'all 77 authed actions') !== false && strpos($browserSrc2, 'all 84 actions') !== false);
+check('2A browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2, 'all 78 authed actions') !== false && strpos($browserSrc2, 'all 85 actions') !== false);
 
 // --- Phase 2B: settings & content ---
 $settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
@@ -5144,7 +5156,7 @@ foreach (['adminSettingsSet', 'adminBotTextSet', 'adminArticleCreate', 'adminArt
 foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'] as $actionLiteral2b) {
     check("2B admin-actions: literal {$actionLiteral2b} once", substr_count($adminActions2b, "'{$actionLiteral2b}'") === 1);
 }
-check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 28 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
+check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
 check('2B admin-actions: no raw crypto.randomUUID', strpos($adminActions2b, 'crypto.randomUUID') === false);
 check('2B admin-actions: channel id validation regex', strpos($adminActions2b, '/^-?\\d{1,20}$/') !== false);
 
@@ -5272,7 +5284,7 @@ $authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
 foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
     check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
 }
-check('2B browser count labels refreshed to 77 authed / 84 token-less', strpos($browserSrc2b, 'all 77 authed actions') !== false && strpos($browserSrc2b, 'all 84 actions') !== false);
+check('2B browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2b, 'all 78 authed actions') !== false && strpos($browserSrc2b, 'all 85 actions') !== false);
 
 // --- Auto-renew technical retry: manual clear paths + DTO allow-list pins ---
 $techRenewStatusPos = strpos($renewSrc, 'update("invoice", "Status", "active", "id_invoice", $invoice[\'id_invoice\']);');
@@ -5388,7 +5400,7 @@ foreach (['admin_account_create', 'admin_account_update', 'admin_account_delete'
     check("2C admin-actions: literal {$actionLiteral2c} once", substr_count($adminActions2c, "'{$actionLiteral2c}'") === 1);
 }
 check('2C admin-actions: account id regex and rule allow-list', strpos($adminActions2c, '/^[1-9]\\d{0,19}$/') !== false && strpos($adminActions2c, "['administrator', 'Seller', 'support']") !== false);
-check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 28 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
+check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
 check('2C admin-actions: shop/deposit guards and returns, no raw crypto.randomUUID', strpos($adminActions2c, 'crypto.randomUUID') === false && strpos($adminActions2c, 'return response.obj') !== false && strpos($adminActions2c, 'adminDepositSettingsSet') !== false);
 
 // --- Phase 2C Task 7: account/shop/deposit admin screens ---
@@ -5500,7 +5512,178 @@ $authedLine2c = between($browserSrc2c, '$authedActions = [', '];');
 foreach (['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'] as $phase2cReadAction) {
     check("2C browser authed: {$phase2cReadAction}", strpos($authedLine2c, "'{$phase2cReadAction}'") !== false);
 }
-check('2C browser count labels refreshed to 77 authed / 84 token-less', strpos($browserSrc2c, 'all 77 authed actions') !== false && strpos($browserSrc2c, 'all 84 actions') !== false);
+check('2C browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2c, 'all 78 authed actions') !== false && strpos($browserSrc2c, 'all 85 actions') !== false);
+
+// --- Phase 2C2: card settings and visibility ---
+$cardItem2c2 = fnSlice($miniapp, 'mini_admin_card_item');
+$cardDto2c2 = fnSlice($miniapp, 'mini_admin_card_settings_dto');
+$cardRead2c2 = fnSlice($miniapp, 'mini_admin_card_settings_read');
+$cardGet2c2 = fnSlice($miniapp, 'mini_admin_card_settings_get');
+$cardAdd2c2 = fnSlice($miniapp, 'mini_admin_card_add');
+checkAdminGate($miniapp, 'mini_admin_card_settings_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_card_add', 'POST');
+check('2C2 card item: opaque sha256 ref + last-4 hint only, no cardnumber output key', $cardItem2c2 !== '' && strpos($cardItem2c2, "hash('sha256', \$digits)") !== false && strpos($cardItem2c2, "'••••'") !== false && strpos($cardItem2c2, "'ref' =>") !== false && strpos($cardItem2c2, "'hint' =>") !== false && strpos($cardItem2c2, "'namecard' =>") !== false && strpos($cardItem2c2, "'cardnumber' =>") === false && strpos($cardItem2c2, "'card_number' =>") === false && strpos($cardItem2c2, 'SELECT') === false);
+check('2C2 card item: ≤4-digit legacy numbers are fully masked, never round-tripped', $cardItem2c2 !== '' && strpos($cardItem2c2, "\$last4 = strlen(\$digits) > 4 ? substr(\$digits, -4) : '';") !== false && strpos($cardItem2c2, "'hint' => '••••' . \$last4") !== false);
+check('2C2 card DTO: 7 allow-listed keys, defaults, role group, no raw cardnumber/secret', $cardDto2c2 !== '' && strpos($cardDto2c2, "'cards' => \$cards") !== false && strpos($cardDto2c2, "'support_username' => \$supportUsername") !== false && strpos($cardDto2c2, "'support_id' => \$supportId") !== false && strpos($cardDto2c2, "'offline_pv' => \$offlinePv") !== false && strpos($cardDto2c2, "'showcard' => \$showcard") !== false && strpos($cardDto2c2, "'card_min' => \$cardMin") !== false && strpos($cardDto2c2, "'card_max' => \$cardMax") !== false && strpos($cardDto2c2, "=== 'oncardpv'") !== false && strpos($cardDto2c2, "resolve_group_limit(\$minRaw, \$role, 0)") !== false && strpos($cardDto2c2, "normalize_non_negative_amount(\$maxRaw)") !== false && strpos($cardDto2c2, '$cardMin = [];') !== false && strpos($cardDto2c2, "'cardnumber' =>") === false && strpos($cardDto2c2, "'card_number' =>") === false && strpos($cardDto2c2, 'password') === false && strpos($cardDto2c2, 'secret') === false && strpos($cardDto2c2, 'token') === false && strpos($cardDto2c2, 'SELECT *') === false);
+check('2C2 card read: explicit setting/PaySetting/card_number columns and fixed IN list, no SELECT *', $cardRead2c2 !== '' && strpos($cardRead2c2, 'SELECT id_support, showcard FROM setting LIMIT 1') !== false && strpos($cardRead2c2, "SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay IN ('CartDirect', 'Cartstatuspv', 'minbalancecart', 'maxbalancecart')") !== false && strpos($cardRead2c2, 'SELECT cardnumber, namecard FROM card_number ORDER BY namecard ASC, cardnumber ASC') !== false && strpos($cardRead2c2, '$payRows = [];') !== false && strpos($cardRead2c2, '$cards = [];') !== false && strpos($cardRead2c2, 'mini_admin_card_item(') !== false && strpos($cardRead2c2, 'SELECT *') === false);
+check('2C2 card get: gate + read helper + 404 + snapshot obj', $cardGet2c2 !== '' && strpos($cardGet2c2, 'mini_admin_card_settings_read($pdo)') !== false && strpos($cardGet2c2, 'http_response_code(404)') !== false && strpos($cardGet2c2, "'not_found'") !== false && strpos($cardGet2c2, "'obj' => \$snapshot") !== false);
+check('2C2 card add: digits/namecard validation, duplicate 409, prepared insert, actor from context', $cardAdd2c2 !== '' && strpos($cardAdd2c2, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($cardAdd2c2, '/^\d{6,32}$/') !== false && strpos($cardAdd2c2, "if (\$namecard === '' || strlen(\$namecard) > 1000)") !== false && strpos($cardAdd2c2, 'SELECT cardnumber FROM card_number WHERE cardnumber = :cardnumber LIMIT 1') !== false && strpos($cardAdd2c2, "'card_exists'") !== false && strpos($cardAdd2c2, 'INSERT INTO card_number (cardnumber, namecard) VALUES (:cardnumber, :namecard)') !== false && strpos($cardAdd2c2, 'mini_admin_card_item($cardNumber, $namecard)') !== false && strpos($cardAdd2c2, "clearSelectCache('card_number')") !== false && strpos($cardAdd2c2, 'SELECT *') === false && strpos($cardAdd2c2, "\$data['user_id']") === false);
+$cardAddAudit2c2 = between($cardAdd2c2, 'logApiRequest($headers,', "'admin_card_add'");
+check('2C2 card add audit: card_ref only, never raw card number/name', $cardAddAudit2c2 !== '' && strpos($cardAddAudit2c2, "'card_ref' => \$card['ref']") !== false && strpos($cardAddAudit2c2, "'actor_id' => \$actorId") !== false && strpos($cardAddAudit2c2, 'card_number') === false && strpos($cardAddAudit2c2, 'cardNumber') === false && strpos($cardAddAudit2c2, 'namecard') === false);
+
+$cardDelete2c2 = fnSlice($miniapp, 'mini_admin_card_delete');
+checkAdminGate($miniapp, 'mini_admin_card_delete', 'POST');
+check('2C2 card delete: keyed 422-before-claim, single store/echo, actor from context, audit ref only', $cardDelete2c2 !== '' && strpos($cardDelete2c2, 'mini_idempotency_key($data)') !== false && strpos($cardDelete2c2, 'mini_idempotency_key($data)') < strpos($cardDelete2c2, 'mini_idempotency_claim') && strpos($cardDelete2c2, 'idempotency_key_required') !== false && strpos($cardDelete2c2, 'idempotency_key_required') < strpos($cardDelete2c2, 'mini_idempotency_claim') && strpos($cardDelete2c2, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_card_delete', \$idemKey)") !== false && substr_count($cardDelete2c2, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($cardDelete2c2) && strpos($cardDelete2c2, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($cardDelete2c2, "'card_ref' => \$cardRef") !== false);
+check('2C2 card delete: sha256 ref validation, locked lookup, delete rowCount conflict, no raw output', $cardDelete2c2 !== '' && strpos($cardDelete2c2, '/^[a-f0-9]{64}$/') !== false && strpos($cardDelete2c2, 'SELECT cardnumber FROM card_number FOR UPDATE') !== false && strpos($cardDelete2c2, '$target = null;') !== false && strpos($cardDelete2c2, "hash_equals(hash('sha256', trim(\$storedNumber)), \$cardRef)") !== false && strpos($cardDelete2c2, 'DELETE FROM card_number WHERE cardnumber = :cardnumber') !== false && strpos($cardDelete2c2, 'rowCount() !== 1') !== false && strpos($cardDelete2c2, "'already_deleted'") !== false && strpos($cardDelete2c2, "'not_found'") !== false && strpos($cardDelete2c2, 'beginTransaction()') !== false && strpos($cardDelete2c2, 'commit()') !== false && strpos($cardDelete2c2, 'rollBack()') !== false && strpos($cardDelete2c2, "['deleted' => true]") !== false && strpos($cardDelete2c2, "'cardnumber' =>") === false && strpos($cardDelete2c2, 'SELECT *') === false && strpos($cardDelete2c2, "\$data['user_id']") === false);
+$cardDeleteAudit2c2 = between($cardDelete2c2, 'logApiRequest($headers,', "'admin_card_delete'");
+check('2C2 card delete audit: no raw card number', $cardDeleteAudit2c2 !== '' && strpos($cardDeleteAudit2c2, "'card_ref' => \$cardRef") !== false && strpos($cardDeleteAudit2c2, 'cardnumber') === false && strpos($cardDeleteAudit2c2, 'cardNumber') === false);
+
+$cardSet2c2 = fnSlice($miniapp, 'mini_admin_card_settings_set');
+checkAdminGate($miniapp, 'mini_admin_card_settings_set', 'POST');
+check('2C2 card settings set: 5-key allow-list, support handle regex, fixed setting/PaySetting writes', $cardSet2c2 !== '' && strpos($cardSet2c2, "['support_username', 'support_id', 'offline_pv', 'card_min', 'card_max']") !== false && strpos($cardSet2c2, '/^@?[A-Za-z0-9_]{1,64}$/') !== false && strpos($cardSet2c2, 'UPDATE setting SET id_support = :value') !== false && strpos($cardSet2c2, "clearSelectCache('setting')") !== false && strpos($cardSet2c2, "mini_admin_deposit_paysetting_write(\$pdo, 'CartDirect', \$supportUsername)") !== false && strpos($cardSet2c2, "mini_admin_deposit_paysetting_write(\$pdo, 'Cartstatuspv', \$storedValue)") !== false && strpos($cardSet2c2, "mini_admin_deposit_paysetting_write(\$pdo, 'minbalancecart', (string) json_encode(\$values))") !== false && strpos($cardSet2c2, "mini_admin_deposit_paysetting_write(\$pdo, 'maxbalancecart', (string) \$amount)") !== false && strpos($cardSet2c2, 'information_schema') === false && strpos($cardSet2c2, 'SELECT *') === false && strpos($cardSet2c2, 'update("') === false && strpos($cardSet2c2, "update('") === false && strpos($cardSet2c2, 'setShopSettingValue(') === false && strpos($cardSet2c2, 'admin_deposit_group_save(') === false && strpos($cardSet2c2, "\$data['column']") === false && strpos($cardSet2c2, "\$data['NamePay']") === false);
+check('2C2 card settings set: offline_pv bool read-side semantics, card_min role fanout + preserve keys, bounds', $cardSet2c2 !== '' && strpos($cardSet2c2, "!array_key_exists('value', \$data) || !is_scalar(\$data['value'])") !== false && strpos($cardSet2c2, 'filter_var($valueRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($cardSet2c2, "? 'oncardpv' : 'offcardpv'") !== false && strpos($cardSet2c2, 'SELECT ValuePay FROM PaySetting WHERE NamePay = :namepay LIMIT 1') !== false && strpos($cardSet2c2, "bindValue(':namepay', 'minbalancecart', PDO::PARAM_STR)") !== false && strpos($cardSet2c2, 'mini_admin_deposit_group_values($rawCurrent === false ? \'\' : (string) $rawCurrent)') !== false && strpos($cardSet2c2, "foreach (['f', 'n', 'n2'] as \$allRole)") !== false && strpos($cardSet2c2, "\$values['allusers'] = \$amount") !== false && strpos($cardSet2c2, '$values[$role] = $amount') !== false && strpos($cardSet2c2, 'normalize_non_negative_amount($amountRaw)') !== false && strpos($cardSet2c2, '$amount > 2147483647') !== false && strpos($cardSet2c2, "\$logMeta['role'] = \$role") !== false && strpos($cardSet2c2, "\$logMeta['value'] = \$amount") !== false && strpos($cardSet2c2, "\$logMeta['actor_id'] = \$actorId") !== false && strpos($cardSet2c2, 'mini_admin_card_settings_read($pdo)') !== false && strpos($cardSet2c2, "'admin_card_settings_set'") !== false && strpos($cardSet2c2, 'SELECT *') === false && strpos($cardSet2c2, "\$data['user_id']") === false);
+
+$showcardSet2c2 = fnSlice($miniapp, 'mini_admin_card_showcard_set');
+checkAdminGate($miniapp, 'mini_admin_card_showcard_set', 'POST');
+check('2C2 showcard set: keyed 422-before-claim, scope allow-list, transaction, locked setting, mass scope SQL', $showcardSet2c2 !== '' && strpos($showcardSet2c2, 'mini_idempotency_key($data)') !== false && strpos($showcardSet2c2, 'mini_idempotency_key($data)') < strpos($showcardSet2c2, 'mini_idempotency_claim') && strpos($showcardSet2c2, 'idempotency_key_required') !== false && strpos($showcardSet2c2, 'idempotency_key_required') < strpos($showcardSet2c2, 'mini_idempotency_claim') && strpos($showcardSet2c2, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_card_showcard_set', \$idemKey)") !== false && substr_count($showcardSet2c2, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($showcardSet2c2) && strpos($showcardSet2c2, "['all', 'non_agents', 'setting_only']") !== false && strpos($showcardSet2c2, "!array_key_exists('enabled', \$data) || !is_scalar(\$data['enabled'])") !== false && strpos($showcardSet2c2, 'filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($showcardSet2c2, 'SELECT showcard FROM setting LIMIT 1 FOR UPDATE') !== false && strpos($showcardSet2c2, 'UPDATE user SET cardpayment = :cardpayment') !== false && strpos($showcardSet2c2, "WHERE agent = 'f'") !== false && strpos($showcardSet2c2, 'UPDATE setting SET showcard = :value') !== false && strpos($showcardSet2c2, 'beginTransaction()') !== false && strpos($showcardSet2c2, 'commit()') !== false && strpos($showcardSet2c2, 'rollBack()') !== false && strpos($showcardSet2c2, "'not_found'") !== false && strpos($showcardSet2c2, "clearSelectCache('setting')") !== false && strpos($showcardSet2c2, "clearSelectCache('user')") !== false && strpos($showcardSet2c2, "'showcard' => \$enabled") !== false && strpos($showcardSet2c2, "'scope' => \$scope") !== false && strpos($showcardSet2c2, "'enabled' => \$enabled") !== false && strpos($showcardSet2c2, "'scope' => \$scope, 'actor_id'") !== false && strpos($showcardSet2c2, 'SELECT *') === false && strpos($showcardSet2c2, 'update("') === false && strpos($showcardSet2c2, "\$data['user_id']") === false);
+
+$cardVis2c2 = fnSlice($miniapp, 'mini_admin_user_card_visibility');
+$userDetailDto2c2 = fnSlice($miniapp, 'mini_admin_user_detail_dto');
+$userDetailHandler2c2 = fnSlice($miniapp, 'mini_admin_user_detail');
+checkAdminGate($miniapp, 'mini_admin_user_card_visibility', 'POST');
+check('2C2 user detail DTO adds cardpayment boolean only', $userDetailDto2c2 !== '' && strpos($userDetailDto2c2, "\$dto['cardpayment'] = (string) (\$row['cardpayment'] ?? '0') === '1';") !== false && strpos($userDetailHandler2c2, 'SELECT id, username, Balance, agent, User_Status, number, register, affiliatescount, limitchangeloc, cardpayment FROM user WHERE id = :target_user_id LIMIT 1') !== false && strpos($userDetailHandler2c2, 'SELECT *') === false);
+check('2C2 user card visibility: keyed shape, target-id/enabled validation, existence + race guard, pinned update, audit', $cardVis2c2 !== '' && strpos($cardVis2c2, 'mini_idempotency_key($data)') !== false && strpos($cardVis2c2, 'mini_idempotency_key($data)') < strpos($cardVis2c2, 'mini_idempotency_claim') && strpos($cardVis2c2, 'idempotency_key_required') !== false && strpos($cardVis2c2, 'idempotency_key_required') < strpos($cardVis2c2, 'mini_idempotency_claim') && strpos($cardVis2c2, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_user_card_visibility', \$idemKey)") !== false && substr_count($cardVis2c2, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($cardVis2c2) && strpos($cardVis2c2, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($cardVis2c2, "mini_scalar_int(\$data, 'target_user_id', 0)") !== false && strpos($cardVis2c2, 'if ($targetUserId <= 0)') !== false && strpos($cardVis2c2, "!array_key_exists('enabled', \$data) || !is_scalar(\$data['enabled'])") !== false && strpos($cardVis2c2, 'filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)') !== false && strpos($cardVis2c2, 'SELECT id FROM user WHERE id = :target_user_id LIMIT 1') !== false && strpos($cardVis2c2, 'UPDATE user SET cardpayment = :cardpayment WHERE id = :target_user_id') !== false && strpos($cardVis2c2, 'rowCount() !== 1') !== false && strpos($cardVis2c2, "clearSelectCache('user')") !== false && strpos($cardVis2c2, "'target_user_id' => \$targetId") !== false && strpos($cardVis2c2, "'enabled' => \$enabled") !== false && strpos($cardVis2c2, "'admin_user_card_visibility'") !== false && strpos($cardVis2c2, "'cardpayment' => \$enabled") !== false && strpos($cardVis2c2, 'SELECT *') === false && strpos($cardVis2c2, "\$data['user_id']") === false && strpos($cardVis2c2, 'update("') === false);
+
+$cardBatch2c2 = fnSlice($miniapp, 'mini_admin_user_card_visibility_batch');
+checkAdminGate($miniapp, 'mini_admin_user_card_visibility_batch', 'POST');
+check('2C2 batch visibility: keyed 422-before-claim, scalar list validation/dedupe, locked loop, updated/skipped lists, audit counts', $cardBatch2c2 !== '' && strpos($cardBatch2c2, 'mini_idempotency_key($data)') !== false && strpos($cardBatch2c2, 'mini_idempotency_key($data)') < strpos($cardBatch2c2, 'mini_idempotency_claim') && strpos($cardBatch2c2, 'idempotency_key_required') !== false && strpos($cardBatch2c2, 'idempotency_key_required') < strpos($cardBatch2c2, 'mini_idempotency_claim') && strpos($cardBatch2c2, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_user_card_visibility_batch', \$idemKey)") !== false && substr_count($cardBatch2c2, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($cardBatch2c2) && strpos($cardBatch2c2, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($cardBatch2c2, "mini_scalar_str(\$data, 'user_ids')") !== false && strpos($cardBatch2c2, "strlen(\$raw) > 4000") !== false && strpos($cardBatch2c2, '$ids = [];') !== false && strpos($cardBatch2c2, 'preg_split(') !== false && strpos($cardBatch2c2, '/^[1-9]\\d{0,19}$/') !== false && strpos($cardBatch2c2, 'count($ids) > 200') !== false && strpos($cardBatch2c2, 'array_values(array_unique($ids))') !== false && strpos($cardBatch2c2, 'SELECT id FROM user WHERE id = :target_user_id FOR UPDATE') !== false && strpos($cardBatch2c2, 'UPDATE user SET cardpayment = :cardpayment WHERE id = :target_user_id') !== false && strpos($cardBatch2c2, '$skipped[] = $targetId') !== false && strpos($cardBatch2c2, '$updated[] = $targetId') !== false && strpos($cardBatch2c2, 'beginTransaction()') !== false && strpos($cardBatch2c2, 'commit()') !== false && strpos($cardBatch2c2, 'rollBack()') !== false && strpos($cardBatch2c2, "clearSelectCache('user')") !== false && strpos($cardBatch2c2, "'updated_count' => count(\$updated)") !== false && strpos($cardBatch2c2, "'skipped_count' => count(\$skipped)") !== false && strpos($cardBatch2c2, "'updated' => \$updated") !== false && strpos($cardBatch2c2, "'skipped' => \$skipped") !== false && strpos($cardBatch2c2, "'admin_user_card_visibility_batch'") !== false && strpos($cardBatch2c2, 'SELECT *') === false && strpos($cardBatch2c2, "\$data['user_id']") === false && strpos($cardBatch2c2, 'update("') === false);
+
+// --- Phase 2C2 Task 7: frontend card types + read hook ---
+$adminTypes2c2 = src($root . '/app-src/src/lib/types.ts');
+foreach ([['AdminCard', 'interface'], ['AdminCardRole', 'type'], ['AdminCardLimitGroup', 'interface'], ['AdminCardSettingKey', 'type'], ['AdminCardSettings', 'interface'], ['AdminCardVisibilityScope', 'type'], ['AdminCardShowcardResult', 'interface'], ['AdminUserCardVisibilityResult', 'interface'], ['AdminUserCardBatchResult', 'interface']] as $typeSpec2c2) {
+    check("2C2 types: {$typeSpec2c2[0]}", strpos($adminTypes2c2, "export {$typeSpec2c2[1]} {$typeSpec2c2[0]}") !== false);
+}
+check('2C2 types: AdminCardSettings carries masked cards + 7 keys and AdminUserDetail cardpayment boolean', $adminTypes2c2 !== '' && strpos($adminTypes2c2, 'hint: string') !== false && strpos($adminTypes2c2, 'support_username: string') !== false && strpos($adminTypes2c2, 'card_min: AdminCardLimitGroup') !== false && strpos($adminTypes2c2, 'card_max: number') !== false && strpos($adminTypes2c2, 'cardpayment: boolean') !== false && strpos($adminTypes2c2, 'cardmin:') === false);
+$adminQueries2c2 = src($root . '/app-src/src/lib/queries.ts');
+check('2C2 queries: adminCardSettings key is admin-namespaced', preg_match('/adminCardSettings:\s*\(\)\s*=>\s*\[\'admin\',/', $adminQueries2c2) === 1);
+$adminHook2c2 = static function (string $source, string $fn): string {
+    $start = strpos($source, 'export function ' . $fn . '(');
+    if ($start === false) { return ''; }
+    $next = strpos($source, "\nexport function ", $start + 1);
+    return $next === false ? substr($source, $start) : substr($source, $start, $next - $start);
+};
+$cardHook2c2 = $adminHook2c2($adminQueries2c2, 'useAdminCardSettings');
+check('2C2 queries: useAdminCardSettings GET payload + staleTime/retry', $cardHook2c2 !== '' && strpos($cardHook2c2, "'admin_card_settings_get'") !== false && strpos($cardHook2c2, "{ method: 'GET' }") !== false && strpos($cardHook2c2, 'staleTime: 30_000') !== false && strpos($cardHook2c2, 'retry: false') !== false && strpos($cardHook2c2, '{}') !== false && strpos($cardHook2c2, 'AdminCardSettings') !== false);
+
+// --- Phase 2C2 Task 8: admin-actions.ts card mutations ---
+$adminActions2c2 = src($root . '/app-src/src/lib/admin-actions.ts');
+foreach (['adminCardAdd', 'adminCardDelete', 'adminCardSettingsSet', 'adminCardShowcardSet', 'adminUserCardVisibility', 'adminUserCardVisibilityBatch'] as $fn2c2) {
+    check("2C2 admin-actions: {$fn2c2}", strpos($adminActions2c2, "export async function {$fn2c2}(") !== false);
+}
+foreach (['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'] as $actionLiteral2c2) {
+    check("2C2 admin-actions: literal {$actionLiteral2c2} once", substr_count($adminActions2c2, "'{$actionLiteral2c2}'") === 1);
+}
+check('2C2 admin-actions: card number/ref/role/scope guards and no raw crypto.randomUUID', $adminActions2c2 !== '' && strpos($adminActions2c2, '/^\\d{6,32}$/') !== false && strpos($adminActions2c2, '/^[a-f0-9]{64}$/') !== false && strpos($adminActions2c2, "['all', 'non_agents', 'setting_only']") !== false && strpos($adminActions2c2, "['f', 'n', 'n2', 'allusers']") !== false && strpos($adminActions2c2, 'crypto.randomUUID') === false);
+check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 32 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
+
+// --- Phase 2C2 Task 9: card settings admin screen + i18n ---
+$cardComponentSrc2c2 = src($root . '/app-src/src/components/admin/admin-card-settings.tsx');
+check('2C2 card component: exists with root testid and uses card hook/mutations', $cardComponentSrc2c2 !== '' && strpos($cardComponentSrc2c2, 'data-testid="admin-card-settings"') !== false && strpos($cardComponentSrc2c2, 'useAdminCardSettings(true)') !== false && strpos($cardComponentSrc2c2, 'adminCardAdd(') !== false && strpos($cardComponentSrc2c2, 'adminCardDelete(') !== false && strpos($cardComponentSrc2c2, 'adminCardSettingsSet(') !== false && strpos($cardComponentSrc2c2, 'adminCardShowcardSet(') !== false && strpos($cardComponentSrc2c2, 'adminUserCardVisibilityBatch(') !== false && strpos($cardComponentSrc2c2, 'useMutation(') !== false && strpos($cardComponentSrc2c2, 'ConfirmSheet') !== false);
+check('2C2 card component: persistent attempt keys only, never raw key minting, masked display only', $cardComponentSrc2c2 !== '' && strpos($cardComponentSrc2c2, 'persistentIdempotencyKey(') !== false && strpos($cardComponentSrc2c2, 'clearIdempotencyKey(') !== false && strpos($cardComponentSrc2c2, 'newIdempotencyKey') === false && strpos($cardComponentSrc2c2, 'crypto.randomUUID') === false && strpos($cardComponentSrc2c2, 'card.cardnumber') === false && strpos($cardComponentSrc2c2, 'card.card_number') === false);
+check('2C2 card component: exact controls/testids for cards/settings/showcard/limits/batch', $cardComponentSrc2c2 !== '' && strpos($cardComponentSrc2c2, 'data-testid="admin-card-row"') !== false && strpos($cardComponentSrc2c2, 'data-testid={`admin-card-delete-${card.ref}`}') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-number"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-name"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-add"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-support-username"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-support-username-save"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-support-id"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-support-id-save"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-offline-pv"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-showcard-scope"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-showcard"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-min-role"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-min-value"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-min-save"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-max"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-max-save"') !== false && strpos($cardComponentSrc2c2, 'id="admin-card-batch-user-ids"') !== false && strpos($cardComponentSrc2c2, 'data-testid="admin-card-batch-enable"') !== false);
+$adminScreen2c2 = src($root . '/app-src/src/screens/admin.tsx');
+check('2C2 admin screen: Settings tab composes AdminCardSettings', $adminScreen2c2 !== '' && strpos($adminScreen2c2, "import { AdminCardSettings } from '../components/admin/admin-card-settings'") !== false && strpos($adminScreen2c2, '<AdminShopSettings') !== false && strpos($adminScreen2c2, '<AdminDepositSettings') !== false && strpos($adminScreen2c2, '<AdminCardSettings') !== false);
+$i18nSrc2c2 = src($root . '/app-src/src/lib/i18n.tsx');
+$i18nRequired2c2 = [
+    'admin.cardSettingsTitle', 'admin.cardsTitle', 'admin.cardsEmpty', 'admin.cardNumber', 'admin.cardName',
+    'admin.cardAdd', 'admin.cardDelete', 'admin.cardDeleteTitle', 'admin.cardDeleteDesc', 'admin.cardExists',
+    'admin.cardSupportUsername', 'admin.cardSupportId', 'admin.cardOfflinePv', 'admin.cardHandleInvalid',
+    'admin.cardShowcardTitle', 'admin.cardShowcardDesc', 'admin.cardShowcardEnable', 'admin.cardShowcardDisable',
+    'admin.cardShowcardScopeLabel', 'admin.cardShowcardScope.all', 'admin.cardShowcardScope.non_agents', 'admin.cardShowcardScope.setting_only',
+    'admin.cardMinTitle', 'admin.cardMinValue', 'admin.cardMax',
+    'admin.cardBatchTitle', 'admin.cardBatchPlaceholder', 'admin.cardBatchEnable',
+];
+foreach ($i18nRequired2c2 as $i18nKey2c2) {
+    check("2C2 i18n {$i18nKey2c2} fa+en", substr_count($i18nSrc2c2, "'{$i18nKey2c2}'") === 2);
+}
+$usedAdminKeys2c2 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminScreen2c2 . "\n" . $cardComponentSrc2c2, $usedMatches2c2)) { $usedAdminKeys2c2 = array_values(array_unique($usedMatches2c2[1])); }
+$missingAdminKeys2c2 = [];
+foreach ($usedAdminKeys2c2 as $usedKey2c2) { if (substr_count($i18nSrc2c2, "'{$usedKey2c2}'") !== 2) { $missingAdminKeys2c2[] = $usedKey2c2; } }
+check('2C2 i18n: every admin.* key referenced by Settings/Card UI exists in fa and en', $usedAdminKeys2c2 !== [] && $missingAdminKeys2c2 === []);
+
+// --- Phase 2C2 Task 10: user detail card payment toggle + i18n ---
+$adminUserDetail2c2 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+check('2C2 user detail: cardpayment status, keyed visibility mutation, confirm state and action button', $adminUserDetail2c2 !== '' && strpos($adminUserDetail2c2, 'adminUserCardVisibility') !== false && strpos($adminUserDetail2c2, 'detail.data.cardpayment') !== false && strpos($adminUserDetail2c2, 'data-testid="admin-user-card-visibility"') !== false && strpos($adminUserDetail2c2, "kind: 'cardVisibility'") !== false && strpos($adminUserDetail2c2, "'user-card-visibility'") !== false && strpos($adminUserDetail2c2, 'ConfirmSheet') !== false && strpos($adminUserDetail2c2, 'admin.cardPaymentStatus') !== false && strpos($adminUserDetail2c2, 'admin.cardVisible') !== false && strpos($adminUserDetail2c2, 'admin.cardHidden') !== false && strpos($adminUserDetail2c2, 'admin.enableCardPayment') !== false && strpos($adminUserDetail2c2, 'admin.disableCardPayment') !== false);
+$i18nSrc2c2b = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['admin.cardPaymentStatus', 'admin.cardVisible', 'admin.cardHidden', 'admin.enableCardPayment', 'admin.disableCardPayment', 'admin.cardVisibilityDesc'] as $i18nKey2c2b) {
+    check("2C2 user-detail i18n {$i18nKey2c2b} fa+en", substr_count($i18nSrc2c2b, "'{$i18nKey2c2b}'") === 2);
+}
+$usedUserDetailKeys2c2 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminUserDetail2c2, $usedUserDetailMatches2c2)) { $usedUserDetailKeys2c2 = array_values(array_unique($usedUserDetailMatches2c2[1])); }
+$missingUserDetailKeys2c2 = [];
+foreach ($usedUserDetailKeys2c2 as $usedUserKey2c2) { if (substr_count($i18nSrc2c2b, "'{$usedUserKey2c2}'") !== 2) { $missingUserDetailKeys2c2[] = $usedUserKey2c2; } }
+check('2C2 i18n: every admin.* key referenced by user detail exists in fa and en', $usedUserDetailKeys2c2 !== [] && $missingUserDetailKeys2c2 === []);
+
+// --- Phase 2C2 Task 12: cross-cutting regression sweep ---
+$phase2c2Handlers = [
+    'admin_card_settings_get' => ['mini_admin_card_settings_get', 'GET'],
+    'admin_card_add' => ['mini_admin_card_add', 'POST'],
+    'admin_card_delete' => ['mini_admin_card_delete', 'POST'],
+    'admin_card_settings_set' => ['mini_admin_card_settings_set', 'POST'],
+    'admin_card_showcard_set' => ['mini_admin_card_showcard_set', 'POST'],
+    'admin_user_card_visibility' => ['mini_admin_user_card_visibility', 'POST'],
+    'admin_user_card_visibility_batch' => ['mini_admin_user_card_visibility_batch', 'POST'],
+];
+$phase2c2Public = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2c2Dispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2c2Handlers as $phase2c2Action => [$phase2c2Fn, $phase2c2Method]) {
+    $phase2c2Slice = fnSlice($miniapp, $phase2c2Fn);
+    check("2C2 sweep: {$phase2c2Action} dispatched once", substr_count($phase2c2Dispatch, "'{$phase2c2Action}' =>") === 1);
+    check("2C2 sweep: {$phase2c2Action} not public", strpos($phase2c2Public, $phase2c2Action) === false);
+    check("2C2 sweep: {$phase2c2Action} method-first {$phase2c2Method}", $phase2c2Slice !== '' && strpos($phase2c2Slice, "if (\$method !== '{$phase2c2Method}')") !== false && strpos($phase2c2Slice, "if (\$method !== '{$phase2c2Method}')") < strpos($phase2c2Slice, 'mini_admin_context()'));
+    check("2C2 sweep: {$phase2c2Action} 403 not_admin then 402 fresh blocked", $phase2c2Slice !== '' && strpos($phase2c2Slice, "'msg' => 'not_admin'") !== false && strpos($phase2c2Slice, "\$ctx['user']['User_Status']") !== false && strpos($phase2c2Slice, 'http_response_code(402)') !== false);
+    check("2C2 sweep: {$phase2c2Action} never reads client-supplied user_id", $phase2c2Slice !== '' && strpos($phase2c2Slice, "\$data['user_id']") === false);
+}
+foreach (['admin_card_delete', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'] as $phase2c2KeyedAction) {
+    $phase2c2KeyedSlice = fnSlice($miniapp, $phase2c2Handlers[$phase2c2KeyedAction][0]);
+    $phase2c2KeyPos = strpos($phase2c2KeyedSlice, 'idempotency_key_required');
+    $phase2c2ClaimPos = strpos($phase2c2KeyedSlice, 'mini_idempotency_claim');
+    check("2C2 sweep: {$phase2c2KeyedAction} keyed 422-before-claim, single store, store-before-echo", $phase2c2KeyedSlice !== '' && strpos($phase2c2KeyedSlice, 'mini_idempotency_key($data)') !== false && $phase2c2KeyPos !== false && $phase2c2ClaimPos !== false && $phase2c2KeyPos < $phase2c2ClaimPos && substr_count($phase2c2KeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2c2KeyedSlice) && strpos($phase2c2KeyedSlice, "mini_idempotency_claim(\$pdo, \$actorId, '{$phase2c2KeyedAction}', \$idemKey)") !== false);
+}
+foreach (['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'admin_card_showcard_set', 'admin_user_card_visibility', 'admin_user_card_visibility_batch'] as $phase2c2ActorAction) {
+    $phase2c2ActorSlice = fnSlice($miniapp, $phase2c2Handlers[$phase2c2ActorAction][0]);
+    check("2C2 sweep: {$phase2c2ActorAction} actor id from fresh context only", $phase2c2ActorSlice !== '' && strpos($phase2c2ActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+}
+$phase2c2Region = between($miniapp, 'function mini_admin_card_item', 'match ($action)');
+check('2C2 sweep: no legacy update() writer in Phase 2C2 handlers', $phase2c2Region !== '' && strpos($phase2c2Region, 'update("') === false && strpos($phase2c2Region, "update('") === false);
+check('2C2 sweep: no SELECT * in Phase 2C2 handlers', $phase2c2Region !== '' && strpos($phase2c2Region, 'SELECT *') === false);
+check('2C2 sweep: no generic settings/deposit writers or column discovery', $phase2c2Region !== '' && strpos($phase2c2Region, 'information_schema') === false && strpos($phase2c2Region, 'setShopSettingValue(') === false && strpos($phase2c2Region, 'admin_deposit_group_save(') === false);
+check('2C2 sweep: no credential columns referenced in Phase 2C2 handlers', $phase2c2Region !== '' && strpos($phase2c2Region, 'webhook_secret') === false && strpos($phase2c2Region, 'oidc_client_secret') === false && strpos($phase2c2Region, 'oidc_client_id') === false && strpos($phase2c2Region, 'password_panel') === false && strpos($phase2c2Region, 'url_panel') === false && strpos($phase2c2Region, 'bot_token') === false && strpos($phase2c2Region, 'walletaddress') === false);
+foreach (['mini_admin_card_item', 'mini_admin_card_settings_dto', 'mini_admin_user_detail_dto'] as $phase2c2DtoFn) {
+    $phase2c2Dto = fnSlice($miniapp, $phase2c2DtoFn);
+    check("2C2 sweep: {$phase2c2DtoFn} hides raw card numbers and secrets", $phase2c2Dto !== '' && strpos($phase2c2Dto, "'cardnumber' =>") === false && strpos($phase2c2Dto, "'card_number' =>") === false && strpos($phase2c2Dto, 'password') === false && strpos($phase2c2Dto, 'secret') === false && strpos($phase2c2Dto, 'token') === false && strpos($phase2c2Dto, 'url_panel') === false);
+}
+foreach (['admin_card_add' => 'mini_admin_card_add', 'admin_card_delete' => 'mini_admin_card_delete'] as $phase2c2AuditAction => $phase2c2AuditFn) {
+    $phase2c2AuditSlice = between(fnSlice($miniapp, $phase2c2AuditFn), 'logApiRequest($headers,', "'{$phase2c2AuditAction}'");
+    check("2C2 sweep: {$phase2c2AuditAction} audit never logs raw card number", $phase2c2AuditSlice !== '' && strpos($phase2c2AuditSlice, 'cardnumber') === false && strpos($phase2c2AuditSlice, 'cardNumber') === false && strpos($phase2c2AuditSlice, 'card_number') === false && strpos($phase2c2AuditSlice, 'namecard') === false);
+}
+$phase2c2CardSchema = src($root . '/db/tables/card_number.php');
+$phase2c2SettingSchema = src($root . '/db/tables/setting.php');
+$phase2c2PaySchema = src($root . '/db/tables/PaySetting.php');
+$phase2c2UserSchema = src($root . '/db/tables/user.php');
+check('2C2 sweep: card_number schema is cardnumber PK + namecard only, no id column', strpos($phase2c2CardSchema, 'cardnumber varchar(500) PRIMARY KEY') !== false && strpos($phase2c2CardSchema, 'namecard varchar(1000) NOT NULL') !== false && strpos($phase2c2CardSchema, ' id ') === false);
+foreach (['id_support', 'showcard'] as $phase2c2SettingColumn) {
+    check("2C2 sweep: setting column exists in schema: {$phase2c2SettingColumn}", strpos($phase2c2SettingSchema, "'{$phase2c2SettingColumn}'") !== false);
+}
+foreach (['CartDirect', 'Cartstatuspv', 'minbalancecart', 'maxbalancecart'] as $phase2c2PayKey) {
+    check("2C2 sweep: PaySetting seed contains: {$phase2c2PayKey}", strpos($phase2c2PaySchema, "'{$phase2c2PayKey}'") !== false);
+}
+check('2C2 sweep: user.cardpayment column exists with default 1', strpos($phase2c2UserSchema, 'cardpayment VARCHAR(100) NOT NULL') !== false && strpos($phase2c2UserSchema, "['cardpayment', '1']") !== false);
+$browserSrc2c2 = src($root . '/tests/browser_mode_regression.php');
+$authedLine2c2 = between($browserSrc2c2, '$authedActions = [', '];');
+check('2C2 browser authed: admin_card_settings_get', strpos($authedLine2c2, "'admin_card_settings_get'") !== false);
+check('2C2 browser count labels refreshed to 78 authed / 85 token-less', strpos($browserSrc2c2, 'all 78 authed actions') !== false && strpos($browserSrc2c2, 'all 85 actions') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

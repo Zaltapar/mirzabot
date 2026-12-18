@@ -7,6 +7,7 @@ import {
   adminUserAffiliatesRemove,
   adminUserBalanceAdjust,
   adminUserBlock,
+  adminUserCardVisibility,
   adminUserConfirmPhone,
   adminUserHidePanel,
   adminUserLocationLimit,
@@ -97,6 +98,7 @@ type ConfirmState =
   | { kind: 'confirmPhone'; serial: number }
   | { kind: 'affiliatesRemove'; serial: number }
   | { kind: 'hidePanel'; serial: number; hidden: boolean; panelName: string }
+  | { kind: 'cardVisibility'; serial: number; enabled: boolean }
 
 const FORM_SLOTS: Record<FormKind, string> = {
   balanceAdjust: 'user-balance-adjust',
@@ -263,6 +265,17 @@ export function AdminUserDetailSheet({
     onError: showError,
   })
 
+  const cardVisibility = useMutation({
+    mutationFn: (v: { serial: number; intent: string; targetUserId: string; enabled: boolean }) =>
+      adminUserCardVisibility(
+        v.targetUserId,
+        v.enabled,
+        keys.attemptKey('user-card-visibility', v.serial, v.intent),
+      ),
+    onSuccess: (_data, v) => finishSuccess('user-card-visibility', v.serial, v.intent),
+    onError: showError,
+  })
+
   const sendMessage = useMutation({
     mutationFn: (v: { serial: number; intent: string; targetUserId: string; text: string }) =>
       adminUserSendMessage(
@@ -373,6 +386,9 @@ export function AdminUserDetailSheet({
             <InfoRow label={t('admin.locationLimit')}>
               {formatNumber(detail.data.limitchangeloc ?? 0, lang)}
             </InfoRow>
+            <InfoRow label={t('admin.cardPaymentStatus')}>
+              {detail.data.cardpayment ? t('admin.cardVisible') : t('admin.cardHidden')}
+            </InfoRow>
             <InfoRow label={t('admin.hidePanel')}>
               {/* hide_panel is panel-scoped storage and always null on the
                   read side; never derive a boolean toggle from it. The
@@ -426,6 +442,21 @@ export function AdminUserDetailSheet({
               onClick={() => openForm('hidePanel')}
             >
               {t('admin.hidePanel')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="admin-user-card-visibility"
+              onClick={() => {
+                haptic.selection()
+                setConfirm({
+                  kind: 'cardVisibility',
+                  serial: keys.beginAttempt('user-card-visibility'),
+                  enabled: !detail.data.cardpayment,
+                })
+              }}
+            >
+              {detail.data.cardpayment ? t('admin.disableCardPayment') : t('admin.enableCardPayment')}
             </Button>
             <Button
               variant="outline"
@@ -934,6 +965,27 @@ export function AdminUserDetailSheet({
                 hidden: confirm.hidden,
                 panelName: confirm.panelName,
               }),
+            })
+          }
+          onClose={() => setConfirm(null)}
+        />
+      ) : null}
+
+      {confirm?.kind === 'cardVisibility' ? (
+        <ConfirmSheet
+          title={confirm.enabled ? t('admin.enableCardPayment') : t('admin.disableCardPayment')}
+          description={t('admin.cardVisibilityDesc', {
+            action: t(confirm.enabled ? 'admin.enableCardPayment' : 'admin.disableCardPayment'),
+          })}
+          confirmLabel={t('common.confirm')}
+          pending={cardVisibility.isPending}
+          destructive={!confirm.enabled}
+          onConfirm={() =>
+            cardVisibility.mutate({
+              serial: confirm.serial,
+              targetUserId: targetId,
+              enabled: confirm.enabled,
+              intent: JSON.stringify({ targetUserId: targetId, enabled: confirm.enabled }),
             })
           }
           onClose={() => setConfirm(null)}
