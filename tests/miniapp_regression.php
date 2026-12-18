@@ -5982,6 +5982,8 @@ if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $smartUi2d1, $used2d1)) { $us
 $missingKeys2d1 = [];
 foreach ($usedKeys2d1 as $usedKey2d1) { if (substr_count($i18n2d1, "'{$usedKey2d1}'") !== 2) { $missingKeys2d1[] = $usedKey2d1; } }
 check('2D1 smart messaging i18n: every admin.* key exists in fa and en', $usedKeys2d1 !== [] && $missingKeys2d1 === []);
+$smartRemove2d1 = between($smartUi2d1, 'const remove = useMutation', 'const openCreate');
+check('2D1 smart messaging UI: delete success closes detail, detail error hides footer', $smartRemove2d1 !== '' && strpos($smartRemove2d1, 'closeDetail()') !== false && strpos($smartUi2d1, 'selectedRule && !detail.isError') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

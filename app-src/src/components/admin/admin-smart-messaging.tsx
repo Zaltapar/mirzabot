@@ -268,6 +268,7 @@ export function AdminSmartMessaging() {
       keys.clearAttempt('smart-delete', attempt.serial, attempt.intent)
       haptic.notification('success')
       toast.success(t('admin.operationDone'))
+      closeDetail()
       invalidateSmart()
       setConfirm(null)
       setConfirmError('')
@@ -497,7 +498,7 @@ export function AdminSmartMessaging() {
           canClose={!toggle.isPending}
           title={selectedRule?.title ?? t('admin.smartMessagingTitle')}
           footer={
-            selectedRule ? (
+            selectedRule && !detail.isError ? (
               <div className="flex flex-col gap-2">
                 <div className="flex gap-2">
                   <Button

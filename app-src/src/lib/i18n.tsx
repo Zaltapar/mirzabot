@@ -1166,7 +1166,7 @@ const fa = {
   'admin.smartSegmentParam': 'پارامتر (روز یا آستانه)',
   'admin.smartMessage': 'متن پیام',
   'admin.smartButton': 'دکمه پیام',
-  'admin.smartFrequency': 'بازار اجرا',
+  'admin.smartFrequency': 'بازه اجرا',
   'admin.smartCreate': 'ساخت قانون',
   'admin.smartTargets': 'هدف‌های فعلی',
   'admin.smartSentRecent': 'ارسال‌شده در بازه اخیر',
