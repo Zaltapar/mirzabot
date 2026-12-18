@@ -14578,6 +14578,69 @@ function mini_admin_user_channel_exempt(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * Grouped Active-user counts for the mass-balance read surface.
+ * Only Active users are counted (mass balance never touches blocked users);
+ * customer = the user has at least one invoice row, mirroring the bot's
+ * EXISTS/NOT EXISTS target split (admin.php:2772-2790).
+ */
+function mini_admin_mass_balance_counts(PDO $pdo): array
+{
+    $counts = [];
+    foreach (['all', 'f', 'n', 'n2'] as $agentKey) {
+        $counts[$agentKey] = ['all' => 0, 'customer' => 0, 'notcustomer' => 0];
+    }
+    $stmt = $pdo->prepare(
+        'SELECT t.agent, t.has_invoice, COUNT(*) AS c FROM ('
+        . "SELECT u.agent, EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id) AS has_invoice FROM user u WHERE u.User_Status = 'Active'"
+        . ') t GROUP BY t.agent, t.has_invoice'
+    );
+    $stmt->execute();
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $agent = (string) ($row['agent'] ?? '');
+        $c = (int) ($row['c'] ?? 0);
+        $bucket = ((int) ($row['has_invoice'] ?? 0) === 1) ? 'customer' : 'notcustomer';
+        $counts['all']['all'] += $c;
+        $counts['all'][$bucket] += $c;
+        if (array_key_exists($agent, $counts) && $agent !== 'all') {
+            $counts[$agent]['all'] += $c;
+            $counts[$agent][$bucket] += $c;
+        }
+    }
+    return $counts;
+}
+
+/**
+ * admin_users_mass_balance_meta exposes the option allow-lists and the
+ * previewed Active-user counts for the mass-balance composer. Read-only:
+ * no idempotency key, no cache, no writes.
+ */
+function mini_admin_users_mass_balance_meta(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => [
+        'agents' => ['all', 'f', 'n', 'n2'],
+        'customer_types' => ['all', 'customer', 'notcustomer'],
+        'counts' => mini_admin_mass_balance_counts($pdo),
+    ]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -14727,6 +14790,7 @@ match ($action) {
     'admin_broadcast_cancel' => mini_admin_broadcast_cancel($data, $method),
     'admin_smart_cancel' => mini_admin_smart_cancel($data, $method),
     'admin_user_channel_exempt' => mini_admin_user_channel_exempt($data, $method),
+    'admin_users_mass_balance_meta' => mini_admin_users_mass_balance_meta($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

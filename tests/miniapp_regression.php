@@ -3603,7 +3603,7 @@ $t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_de
 $t20Phase2c3Admin = ['admin_test_limits_get', 'admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_get', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_get', 'admin_rewards_settings_set'];
 $t20Phase2d1Admin = ['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rule_run', 'admin_smart_rule_delete', 'admin_departments_list', 'admin_department_create', 'admin_department_delete'];
 $t20Phase2d2Admin = ['admin_broadcast_meta', 'admin_broadcast_status', 'admin_broadcast_preview', 'admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'];
-$t20Phase2d3Admin = ['admin_user_channel_exempt'];
+$t20Phase2d3Admin = ['admin_user_channel_exempt', 'admin_users_mass_balance_meta'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
@@ -6195,6 +6195,13 @@ check('2D3 channel exempt: keyed 422-before-claim, single store, store-before-ec
 check('2D3 channel exempt: validated target, NULL-safe conditional active update, monotonic no-op', $channelExempt2d3 !== '' && strpos($channelExempt2d3, "mini_scalar_int(\$data, 'target_user_id', 0)") !== false && strpos($channelExempt2d3, "'SELECT id, joinchannel FROM user WHERE id = :target_user_id LIMIT 1'") !== false && strpos($channelExempt2d3, "UPDATE user SET joinchannel = 'active' WHERE id = :target_user_id AND (joinchannel IS NULL OR joinchannel <> 'active')") !== false && strpos($channelExempt2d3, "'changed' => \$changed") !== false && strpos($channelExempt2d3, "clearSelectCache('user')") !== false && strpos($channelExempt2d3, "'not_found'") !== false && strpos($channelExempt2d3, 'verify =') === false && strpos($channelExempt2d3, 'update("') === false);
 check('2D3 channel exempt: supplemental audit carries target id and actor before store', $channelExempt2d3 !== '' && strpos($channelExempt2d3, "logApiRequest(\$headers, ['target_user_id' => \$targetId, 'actor_id' => \$actorId], 'admin_user_channel_exempt')") !== false && strpos($channelExempt2d3, 'logApiRequest(') < strpos($channelExempt2d3, 'mini_idempotency_store($pdo,'));
 check('2D3 channel exempt: cache cleared only after a real write', $channelExempt2d3 !== '' && preg_match('/if \(\$changed\) \{\s*clearSelectCache\(\'user\'\);/', $channelExempt2d3) === 1);
+
+// --- Phase 2D3 Task 2: mass balance read surface ---
+$massBalanceMeta2d3 = fnSlice($miniapp, 'mini_admin_users_mass_balance_meta');
+$massBalanceCounts2d3 = fnSlice($miniapp, 'mini_admin_mass_balance_counts');
+checkAdminGate($miniapp, 'mini_admin_users_mass_balance_meta', 'GET');
+check('2D3 mass balance meta: code allow-lists and counts helper', $massBalanceMeta2d3 !== '' && strpos($massBalanceMeta2d3, "'agents' => ['all', 'f', 'n', 'n2']") !== false && strpos($massBalanceMeta2d3, "'customer_types' => ['all', 'customer', 'notcustomer']") !== false && strpos($massBalanceMeta2d3, "'counts' => mini_admin_mass_balance_counts(\$pdo)") !== false && strpos($massBalanceMeta2d3, 'SELECT *') === false);
+check('2D3 mass balance counts: active-only grouped query, explicit buckets', $massBalanceCounts2d3 !== '' && strpos($massBalanceCounts2d3, "FROM user u WHERE u.User_Status = 'Active'") !== false && strpos($massBalanceCounts2d3, 'EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)') !== false && strpos($massBalanceCounts2d3, 'GROUP BY t.agent, t.has_invoice') !== false && strpos($massBalanceCounts2d3, "foreach (['all', 'f', 'n', 'n2'] as \$agentKey)") !== false && strpos($massBalanceCounts2d3, "\$counts['all']['all'] += \$c;") !== false && strpos($massBalanceCounts2d3, 'SELECT *') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
