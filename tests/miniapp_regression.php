@@ -3595,10 +3595,12 @@ $t20Sorted = static function (array $values): array {
 $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
 $t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_buttons_list', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channels_list', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
 $t20Phase2cAdmin = ['admin_accounts_list', 'admin_account_create', 'admin_account_update', 'admin_account_delete', 'admin_shop_settings_get', 'admin_shop_settings_set', 'admin_deposit_settings_get', 'admin_deposit_settings_set'];
+$t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3607,6 +3609,8 @@ check('Task20 dispatch Phase 2B delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2b) === $t20Sorted($t20Phase2bAdmin));
 check('Task20 dispatch Phase 2C delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2c) === $t20Sorted($t20Phase2cAdmin));
+check('Task20 dispatch Phase 2C2 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2c2) === $t20Sorted($t20Phase2c2Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -5501,6 +5505,22 @@ foreach (['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_setti
     check("2C browser authed: {$phase2cReadAction}", strpos($authedLine2c, "'{$phase2cReadAction}'") !== false);
 }
 check('2C browser count labels refreshed to 77 authed / 84 token-less', strpos($browserSrc2c, 'all 77 authed actions') !== false && strpos($browserSrc2c, 'all 84 actions') !== false);
+
+// --- Phase 2C2: card settings and visibility ---
+$cardItem2c2 = fnSlice($miniapp, 'mini_admin_card_item');
+$cardDto2c2 = fnSlice($miniapp, 'mini_admin_card_settings_dto');
+$cardRead2c2 = fnSlice($miniapp, 'mini_admin_card_settings_read');
+$cardGet2c2 = fnSlice($miniapp, 'mini_admin_card_settings_get');
+$cardAdd2c2 = fnSlice($miniapp, 'mini_admin_card_add');
+checkAdminGate($miniapp, 'mini_admin_card_settings_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_card_add', 'POST');
+check('2C2 card item: opaque sha256 ref + last-4 hint only, no cardnumber output key', $cardItem2c2 !== '' && strpos($cardItem2c2, "hash('sha256', \$digits)") !== false && strpos($cardItem2c2, "substr(\$digits, -4)") !== false && strpos($cardItem2c2, "'••••'") !== false && strpos($cardItem2c2, "'ref' =>") !== false && strpos($cardItem2c2, "'hint' =>") !== false && strpos($cardItem2c2, "'namecard' =>") !== false && strpos($cardItem2c2, "'cardnumber' =>") === false && strpos($cardItem2c2, "'card_number' =>") === false && strpos($cardItem2c2, 'SELECT') === false);
+check('2C2 card DTO: 7 allow-listed keys, defaults, role group, no raw cardnumber/secret', $cardDto2c2 !== '' && strpos($cardDto2c2, "'cards' => \$cards") !== false && strpos($cardDto2c2, "'support_username' => \$supportUsername") !== false && strpos($cardDto2c2, "'support_id' => \$supportId") !== false && strpos($cardDto2c2, "'offline_pv' => \$offlinePv") !== false && strpos($cardDto2c2, "'showcard' => \$showcard") !== false && strpos($cardDto2c2, "'card_min' => \$cardMin") !== false && strpos($cardDto2c2, "'card_max' => \$cardMax") !== false && strpos($cardDto2c2, "=== 'oncardpv'") !== false && strpos($cardDto2c2, "resolve_group_limit(\$minRaw, \$role, 0)") !== false && strpos($cardDto2c2, "normalize_non_negative_amount(\$maxRaw)") !== false && strpos($cardDto2c2, '$cardMin = [];') !== false && strpos($cardDto2c2, "'cardnumber' =>") === false && strpos($cardDto2c2, "'card_number' =>") === false && strpos($cardDto2c2, 'password') === false && strpos($cardDto2c2, 'secret') === false && strpos($cardDto2c2, 'token') === false && strpos($cardDto2c2, 'SELECT *') === false);
+check('2C2 card read: explicit setting/PaySetting/card_number columns and fixed IN list, no SELECT *', $cardRead2c2 !== '' && strpos($cardRead2c2, 'SELECT id_support, showcard FROM setting LIMIT 1') !== false && strpos($cardRead2c2, "SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay IN ('CartDirect', 'Cartstatuspv', 'minbalancecart', 'maxbalancecart')") !== false && strpos($cardRead2c2, 'SELECT cardnumber, namecard FROM card_number ORDER BY namecard ASC, cardnumber ASC') !== false && strpos($cardRead2c2, '$payRows = [];') !== false && strpos($cardRead2c2, '$cards = [];') !== false && strpos($cardRead2c2, 'mini_admin_card_item(') !== false && strpos($cardRead2c2, 'SELECT *') === false);
+check('2C2 card get: gate + read helper + 404 + snapshot obj', $cardGet2c2 !== '' && strpos($cardGet2c2, 'mini_admin_card_settings_read($pdo)') !== false && strpos($cardGet2c2, 'http_response_code(404)') !== false && strpos($cardGet2c2, "'not_found'") !== false && strpos($cardGet2c2, "'obj' => \$snapshot") !== false);
+check('2C2 card add: digits/namecard validation, duplicate 409, prepared insert, actor from context', $cardAdd2c2 !== '' && strpos($cardAdd2c2, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($cardAdd2c2, '/^\d{6,32}$/') !== false && strpos($cardAdd2c2, "if (\$namecard === '' || strlen(\$namecard) > 1000)") !== false && strpos($cardAdd2c2, 'SELECT cardnumber FROM card_number WHERE cardnumber = :cardnumber LIMIT 1') !== false && strpos($cardAdd2c2, "'card_exists'") !== false && strpos($cardAdd2c2, 'INSERT INTO card_number (cardnumber, namecard) VALUES (:cardnumber, :namecard)') !== false && strpos($cardAdd2c2, 'mini_admin_card_item($cardNumber, $namecard)') !== false && strpos($cardAdd2c2, "clearSelectCache('card_number')") !== false && strpos($cardAdd2c2, 'SELECT *') === false && strpos($cardAdd2c2, "\$data['user_id']") === false);
+$cardAddAudit2c2 = between($cardAdd2c2, 'logApiRequest($headers,', "'admin_card_add'");
+check('2C2 card add audit: card_ref only, never raw card number/name', $cardAddAudit2c2 !== '' && strpos($cardAddAudit2c2, "'card_ref' => \$card['ref']") !== false && strpos($cardAddAudit2c2, "'actor_id' => \$actorId") !== false && strpos($cardAddAudit2c2, 'card_number') === false && strpos($cardAddAudit2c2, 'cardNumber') === false && strpos($cardAddAudit2c2, 'namecard') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
