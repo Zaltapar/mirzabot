@@ -5805,5 +5805,23 @@ $missingLimitKeys2c3 = [];
 foreach ($usedLimitKeys2c3 as $usedLimitKey2c3) { if (substr_count($i18nSrc2c3, "'{$usedLimitKey2c3}'") !== 2) { $missingLimitKeys2c3[] = $usedLimitKey2c3; } }
 check('2C3 limits i18n: every admin.* key referenced by limit UI exists in fa and en', $usedLimitKeys2c3 !== [] && $missingLimitKeys2c3 === []);
 
+// --- Phase 2C3 Task 9: rewards settings admin screen + i18n ---
+$rewardsComponentSrc2c3 = src($root . '/app-src/src/components/admin/admin-rewards-settings.tsx');
+check('2C3 rewards component: exists, hook + mutation usage, root testid', $rewardsComponentSrc2c3 !== '' && strpos($rewardsComponentSrc2c3, 'data-testid="admin-rewards-settings"') !== false && strpos($rewardsComponentSrc2c3, 'useAdminRewardsSettings(true)') !== false && strpos($rewardsComponentSrc2c3, 'adminRewardsSettingsSet(') !== false && strpos($rewardsComponentSrc2c3, 'useMutation(') !== false);
+check('2C3 rewards component: all 20 keys wired to generic toggle/number/text controls', $rewardsComponentSrc2c3 !== '' && strpos($rewardsComponentSrc2c3, 'data-testid={`admin-rewards-toggle-${itemKey}`}') !== false && strpos($rewardsComponentSrc2c3, 'id={`admin-rewards-${itemKey}`}') !== false && strpos($rewardsComponentSrc2c3, 'data-testid={`admin-rewards-save-${itemKey}`}') !== false && strpos($rewardsComponentSrc2c3, "'lottery_enabled'") !== false && strpos($rewardsComponentSrc2c3, "'affiliate_banner_text'") !== false && strpos($rewardsComponentSrc2c3, 'ConfirmSheet') === false && strpos($rewardsComponentSrc2c3, 'newIdempotencyKey') === false && strpos($rewardsComponentSrc2c3, 'crypto.randomUUID') === false);
+$adminScreen2c3b = src($root . '/app-src/src/screens/admin.tsx');
+check('2C3 admin screen: Settings tab composes AdminRewardsSettings', $adminScreen2c3b !== '' && strpos($adminScreen2c3b, "import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings'") !== false && strpos($adminScreen2c3b, '<AdminLimitSettings') !== false && strpos($adminScreen2c3b, '<AdminRewardsSettings') !== false);
+$i18nSrc2c3b = src($root . '/app-src/src/lib/i18n.tsx');
+$rewardsKeysUi2c3 = ['lottery_enabled', 'lottery_agent_enabled', 'lottery_prize_one', 'lottery_prize_two', 'lottery_prize_three', 'wheel_first_purchase_enabled', 'wheel_agent_enabled', 'wheel_dice_enabled', 'wheel_prize', 'affiliate_commission_enabled', 'affiliate_first_buy_enabled', 'affiliate_start_gift_enabled', 'affiliate_commission_percent', 'affiliate_start_gift_amount', 'affiliate_referral_enabled', 'affiliate_referral_threshold', 'affiliate_referral_volume', 'affiliate_referral_time', 'affiliate_banner_media', 'affiliate_banner_text'];
+$rewardsI18n2c3 = array_merge(['admin.rewardsSettingsTitle', 'admin.rewardsLotteryTitle', 'admin.rewardsWheelTitle', 'admin.rewardsAffiliateTitle'], array_map(static fn (string $key): string => 'admin.rewards.' . $key, $rewardsKeysUi2c3));
+foreach ($rewardsI18n2c3 as $i18nKey2c3b) {
+    check("2C3 rewards i18n {$i18nKey2c3b} fa+en", substr_count($i18nSrc2c3b, "'{$i18nKey2c3b}'") === 2);
+}
+$usedRewardsKeys2c3 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $rewardsComponentSrc2c3, $usedRewardsMatches2c3)) { $usedRewardsKeys2c3 = array_values(array_unique($usedRewardsMatches2c3[1])); }
+$missingRewardsKeys2c3 = [];
+foreach ($usedRewardsKeys2c3 as $usedRewardsKey2c3) { if (substr_count($i18nSrc2c3b, "'{$usedRewardsKey2c3}'") !== 2) { $missingRewardsKeys2c3[] = $usedRewardsKey2c3; } }
+check('2C3 rewards i18n: every admin.* key referenced by rewards UI exists in fa and en', $usedRewardsKeys2c3 !== [] && $missingRewardsKeys2c3 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

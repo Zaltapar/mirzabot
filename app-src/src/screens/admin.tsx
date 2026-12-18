@@ -27,6 +27,7 @@ import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
 import { AdminOverview } from '../components/admin/admin-overview'
 import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
+import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings'
 import { AdminServices } from '../components/admin/admin-services'
 import { AdminSettings } from '../components/admin/admin-settings'
 import { AdminShopSettings } from '../components/admin/admin-shop-settings'
@@ -146,6 +147,7 @@ export function AdminScreen() {
                 <AdminDepositSettings />
                 <AdminCardSettings />
                 <AdminLimitSettings />
+                <AdminRewardsSettings />
               </div>
             ) : tab === 'content' ? (
               <div className="space-y-6">
