@@ -3590,19 +3590,23 @@ $t20Sorted = static function (array $values): array {
     sort($values);
     return $values;
 };
-// Phase 2A/2B append their own admin_* actions; keep the Phase 1 freeze scoped
-// to Phase 1 and pin the current Phase 2A/2B deltas explicitly so stray entries fail.
+// Phase 2A/2B/2C append their own admin_* actions; keep the Phase 1 freeze scoped
+// to Phase 1 and pin the current Phase 2A/2B/2C deltas explicitly so stray entries fail.
 $t20Phase2aAdmin = ['admin_products_list', 'admin_product_detail', 'admin_product_create', 'admin_product_update', 'admin_product_delete', 'admin_product_toggle', 'admin_products_group_price', 'admin_categories_list', 'admin_category_create', 'admin_category_update', 'admin_category_delete', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_giftcodes_create', 'admin_giftcodes_delete', 'admin_discounts_list', 'admin_discounts_detail', 'admin_discounts_create', 'admin_discounts_update', 'admin_discounts_delete', 'admin_tickets_list', 'admin_ticket_detail', 'admin_ticket_reply', 'admin_ticket_close'];
 $t20Phase2bAdmin = ['admin_settings_get', 'admin_settings_set', 'admin_bot_texts_get', 'admin_bot_texts_set', 'admin_articles_list', 'admin_article_detail', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_buttons_list', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channels_list', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'];
+$t20Phase2cAdmin = ['admin_accounts_list', 'admin_account_create', 'admin_account_update'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2a) === $t20Sorted($t20Phase2aAdmin));
 check('Task20 dispatch Phase 2B delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2b) === $t20Sorted($t20Phase2bAdmin));
+check('Task20 dispatch Phase 2C delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2c) === $t20Sorted($t20Phase2cAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -5279,6 +5283,22 @@ $techExtendInsertPos = strpos($techServiceExtendSrc, 'INSERT IGNORE INTO service
 check('auto-renew retry: admin extend resets retry state after successful UPDATE', $techExtendUpdatePos !== false && $techExtendResetPos !== false && $techExtendInsertPos !== false && $techExtendUpdatePos < $techExtendResetPos && $techExtendResetPos < $techExtendInsertPos);
 check('auto-renew retry: user DTO keeps its allow-list without tech columns', strpos($autoRenewDtoSrc, 'auto_extend_tech_started_at') === false && strpos($autoRenewDtoSrc, 'auto_extend_next_retry_at') === false);
 check('auto-renew retry: admin detail DTO keeps its allow-list without tech columns', strpos($p2t13AdminDto, 'auto_extend_tech_started_at') === false && strpos($p2t13AdminDto, 'auto_extend_next_retry_at') === false);
+
+// --- Phase 2C: accounts, shop settings, deposit settings ---
+$accountDto2c = fnSlice($miniapp, 'mini_admin_account_dto');
+$accountsList2c = fnSlice($miniapp, 'mini_admin_accounts_list');
+$accountCreate2c = fnSlice($miniapp, 'mini_admin_account_create');
+$accountUpdate2c = fnSlice($miniapp, 'mini_admin_account_update');
+foreach (['mini_admin_accounts_list' => 'GET', 'mini_admin_account_create' => 'POST', 'mini_admin_account_update' => 'POST'] as $accountFn2c => $accountMethod2c) {
+    checkAdminGate($miniapp, $accountFn2c, $accountMethod2c);
+}
+check('2C accounts list: explicit admin columns + DTO, no secret columns', $accountsList2c !== '' && strpos($accountsList2c, 'SELECT id_admin, rule FROM admin') !== false && strpos($accountsList2c, 'mini_admin_account_dto(') !== false && strpos($accountsList2c, 'SELECT *') === false && strpos($accountsList2c, 'username') === false && strpos($accountsList2c, 'password') === false);
+check('2C account DTO: id_admin/rule/is_self only, no username/password/secret', $accountDto2c !== '' && strpos($accountDto2c, "'id_admin' =>") !== false && strpos($accountDto2c, "'rule' =>") !== false && strpos($accountDto2c, "'is_self' =>") !== false && strpos($accountDto2c, 'username') === false && strpos($accountDto2c, 'password') === false && strpos($accountDto2c, 'secret') === false && strpos($accountDto2c, 'SELECT *') === false);
+check('2C account create: id/rule validation, existing user check, duplicate 409, unusable bcrypt hash', $accountCreate2c !== '' && strpos($accountCreate2c, '/^[1-9]\d{0,19}$/') !== false && strpos($accountCreate2c, "['administrator', 'Seller', 'support']") !== false && strpos($accountCreate2c, 'SELECT id FROM user WHERE id = :id_admin LIMIT 1') !== false && strpos($accountCreate2c, 'SELECT id_admin FROM admin FOR UPDATE') !== false && strpos($accountCreate2c, "'already_exists'") !== false && strpos($accountCreate2c, 'password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT)') !== false && strpos($accountCreate2c, 'INSERT INTO admin (id_admin, username, password, rule) VALUES (:id_admin, :username, :password, :rule)') !== false && strpos($accountCreate2c, "bindValue(':username', \$idAdmin") !== false && strpos($accountCreate2c, 'beginTransaction()') !== false && strpos($accountCreate2c, 'commit()') !== false && strpos($accountCreate2c, 'rollBack()') !== false && strpos($accountCreate2c, "clearSelectCache('admin')") !== false && strpos($accountCreate2c, 'logApiRequest($headers,') !== false && strpos($accountCreate2c, "'admin_account_create'") !== false && strpos($accountCreate2c, 'SELECT *') === false && strpos($accountCreate2c, "\$data['password']") === false && strpos($accountCreate2c, "\$data['username']") === false);
+$accountCreateAudit2c = between($accountCreate2c, 'logApiRequest($headers,', "'admin_account_create'");
+check('2C account create: audit/meta carries no password/username', $accountCreateAudit2c !== '' && strpos($accountCreateAudit2c, 'password') === false && strpos($accountCreateAudit2c, 'username') === false && strpos($accountCreateAudit2c, "'id_admin' => \$idAdmin") !== false && strpos($accountCreateAudit2c, "'rule' => \$rule") !== false && strpos($accountCreateAudit2c, "'actor_id' => \$actorId") !== false);
+check('2C account update: rule-only UPDATE, atomic self-demote + last-admin guards, no password/username writes', $accountUpdate2c !== '' && strpos($accountUpdate2c, 'SELECT id_admin, rule FROM admin FOR UPDATE') !== false && strpos($accountUpdate2c, 'UPDATE admin SET rule = :rule WHERE TRIM(id_admin) = :id_admin') !== false && strpos($accountUpdate2c, '$idAdmin === trim($actorId)') !== false && strpos($accountUpdate2c, "'cannot_demote_self'") !== false && strpos($accountUpdate2c, "'last_administrator'") !== false && strpos($accountUpdate2c, "'not_found'") !== false && strpos($accountUpdate2c, 'beginTransaction()') !== false && strpos($accountUpdate2c, 'commit()') !== false && strpos($accountUpdate2c, 'rollBack()') !== false && strpos($accountUpdate2c, "clearSelectCache('admin')") !== false && strpos($accountUpdate2c, 'logApiRequest($headers,') !== false && strpos($accountUpdate2c, "'admin_account_update'") !== false && strpos($accountUpdate2c, 'UPDATE admin SET password') === false && strpos($accountUpdate2c, 'UPDATE admin SET username') === false && strpos($accountUpdate2c, 'SELECT *') === false);
+check('2C account actor ids come from fresh context', strpos($accountCreate2c, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false && strpos($accountUpdate2c, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

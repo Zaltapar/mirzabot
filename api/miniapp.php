@@ -11250,6 +11250,225 @@ function mini_admin_report_channel_set(array $data, string $method): void
     ]);
 }
 
+function mini_admin_account_dto(array $row, string $actorId): array
+{
+    $id = trim((string) ($row['id_admin'] ?? ''));
+    return [
+        'id_admin' => $id,
+        'rule' => (string) ($row['rule'] ?? ''),
+        'is_self' => $id !== '' && $id === trim($actorId),
+    ];
+}
+
+function mini_admin_accounts_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $stmt = $pdo->query('SELECT id_admin, rule FROM admin ORDER BY id_admin');
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_account_dto($row, $actorId);
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['items' => $items]]);
+}
+
+function mini_admin_account_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idAdmin = trim(mini_scalar_str($data, 'id_admin'));
+    if (preg_match('/^[1-9]\d{0,19}$/', $idAdmin) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $rule = trim(mini_scalar_str($data, 'rule'));
+    if (!in_array($rule, ['administrator', 'Seller', 'support'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :id_admin LIMIT 1');
+    $stmt->bindValue(':id_admin', $idAdmin, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id_admin FROM admin FOR UPDATE');
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $existing) {
+            if (trim((string) $existing) === $idAdmin) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'already_exists', 'obj' => []]);
+                return;
+            }
+        }
+
+        // Bot parity: accounts are created for existing users with an unusable
+        // random bcrypt hash; there is no password login for mini-app admins.
+        $unusablePasswordHash = password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT);
+        $stmt = $pdo->prepare('INSERT INTO admin (id_admin, username, password, rule) VALUES (:id_admin, :username, :password, :rule)');
+        $stmt->bindValue(':id_admin', $idAdmin, PDO::PARAM_STR);
+        $stmt->bindValue(':username', $idAdmin, PDO::PARAM_STR);
+        $stmt->bindValue(':password', $unusablePasswordHash, PDO::PARAM_STR);
+        $stmt->bindValue(':rule', $rule, PDO::PARAM_STR);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_account_create: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('admin');
+    logApiRequest($headers, ['id_admin' => $idAdmin, 'rule' => $rule, 'actor_id' => $actorId], 'admin_account_create');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_account_dto(['id_admin' => $idAdmin, 'rule' => $rule], $actorId)]);
+}
+
+function mini_admin_account_update(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idAdmin = trim(mini_scalar_str($data, 'id_admin'));
+    if (preg_match('/^[1-9]\d{0,19}$/', $idAdmin) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $rule = trim(mini_scalar_str($data, 'rule'));
+    if (!in_array($rule, ['administrator', 'Seller', 'support'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id_admin, rule FROM admin FOR UPDATE');
+        $stmt->execute();
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $target = null;
+        foreach ($rows as $row) {
+            if (trim((string) ($row['id_admin'] ?? '')) === $idAdmin) {
+                $target = $row;
+                break;
+            }
+        }
+        if ($target === null) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+
+        $currentRule = (string) ($target['rule'] ?? '');
+        if ($idAdmin === trim($actorId) && $rule !== $currentRule) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'cannot_demote_self', 'obj' => []]);
+            return;
+        }
+        if ($currentRule === 'administrator' && $rule !== 'administrator') {
+            $administratorCount = 0;
+            foreach ($rows as $row) {
+                if ((string) ($row['rule'] ?? '') === 'administrator') {
+                    $administratorCount++;
+                }
+            }
+            if ($administratorCount <= 1) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'last_administrator', 'obj' => []]);
+                return;
+            }
+        }
+
+        if ($rule !== $currentRule) {
+            $stmt = $pdo->prepare('UPDATE admin SET rule = :rule WHERE TRIM(id_admin) = :id_admin');
+            $stmt->bindValue(':rule', $rule, PDO::PARAM_STR);
+            $stmt->bindValue(':id_admin', $idAdmin, PDO::PARAM_STR);
+            $stmt->execute();
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_account_update: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('admin');
+    logApiRequest($headers, ['id_admin' => $idAdmin, 'rule' => $rule, 'actor_id' => $actorId], 'admin_account_update');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_account_dto(['id_admin' => $idAdmin, 'rule' => $rule], $actorId)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -11360,6 +11579,9 @@ match ($action) {
     'admin_channel_create' => mini_admin_channel_create($data, $method),
     'admin_channel_delete' => mini_admin_channel_delete($data, $method),
     'admin_report_channel_set' => mini_admin_report_channel_set($data, $method),
+    'admin_accounts_list' => mini_admin_accounts_list($data, $method),
+    'admin_account_create' => mini_admin_account_create($data, $method),
+    'admin_account_update' => mini_admin_account_update($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
