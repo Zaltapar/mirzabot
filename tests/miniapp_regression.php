@@ -5611,5 +5611,18 @@ $missingAdminKeys2c2 = [];
 foreach ($usedAdminKeys2c2 as $usedKey2c2) { if (substr_count($i18nSrc2c2, "'{$usedKey2c2}'") !== 2) { $missingAdminKeys2c2[] = $usedKey2c2; } }
 check('2C2 i18n: every admin.* key referenced by Settings/Card UI exists in fa and en', $usedAdminKeys2c2 !== [] && $missingAdminKeys2c2 === []);
 
+// --- Phase 2C2 Task 10: user detail card payment toggle + i18n ---
+$adminUserDetail2c2 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+check('2C2 user detail: cardpayment status, keyed visibility mutation, confirm state and action button', $adminUserDetail2c2 !== '' && strpos($adminUserDetail2c2, 'adminUserCardVisibility') !== false && strpos($adminUserDetail2c2, 'detail.data.cardpayment') !== false && strpos($adminUserDetail2c2, 'data-testid="admin-user-card-visibility"') !== false && strpos($adminUserDetail2c2, "kind: 'cardVisibility'") !== false && strpos($adminUserDetail2c2, "'user-card-visibility'") !== false && strpos($adminUserDetail2c2, 'ConfirmSheet') !== false && strpos($adminUserDetail2c2, 'admin.cardPaymentStatus') !== false && strpos($adminUserDetail2c2, 'admin.cardVisible') !== false && strpos($adminUserDetail2c2, 'admin.cardHidden') !== false && strpos($adminUserDetail2c2, 'admin.enableCardPayment') !== false && strpos($adminUserDetail2c2, 'admin.disableCardPayment') !== false);
+$i18nSrc2c2b = src($root . '/app-src/src/lib/i18n.tsx');
+foreach (['admin.cardPaymentStatus', 'admin.cardVisible', 'admin.cardHidden', 'admin.enableCardPayment', 'admin.disableCardPayment', 'admin.cardVisibilityDesc'] as $i18nKey2c2b) {
+    check("2C2 user-detail i18n {$i18nKey2c2b} fa+en", substr_count($i18nSrc2c2b, "'{$i18nKey2c2b}'") === 2);
+}
+$usedUserDetailKeys2c2 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminUserDetail2c2, $usedUserDetailMatches2c2)) { $usedUserDetailKeys2c2 = array_values(array_unique($usedUserDetailMatches2c2[1])); }
+$missingUserDetailKeys2c2 = [];
+foreach ($usedUserDetailKeys2c2 as $usedUserKey2c2) { if (substr_count($i18nSrc2c2b, "'{$usedUserKey2c2}'") !== 2) { $missingUserDetailKeys2c2[] = $usedUserKey2c2; } }
+check('2C2 i18n: every admin.* key referenced by user detail exists in fa and en', $usedUserDetailKeys2c2 !== [] && $missingUserDetailKeys2c2 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

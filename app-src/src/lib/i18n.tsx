@@ -1114,6 +1114,12 @@ const fa = {
   'admin.cardBatchTitle': 'فعال‌کردن پرداخت کارتی برای کاربران',
   'admin.cardBatchPlaceholder': 'شناسه‌های کاربر با کاما یا خط جدید جدا شوند',
   'admin.cardBatchEnable': 'فعال برای کاربران',
+  'admin.cardPaymentStatus': 'پرداخت کارتی',
+  'admin.cardVisible': 'فعال',
+  'admin.cardHidden': 'پنهان',
+  'admin.enableCardPayment': 'فعال‌کردن پرداخت کارتی',
+  'admin.disableCardPayment': 'غیرفعال‌کردن پرداخت کارتی',
+  'admin.cardVisibilityDesc': 'نمایش پرداخت کارت‌به‌کارت برای این کاربر: {action}',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -2216,6 +2222,12 @@ const en: Record<TranslationKey, string> = {
   'admin.cardBatchTitle': 'Enable card payment for users',
   'admin.cardBatchPlaceholder': 'User IDs separated by comma or newline',
   'admin.cardBatchEnable': 'Enable for users',
+  'admin.cardPaymentStatus': 'Card payment',
+  'admin.cardVisible': 'Enabled',
+  'admin.cardHidden': 'Hidden',
+  'admin.enableCardPayment': 'Enable card payment',
+  'admin.disableCardPayment': 'Disable card payment',
+  'admin.cardVisibilityDesc': 'Card-to-card payment visibility will be {action} for this user.',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }
