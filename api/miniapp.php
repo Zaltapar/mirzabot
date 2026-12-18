@@ -14501,7 +14501,7 @@ function mini_admin_smart_cancel(array $data, string $method): void
  */
 function mini_admin_user_channel_exempt(array $data, string $method): void
 {
-    global $pdo;
+    global $pdo, $headers;
 
     if ($method !== 'POST') {
         echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
@@ -14568,8 +14568,11 @@ function mini_admin_user_channel_exempt(array $data, string $method): void
                 return;
             }
         }
-        clearSelectCache('user');
+        if ($changed) {
+            clearSelectCache('user');
+        }
     }
+    logApiRequest($headers, ['target_user_id' => $targetId, 'actor_id' => $actorId], 'admin_user_channel_exempt');
     $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['joinchannel' => 'active', 'changed' => $changed]]);
     mini_idempotency_store($pdo, $actorId, 'admin_user_channel_exempt', $idemKey, $responseJson);
     echo $responseJson;
