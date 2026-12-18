@@ -22,6 +22,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -204,6 +205,21 @@ const ADMIN_ACCOUNTS = [
   { id_admin: '9001', rule: 'administrator', is_self: true },
   { id_admin: '9002', rule: 'Seller', is_self: false },
 ]
+// Phase 2C2 card-to-card fixtures: the API returns masked hints and
+// deterministic refs, never the stored card number.
+const cardRef = (cardNumber) => createHash('sha256').update(cardNumber).digest('hex')
+const cardHint = (cardNumber) => `••••${cardNumber.slice(-4)}`
+const ADMIN_CARD_SETTINGS = {
+  cards: [
+    { ref: cardRef('603700000000'), hint: cardHint('603700000000'), namecard: 'Default Card' },
+  ],
+  support_username: '@cart',
+  support_id: '0',
+  offline_pv: false,
+  showcard: true,
+  card_min: { f: 20000, n: 20000, n2: 20000, allusers: 20000 },
+  card_max: 1000000,
+}
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -219,8 +235,8 @@ const state = {
   balanceConflictOnce: true,
   heldReceiptHeldOnce: true,
   users: [
-    { id: '7001', username: 'alice', balance: 125000, agent: 'f', user_status: 'normal', phone: '09121111111', register: 1700000000, affiliatescount: 3, limitchangeloc: 2, hide_panel: null },
-    { id: '7002', username: 'bob', balance: 80000, agent: 'f', user_status: 'normal', phone: '09122222222', register: 1710000000, affiliatescount: 0, limitchangeloc: 0, hide_panel: null },
+    { id: '7001', username: 'alice', balance: 125000, agent: 'f', user_status: 'normal', phone: '09121111111', register: 1700000000, affiliatescount: 3, limitchangeloc: 2, hide_panel: null, cardpayment: true },
+    { id: '7002', username: 'bob', balance: 80000, agent: 'f', user_status: 'normal', phone: '09122222222', register: 1710000000, affiliatescount: 0, limitchangeloc: 0, hide_panel: null, cardpayment: true },
   ],
   services: ADMIN_SERVICES.map((row) => ({ ...row })),
   receipts: RECEIPTS.map((row) => ({ ...row })),
@@ -252,8 +268,10 @@ const state = {
   channels: ADMIN_CHANNELS.map((row) => ({ ...row })),
   shopSettings: { ...ADMIN_SHOP_SETTINGS },
   depositSettings: structuredClone(ADMIN_DEPOSIT_SETTINGS),
+  cardSettings: structuredClone(ADMIN_CARD_SETTINGS),
   accounts: ADMIN_ACCOUNTS.map((row) => ({ ...row })),
   accountDeleteConflictOnce: true,
+  cardDeleteConflictOnce: true,
   reportChannel: '',
   articleDeleteConflictOnce: true,
   appButtonDeleteConflictOnce: true,
@@ -279,6 +297,8 @@ const SLOW_ACTIONS = new Set([
   'admin_app_button_delete',
   'admin_channel_delete',
   'admin_account_delete',
+  'admin_card_delete',
+  'admin_card_showcard_set',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -371,6 +391,15 @@ function depositSettingsDto() {
     wallet_limit: { ...wallet_limit },
     balance_min: { ...balance_min },
     balance_max: { ...balance_max },
+  }
+}
+
+/** Shallow copy of the card settings DTO (mirrors mini_admin_card_settings_dto). */
+function cardSettingsDto() {
+  return {
+    ...state.cardSettings,
+    cards: state.cardSettings.cards.map((card) => ({ ...card })),
+    card_min: { ...state.cardSettings.card_min },
   }
 }
 
@@ -491,7 +520,7 @@ function handleAction(action, params) {
           (!params.phone || user.phone === String(params.phone)) &&
           (!params.uuid || user.id === String(params.uuid)),
       )
-      return pageOf(rows.map(({ affiliatescount, limitchangeloc, hide_panel, ...summary }) => summary), params)
+      return pageOf(rows.map(({ affiliatescount, limitchangeloc, hide_panel, cardpayment, ...summary }) => summary), params)
     }
     case 'admin_user_detail': {
       const user = state.users.find((item) => item.id === String(params.target_user_id))
@@ -1782,6 +1811,151 @@ function handleAction(action, params) {
         }
       }
       return ok(depositSettingsDto())
+    }
+
+    // --- admin card settings ------------------------------------------------
+    case 'admin_card_settings_get':
+      return ok(cardSettingsDto())
+    case 'admin_card_add': {
+      const number = String(params.card_number ?? '').trim()
+      const name = String(params.namecard ?? '').trim()
+      if (!/^\d{6,32}$/.test(number) || !name || name.length > 1000) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.cardSettings.cards.some((card) => card.ref === cardRef(number))) {
+        return { __httpStatus: 409, body: { status: false, msg: 'card_exists', obj: [] } }
+      }
+      const card = { ref: cardRef(number), hint: cardHint(number), namecard: name }
+      state.cardSettings.cards.push(card)
+      return ok(card)
+    }
+    case 'admin_card_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const ref = String(params.card_ref ?? '')
+      if (!/^[a-f0-9]{64}$/.test(ref)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.cardDeleteConflictOnce) {
+        state.cardDeleteConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'already_deleted', obj: [] } }
+      }
+      const index = state.cardSettings.cards.findIndex((item) => item.ref === ref)
+      if (index === -1) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      state.cardSettings.cards.splice(index, 1)
+      return ok({ deleted: true })
+    }
+    case 'admin_card_settings_set': {
+      const key = String(params.key ?? '')
+      if (!['support_username', 'support_id', 'offline_pv', 'card_min', 'card_max'].includes(key)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const invalid = { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      if (key === 'support_username' || key === 'support_id') {
+        const value = String(params.value ?? '').trim()
+        if (!/^@?[A-Za-z0-9_]{1,64}$/.test(value)) return invalid
+        state.cardSettings[key] = value
+      } else if (key === 'offline_pv') {
+        if (typeof params.value !== 'boolean') return invalid
+        state.cardSettings.offline_pv = params.value
+      } else if (key === 'card_min') {
+        const role = String(params.role ?? '')
+        const value = Number(params.value)
+        if (
+          !['f', 'n', 'n2', 'allusers'].includes(role) ||
+          !Number.isSafeInteger(value) ||
+          value < 0 ||
+          value > 2147483647
+        ) {
+          return invalid
+        }
+        if (role === 'allusers') {
+          for (const item of ['f', 'n', 'n2', 'allusers']) state.cardSettings.card_min[item] = value
+        } else {
+          state.cardSettings.card_min[role] = value
+        }
+      } else {
+        const value = Number(params.value)
+        if (!Number.isSafeInteger(value) || value < 0 || value > 2147483647) return invalid
+        state.cardSettings.card_max = value
+      }
+      return ok(cardSettingsDto())
+    }
+    case 'admin_card_showcard_set': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const enabled = params.enabled
+      const scope = String(params.scope ?? '')
+      if (typeof enabled !== 'boolean' || !['all', 'non_agents', 'setting_only'].includes(scope)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (scope === 'all') {
+        for (const user of state.users) user.cardpayment = enabled
+      } else if (scope === 'non_agents') {
+        for (const user of state.users) if (user.agent === 'f') user.cardpayment = enabled
+      }
+      state.cardSettings.showcard = enabled
+      return ok({ showcard: enabled, scope })
+    }
+    case 'admin_user_card_visibility': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const targetId = Number(params.target_user_id)
+      if (!Number.isSafeInteger(targetId) || targetId <= 0 || typeof params.enabled !== 'boolean') {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const user = state.users.find((item) => item.id === String(targetId))
+      if (!user) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      user.cardpayment = params.enabled
+      return ok({ cardpayment: params.enabled })
+    }
+    case 'admin_user_card_visibility_batch': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'idempotency_key_required', obj: [] },
+        }
+      }
+      const raw = String(params.user_ids ?? '').trim()
+      if (!raw || raw.length > 4000) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const parts = raw.split(/[\s,]+/)
+      if (!parts.every((id) => /^[1-9]\d{0,19}$/.test(id))) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const ids = [...new Set(parts)]
+      if (ids.length < 1 || ids.length > 200) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const updated = []
+      const skipped = []
+      for (const id of ids) {
+        const user = state.users.find((item) => item.id === id)
+        if (user) {
+          user.cardpayment = true
+          updated.push(id)
+        } else {
+          skipped.push(id)
+        }
+      }
+      return ok({ updated, skipped })
     }
     default:
       return { status: false, msg: `Unmocked action: ${action}`, obj: {} }
@@ -3677,6 +3851,258 @@ async function run() {
       )
       assert.equal(state.accounts.some((account) => account.id_admin === '7002'), false)
       await snap(en, 'task-8-admin-accounts')
+    })
+
+    // ------------------------------------------------------------------
+    // Card settings: masked list, add, keyed delete retry, allow-listed
+    // settings, showcard scope, batch enable and user card visibility
+    // ------------------------------------------------------------------
+    await step('card settings and visibility flows read, add, retry keyed delete and persist settings', async () => {
+      const cardGets = () =>
+        state.requests.filter(
+          (request) => request.action === 'admin_card_settings_get' && request.method === 'GET',
+        )
+      const cardGetsBefore = cardGets().length
+      await openAdminTab('Settings')
+      const section = en.locator('[data-testid="admin-card-settings"]')
+      await section.waitFor()
+      const seededRow = section.locator('[data-testid="admin-card-row"]', { hasText: '••••0000' })
+      await seededRow.waitFor({ timeout: 15_000 })
+      assert.ok(
+        cardGets().length > cardGetsBefore,
+        'opening Settings must fire a fresh admin_card_settings_get GET',
+      )
+      assert.deepEqual(payloadOf(cardGets().at(-1)), {})
+      await seededRow.getByText('Default Card', { exact: true }).waitFor()
+      assert.ok(
+        !(await section.innerText()).includes('603700000000'),
+        'card section must never show the full seeded card number',
+      )
+
+      await en.locator('#admin-card-number').fill('6219861034527890')
+      await en.locator('#admin-card-name').fill('Smoke Card')
+      await section.locator('[data-testid="admin-card-add"]').click()
+      await successToast(en)
+      const addCall = await waitForPost('admin_card_add', {
+        card_number: '6219861034527890',
+        namecard: 'Smoke Card',
+      })
+      assert.deepEqual(payloadOf(addCall), {
+        card_number: '6219861034527890',
+        namecard: 'Smoke Card',
+      })
+      const newCard = state.cardSettings.cards.find(
+        (card) => card.ref === cardRef('6219861034527890'),
+      )
+      assert.ok(newCard, 'card add must append the new card')
+      assert.equal(newCard.hint, '••••7890')
+      assert.equal(newCard.namecard, 'Smoke Card')
+      const newRow = section.locator('[data-testid="admin-card-row"]', { hasText: '••••7890' })
+      await newRow.waitFor({ timeout: 10_000 })
+      assert.equal(await en.locator('#admin-card-number').inputValue(), '')
+      assert.equal(await en.locator('#admin-card-name').inputValue(), '')
+      assert.ok(
+        !(await section.innerText()).includes('6219861034527890'),
+        'card section must never show the full added card number',
+      )
+
+      await section
+        .locator(`[data-testid="admin-card-delete-${cardRef('6219861034527890')}"]`)
+        .click()
+      await topDialog(en).waitFor()
+      const deleteConfirm = topDialog(en).getByRole('button', { name: 'Delete', exact: true })
+      await deleteConfirm.click()
+      await assertDisabledWhilePending(
+        deleteConfirm,
+        'card delete confirm must be disabled while pending',
+      )
+      await topDialog(en).getByText('This item has already been deleted.', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'card delete confirm must stay open after 409')
+      assert.equal(
+        await deleteConfirm.isDisabled(),
+        false,
+        'card delete confirm must re-enable after the 409 for retry',
+      )
+      assert.equal(
+        state.cardSettings.cards.some((card) => card.ref === cardRef('6219861034527890')),
+        true,
+        'first 409 attempt must not mutate the cards state',
+      )
+      let deletes = state.requests.filter((request) => request.action === 'admin_card_delete')
+      assert.equal(deletes.length, 1, 'expected first card delete attempt')
+      assert.equal(deletes[0].method, 'POST')
+      const firstDeletePayload = payloadOf(deletes[0])
+      assert.deepEqual(Object.keys(firstDeletePayload).sort(), ['card_ref', 'idempotency_key'])
+      assert.equal(firstDeletePayload.card_ref, cardRef('6219861034527890'))
+      assert.ok(
+        typeof firstDeletePayload.idempotency_key === 'string' &&
+          firstDeletePayload.idempotency_key.trim(),
+        'card delete must send a non-empty string idempotency_key',
+      )
+
+      await deleteConfirm.click()
+      await assertDisabledWhilePending(
+        deleteConfirm,
+        'card delete retry confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      await newRow.waitFor({ state: 'detached' })
+      deletes = state.requests.filter((request) => request.action === 'admin_card_delete')
+      assert.equal(deletes.length, 2, 'expected exactly two card delete attempts')
+      const secondDeletePayload = payloadOf(deletes[1])
+      assert.deepEqual(secondDeletePayload, firstDeletePayload)
+      assert.equal(
+        secondDeletePayload.idempotency_key,
+        firstDeletePayload.idempotency_key,
+        'card delete retry after 409 must reuse the same idempotency_key',
+      )
+      assert.equal(
+        state.cardSettings.cards.some((card) => card.ref === cardRef('6219861034527890')),
+        false,
+        'card delete must remove the created card',
+      )
+
+      await en.locator('#admin-card-support-username').fill('@smokesupport')
+      await section.locator('[data-testid="admin-card-support-username-save"]').click()
+      await successToast(en)
+      const supportUsernameCall = await waitForPost('admin_card_settings_set', {
+        key: 'support_username',
+        value: '@smokesupport',
+      })
+      assert.deepEqual(payloadOf(supportUsernameCall), {
+        key: 'support_username',
+        value: '@smokesupport',
+      })
+      assert.equal(state.cardSettings.support_username, '@smokesupport')
+
+      await en.locator('#admin-card-support-id').fill('smokeid')
+      await section.locator('[data-testid="admin-card-support-id-save"]').click()
+      await successToast(en)
+      const supportIdCall = await waitForPost('admin_card_settings_set', {
+        key: 'support_id',
+        value: 'smokeid',
+      })
+      assert.deepEqual(payloadOf(supportIdCall), { key: 'support_id', value: 'smokeid' })
+
+      await section.locator('[data-testid="admin-card-offline-pv"]').click()
+      await en.waitForFunction(
+        (selector) => document.querySelector(selector)?.getAttribute('aria-checked') === 'true',
+        '[data-testid="admin-card-offline-pv"]',
+      )
+      await successToast(en)
+      const offlineCall = await waitForPost('admin_card_settings_set', {
+        key: 'offline_pv',
+        value: true,
+      })
+      assert.deepEqual(payloadOf(offlineCall), { key: 'offline_pv', value: true })
+      assert.equal(state.cardSettings.offline_pv, true)
+
+      await en.locator('#admin-card-min-role').selectOption('allusers')
+      await en.locator('#admin-card-min-value').fill('50000')
+      await section.locator('[data-testid="admin-card-min-save"]').click()
+      await successToast(en)
+      const minCall = await waitForPost('admin_card_settings_set', {
+        key: 'card_min',
+        role: 'allusers',
+        value: 50000,
+      })
+      assert.deepEqual(payloadOf(minCall), { key: 'card_min', role: 'allusers', value: 50000 })
+      for (const role of ['f', 'n', 'n2', 'allusers']) {
+        assert.equal(state.cardSettings.card_min[role], 50000)
+      }
+
+      await en.locator('#admin-card-max').fill('2500000')
+      await section.locator('[data-testid="admin-card-max-save"]').click()
+      await successToast(en)
+      const maxCall = await waitForPost('admin_card_settings_set', {
+        key: 'card_max',
+        value: 2500000,
+      })
+      assert.deepEqual(payloadOf(maxCall), { key: 'card_max', value: 2500000 })
+
+      await en.locator('#admin-card-showcard-scope').selectOption('non_agents')
+      await section.locator('[data-testid="admin-card-showcard"]').click()
+      await topDialog(en).waitFor()
+      const showcardConfirm = topDialog(en).getByRole('button', {
+        name: 'Disable show card',
+        exact: true,
+      })
+      await showcardConfirm.click()
+      await assertDisabledWhilePending(
+        showcardConfirm,
+        'showcard confirm must be disabled while pending',
+      )
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const showcardCall = await waitForPost('admin_card_showcard_set', {
+        enabled: false,
+        scope: 'non_agents',
+      })
+      const showcardPayload = payloadOf(showcardCall)
+      assert.deepEqual(Object.keys(showcardPayload).sort(), ['enabled', 'idempotency_key', 'scope'])
+      assert.equal(showcardPayload.enabled, false)
+      assert.equal(showcardPayload.scope, 'non_agents')
+      assert.ok(
+        typeof showcardPayload.idempotency_key === 'string' &&
+          showcardPayload.idempotency_key.trim(),
+        'showcard set must send a non-empty string idempotency_key',
+      )
+      assert.equal(state.cardSettings.showcard, false)
+      assert.equal(state.users.find((user) => user.id === '7001').cardpayment, false)
+      assert.equal(state.users.find((user) => user.id === '7002').cardpayment, false)
+
+      await en.locator('#admin-card-batch-user-ids').fill('7002, 999999')
+      await section.locator('[data-testid="admin-card-batch-enable"]').click()
+      await successToast(en)
+      const batchCall = await waitForPost('admin_user_card_visibility_batch', {
+        user_ids: '7002, 999999',
+      })
+      const batchPayload = payloadOf(batchCall)
+      assert.deepEqual(Object.keys(batchPayload).sort(), ['idempotency_key', 'user_ids'])
+      assert.equal(batchPayload.user_ids, '7002, 999999')
+      assert.ok(
+        typeof batchPayload.idempotency_key === 'string' && batchPayload.idempotency_key.trim(),
+        'batch visibility must send a non-empty string idempotency_key',
+      )
+      assert.equal(state.users.find((user) => user.id === '7002').cardpayment, true)
+      assert.equal(await en.locator('#admin-card-batch-user-ids').inputValue(), '')
+      await snap(en, 'task-11-admin-card-settings')
+
+      await openAdminTab('Users')
+      const users = en.locator('[data-testid="admin-users"]')
+      await users.getByText('alice', { exact: true }).waitFor()
+      await users.getByText('alice', { exact: true }).click()
+      const detail = en.locator('[data-testid="admin-user-detail"]')
+      await detail.waitFor()
+      const cardStatusRow = detail.getByText('Card payment', { exact: true }).locator('..')
+      await cardStatusRow.getByText('Hidden', { exact: true }).waitFor()
+      await topDialog(en).getByRole('button', { name: 'Enable card payment', exact: true }).click()
+      await confirmTop(en)
+      await successToast(en)
+      const visibilityCall = await waitForPost('admin_user_card_visibility', {
+        target_user_id: 7001,
+        enabled: true,
+      })
+      const visibilityPayload = payloadOf(visibilityCall)
+      assert.deepEqual(Object.keys(visibilityPayload).sort(), [
+        'enabled',
+        'idempotency_key',
+        'target_user_id',
+      ])
+      assert.equal(visibilityPayload.target_user_id, 7001)
+      assert.equal(visibilityPayload.enabled, true)
+      assert.ok(
+        typeof visibilityPayload.idempotency_key === 'string' &&
+          visibilityPayload.idempotency_key.trim(),
+        'user card visibility must send a non-empty string idempotency_key',
+      )
+      await topDialog(en).getByRole('button', { name: 'Disable card payment', exact: true }).waitFor()
+      assert.equal(state.users.find((user) => user.id === '7001').cardpayment, true)
+      await snap(en, 'task-11-admin-user-card-visibility')
+      await waitDialogs(en, 1)
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
     })
 
     await enContext.close()
