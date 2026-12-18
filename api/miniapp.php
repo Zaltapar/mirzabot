@@ -14100,6 +14100,141 @@ function mini_admin_broadcast_status(array $data, string $method): void
     ]]);
 }
 
+/**
+ * Validate broadcast targeting input. Returns null on anything invalid so the
+ * caller answers 422 instead of silently widening to the default audience.
+ */
+function mini_admin_broadcast_normalize(array $data): ?array
+{
+    $type = trim(mini_scalar_str($data, 'type'));
+    if (!in_array($type, ['sendmessage', 'xdaynotmessage', 'unpinmessage'], true)) {
+        return null;
+    }
+    $audience = trim(mini_scalar_str($data, 'audience', 'all'));
+    $agent = trim(mini_scalar_str($data, 'agent', 'all'));
+    $panelCode = trim(mini_scalar_str($data, 'panel_code', 'all'));
+    $days = mini_scalar_int($data, 'days', 0);
+    // mini_scalar_str falls back to the default for arrays, and here the
+    // default is the widest target: reject non-scalar input explicitly.
+    foreach (['audience', 'agent', 'panel_code'] as $targetKey) {
+        if (array_key_exists($targetKey, $data) && !is_scalar($data[$targetKey])) {
+            return null;
+        }
+    }
+    if ($type === 'unpinmessage') {
+        return ['type' => $type, 'audience' => 'all', 'agent' => 'all', 'panel_code' => 'all', 'days' => 0];
+    }
+    if (!in_array($audience, ['all', 'customer', 'nonecustomer'], true)) {
+        return null;
+    }
+    if (!in_array($agent, ['all', 'f', 'n', 'n2'], true)) {
+        return null;
+    }
+    if ($panelCode === '') {
+        $panelCode = 'all';
+    }
+    if ($type === 'xdaynotmessage') {
+        if ($days < 1 || $days > 3650) {
+            return null;
+        }
+    } else {
+        $days = 0;
+    }
+    return ['type' => $type, 'audience' => $audience, 'agent' => $agent, 'panel_code' => $panelCode, 'days' => $days];
+}
+
+/**
+ * Resolve the targeted user ids the same way the bot's startaction branches do.
+ * Returns null when a requested panel cannot be resolved, so a customer send is
+ * never widened to every customer by a missing/empty panel name.
+ */
+function mini_admin_broadcast_recipients(PDO $pdo, array $filters): ?array
+{
+    $type = (string) ($filters['type'] ?? '');
+    $audience = (string) ($filters['audience'] ?? 'all');
+    $agent = (string) ($filters['agent'] ?? 'all');
+    $panelCode = (string) ($filters['panel_code'] ?? 'all');
+    $days = (int) ($filters['days'] ?? 0);
+
+    $panelName = '';
+    if ($type !== 'unpinmessage' && $audience === 'customer' && $panelCode !== '' && $panelCode !== 'all') {
+        $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE code_panel = :code LIMIT 1');
+        $stmt->bindValue(':code', $panelCode, PDO::PARAM_STR);
+        $stmt->execute();
+        $panelNameValue = $stmt->fetchColumn();
+        if ($panelNameValue === false || trim((string) $panelNameValue) === '') {
+            return null;
+        }
+        $panelName = (string) $panelNameValue;
+    }
+
+    $conditions = ["u.User_Status = 'Active'"];
+    $params = [];
+    if ($type !== 'unpinmessage') {
+        if ($agent !== 'all') {
+            $conditions[] = 'u.agent = :agent';
+            $params[':agent'] = $agent;
+        }
+        if ($audience === 'customer') {
+            $conditions[] = 'EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)';
+            if ($panelName !== '') {
+                $conditions[] = 'EXISTS (SELECT 1 FROM invoice i2 WHERE i2.id_user = u.id AND i2.Service_location = :location)';
+                $params[':location'] = $panelName;
+            }
+        } elseif ($audience === 'nonecustomer') {
+            $conditions[] = 'NOT EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)';
+        }
+        if ($type === 'xdaynotmessage') {
+            $conditions[] = 'u.last_message_time < :time';
+            $params[':time'] = time() - ($days * 86400);
+        }
+    }
+
+    $sql = 'SELECT u.id FROM user u WHERE ' . implode(' AND ', $conditions) . ' ORDER BY u.id ASC';
+    $stmt = $pdo->prepare($sql);
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, $name === ':time' ? PDO::PARAM_INT : PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Dry-run: count targeted recipients without queueing, sending, or writing. */
+function mini_admin_broadcast_preview(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $filters = mini_admin_broadcast_normalize($data);
+    if ($filters === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $rows = mini_admin_broadcast_recipients($pdo, $filters);
+    if ($rows === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['count' => count($rows)]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -14244,6 +14379,7 @@ match ($action) {
     'admin_department_delete' => mini_admin_department_delete($data, $method),
     'admin_broadcast_meta' => mini_admin_broadcast_meta($data, $method),
     'admin_broadcast_status' => mini_admin_broadcast_status($data, $method),
+    'admin_broadcast_preview' => mini_admin_broadcast_preview($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
