@@ -12,6 +12,7 @@ import {
   adminUserHidePanel,
   adminUserLocationLimit,
   adminUserSendMessage,
+  adminUserTestLimit,
   adminUserVerify,
   type AdminBalanceDirection,
 } from '../../lib/admin-actions'
@@ -82,7 +83,13 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
 const SELECT_CLASS =
   'min-h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
 
-type FormKind = 'balanceAdjust' | 'manualCredit' | 'locationLimit' | 'hidePanel' | 'sendMessage'
+type FormKind =
+  | 'balanceAdjust'
+  | 'manualCredit'
+  | 'locationLimit'
+  | 'testLimit'
+  | 'hidePanel'
+  | 'sendMessage'
 
 type ConfirmState =
   | {
@@ -104,6 +111,7 @@ const FORM_SLOTS: Record<FormKind, string> = {
   balanceAdjust: 'user-balance-adjust',
   manualCredit: 'user-manual-credit',
   locationLimit: 'user-location-limit',
+  testLimit: 'user-test-limit',
   hidePanel: 'user-hide-panel',
   sendMessage: 'user-send-message',
 }
@@ -139,6 +147,7 @@ export function AdminUserDetailSheet({
   const [manualAmount, setManualAmount] = useState('')
   const [manualReason, setManualReason] = useState('')
   const [locationLimitInput, setLocationLimitInput] = useState('')
+  const [testLimitInput, setTestLimitInput] = useState('')
   const [hidePanelName, setHidePanelName] = useState('')
   const [hideHidden, setHideHidden] = useState(true)
   const [messageText, setMessageText] = useState('')
@@ -247,6 +256,17 @@ export function AdminUserDetailSheet({
     onError: showError,
   })
 
+  const testLimit = useMutation({
+    mutationFn: (v: { serial: number; intent: string; targetUserId: string; limit: number }) =>
+      adminUserTestLimit(
+        v.targetUserId,
+        v.limit,
+        keys.attemptKey('user-test-limit', v.serial, v.intent),
+      ),
+    onSuccess: (_data, v) => finishSuccess('user-test-limit', v.serial, v.intent),
+    onError: showError,
+  })
+
   const hidePanel = useMutation({
     mutationFn: (v: {
       serial: number
@@ -301,6 +321,10 @@ export function AdminUserDetailSheet({
       setLocationLimitInput(
         detail.data ? String(detail.data.limitchangeloc ?? 0) : '',
       )
+    } else if (kind === 'testLimit') {
+      setTestLimitInput(
+        detail.data ? String(detail.data.limit_usertest ?? 0) : '',
+      )
     } else if (kind === 'hidePanel') {
       setHidePanelName('')
       setHideHidden(true)
@@ -316,6 +340,8 @@ export function AdminUserDetailSheet({
   const manualValid = parsedManualAmount > 0 && manualReason.trim().length > 0
   const parsedLocationLimit = parseIntegerInput(locationLimitInput)
   const locationValid = parsedLocationLimit !== null
+  const parsedTestLimit = parseIntegerInput(testLimitInput)
+  const testLimitValid = parsedTestLimit !== null && parsedTestLimit <= 2147483647
   const hideValid = hidePanelName.trim().length > 0
   const messageValid = messageText.trim().length > 0 && [...messageText].length <= 4096
 
@@ -386,6 +412,9 @@ export function AdminUserDetailSheet({
             <InfoRow label={t('admin.locationLimit')}>
               {formatNumber(detail.data.limitchangeloc ?? 0, lang)}
             </InfoRow>
+            <InfoRow label={t('admin.testAccountLimit')}>
+              {formatNumber(detail.data.limit_usertest ?? 0, lang)}
+            </InfoRow>
             <InfoRow label={t('admin.cardPaymentStatus')}>
               {detail.data.cardpayment ? t('admin.cardVisible') : t('admin.cardHidden')}
             </InfoRow>
@@ -435,6 +464,14 @@ export function AdminUserDetailSheet({
               onClick={() => openForm('locationLimit')}
             >
               {t('admin.locationLimit')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="admin-user-test-limit"
+              onClick={() => openForm('testLimit')}
+            >
+              {t('admin.testAccountLimit')}
             </Button>
             <Button
               variant="outline"
@@ -726,6 +763,43 @@ export function AdminUserDetailSheet({
               autoComplete="off"
               value={locationLimitInput}
               onChange={(event) => setLocationLimitInput(event.target.value)}
+            />
+          </div>
+        </Sheet>
+      ) : null}
+
+      {formKind === 'testLimit' ? (
+        <Sheet
+          open
+          onClose={() => setFormKind(null)}
+          title={t('admin.testAccountLimit')}
+          footer={
+            <Button
+              className="w-full"
+              disabled={!testLimitValid || testLimit.isPending}
+              onClick={() => {
+                const limit = parsedTestLimit ?? 0
+                testLimit.mutate({
+                  serial: formSerial,
+                  targetUserId: targetId,
+                  limit,
+                  intent: JSON.stringify({ targetUserId: targetId, limit }),
+                })
+              }}
+            >
+              {testLimit.isPending ? t('common.loading') : t('common.confirm')}
+            </Button>
+          }
+        >
+          <div className="space-y-1">
+            <Label htmlFor="admin-user-test-limit-input">{t('admin.testAccountLimit')}</Label>
+            <Input
+              id="admin-user-test-limit-input"
+              dir="ltr"
+              inputMode="numeric"
+              autoComplete="off"
+              value={testLimitInput}
+              onChange={(event) => setTestLimitInput(event.target.value)}
             />
           </div>
         </Sheet>

@@ -5823,5 +5823,16 @@ $missingRewardsKeys2c3 = [];
 foreach ($usedRewardsKeys2c3 as $usedRewardsKey2c3) { if (substr_count($i18nSrc2c3b, "'{$usedRewardsKey2c3}'") !== 2) { $missingRewardsKeys2c3[] = $usedRewardsKey2c3; } }
 check('2C3 rewards i18n: every admin.* key referenced by rewards UI exists in fa and en', $usedRewardsKeys2c3 !== [] && $missingRewardsKeys2c3 === []);
 
+// --- Phase 2C3 Task 10: user detail test-limit form + i18n ---
+$adminUserDetail2c3 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+check('2C3 user detail: limit_usertest status, testLimit form/mutation, keyed attempt, action button', $adminUserDetail2c3 !== '' && strpos($adminUserDetail2c3, 'adminUserTestLimit') !== false && strpos($adminUserDetail2c3, 'detail.data.limit_usertest') !== false && strpos($adminUserDetail2c3, "'testLimit'") !== false && strpos($adminUserDetail2c3, "testLimit: 'user-test-limit'") !== false && strpos($adminUserDetail2c3, "keys.attemptKey('user-test-limit'") !== false && strpos($adminUserDetail2c3, "finishSuccess('user-test-limit'") !== false && strpos($adminUserDetail2c3, 'data-testid="admin-user-test-limit"') !== false && strpos($adminUserDetail2c3, 'id="admin-user-test-limit-input"') !== false && strpos($adminUserDetail2c3, "t('admin.testAccountLimit')") !== false && strpos($adminUserDetail2c3, 'ConfirmSheet') !== false);
+$i18nSrc2c3c = src($root . '/app-src/src/lib/i18n.tsx');
+check('2C3 user-detail i18n admin.testAccountLimit fa+en', substr_count($i18nSrc2c3c, "'admin.testAccountLimit'") === 2);
+$usedUserDetailKeys2c3 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminUserDetail2c3, $usedUserDetailMatches2c3)) { $usedUserDetailKeys2c3 = array_values(array_unique($usedUserDetailMatches2c3[1])); }
+$missingUserDetailKeys2c3 = [];
+foreach ($usedUserDetailKeys2c3 as $usedUserDetailKey2c3) { if (substr_count($i18nSrc2c3c, "'{$usedUserDetailKey2c3}'") !== 2) { $missingUserDetailKeys2c3[] = $usedUserDetailKey2c3; } }
+check('2C3 user-detail i18n: every admin.* key referenced by user detail exists in fa and en', $usedUserDetailKeys2c3 !== [] && $missingUserDetailKeys2c3 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
