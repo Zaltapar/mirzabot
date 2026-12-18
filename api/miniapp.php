@@ -12324,6 +12324,129 @@ function mini_admin_card_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_card_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $key = trim(mini_scalar_str($data, 'key'));
+    if (!in_array($key, ['support_username', 'support_id', 'offline_pv', 'card_min', 'card_max'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $logMeta = ['key' => $key];
+    if ($key === 'support_username') {
+        $supportUsername = trim(mini_scalar_str($data, 'value'));
+        if (preg_match('/^@?[A-Za-z0-9_]{1,64}$/', $supportUsername) !== 1) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        mini_admin_deposit_paysetting_write($pdo, 'CartDirect', $supportUsername);
+        $logMeta['value'] = $supportUsername;
+    } elseif ($key === 'support_id') {
+        $supportId = trim(mini_scalar_str($data, 'value'));
+        if (preg_match('/^@?[A-Za-z0-9_]{1,64}$/', $supportId) !== 1) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('UPDATE setting SET id_support = :value');
+        $stmt->bindValue(':value', $supportId, PDO::PARAM_STR);
+        $stmt->execute();
+        clearSelectCache('setting');
+        $logMeta['value'] = $supportId;
+    } elseif ($key === 'offline_pv') {
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $valueRaw = $data['value'];
+        if (is_string($valueRaw) && trim($valueRaw) === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $enabled = filter_var($valueRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($enabled === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $storedValue = $enabled ? 'oncardpv' : 'offcardpv';
+        mini_admin_deposit_paysetting_write($pdo, 'Cartstatuspv', $storedValue);
+        $logMeta['value'] = $enabled;
+    } elseif ($key === 'card_min') {
+        $amountRaw = $data['value'] ?? null;
+        $amount = normalize_non_negative_amount($amountRaw);
+        if ($amount === null || $amount > 2147483647) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $role = trim(mini_scalar_str($data, 'role'));
+        if (!in_array($role, ['f', 'n', 'n2', 'allusers'], true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('SELECT ValuePay FROM PaySetting WHERE NamePay = :namepay LIMIT 1');
+        $stmt->bindValue(':namepay', 'minbalancecart', PDO::PARAM_STR);
+        $stmt->execute();
+        $rawCurrent = $stmt->fetchColumn();
+        $values = mini_admin_deposit_group_values($rawCurrent === false ? '' : (string) $rawCurrent);
+        if ($role === 'allusers') {
+            foreach (['f', 'n', 'n2'] as $allRole) {
+                $values[$allRole] = $amount;
+            }
+            $values['allusers'] = $amount;
+        } else {
+            $values[$role] = $amount;
+        }
+        mini_admin_deposit_paysetting_write($pdo, 'minbalancecart', (string) json_encode($values));
+        $logMeta['role'] = $role;
+        $logMeta['value'] = $amount;
+    } else {
+        $amountRaw = $data['value'] ?? null;
+        $amount = normalize_non_negative_amount($amountRaw);
+        if ($amount === null || $amount > 2147483647) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        mini_admin_deposit_paysetting_write($pdo, 'maxbalancecart', (string) $amount);
+        $logMeta['value'] = $amount;
+    }
+
+    $logMeta['actor_id'] = $actorId;
+    logApiRequest($headers, $logMeta, 'admin_card_settings_set');
+    $snapshot = mini_admin_card_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -12445,6 +12568,7 @@ match ($action) {
     'admin_card_settings_get' => mini_admin_card_settings_get($data, $method),
     'admin_card_add' => mini_admin_card_add($data, $method),
     'admin_card_delete' => mini_admin_card_delete($data, $method),
+    'admin_card_settings_set' => mini_admin_card_settings_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
