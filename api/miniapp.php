@@ -13227,6 +13227,172 @@ function mini_admin_rewards_settings_get(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
 }
 
+function mini_admin_rewards_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $key = trim(mini_scalar_str($data, 'key'));
+
+    $allowedKeys = ['lottery_enabled', 'lottery_agent_enabled', 'lottery_prize_one', 'lottery_prize_two', 'lottery_prize_three', 'wheel_first_purchase_enabled', 'wheel_agent_enabled', 'wheel_dice_enabled', 'wheel_prize', 'affiliate_commission_enabled', 'affiliate_first_buy_enabled', 'affiliate_start_gift_enabled', 'affiliate_commission_percent', 'affiliate_start_gift_amount', 'affiliate_referral_enabled', 'affiliate_referral_threshold', 'affiliate_referral_volume', 'affiliate_referral_time', 'affiliate_banner_media', 'affiliate_banner_text'];
+    $boolMap = [
+        'lottery_enabled' => ['table' => 'setting', 'column' => 'scorestatus', 'on' => '1', 'off' => '0'],
+        'lottery_agent_enabled' => ['table' => 'setting', 'column' => 'Lotteryagent', 'on' => '1', 'off' => '0'],
+        'wheel_first_purchase_enabled' => ['table' => 'setting', 'column' => 'statusfirstwheel', 'on' => '1', 'off' => '0'],
+        'wheel_agent_enabled' => ['table' => 'setting', 'column' => 'wheelagent', 'on' => '1', 'off' => '0'],
+        'wheel_dice_enabled' => ['table' => 'setting', 'column' => 'Dice', 'on' => '1', 'off' => '0'],
+        'affiliate_commission_enabled' => ['table' => 'affiliates', 'column' => 'status_commission', 'on' => 'oncommission', 'off' => 'offcommission'],
+        'affiliate_first_buy_enabled' => ['table' => 'affiliates', 'column' => 'porsant_one_buy', 'on' => 'on_buy_porsant', 'off' => 'off_buy_porsant'],
+        'affiliate_start_gift_enabled' => ['table' => 'affiliates', 'column' => 'Discount', 'on' => 'onDiscountaffiliates', 'off' => 'offDiscountaffiliates'],
+    ];
+    $scalarMap = [
+        'wheel_prize' => ['table' => 'setting', 'column' => 'wheelـluck_price', 'max' => 2147483647],
+        'affiliate_commission_percent' => ['table' => 'setting', 'column' => 'affiliatespercentage', 'max' => 100],
+        'affiliate_start_gift_amount' => ['table' => 'affiliates', 'column' => 'price_Discount', 'max' => 2147483647],
+    ];
+    $prizeKeys = ['lottery_prize_one' => 'one', 'lottery_prize_two' => 'tow', 'lottery_prize_three' => 'theree'];
+    $referralIntKeys = ['affiliate_referral_threshold' => 'threshold', 'affiliate_referral_volume' => 'volume', 'affiliate_referral_time' => 'time'];
+
+    if (!in_array($key, $allowedKeys, true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $enabled = null;
+    $logValue = null;
+    if (isset($boolMap[$key]) || $key === 'affiliate_referral_enabled') {
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $enabledRaw = $data['value'];
+        if (is_string($enabledRaw) && trim($enabledRaw) === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $enabled = filter_var($enabledRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($enabled === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $logValue = $enabled;
+    } elseif (isset($scalarMap[$key]) || isset($prizeKeys[$key]) || isset($referralIntKeys[$key])) {
+        $amount = normalize_non_negative_amount($data['value'] ?? null);
+        $max = isset($scalarMap[$key]) ? $scalarMap[$key]['max'] : (int) (in_array($key, ['affiliate_commission_percent'], true) ? 100 : 2147483647);
+        if ($amount === null || $amount > $max) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $logValue = $amount;
+    } else {
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $text = trim((string) $data['value']);
+        if ($key === 'affiliate_banner_media') {
+            if (mb_strlen($text) > 300) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        } else {
+            if (mb_strlen($text) > 1024) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $logValue = $text;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT scorestatus, Lotteryagent, Lottery_prize, statusfirstwheel, wheelagent, Dice, wheelـluck_price, affiliatespercentage, referral_rewards FROM setting LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        $settingRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        $stmt = $pdo->prepare('SELECT status_commission, porsant_one_buy, Discount, price_Discount, id_media, description FROM affiliates LIMIT 1 FOR UPDATE');
+        $stmt->execute();
+        $affiliateRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($settingRow) || !is_array($affiliateRow)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if (isset($boolMap[$key])) {
+            $def = $boolMap[$key];
+            $stored = $enabled ? $def['on'] : $def['off'];
+            $stmt = $pdo->prepare("UPDATE {$def['table']} SET {$def['column']} = :value");
+            $stmt->bindValue(':value', $stored, PDO::PARAM_STR);
+            $stmt->execute();
+        } elseif (isset($scalarMap[$key])) {
+            $def = $scalarMap[$key];
+            $stmt = $pdo->prepare("UPDATE {$def['table']} SET {$def['column']} = :value");
+            $stmt->bindValue(':value', (string) $amount, PDO::PARAM_STR);
+            $stmt->execute();
+        } elseif (isset($prizeKeys[$key]) || isset($referralIntKeys[$key]) || $key === 'affiliate_referral_enabled') {
+            $isReferral = $key === 'affiliate_referral_enabled' || isset($referralIntKeys[$key]);
+            $lockedColumn = $isReferral ? 'referral_rewards' : 'Lottery_prize';
+            $decoded = json_decode((string) ($settingRow[$lockedColumn] ?? ''), true);
+            if (!is_array($decoded)) {
+                $decoded = [];
+            }
+            $member = $prizeKeys[$key] ?? $referralIntKeys[$key] ?? 'status';
+            $amount = $key === 'affiliate_referral_enabled' ? ($enabled ? 'on' : 'off') : $logValue;
+            $decoded[$member] = $amount;
+            $stmt = $pdo->prepare($isReferral ? 'UPDATE setting SET referral_rewards = :value' : 'UPDATE setting SET Lottery_prize = :value');
+            $stmt->bindValue(':value', json_encode($decoded), PDO::PARAM_STR);
+            $stmt->execute();
+        } else {
+            $stmt = $pdo->prepare($key === 'affiliate_banner_media' ? 'UPDATE affiliates SET id_media = :value' : 'UPDATE affiliates SET description = :value');
+            $stmt->bindValue(':value', $logValue, PDO::PARAM_STR);
+            $stmt->execute();
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_rewards_settings_set: database error');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('setting');
+    clearSelectCache('affiliates');
+    logApiRequest($headers, ['key' => $key, 'value' => $logValue, 'actor_id' => $actorId], 'admin_rewards_settings_set');
+    $snapshot = mini_admin_rewards_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13359,6 +13525,7 @@ match ($action) {
     'admin_change_location_limits_set' => mini_admin_change_location_limits_set($data, $method),
     'admin_user_location_limit_reset' => mini_admin_user_location_limit_reset($data, $method),
     'admin_rewards_settings_get' => mini_admin_rewards_settings_get($data, $method),
+    'admin_rewards_settings_set' => mini_admin_rewards_settings_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
