@@ -3877,11 +3877,13 @@ check('P2T9 preview/set require the flag', strpos($previewSrc, 'feature_disabled
 // only the flag gate (and the panel 404) must be absent.
 check('P2T9 off has no flag gate', strpos($offSrc, 'feature_disabled') === false);
 check('P2T9 off has no panel check', strpos($offSrc, 'Panel Not Found') === false);
-check('P2T9 off writes the three bot-parity columns',
-    substr_count($offSrc, 'update("invoice"') === 3
+check('P2T9 off writes the five bot-parity/technical columns',
+    substr_count($offSrc, 'update("invoice"') === 5
     && strpos($offSrc, '"auto_extend"') !== false
     && strpos($offSrc, '"auto_extend_spec"') !== false
     && strpos($offSrc, '"auto_extend_attempts"') !== false
+    && strpos($offSrc, '"auto_extend_tech_started_at"') !== false
+    && strpos($offSrc, '"auto_extend_next_retry_at"') !== false
     && strpos($offSrc, "clearSelectCache('invoice')") !== false);
 check('P2T9 off pins id_invoice and ownership', strpos($offSrc, 'mini_owns_service(') !== false && strpos($offSrc, "['id_invoice']") !== false);
 check('P2T9 off supports the optional idempotency replay', strpos($offSrc, 'mini_idempotency_claim(') !== false && strpos($offSrc, 'mini_idempotency_store(') !== false);
@@ -4167,10 +4169,10 @@ check('E3 stored month filter only applies while a chip matches',
 check('E3 off with a missing panel row is ineligible with a filtered reason',
     strpos($offSrc, "if (!is_array(\$panelRow) || \$panelRow === []) {") !== false
     && strpos($offSrc, "\$dto['eligible'] = false;") !== false);
-check('E3 off writes are owner-pinned', substr_count($offSrc, '"id_user", $userId') === 3);
+check('E3 off writes are owner-pinned', substr_count($offSrc, '"id_user", $userId') === 5);
 $saveSpecSrc = between($functions, 'function saveAutoExtendSpec', 'function autoExtendUnsupportedReason');
-check('E3 saveAutoExtendSpec writes are owner-pinned',
-    $saveSpecSrc !== '' && substr_count($saveSpecSrc, '"id_user", $ownerId') === 4);
+check('E3 saveAutoExtendSpec writes are owner-pinned (six incl. technical)',
+    $saveSpecSrc !== '' && substr_count($saveSpecSrc, '"id_user", $ownerId') === 6);
 check('E3 shared update() appends the owner predicate',
     strpos($functions, 'function update($table, $field, $newValue, $whereField = null, $whereValue = null, $ownerField = null, $ownerValue = null)') !== false
     && strpos($functions, 'WHERE $whereField = ? AND $ownerField = ?') !== false);
@@ -5261,6 +5263,22 @@ foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'a
     check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
 }
 check('2B browser count labels refreshed to 74 authed / 81 token-less', strpos($browserSrc2b, 'all 74 authed actions') !== false && strpos($browserSrc2b, 'all 81 actions') !== false);
+
+// --- Auto-renew technical retry: manual clear paths + DTO allow-list pins ---
+$techRenewStatusPos = strpos($renewSrc, 'update("invoice", "Status", "active", "id_invoice", $invoice[\'id_invoice\']);');
+$techRenewResetPos = strpos($renewSrc, 'resetAutoExtendRetryBudget($invoice[\'id_invoice\'], $invoice);');
+check('auto-renew retry: mini_renew resets the retry episode after success', $techRenewStatusPos !== false && $techRenewResetPos !== false && $techRenewStatusPos < $techRenewResetPos);
+$techServiceExtendSrc = between($miniapp, 'function mini_admin_service_extend', 'function mini_admin_service_disable');
+$techServiceExtendSelect = between($techServiceExtendSrc, 'SELECT ', ' FROM invoice');
+foreach (['auto_extend_attempts', 'auto_extend_last_attempt', 'auto_extend_tech_started_at', 'auto_extend_next_retry_at'] as $techExtendColumn) {
+    check('auto-renew retry: admin extend SELECT carries ' . $techExtendColumn, $techServiceExtendSelect !== '' && strpos($techServiceExtendSelect, $techExtendColumn) !== false);
+}
+$techExtendUpdatePos = strpos($techServiceExtendSrc, 'UPDATE invoice SET name_product = :name_product, price_product = :price_product, Volume = :volume, Service_time = :service_time, Status = :status WHERE id_invoice = :id_invoice');
+$techExtendResetPos = strpos($techServiceExtendSrc, 'resetAutoExtendRetryBudget($idInvoice, $invoiceRow);');
+$techExtendInsertPos = strpos($techServiceExtendSrc, 'INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output, status)');
+check('auto-renew retry: admin extend resets retry state after successful UPDATE', $techExtendUpdatePos !== false && $techExtendResetPos !== false && $techExtendInsertPos !== false && $techExtendUpdatePos < $techExtendResetPos && $techExtendResetPos < $techExtendInsertPos);
+check('auto-renew retry: user DTO keeps its allow-list without tech columns', strpos($autoRenewDtoSrc, 'auto_extend_tech_started_at') === false && strpos($autoRenewDtoSrc, 'auto_extend_next_retry_at') === false);
+check('auto-renew retry: admin detail DTO keeps its allow-list without tech columns', strpos($p2t13AdminDto, 'auto_extend_tech_started_at') === false && strpos($p2t13AdminDto, 'auto_extend_next_retry_at') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

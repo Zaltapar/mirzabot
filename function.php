@@ -5449,8 +5449,9 @@ function finalizeAutoExtendSpec($from_id, $nameloc, $user, array $spec, $specPri
  *
  * Guarded on the columns being present in the already-selected invoice row:
  * update() would otherwise lazily create them on old installs (migration 021
- * owns the schema). auto_extend_last_attempt is INT NOT NULL, so 0 is the
- * cleared marker - the retry window treats it exactly like NULL.
+ * owns attempts/last schema; migration 030 owns auto_extend_tech_started_at/
+ * auto_extend_next_retry_at). auto_extend_last_attempt is INT NOT NULL, so 0 is
+ * the cleared marker - the retry window treats it exactly like NULL.
  */
 function resetAutoExtendRetryBudget($idInvoice, $invoiceRow): void
 {
@@ -5462,6 +5463,12 @@ function resetAutoExtendRetryBudget($idInvoice, $invoiceRow): void
     }
     if (array_key_exists('auto_extend_last_attempt', $invoiceRow)) {
         update("invoice", "auto_extend_last_attempt", "0", "id_invoice", $idInvoice);
+    }
+    if (array_key_exists('auto_extend_tech_started_at', $invoiceRow)) {
+        update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $idInvoice);
+    }
+    if (array_key_exists('auto_extend_next_retry_at', $invoiceRow)) {
+        update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $idInvoice);
     }
 }
 
@@ -5494,6 +5501,8 @@ function saveAutoExtendSpec(string $idInvoice, array $spec, int $price, bool $re
     update("invoice", "auto_extend_spec", json_encode($spec, JSON_UNESCAPED_UNICODE), "id_invoice", $idInvoice, "id_user", $ownerId);
     update("invoice", "auto_extend_retries", (string) $retries, "id_invoice", $idInvoice, "id_user", $ownerId);
     update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice, "id_user", $ownerId);
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $idInvoice, "id_user", $ownerId);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $idInvoice, "id_user", $ownerId);
     update("invoice", "auto_extend", "1", "id_invoice", $idInvoice, "id_user", $ownerId);
     clearSelectCache('invoice');
 }

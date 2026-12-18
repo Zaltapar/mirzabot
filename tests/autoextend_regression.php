@@ -1443,6 +1443,19 @@ check('scheduler clamps runs below 3', autoExtendTechNextRetryAt(1700000250, 0, 
 check('scheduler clamps a retry to the expiry tick', autoExtendTechNextRetryAt(1700086200, 1700000200, 3) === 1700086800);
 check('scheduler does not clamp a retry before the expiry tick', autoExtendTechNextRetryAt(1700000250, 1700000200, 3) === 1700001000);
 
+$techResetAt = strpos($functionSrc, 'function resetAutoExtendRetryBudget');
+$techResetSlice = $techResetAt === false ? '' : substr($functionSrc, $techResetAt, 1800);
+check('reset helper clears technical retry columns', $techResetSlice !== '' && strpos($techResetSlice, 'update("invoice", "auto_extend_tech_started_at", "0"') !== false && strpos($techResetSlice, 'update("invoice", "auto_extend_next_retry_at", "0"') !== false);
+check('reset helper guards technical columns with array_key_exists', $techResetSlice !== '' && strpos($techResetSlice, "array_key_exists('auto_extend_tech_started_at', \$invoiceRow)") !== false && strpos($techResetSlice, "array_key_exists('auto_extend_next_retry_at', \$invoiceRow)") !== false);
+$techResetDocAt = strpos($functionSrc, "/**\n * Start a fresh auto-renew retry episode");
+$techResetDocSlice = $techResetDocAt === false ? '' : substr($functionSrc, $techResetDocAt, 2200);
+check('reset helper docblock references migration 030', $techResetDocSlice !== '' && strpos($techResetDocSlice, 'migration 030') !== false);
+$techSaveSpecAt = strpos($functionSrc, 'function saveAutoExtendSpec');
+$techUnsupportedAt = strpos($functionSrc, 'function autoExtendUnsupportedReason');
+$techSaveSpecSlice = ($techSaveSpecAt !== false && $techUnsupportedAt !== false && $techUnsupportedAt > $techSaveSpecAt) ? substr($functionSrc, $techSaveSpecAt, $techUnsupportedAt - $techSaveSpecAt) : '';
+check('saveAutoExtendSpec clears both technical columns owner-pinned', $techSaveSpecSlice !== '' && strpos($techSaveSpecSlice, 'update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $idInvoice, "id_user", $ownerId);') !== false && strpos($techSaveSpecSlice, 'update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $idInvoice, "id_user", $ownerId);') !== false && substr_count($techSaveSpecSlice, '"id_user", $ownerId') === 6);
+check('bot auto-renew off clears both technical columns', strpos($indexSrc, 'update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $id_invoice);') !== false && strpos($indexSrc, 'update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $id_invoice);') !== false);
+
 /* ------------------------------------------------------------------ *
  * Result
  * ------------------------------------------------------------------ */

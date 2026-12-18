@@ -1697,6 +1697,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     update("invoice", "auto_extend", "0", "id_invoice", $id_invoice);
     update("invoice", "auto_extend_spec", null, "id_invoice", $id_invoice);
     update("invoice", "auto_extend_attempts", "0", "id_invoice", $id_invoice);
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $id_invoice);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $id_invoice);
     clearSelectCache('invoice');
     $backToService = json_encode([
         'inline_keyboard' => [

@@ -2309,6 +2309,7 @@ function mini_renew(array $data, string $method): void
         error_log("CRITICAL: mini renew extended {$username} for user {$usercheck['id']} but the paid service_other record was not written (invoice {$invoice['id_invoice']}, price {$price})");
     }
     update("invoice", "Status", "active", "id_invoice", $invoice['id_invoice']);
+    resetAutoExtendRetryBudget($invoice['id_invoice'], $invoice);
     if (isset($textbotlang['common']['labels']['testService2']) && ($invoice['name_product'] ?? '') == $textbotlang['common']['labels']['testService2']) {
         update("invoice", "name_product", $product['name_product'], "id_invoice", $invoice['id_invoice']);
         update("invoice", "price_product", $product['price_product'], "id_invoice", $invoice['id_invoice']);
@@ -2643,6 +2644,8 @@ function mini_auto_extend_off(array $data, string $method): void
     update("invoice", "auto_extend", "0", "id_invoice", $idInvoice, "id_user", $userId);
     update("invoice", "auto_extend_spec", null, "id_invoice", $idInvoice, "id_user", $userId);
     update("invoice", "auto_extend_attempts", "0", "id_invoice", $idInvoice, "id_user", $userId);
+    update("invoice", "auto_extend_tech_started_at", "0", "id_invoice", $idInvoice, "id_user", $userId);
+    update("invoice", "auto_extend_next_retry_at", "0", "id_invoice", $idInvoice, "id_user", $userId);
     clearSelectCache('invoice');
     $fresh = select("invoice", "*", "id_invoice", $idInvoice, "select");
     $fresh = is_array($fresh) ? $fresh : [];
@@ -5377,7 +5380,7 @@ function mini_admin_service_extend(array $data, string $method): void
         return;
     }
 
-    $stmt = $pdo->prepare('SELECT id_invoice, username, Service_location, Status, name_product FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
+    $stmt = $pdo->prepare('SELECT id_invoice, username, Service_location, Status, name_product, auto_extend_attempts, auto_extend_last_attempt, auto_extend_tech_started_at, auto_extend_next_retry_at FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
     $stmt->bindValue(':id_invoice', $idInvoice, PDO::PARAM_STR);
     $stmt->execute();
     $invoiceRow = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -5432,6 +5435,7 @@ function mini_admin_service_extend(array $data, string $method): void
         ':status' => 'active',
         ':id_invoice' => $idInvoice,
     ]);
+    resetAutoExtendRetryBudget($idInvoice, $invoiceRow);
     $value = $volumeGb . "_" . $days;
     $stmt = $pdo->prepare('INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (:id_user, :username, :value, :type, :time, :price, :output, :status)');
     $stmt->execute([
