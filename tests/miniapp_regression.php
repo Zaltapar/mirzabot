@@ -5391,5 +5391,52 @@ check('2C admin-actions: account id regex and rule allow-list', strpos($adminAct
 check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 28 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
 check('2C admin-actions: shop/deposit guards and returns, no raw crypto.randomUUID', strpos($adminActions2c, 'crypto.randomUUID') === false && strpos($adminActions2c, 'return response.obj') !== false && strpos($adminActions2c, 'adminDepositSettingsSet') !== false);
 
+// --- Phase 2C Task 7: account/shop/deposit admin screens ---
+$componentRootMap2c = [
+    'admin-accounts.tsx' => 'admin-accounts',
+    'admin-shop-settings.tsx' => 'admin-shop-settings',
+    'admin-deposit-settings.tsx' => 'admin-deposit-settings',
+];
+$componentSources2c = [];
+foreach ($componentRootMap2c as $componentFile2c => $testId2c) {
+    $componentSrc2c = src($root . '/app-src/src/components/admin/' . $componentFile2c);
+    $componentSources2c[$componentFile2c] = $componentSrc2c;
+    check("2C component: {$componentFile2c} exists with root testid", $componentSrc2c !== '' && strpos($componentSrc2c, 'data-testid="' . $testId2c . '"') !== false);
+}
+$accountsSrc2c = $componentSources2c['admin-accounts.tsx'];
+check('2C accounts component: create/edit/keyed delete with persistent attempt keys and self guard', $accountsSrc2c !== '' && strpos($accountsSrc2c, 'useAdminAccounts(true)') !== false && strpos($accountsSrc2c, 'adminAccountCreate(') !== false && strpos($accountsSrc2c, 'adminAccountUpdate(') !== false && strpos($accountsSrc2c, 'adminAccountDelete(') !== false && strpos($accountsSrc2c, 'persistentIdempotencyKey(') !== false && strpos($accountsSrc2c, 'clearIdempotencyKey(') !== false && strpos($accountsSrc2c, 'newIdempotencyKey') === false && strpos($accountsSrc2c, 'is_self') !== false && strpos($accountsSrc2c, 'data-testid="admin-account-create"') !== false && strpos($accountsSrc2c, 'id="admin-account-id"') !== false && strpos($accountsSrc2c, 'id="admin-account-rule"') !== false && strpos($accountsSrc2c, 'id="admin-account-edit-rule"') !== false && strpos($accountsSrc2c, 'data-testid="admin-account-save-rule"') !== false);
+$shopSrc2c = $componentSources2c['admin-shop-settings.tsx'];
+check('2C shop component: explicit key list, per-row mutation state, percent save', $shopSrc2c !== '' && strpos($shopSrc2c, 'useAdminShopSettings(true)') !== false && strpos($shopSrc2c, 'adminShopSettingsSet(') !== false && substr_count($shopSrc2c, "'admin.shopSetting.") >= 13 && strpos($shopSrc2c, 'data-testid={`admin-shop-setting-${item.key}`}') !== false && strpos($shopSrc2c, 'id="admin-shop-sale-percent"') !== false && strpos($shopSrc2c, 'data-testid="admin-shop-sale-percent-save"') !== false && strpos($shopSrc2c, 'useMutation(') !== false);
+$depositSrc2c = $componentSources2c['admin-deposit-settings.tsx'];
+check('2C deposit component: toggle/scalar/exclusion/limit controls wired', $depositSrc2c !== '' && strpos($depositSrc2c, 'useAdminDepositSettings(true)') !== false && strpos($depositSrc2c, 'adminDepositSettingsSet(') !== false && strpos($depositSrc2c, 'data-testid="admin-deposit-setting-autoconfirm_cart"') !== false && strpos($depositSrc2c, 'id="admin-deposit-autoconfirm-max"') !== false && strpos($depositSrc2c, 'id="admin-deposit-minutes"') !== false && strpos($depositSrc2c, 'id="admin-deposit-exclusion-id"') !== false && strpos($depositSrc2c, 'id="admin-deposit-limit-key"') !== false && strpos($depositSrc2c, 'id="admin-deposit-limit-role"') !== false && strpos($depositSrc2c, 'id="admin-deposit-limit-value"') !== false && strpos($depositSrc2c, 'data-testid="admin-deposit-limit-save"') !== false);
+$adminScreen2c = src($root . '/app-src/src/screens/admin.tsx');
+check('2C admin screen: Settings composes shop/deposit; Accounts tab wired', $adminScreen2c !== '' && strpos($adminScreen2c, "id: 'accounts'") !== false && strpos($adminScreen2c, '<AdminAccounts') !== false && strpos($adminScreen2c, '<AdminShopSettings') !== false && strpos($adminScreen2c, '<AdminDepositSettings') !== false && strpos($adminScreen2c, "'admin.tabAccounts'") !== false && strpos($adminScreen2c, "tab === 'accounts'") !== false && strpos($adminScreen2c, "type AdminTab = 'overview' | 'users' | 'orders' | 'payments'") !== false);
+$i18nSrc2c = src($root . '/app-src/src/lib/i18n.tsx');
+$i18nRequired2c = [
+    'admin.tabAccounts', 'admin.accountsTitle', 'admin.shopSettingsTitle', 'admin.depositSettingsTitle',
+    'admin.accountId', 'admin.accountRule', 'admin.accountSelf', 'admin.accountAdd', 'admin.accountEdit',
+    'admin.accountSaveRole', 'admin.accountDelete', 'admin.accountDeleteTitle', 'admin.accountDeleteDesc',
+    'admin.accountExists', 'admin.accountCannotModifySelf', 'admin.accountLastAdministrator', 'admin.accountNotFound',
+    'admin.accountEmpty', 'admin.accountEmptyDesc', 'admin.accountRole.administrator', 'admin.accountRole.Seller', 'admin.accountRole.support',
+    'admin.shopSalePercentSave',
+    'admin.shopSetting.globalsale', 'admin.shopSetting.globalsale_percent', 'admin.shopSetting.discount_code_entry',
+    'admin.shopSetting.extra_volume', 'admin.shopSetting.direct_buy', 'admin.shopSetting.time_extra',
+    'admin.shopSetting.disorder_report', 'admin.shopSetting.general_category', 'admin.shopSetting.category_time',
+    'admin.shopSetting.change_service_status', 'admin.shopSetting.show_price', 'admin.shopSetting.show_config', 'admin.shopSetting.refund_button',
+    'admin.depositSetting.autoconfirm_cart', 'admin.depositSetting.autoconfirm_max', 'admin.depositSetting.autoconfirm_minutes',
+    'admin.depositExclusionsTitle', 'admin.depositExclusionPlaceholder', 'admin.depositExclusionAdd', 'admin.depositExclusionsEmpty', 'admin.depositExclusionRemove',
+    'admin.depositLimitsTitle', 'admin.depositLimitKey', 'admin.depositLimitRole', 'admin.depositLimitValue',
+    'admin.depositLimit.daily_limit', 'admin.depositLimit.wallet_limit', 'admin.depositLimit.balance_min', 'admin.depositLimit.balance_max',
+    'admin.depositRole.f', 'admin.depositRole.n', 'admin.depositRole.n2', 'admin.depositRole.allusers',
+];
+foreach ($i18nRequired2c as $i18nKey2c) {
+    check("2C i18n {$i18nKey2c} fa+en", substr_count($i18nSrc2c, "'{$i18nKey2c}'") === 2);
+}
+$usedAdminKeys2c = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminScreen2c . "\n" . implode("\n", $componentSources2c), $usedMatches2c)) { $usedAdminKeys2c = array_values(array_unique($usedMatches2c[1])); }
+$missingAdminKeys2c = [];
+foreach ($usedAdminKeys2c as $usedKey2c) { if (substr_count($i18nSrc2c, "'{$usedKey2c}'") !== 2) { $missingAdminKeys2c[] = $usedKey2c; } }
+check('2C i18n: every admin.* key referenced by Settings/Accounts UI exists in fa and en', $usedAdminKeys2c !== [] && $missingAdminKeys2c === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
