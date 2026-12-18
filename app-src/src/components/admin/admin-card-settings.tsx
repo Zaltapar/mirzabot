@@ -136,6 +136,7 @@ export function AdminCardSettings() {
   const [maxError, setMaxError] = useState('')
   const [batchInput, setBatchInput] = useState('')
   const [batchError, setBatchError] = useState('')
+  const [batchSkipped, setBatchSkipped] = useState<string[]>([])
 
   const supportUsername = data?.support_username
   const supportId = data?.support_id
@@ -294,13 +295,22 @@ export function AdminCardSettings() {
   const batchEnable = useMutation({
     mutationFn: (v: { userIds: string; key: string }) =>
       adminUserCardVisibilityBatch(v.userIds, v.key),
-    onSuccess: (_result, v) => {
+    onSuccess: (result, v) => {
       clearIdempotencyKey('admin-card-batch', JSON.stringify({ user_ids: v.userIds }))
+      setBatchError('')
+      invalidateAdmin()
+      if (result.skipped.length > 0) {
+        haptic.notification('warning')
+        toast.warning(t('admin.cardBatchSkippedToast', { count: result.skipped.length }))
+        setBatchSkipped(result.skipped)
+        // Keep unresolved ids in the input so they can be corrected and retried.
+        setBatchInput(result.skipped.join(', '))
+        return
+      }
+      setBatchSkipped([])
       haptic.notification('success')
       toast.success(t('admin.operationDone'))
       setBatchInput('')
-      setBatchError('')
-      invalidateAdmin()
     },
     onError: (error) => failWith(error, setBatchError),
   })
@@ -746,11 +756,21 @@ export function AdminCardSettings() {
               onChange={(event) => {
                 setBatchInput(event.target.value)
                 setBatchError('')
+                setBatchSkipped([])
               }}
             />
             {batchError ? (
               <p role="alert" className="text-[11px] text-destructive">
                 {batchError}
+              </p>
+            ) : null}
+            {batchSkipped.length > 0 ? (
+              <p
+                role="status"
+                data-testid="admin-card-batch-skipped"
+                className="rounded-xl border border-warning/30 bg-warning/10 p-2 text-[11px] text-warning-foreground"
+              >
+                {t('admin.cardBatchSkipped', { ids: batchSkipped.join(', ') })}
               </p>
             ) : null}
             <Button

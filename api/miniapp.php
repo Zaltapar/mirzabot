@@ -12069,7 +12069,10 @@ function mini_admin_deposit_settings_set(array $data, string $method): void
 function mini_admin_card_item(string $cardNumber, string $namecard): array
 {
     $digits = trim($cardNumber);
-    return ['ref' => hash('sha256', $digits), 'hint' => '••••' . substr($digits, -4), 'namecard' => $namecard];
+    // Legacy bot-added rows may be shorter than 6 digits; never round-trip a
+    // full value through the hint when there is no room for a last-4 suffix.
+    $last4 = strlen($digits) > 4 ? substr($digits, -4) : '';
+    return ['ref' => hash('sha256', $digits), 'hint' => '••••' . $last4, 'namecard' => $namecard];
 }
 
 function mini_admin_card_settings_dto(array $settingRow, array $payRows, array $cards): array

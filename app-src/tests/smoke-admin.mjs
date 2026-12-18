@@ -4054,7 +4054,6 @@ async function run() {
 
       await en.locator('#admin-card-batch-user-ids').fill('7002, 999999')
       await section.locator('[data-testid="admin-card-batch-enable"]').click()
-      await successToast(en)
       const batchCall = await waitForPost('admin_user_card_visibility_batch', {
         user_ids: '7002, 999999',
       })
@@ -4066,7 +4065,19 @@ async function run() {
         'batch visibility must send a non-empty string idempotency_key',
       )
       assert.equal(state.users.find((user) => user.id === '7002').cardpayment, true)
+      const batchSkipped = section.locator('[data-testid="admin-card-batch-skipped"]')
+      await batchSkipped.waitFor()
+      const batchSkippedText = await batchSkipped.innerText()
+      assert.ok(batchSkippedText.includes('999999'), 'skipped batch id must be surfaced')
+      assert.ok(!batchSkippedText.includes('7002'), 'updated batch id must not be reported as skipped')
+      assert.equal(await en.locator('#admin-card-batch-user-ids').inputValue(), '999999')
+
+      await en.locator('#admin-card-batch-user-ids').fill('7002')
+      await section.locator('[data-testid="admin-card-batch-enable"]').click()
+      await waitForPost('admin_user_card_visibility_batch', { user_ids: '7002' })
+      await successToast(en)
       assert.equal(await en.locator('#admin-card-batch-user-ids').inputValue(), '')
+      assert.equal(await batchSkipped.count(), 0)
       await snap(en, 'task-11-admin-card-settings')
 
       await openAdminTab('Users')
