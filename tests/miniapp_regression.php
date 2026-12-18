@@ -3774,8 +3774,9 @@ $t20Phase2c3FrontendReads = ['admin_test_limits_get', 'admin_change_location_lim
 $t20Phase2c3FrontendMutations = ['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'];
 $t20Phase2d1FrontendReads = ['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_departments_list'];
 $t20Phase2d1FrontendMutations = ['admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rule_run', 'admin_smart_rule_delete', 'admin_department_create', 'admin_department_delete'];
+$t20Phase2d2FrontendReads = ['admin_broadcast_meta', 'admin_broadcast_status'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3800,6 +3801,8 @@ check('Task20 frontend parity: queries.ts Phase 2C3 literals match allow-list ex
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2c3Admin))) === $t20Sorted($t20Phase2c3FrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D1 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d1Admin))) === $t20Sorted($t20Phase2d1FrontendReads));
+check('Task20 frontend parity: queries.ts Phase 2D2 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d2Admin))) === $t20Sorted($t20Phase2d2FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 2D1 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d1Admin))) === $t20Sorted($t20Phase2d1FrontendMutations));
 $t20FrontendPhase1Union = array_values(array_intersect(array_merge($t20FrontendMutations, $t20FrontendReads), $t20AdminActions));
@@ -6094,6 +6097,12 @@ checkAdminGate($miniapp, 'mini_admin_broadcast_cancel', 'POST');
 checkAdminGate($miniapp, 'mini_admin_smart_cancel', 'POST');
 check('2D2 broadcast cancel: unlinks both manual queue files, reports bool, audited', $broadcastCancel2d2 !== '' && strpos($broadcastCancel2d2, "\$paths['manual_queue']") !== false && strpos($broadcastCancel2d2, "\$paths['manual_info']") !== false && substr_count($broadcastCancel2d2, '@unlink(') === 2 && strpos($broadcastCancel2d2, "'cancelled' => \$cancelled") !== false && strpos($broadcastCancel2d2, 'admin_broadcast_cancel') !== false && strpos($broadcastCancel2d2, 'mini_idempotency') === false && strpos($broadcastCancel2d2, "\$data['user_id']") === false);
 check('2D2 smart cancel: unlinks both smart queue files, reports bool, audited', $smartCancel2d2 !== '' && strpos($smartCancel2d2, "\$paths['smart_queue']") !== false && strpos($smartCancel2d2, "\$paths['smart_info']") !== false && substr_count($smartCancel2d2, '@unlink(') === 2 && strpos($smartCancel2d2, "'cancelled' => \$cancelled") !== false && strpos($smartCancel2d2, 'admin_smart_cancel') !== false && strpos($smartCancel2d2, 'mini_idempotency') === false);
+
+// --- Phase 2D2 Task 5: frontend types + read hooks ---
+$types2d2 = src($root . '/app-src/src/lib/types.ts');
+$queries2d2 = src($root . '/app-src/src/lib/queries.ts');
+check('2D2 types: broadcast meta/status/preview/send/cancel DTOs', strpos($types2d2, 'export interface AdminBroadcastPanel { code: string; name: string }') !== false && strpos($types2d2, 'export interface AdminBroadcastMeta {') !== false && strpos($types2d2, 'export interface AdminBroadcastStatus {') !== false && strpos($types2d2, 'export interface AdminBroadcastPreview { count: number }') !== false && strpos($types2d2, 'export interface AdminBroadcastSendResult { queued: number }') !== false && strpos($types2d2, 'export interface AdminBroadcastCancelResult { cancelled: boolean }') !== false && strpos($types2d2, 'export interface AdminSmartCancelResult { cancelled: boolean }') !== false);
+check('2D2 queries: meta/status keys and hooks, status polls', strpos($queries2d2, "adminBroadcastMeta: () => ['admin', 'broadcast-meta'] as const") !== false && strpos($queries2d2, "adminBroadcastStatus: () => ['admin', 'broadcast-status'] as const") !== false && strpos($queries2d2, 'export function useAdminBroadcastMeta(') !== false && strpos($queries2d2, 'export function useAdminBroadcastStatus(') !== false && strpos($queries2d2, "action<AdminBroadcastMeta>('admin_broadcast_meta'") !== false && strpos($queries2d2, "action<AdminBroadcastStatus>('admin_broadcast_status'") !== false && strpos($queries2d2, 'refetchInterval: 15_000') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

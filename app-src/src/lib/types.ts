@@ -785,3 +785,11 @@ export interface AdminDepartmentsData { items: AdminDepartment[] }
 export interface AdminSmartRuleRunResult { queued: number }
 export interface AdminSmartRuleDeleteResult { deleted: boolean }
 export interface AdminDepartmentDeleteResult { deleted: boolean }
+
+export interface AdminBroadcastPanel { code: string; name: string }
+export interface AdminBroadcastMeta { types: string[]; audiences: string[]; agents: string[]; buttons: string[]; panels: AdminBroadcastPanel[]; max_message_length: number; max_days: number }
+export interface AdminBroadcastStatus { manual_active: boolean; manual_type: string; manual_remaining: number; smart_active: boolean; smart_rule_id: number; smart_remaining: number }
+export interface AdminBroadcastPreview { count: number }
+export interface AdminBroadcastSendResult { queued: number }
+export interface AdminBroadcastCancelResult { cancelled: boolean }
+export interface AdminSmartCancelResult { cancelled: boolean }
