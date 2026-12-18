@@ -13649,6 +13649,119 @@ function mini_admin_smart_rule_toggle(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_smart_rule_summary($row)]);
 }
 
+function mini_admin_smart_rule_run(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_smart_rule_run', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful runs are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $ruleId = mini_scalar_int($data, 'rule_id', 0);
+    if ($ruleId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $row = mini_admin_smart_rule_fetch($pdo, $ruleId);
+    if ($row === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $manualQueuePath = __DIR__ . '/../cronbot/users.json';
+    $queuePath = __DIR__ . '/../cronbot/smart_queue.json';
+    $infoPath = __DIR__ . '/../cronbot/smart_info';
+    // Best-effort single-flight guard: the cron makes the same check-then-act
+    // read, so a cross-admin race can still slip one run through (accepted).
+    if (is_file($manualQueuePath)) {
+        $manualQueue = json_decode((string) @file_get_contents($manualQueuePath), true);
+        if (is_array($manualQueue) && count($manualQueue) > 0) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+            return;
+        }
+    }
+    if (is_file($queuePath)) {
+        $smartQueue = json_decode((string) @file_get_contents($queuePath), true);
+        if (is_array($smartQueue) && count($smartQueue) > 0) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+            return;
+        }
+    }
+
+    // Same candidate/window/batch math as cronbot/smartmessage.php phase 2:
+    // this only hands the batch to the existing drain, it never sends itself.
+    $segment = (string) ($row['segment'] ?? '');
+    $segmentParam = (int) ($row['segment_param'] ?? 0);
+    $candidates = smart_segment_users($segment, $segmentParam, 500);
+
+    $interval = smart_rule_frequency_seconds((string) ($row['frequency'] ?? 'once'));
+    $window = $interval === PHP_INT_MAX ? 0 : time() - $interval;
+    $sentStmt = $pdo->prepare('SELECT id_user FROM message_rule_sent WHERE rule_id = ? AND (? = 0 OR sent_at > ?)');
+    $sentStmt->execute([$ruleId, $window, $window]);
+    $already = array_map('strval', $sentStmt->fetchAll(PDO::FETCH_COLUMN));
+
+    $batch = [];
+    foreach ($candidates as $candidate) {
+        $uid = (string) ($candidate['id'] ?? '');
+        if ($uid !== '' && !in_array($uid, $already, true)) {
+            $batch[] = $uid;
+        }
+    }
+    $batch = array_slice($batch, 0, 200);
+    $queued = count($batch);
+    if ($queued > 0) {
+        $info = json_encode(['rule_id' => $ruleId, 'message' => (string) ($row['message'] ?? ''), 'button' => (string) ($row['button'] ?? 'none')]);
+        if (@file_put_contents($queuePath, json_encode($batch)) === false || @file_put_contents($infoPath, $info) === false) {
+            @unlink($queuePath);
+            @unlink($infoPath);
+            http_response_code(500);
+            echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('UPDATE message_rules SET last_run = :last_run, last_count = 0 WHERE id = :rule_id');
+        $stmt->bindValue(':last_run', time(), PDO::PARAM_INT);
+        $stmt->bindValue(':rule_id', $ruleId, PDO::PARAM_INT);
+        $stmt->execute();
+        clearSelectCache('message_rules');
+    }
+
+    logApiRequest($headers, ['rule_id' => $ruleId, 'queued' => $queued, 'actor_id' => $actorId], 'admin_smart_rule_run');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['queued' => $queued]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_smart_rule_run', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13786,6 +13899,7 @@ match ($action) {
     'admin_smart_rule_detail' => mini_admin_smart_rule_detail($data, $method),
     'admin_smart_rule_create' => mini_admin_smart_rule_create($data, $method),
     'admin_smart_rule_toggle' => mini_admin_smart_rule_toggle($data, $method),
+    'admin_smart_rule_run' => mini_admin_smart_rule_run($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
