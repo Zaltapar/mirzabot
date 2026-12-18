@@ -24,7 +24,9 @@ $info = is_array($decodedInfo) ? $decodedInfo : [];
 $count = 0;
 if(count($userid) == 0){
     if(isset($info['id_admin'])){
+    if (!empty($info['id_message'])) {
     deletemessage($info['id_admin'], $info['id_message']);
+    }
     sendmessage($info['id_admin'], $textbotlang['Admin']['messageBulk']['done'], null, 'HTML');
     unlink('info');
     unlink('users.json');
@@ -41,7 +43,9 @@ $cancelmessage = json_encode([
             ],
         ]
     ]);
+if (!empty($info['id_message'])) {
 Editmessagetext($info['id_admin'], $info['id_message'],$textprocces, $cancelmessage);
+}
 $keyboardbuy = json_encode([
         'inline_keyboard' => [
             [
@@ -91,7 +95,7 @@ for ($i = 0; $i < 20; $i++) {
     $iduser = $userid[0];
     unset($userid[0]);
     $userid = array_values($userid);
-    $msgtext = (isset($iduser->text) && is_string($iduser->text) && $iduser->text !== '') ? $iduser->text : $info['message'];
+    $msgtext = (isset($iduser->text) && is_string($iduser->text) && $iduser->text !== '') ? $iduser->text : ($info['message'] ?? '');
     if ($info['type'] == "unpinmessage") {
         unpinmessage($iduser->id);
     } elseif ($info['type'] == "sendmessage" or $info['type'] == "xdaynotmessage") {

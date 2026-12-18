@@ -14235,6 +14235,149 @@ function mini_admin_broadcast_preview(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['count' => count($rows)]]);
 }
 
+/**
+ * Queue a manual broadcast for the cron consumer. Validates targeting and the
+ * composer payload, refuses while either bulk queue is active, then hands the
+ * batch to cronbot/sendmessage.php; it never sends in-request.
+ */
+function mini_admin_broadcast_send(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_broadcast_send', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful queue handoffs are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $filters = mini_admin_broadcast_normalize($data);
+    if ($filters === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $type = $filters['type'];
+    $message = '';
+    $button = 'none';
+    $pin = false;
+    if ($type !== 'unpinmessage') {
+        $message = mini_scalar_str($data, 'message');
+        $messageLength = function_exists('mb_strlen') ? mb_strlen($message) : strlen($message);
+        if (trim($message) === '' || $messageLength > 4096) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $button = trim(mini_scalar_str($data, 'button', 'none'));
+        if (!in_array($button, ['none', 'buy', 'start', 'usertestbtn', 'helpbtn', 'affiliatesbtn', 'addbalance'], true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if (array_key_exists('pin', $data)) {
+            $pinRaw = $data['pin'];
+            if (!is_scalar($pinRaw) || (is_string($pinRaw) && trim($pinRaw) === '')) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            $pinParsed = filter_var($data['pin'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($pinParsed === null) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            $pin = $pinParsed;
+        }
+    }
+
+    $paths = mini_admin_broadcast_paths();
+    if (is_file($paths['manual_queue'])) {
+        $manualQueue = json_decode((string) @file_get_contents($paths['manual_queue']), true);
+        if (is_array($manualQueue) && count($manualQueue) > 0) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+            return;
+        }
+    }
+    if (is_file($paths['smart_queue'])) {
+        $smartQueue = json_decode((string) @file_get_contents($paths['smart_queue']), true);
+        if (is_array($smartQueue) && count($smartQueue) > 0) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+            return;
+        }
+    }
+
+    $rows = mini_admin_broadcast_recipients($pdo, $filters);
+    if ($rows === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $ids = [];
+    foreach ($rows as $row) {
+        $uid = (string) ($row['id'] ?? '');
+        if ($uid !== '') {
+            $ids[] = $uid;
+        }
+    }
+    $queued = count($ids);
+    if ($queued === 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'no_recipients', 'obj' => []]);
+        return;
+    }
+
+    $queuePayload = json_encode($rows);
+    if ($type !== 'unpinmessage' && strpos($message, '{') !== false) {
+        $queuePayload = smart_render_messages_for($ids, $message);
+    }
+    $info = ['id_admin' => (int) $actorId, 'type' => $type, 'id_message' => 0];
+    if ($type !== 'unpinmessage') {
+        $info['message'] = $message;
+        $info['pingmessage'] = $pin ? 'yes' : 'no';
+        $info['btnmessage'] = $button;
+    }
+    if (@file_put_contents($paths['manual_queue'], $queuePayload) === false || @file_put_contents($paths['manual_info'], json_encode($info)) === false) {
+        @unlink($paths['manual_queue']);
+        @unlink($paths['manual_info']);
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['type' => $type, 'audience' => $filters['audience'], 'agent' => $filters['agent'], 'panel' => $filters['panel_code'], 'days' => $filters['days'], 'queued' => $queued, 'actor_id' => $actorId], 'admin_broadcast_send');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['queued' => $queued]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_broadcast_send', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -14380,6 +14523,7 @@ match ($action) {
     'admin_broadcast_meta' => mini_admin_broadcast_meta($data, $method),
     'admin_broadcast_status' => mini_admin_broadcast_status($data, $method),
     'admin_broadcast_preview' => mini_admin_broadcast_preview($data, $method),
+    'admin_broadcast_send' => mini_admin_broadcast_send($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
