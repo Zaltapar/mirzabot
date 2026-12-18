@@ -11,6 +11,7 @@ import type {
   AdminBotTextsData,
   AdminCardSettings,
   AdminCategoryPage,
+  AdminChangeLocationLimits,
   AdminChannelsData,
   AdminDepositSettings,
   AdminDiscount,
@@ -22,11 +23,13 @@ import type {
   AdminProductsPage,
   AdminReceiptSummary,
   AdminRemoveRequestSummary,
+  AdminRewardsSettings,
   AdminServiceDetail,
   AdminServiceSummary,
   AdminSettings,
   AdminShopSettings,
   AdminStatsOverview,
+  AdminTestLimits,
   AdminTicketPage,
   AdminTicketSummary,
   AdminUserDetail,
@@ -127,6 +130,9 @@ export const queryKeys = {
   adminShopSettings: () => ['admin', 'shop-settings'] as const,
   adminDepositSettings: () => ['admin', 'deposit-settings'] as const,
   adminCardSettings: () => ['admin', 'card-settings'] as const,
+  adminTestLimits: () => ['admin', 'test-limits'] as const,
+  adminChangeLocationLimits: () => ['admin', 'change-location-limits'] as const,
+  adminRewardsSettings: () => ['admin', 'rewards-settings'] as const,
 }
 
 export interface InvoicesData {
@@ -1133,6 +1139,60 @@ export function useAdminCardSettings(enabled: boolean) {
       (
         await action<AdminCardSettings>(
           'admin_card_settings_get',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Global test-account limit shared by every user. */
+export function useAdminTestLimits(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminTestLimits(),
+    queryFn: async () =>
+      (
+        await action<AdminTestLimits>(
+          'admin_test_limits_get',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Change-location caps: free and paid allowances. */
+export function useAdminChangeLocationLimits(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminChangeLocationLimits(),
+    queryFn: async () =>
+      (
+        await action<AdminChangeLocationLimits>(
+          'admin_change_location_limits_get',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Lottery, wheel, and affiliate reward settings. */
+export function useAdminRewardsSettings(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminRewardsSettings(),
+    queryFn: async () =>
+      (
+        await action<AdminRewardsSettings>(
+          'admin_rewards_settings_get',
           {},
           { method: 'GET' },
         )
