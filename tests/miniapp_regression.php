@@ -6117,5 +6117,19 @@ foreach (['adminBroadcastPreview', 'adminBroadcastSend', 'adminBroadcastCancel',
 check('2D2 admin-actions: broadcast allow-lists reuse smart guards, no raw uuid', $actions2d2 !== '' && strpos($actions2d2, 'BROADCAST_TYPES') !== false && strpos($actions2d2, 'BROADCAST_AUDIENCES') !== false && strpos($actions2d2, 'BROADCAST_AGENTS') !== false && strpos($actions2d2, 'requireSmartButton(') !== false && strpos($actions2d2, 'crypto.randomUUID') === false);
 check('2D2 admin-actions: one new keyed mutation resolves stored keys', substr_count($actions2d2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 39 && substr_count($actions2d2, 'return response.obj') === 71);
 
+// --- Phase 2D2 Task 7: broadcast composer UI ---
+$broadcastUi2d2 = src($root . '/app-src/src/components/admin/admin-broadcast.tsx');
+$adminScreen2d2 = src($root . '/app-src/src/screens/admin.tsx');
+$i18n2d2 = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D2 broadcast UI: form controls, preview, queue card and cancels', $broadcastUi2d2 !== '' && strpos($broadcastUi2d2, 'data-testid="admin-broadcast"') !== false && strpos($broadcastUi2d2, 'id="admin-broadcast-type"') !== false && strpos($broadcastUi2d2, 'id="admin-broadcast-audience"') !== false && strpos($broadcastUi2d2, 'id="admin-broadcast-agent"') !== false && strpos($broadcastUi2d2, 'id="admin-broadcast-panel"') !== false && strpos($broadcastUi2d2, 'id="admin-broadcast-days"') !== false && strpos($broadcastUi2d2, 'id="admin-broadcast-message"') !== false && strpos($broadcastUi2d2, 'id="admin-broadcast-button"') !== false && strpos($broadcastUi2d2, 'id="admin-broadcast-pin"') !== false && strpos($broadcastUi2d2, 'data-testid="admin-broadcast-preview"') !== false && strpos($broadcastUi2d2, 'data-testid="admin-broadcast-status"') !== false && strpos($broadcastUi2d2, 'data-testid="admin-broadcast-cancel"') !== false && strpos($broadcastUi2d2, 'data-testid="admin-broadcast-smart-cancel"') !== false && strpos($broadcastUi2d2, 'ConfirmSheet') !== false);
+check('2D2 broadcast UI: persistent keyed send attempts, no raw uuid/key minting', $broadcastUi2d2 !== '' && strpos($broadcastUi2d2, 'persistentIdempotencyKey(') !== false && strpos($broadcastUi2d2, 'clearIdempotencyKey(') !== false && strpos($broadcastUi2d2, 'crypto.randomUUID') === false && strpos($broadcastUi2d2, 'newIdempotencyKey(') === false);
+check('2D2 broadcast UI: queue card renders only status counts, not admin ids', $broadcastUi2d2 !== '' && strpos($broadcastUi2d2, 'manual_type') !== false && strpos($broadcastUi2d2, 'manual_remaining') !== false && strpos($broadcastUi2d2, 'id_admin') === false);
+check('2D2 broadcast mounted under Settings', strpos($adminScreen2d2, "import { AdminBroadcast } from '../components/admin/admin-broadcast'") !== false && strpos($adminScreen2d2, '<AdminBroadcast />') !== false);
+$usedKeys2d2 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $broadcastUi2d2, $used2d2)) { $usedKeys2d2 = array_values(array_unique($used2d2[1])); }
+$missingKeys2d2 = [];
+foreach ($usedKeys2d2 as $usedKey2d2) { if (substr_count($i18n2d2, "'{$usedKey2d2}'") !== 2) { $missingKeys2d2[] = $usedKey2d2; } }
+check('2D2 broadcast i18n: every admin.* key exists in fa and en', $usedKeys2d2 !== [] && $missingKeys2d2 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
