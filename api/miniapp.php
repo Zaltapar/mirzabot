@@ -11759,6 +11759,312 @@ function mini_admin_shop_settings_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
 }
 
+function mini_admin_deposit_limit_map(): array
+{
+    return [
+        'daily_limit' => 'dailydepositlimit',
+        'wallet_limit' => 'maxwalletbalance',
+        'balance_min' => 'minbalance',
+        'balance_max' => 'maxbalance',
+    ];
+}
+
+function mini_admin_deposit_group_values($rawValue): array
+{
+    if (is_array($rawValue)) {
+        return $rawValue;
+    }
+    if (is_string($rawValue)) {
+        $decoded = json_decode($rawValue, true);
+        if (is_array($decoded)) {
+            return $decoded;
+        }
+    }
+    $scalar = normalize_non_negative_amount($rawValue);
+    return $scalar === null ? [] : ['allusers' => $scalar];
+}
+
+function mini_admin_deposit_paysetting_write(PDO $pdo, string $name, string $value): void
+{
+    $stmt = $pdo->prepare('UPDATE PaySetting SET ValuePay = :value WHERE NamePay = :namepay');
+    $stmt->bindValue(':value', $value, PDO::PARAM_STR);
+    $stmt->bindValue(':namepay', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    clearSelectCache('PaySetting');
+}
+
+function mini_admin_deposit_settings_dto(array $settingRow, array $payRows): array
+{
+    $autoconfirmCart = (string) ($payRows['autoconfirmcart'] ?? 'offauto') === 'onauto';
+    $autoconfirmMax = normalize_non_negative_amount($payRows['autoconfirmmax'] ?? '0');
+    if ($autoconfirmMax === null) {
+        $autoconfirmMax = 0;
+    }
+    if ($autoconfirmMax > 2147483647) {
+        $autoconfirmMax = 2147483647;
+    }
+    $minutes = normalize_non_negative_amount($settingRow['timeauto_not_verify'] ?? '0');
+    if ($minutes === null) {
+        $minutes = 0;
+    }
+    if ($minutes > 2147483647) {
+        $minutes = 2147483647;
+    }
+    $excluded = [];
+    $decoded = json_decode((string) ($payRows['Exception_auto_cart'] ?? ''), true);
+    if (is_array($decoded)) {
+        foreach ($decoded as $entry) {
+            if (!is_scalar($entry)) {
+                continue;
+            }
+            $candidate = trim((string) $entry);
+            if (preg_match('/^\d{1,20}$/', $candidate) === 1) {
+                $excluded[] = $candidate;
+            }
+        }
+        $excluded = array_values(array_unique($excluded));
+    }
+    $limitKeys = mini_admin_deposit_limit_map();
+    $limits = [];
+    foreach ($limitKeys as $apiKey => $storageName) {
+        $raw = (string) ($payRows[$storageName] ?? '');
+        if ($raw === '' && $storageName === 'minbalance') {
+            $raw = '20000';
+        }
+        if ($raw === '' && $storageName === 'maxbalance') {
+            $raw = '1000000';
+        }
+        $roleValues = [];
+        foreach (['f', 'n', 'n2', 'allusers'] as $role) {
+            $value = resolve_group_limit($raw, $role, 0);
+            $value = $value === null ? 0 : (int) $value;
+            if ($value > 2147483647) {
+                $value = 2147483647;
+            }
+            $roleValues[$role] = $value;
+        }
+        $limits[$apiKey] = $roleValues;
+    }
+    return [
+        'autoconfirm_cart' => $autoconfirmCart,
+        'autoconfirm_max' => $autoconfirmMax,
+        'autoconfirm_minutes' => $minutes,
+        'excluded_user_ids' => $excluded,
+        'daily_limit' => $limits['daily_limit'],
+        'wallet_limit' => $limits['wallet_limit'],
+        'balance_min' => $limits['balance_min'],
+        'balance_max' => $limits['balance_max'],
+    ];
+}
+
+function mini_admin_deposit_settings_read(PDO $pdo): ?array
+{
+    $stmt = $pdo->prepare('SELECT timeauto_not_verify FROM setting LIMIT 1');
+    $stmt->execute();
+    $settingRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($settingRow)) {
+        return null;
+    }
+    $stmt = $pdo->prepare("SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay IN ('autoconfirmcart', 'autoconfirmmax', 'Exception_auto_cart', 'dailydepositlimit', 'maxwalletbalance', 'minbalance', 'maxbalance')");
+    $stmt->execute();
+    $payRows = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $payRows[(string) ($row['NamePay'] ?? '')] = (string) ($row['ValuePay'] ?? '');
+    }
+    return mini_admin_deposit_settings_dto($settingRow, $payRows);
+}
+
+function mini_admin_deposit_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $snapshot = mini_admin_deposit_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
+function mini_admin_deposit_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $key = trim(mini_scalar_str($data, 'key'));
+    if (!in_array($key, ['autoconfirm_cart', 'autoconfirm_max', 'autoconfirm_minutes', 'exclusion_add', 'exclusion_remove', 'daily_limit', 'wallet_limit', 'balance_min', 'balance_max'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $logMeta = ['key' => $key];
+    $limitMap = mini_admin_deposit_limit_map();
+
+    if ($key === 'autoconfirm_cart') {
+        if (!array_key_exists('value', $data) || !is_scalar($data['value'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $valueRaw = $data['value'];
+        if (is_string($valueRaw) && trim($valueRaw) === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $autoconfirm = filter_var($valueRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($autoconfirm === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $storedValue = $autoconfirm ? 'onauto' : 'offauto';
+        mini_admin_deposit_paysetting_write($pdo, 'autoconfirmcart', $storedValue);
+        $logMeta['value'] = $autoconfirm;
+    } elseif (in_array($key, ['autoconfirm_max', 'autoconfirm_minutes'], true)) {
+        $amountRaw = $data['value'] ?? null;
+        $amount = normalize_non_negative_amount($amountRaw);
+        if ($amount === null || $amount > 2147483647) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if ($key === 'autoconfirm_max') {
+            mini_admin_deposit_paysetting_write($pdo, 'autoconfirmmax', (string) $amount);
+        } else {
+            $stmt = $pdo->prepare('UPDATE setting SET timeauto_not_verify = :value');
+            $stmt->bindValue(':value', (string) $amount, PDO::PARAM_STR);
+            $stmt->execute();
+            clearSelectCache('setting');
+        }
+        $logMeta['value'] = $amount;
+    } elseif (isset($limitMap[$key])) {
+        $amountRaw = $data['value'] ?? null;
+        $amount = normalize_non_negative_amount($amountRaw);
+        if ($amount === null || $amount > 2147483647) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $role = trim(mini_scalar_str($data, 'role'));
+        if (!in_array($role, ['f', 'n', 'n2', 'allusers'], true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $limitName = $limitMap[$key];
+        $stmt = $pdo->prepare('SELECT ValuePay FROM PaySetting WHERE NamePay = :namepay LIMIT 1');
+        $stmt->bindValue(':namepay', $limitName, PDO::PARAM_STR);
+        $stmt->execute();
+        $rawCurrent = $stmt->fetchColumn();
+        $values = mini_admin_deposit_group_values($rawCurrent === false ? '' : (string) $rawCurrent);
+        if ($role === 'allusers') {
+            foreach (['f', 'n', 'n2'] as $allRole) {
+                $values[$allRole] = $amount;
+            }
+            $values['allusers'] = $amount;
+        } else {
+            $values[$role] = $amount;
+        }
+        mini_admin_deposit_paysetting_write($pdo, $limitName, (string) json_encode($values));
+        $logMeta['role'] = $role;
+        $logMeta['value'] = $amount;
+    } else {
+        $targetUserId = trim(mini_scalar_str($data, 'value'));
+        if (preg_match('/^[1-9]\d{0,19}$/', $targetUserId) !== 1) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+        $stmt->bindValue(':target_user_id', $targetUserId, PDO::PARAM_STR);
+        $stmt->execute();
+        if ($stmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('SELECT ValuePay FROM PaySetting WHERE NamePay = :namepay LIMIT 1');
+        $stmt->bindValue(':namepay', 'Exception_auto_cart', PDO::PARAM_STR);
+        $stmt->execute();
+        $rawList = $stmt->fetchColumn();
+        $list = [];
+        if ($rawList !== false) {
+            $decodedList = json_decode((string) $rawList, true);
+            if (is_array($decodedList)) {
+                foreach ($decodedList as $entry) {
+                    if (!is_scalar($entry)) {
+                        continue;
+                    }
+                    $candidate = trim((string) $entry);
+                    if ($candidate !== '') {
+                        $list[] = $candidate;
+                    }
+                }
+            }
+        }
+        if ($key === 'exclusion_add') {
+            if (!in_array($targetUserId, $list, true)) {
+                $list[] = $targetUserId;
+            }
+        } else {
+            $kept = [];
+            foreach ($list as $entry) {
+                if ($entry !== $targetUserId) {
+                    $kept[] = $entry;
+                }
+            }
+            $list = $kept;
+        }
+        $list = array_values(array_unique($list));
+        mini_admin_deposit_paysetting_write($pdo, 'Exception_auto_cart', (string) json_encode($list));
+        $logMeta['target_user_id'] = $targetUserId;
+    }
+
+    $logMeta['actor_id'] = $actorId;
+    logApiRequest($headers, $logMeta, 'admin_deposit_settings_set');
+    $snapshot = mini_admin_deposit_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -11875,6 +12181,8 @@ match ($action) {
     'admin_account_delete' => mini_admin_account_delete($data, $method),
     'admin_shop_settings_get' => mini_admin_shop_settings_get($data, $method),
     'admin_shop_settings_set' => mini_admin_shop_settings_set($data, $method),
+    'admin_deposit_settings_get' => mini_admin_deposit_settings_get($data, $method),
+    'admin_deposit_settings_set' => mini_admin_deposit_settings_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
