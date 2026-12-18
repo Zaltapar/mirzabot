@@ -4838,7 +4838,7 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 74 authed / 81 token-less', strpos($browserSrc2, 'all 74 authed actions') !== false && strpos($browserSrc2, 'all 81 actions') !== false);
+check('2A browser count labels refreshed to 77 authed / 84 token-less', strpos($browserSrc2, 'all 77 authed actions') !== false && strpos($browserSrc2, 'all 84 actions') !== false);
 
 // --- Phase 2B: settings & content ---
 $settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
@@ -5272,7 +5272,7 @@ $authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
 foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
     check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
 }
-check('2B browser count labels refreshed to 74 authed / 81 token-less', strpos($browserSrc2b, 'all 74 authed actions') !== false && strpos($browserSrc2b, 'all 81 actions') !== false);
+check('2B browser count labels refreshed to 77 authed / 84 token-less', strpos($browserSrc2b, 'all 77 authed actions') !== false && strpos($browserSrc2b, 'all 84 actions') !== false);
 
 // --- Auto-renew technical retry: manual clear paths + DTO allow-list pins ---
 $techRenewStatusPos = strpos($renewSrc, 'update("invoice", "Status", "active", "id_invoice", $invoice[\'id_invoice\']);');
@@ -5437,6 +5437,70 @@ if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $adminScreen2c . "\n" . implo
 $missingAdminKeys2c = [];
 foreach ($usedAdminKeys2c as $usedKey2c) { if (substr_count($i18nSrc2c, "'{$usedKey2c}'") !== 2) { $missingAdminKeys2c[] = $usedKey2c; } }
 check('2C i18n: every admin.* key referenced by Settings/Accounts UI exists in fa and en', $usedAdminKeys2c !== [] && $missingAdminKeys2c === []);
+
+// --- Phase 2C Task 9: cross-cutting regression sweep ---
+$phase2cHandlers = [
+    'admin_accounts_list' => ['mini_admin_accounts_list', 'GET'],
+    'admin_account_create' => ['mini_admin_account_create', 'POST'],
+    'admin_account_update' => ['mini_admin_account_update', 'POST'],
+    'admin_account_delete' => ['mini_admin_account_delete', 'POST'],
+    'admin_shop_settings_get' => ['mini_admin_shop_settings_get', 'GET'],
+    'admin_shop_settings_set' => ['mini_admin_shop_settings_set', 'POST'],
+    'admin_deposit_settings_get' => ['mini_admin_deposit_settings_get', 'GET'],
+    'admin_deposit_settings_set' => ['mini_admin_deposit_settings_set', 'POST'],
+];
+$phase2cPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2cDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2cHandlers as $phase2cAction => [$phase2cFn, $phase2cMethod]) {
+    $phase2cSlice = fnSlice($miniapp, $phase2cFn);
+    check("2C sweep: {$phase2cAction} dispatched once", substr_count($phase2cDispatch, "'{$phase2cAction}' =>") === 1);
+    check("2C sweep: {$phase2cAction} not public", strpos($phase2cPublic, $phase2cAction) === false);
+    check("2C sweep: {$phase2cAction} method-first {$phase2cMethod}", $phase2cSlice !== '' && strpos($phase2cSlice, "if (\$method !== '{$phase2cMethod}')") !== false && strpos($phase2cSlice, "if (\$method !== '{$phase2cMethod}')") < strpos($phase2cSlice, 'mini_admin_context()'));
+    check("2C sweep: {$phase2cAction} 403 not_admin then 402 fresh blocked", $phase2cSlice !== '' && strpos($phase2cSlice, "'msg' => 'not_admin'") !== false && strpos($phase2cSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase2cSlice, 'http_response_code(402)') !== false);
+    check("2C sweep: {$phase2cAction} never reads client-supplied user_id", $phase2cSlice !== '' && strpos($phase2cSlice, "\$data['user_id']") === false);
+}
+$phase2cDeleteSlice = fnSlice($miniapp, 'mini_admin_account_delete');
+$phase2cKeyPos = strpos($phase2cDeleteSlice, 'idempotency_key_required');
+$phase2cClaimPos = strpos($phase2cDeleteSlice, 'mini_idempotency_claim');
+check('2C sweep: admin_account_delete empty-key 422 before claim, single store, store before echo, audit', $phase2cDeleteSlice !== '' && strpos($phase2cDeleteSlice, 'mini_idempotency_key($data)') !== false && $phase2cKeyPos !== false && $phase2cClaimPos !== false && $phase2cKeyPos < $phase2cClaimPos && substr_count($phase2cDeleteSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2cDeleteSlice) && strpos($phase2cDeleteSlice, 'logApiRequest($headers,') !== false && strpos($phase2cDeleteSlice, "'admin_account_delete'") !== false && strpos($phase2cDeleteSlice, "'actor_id' => \$actorId") !== false);
+foreach (['admin_account_create', 'admin_account_update', 'admin_account_delete', 'admin_shop_settings_set', 'admin_deposit_settings_set'] as $phase2cActorAction) {
+    $phase2cActorSlice = fnSlice($miniapp, $phase2cHandlers[$phase2cActorAction][0]);
+    check("2C sweep: {$phase2cActorAction} actor id from fresh context only", $phase2cActorSlice !== '' && strpos($phase2cActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+}
+$phase2cRegion = between($miniapp, 'function mini_admin_account_dto', 'match ($action)');
+check('2C sweep: no legacy update() writer in Phase 2C handlers', $phase2cRegion !== '' && strpos($phase2cRegion, 'update("') === false);
+check('2C sweep: no SELECT * in Phase 2C handlers', $phase2cRegion !== '' && strpos($phase2cRegion, 'SELECT *') === false);
+check('2C sweep: no generic settings/shop/deposit writers or column discovery', $phase2cRegion !== '' && strpos($phase2cRegion, 'information_schema') === false && strpos($phase2cRegion, 'setShopSettingValue(') === false && strpos($phase2cRegion, 'admin_deposit_group_save(') === false);
+check('2C sweep: no credential columns referenced in Phase 2C handlers', $phase2cRegion !== '' && strpos($phase2cRegion, 'webhook_secret') === false && strpos($phase2cRegion, 'oidc_client_secret') === false && strpos($phase2cRegion, 'oidc_client_id') === false && strpos($phase2cRegion, 'password_panel') === false && strpos($phase2cRegion, 'url_panel') === false && strpos($phase2cRegion, 'bot_token') === false);
+foreach (['mini_admin_account_dto', 'mini_admin_shop_settings_dto', 'mini_admin_deposit_settings_dto'] as $phase2cDtoFn) {
+    $phase2cDto = fnSlice($miniapp, $phase2cDtoFn);
+    check("2C sweep: {$phase2cDtoFn} hides secrets", $phase2cDto !== '' && strpos($phase2cDto, 'password') === false && strpos($phase2cDto, 'secret') === false && strpos($phase2cDto, 'token') === false && strpos($phase2cDto, 'url_panel') === false);
+}
+$phase2cAccountCreate = fnSlice($miniapp, 'mini_admin_account_create');
+$phase2cAccountUpdate = fnSlice($miniapp, 'mini_admin_account_update');
+check('2C sweep: account create/update never read username/password input and update is rule-only', $phase2cAccountCreate !== '' && strpos($phase2cAccountCreate, "\$data['password']") === false && strpos($phase2cAccountCreate, "\$data['username']") === false && strpos($phase2cAccountCreate, 'password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT)') !== false && $phase2cAccountUpdate !== '' && strpos($phase2cAccountUpdate, 'UPDATE admin SET rule = :rule WHERE TRIM(id_admin) = :id_admin') !== false && strpos($phase2cAccountUpdate, 'UPDATE admin SET password') === false && strpos($phase2cAccountUpdate, 'UPDATE admin SET username') === false);
+$phase2cSettingSchema = src($root . '/db/tables/setting.php');
+$phase2cPaySettingSchema = src($root . '/db/tables/PaySetting.php');
+$phase2cShopSettingSchema = src($root . '/db/tables/shopSetting.php');
+$phase2cFunction = src($root . '/function.php');
+foreach (['statuscategorygenral', 'statuscategory', 'timeauto_not_verify'] as $phase2cSettingColumn) {
+    check("2C sweep: setting column exists in schema: {$phase2cSettingColumn}", strpos($phase2cSettingSchema, "'{$phase2cSettingColumn}'") !== false);
+}
+foreach (['statusglobalsale', 'statusdiscountcode', 'globalsalepercent'] as $phase2cLazyShopKey) {
+    check("2C sweep: lazy shop default referenced by function.php: {$phase2cLazyShopKey}", strpos($phase2cFunction, "'{$phase2cLazyShopKey}'") !== false);
+}
+foreach (['statusextra', 'statusdirectpabuy', 'statustimeextra', 'statusdisorder', 'statuschangeservice', 'statusshowprice', 'configshow', 'backserviecstatus'] as $phase2cShopKey) {
+    check("2C sweep: shopSetting seed contains: {$phase2cShopKey}", strpos($phase2cShopSettingSchema, "'{$phase2cShopKey}'") !== false);
+}
+foreach (['dailydepositlimit', 'maxwalletbalance', 'minbalance', 'maxbalance', 'autoconfirmcart', 'Exception_auto_cart', 'autoconfirmmax'] as $phase2cPayKey) {
+    check("2C sweep: PaySetting seed contains: {$phase2cPayKey}", strpos($phase2cPaySettingSchema, "'{$phase2cPayKey}'") !== false);
+}
+$browserSrc2c = src($root . '/tests/browser_mode_regression.php');
+$authedLine2c = between($browserSrc2c, '$authedActions = [', '];');
+foreach (['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'] as $phase2cReadAction) {
+    check("2C browser authed: {$phase2cReadAction}", strpos($authedLine2c, "'{$phase2cReadAction}'") !== false);
+}
+check('2C browser count labels refreshed to 77 authed / 84 token-less', strpos($browserSrc2c, 'all 77 authed actions') !== false && strpos($browserSrc2c, 'all 84 actions') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
