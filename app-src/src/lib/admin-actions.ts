@@ -3,6 +3,9 @@ import { newIdempotencyKey } from './buying'
 import type {
   AdminAccount,
   AdminBotTextLang,
+  AdminBroadcastCancelResult,
+  AdminBroadcastPreview,
+  AdminBroadcastSendResult,
   AdminCard,
   AdminCardSettings,
   AdminCardShowcardResult,
@@ -16,6 +19,7 @@ import type {
   AdminRewardsSettings,
   AdminSettingsGroup,
   AdminShopSettings,
+  AdminSmartCancelResult,
   AdminSmartRuleDeleteResult,
   AdminSmartRuleRunResult,
   AdminSmartRuleSummary,
@@ -250,6 +254,28 @@ function requireSmartButton(value: unknown): string {
 function requireSmartFrequency(value: unknown): string {
   const clean = guardText(value, 20)
   if (!(SMART_FREQUENCIES as readonly string[]).includes(clean)) fail('Invalid smart frequency.')
+  return clean
+}
+
+const BROADCAST_TYPES = ['sendmessage', 'xdaynotmessage', 'unpinmessage'] as const
+const BROADCAST_AUDIENCES = ['all', 'customer', 'nonecustomer'] as const
+const BROADCAST_AGENTS = ['all', 'f', 'n', 'n2'] as const
+
+function requireBroadcastType(value: unknown): string {
+  const clean = guardText(value, 50)
+  if (!(BROADCAST_TYPES as readonly string[]).includes(clean)) fail('Invalid broadcast type.')
+  return clean
+}
+
+function requireBroadcastAudience(value: unknown): string {
+  const clean = guardText(value, 50)
+  if (!(BROADCAST_AUDIENCES as readonly string[]).includes(clean)) fail('Invalid broadcast audience.')
+  return clean
+}
+
+function requireBroadcastAgent(value: unknown): string {
+  const clean = guardText(value, 50)
+  if (!(BROADCAST_AGENTS as readonly string[]).includes(clean)) fail('Invalid broadcast agent.')
   return clean
 }
 
@@ -1945,6 +1971,78 @@ export async function adminDepartmentDelete(
   const response = await action<AdminDepartmentDeleteResult>(
     'admin_department_delete',
     { department_id: requirePositiveInt(departmentId, 'department id'), idempotency_key: resolveIdempotencyKey(idempotencyKey) },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminBroadcastPreview(input: {
+  type: string
+  audience: string
+  agent: string
+  panel_code: string
+  days: number
+}): Promise<AdminBroadcastPreview> {
+  const response = await action<AdminBroadcastPreview>(
+    'admin_broadcast_preview',
+    {
+      type: requireBroadcastType(input.type),
+      audience: requireBroadcastAudience(input.audience),
+      agent: requireBroadcastAgent(input.agent),
+      panel_code: guardText(input.panel_code, 200) || 'all',
+      days: requireSettingInt(input.days, 'days', 3650),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminBroadcastSend(
+  input: {
+    type: string
+    audience: string
+    agent: string
+    panel_code: string
+    days: number
+    message: string
+    button: string
+    pin: boolean
+  },
+  idempotencyKey?: string,
+): Promise<AdminBroadcastSendResult> {
+  const cleanMessage = guardText(input.message, 4096)
+  if (!cleanMessage.trim()) fail('A message is required.')
+  const response = await action<AdminBroadcastSendResult>(
+    'admin_broadcast_send',
+    {
+      type: requireBroadcastType(input.type),
+      audience: requireBroadcastAudience(input.audience),
+      agent: requireBroadcastAgent(input.agent),
+      panel_code: guardText(input.panel_code, 200) || 'all',
+      days: requireSettingInt(input.days, 'days', 3650),
+      message: cleanMessage,
+      button: requireSmartButton(input.button),
+      pin: Boolean(input.pin),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminBroadcastCancel(): Promise<AdminBroadcastCancelResult> {
+  const response = await action<AdminBroadcastCancelResult>(
+    'admin_broadcast_cancel',
+    {},
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminSmartCancel(): Promise<AdminSmartCancelResult> {
+  const response = await action<AdminSmartCancelResult>(
+    'admin_smart_cancel',
+    {},
     { method: 'POST' },
   )
   return response.obj
