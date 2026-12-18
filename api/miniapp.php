@@ -13140,6 +13140,93 @@ function mini_admin_user_location_limit_reset(array $data, string $method): void
     echo $responseJson;
 }
 
+function mini_admin_rewards_int($value): int
+{
+    $amount = normalize_non_negative_amount($value);
+    if ($amount === null) {
+        $amount = 0;
+    }
+    if ($amount > 2147483647) {
+        $amount = 2147483647;
+    }
+    return $amount;
+}
+
+function mini_admin_rewards_settings_dto(array $settingRow, array $affiliateRow): array
+{
+    $lotteryPrizes = json_decode((string) ($settingRow['Lottery_prize'] ?? ''), true);
+    if (!is_array($lotteryPrizes)) {
+        $lotteryPrizes = [];
+    }
+    $referral = json_decode((string) ($settingRow['referral_rewards'] ?? ''), true);
+    if (!is_array($referral)) {
+        $referral = [];
+    }
+    return [
+        'lottery_enabled' => (string) ($settingRow['scorestatus'] ?? '0') === '1',
+        'lottery_agent_enabled' => (string) ($settingRow['Lotteryagent'] ?? '0') === '1',
+        'lottery_prize_one' => mini_admin_rewards_int($lotteryPrizes['one'] ?? 0),
+        'lottery_prize_two' => mini_admin_rewards_int($lotteryPrizes['tow'] ?? 0),
+        'lottery_prize_three' => mini_admin_rewards_int($lotteryPrizes['theree'] ?? 0),
+        'wheel_first_purchase_enabled' => (string) ($settingRow['statusfirstwheel'] ?? '0') === '1',
+        'wheel_agent_enabled' => (string) ($settingRow['wheelagent'] ?? '0') === '1',
+        'wheel_dice_enabled' => (string) ($settingRow['Dice'] ?? '0') === '1',
+        'wheel_prize' => mini_admin_rewards_int($settingRow['wheelـluck_price'] ?? '0'),
+        'affiliate_commission_enabled' => (string) ($affiliateRow['status_commission'] ?? '') === 'oncommission',
+        'affiliate_first_buy_enabled' => (string) ($affiliateRow['porsant_one_buy'] ?? '') === 'on_buy_porsant',
+        'affiliate_start_gift_enabled' => (string) ($affiliateRow['Discount'] ?? '') === 'onDiscountaffiliates',
+        'affiliate_commission_percent' => mini_admin_rewards_int($settingRow['affiliatespercentage'] ?? '0'),
+        'affiliate_start_gift_amount' => mini_admin_rewards_int($affiliateRow['price_Discount'] ?? '0'),
+        'affiliate_referral_enabled' => (string) ($referral['status'] ?? 'off') === 'on',
+        'affiliate_referral_threshold' => mini_admin_rewards_int($referral['threshold'] ?? 0),
+        'affiliate_referral_volume' => mini_admin_rewards_int($referral['volume'] ?? 0),
+        'affiliate_referral_time' => mini_admin_rewards_int($referral['time'] ?? 0),
+        'affiliate_banner_media' => (string) ($affiliateRow['id_media'] ?? ''),
+        'affiliate_banner_text' => (string) ($affiliateRow['description'] ?? ''),
+    ];
+}
+
+function mini_admin_rewards_settings_read(PDO $pdo): ?array
+{
+    $stmt = $pdo->prepare('SELECT scorestatus, Lotteryagent, Lottery_prize, statusfirstwheel, wheelagent, Dice, wheelـluck_price, affiliatespercentage, referral_rewards FROM setting LIMIT 1');
+    $stmt->execute();
+    $settingRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt = $pdo->prepare('SELECT status_commission, porsant_one_buy, Discount, price_Discount, id_media, description FROM affiliates LIMIT 1');
+    $stmt->execute();
+    $affiliateRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($settingRow) || !is_array($affiliateRow)) { return null; }
+    return mini_admin_rewards_settings_dto($settingRow, $affiliateRow);
+}
+
+function mini_admin_rewards_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $snapshot = mini_admin_rewards_settings_read($pdo);
+    if ($snapshot === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $snapshot]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -13271,6 +13358,7 @@ match ($action) {
     'admin_change_location_limits_get' => mini_admin_change_location_limits_get($data, $method),
     'admin_change_location_limits_set' => mini_admin_change_location_limits_set($data, $method),
     'admin_user_location_limit_reset' => mini_admin_user_location_limit_reset($data, $method),
+    'admin_rewards_settings_get' => mini_admin_rewards_settings_get($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
