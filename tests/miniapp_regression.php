@@ -7019,5 +7019,48 @@ check('2E1 admin-actions: payload is panel/method/conditional prefix only, never
     && strpos($methodSetPayload2e1, '...(cleanNamecustom ? { namecustom: cleanNamecustom } : {})') !== false
     && strpos($methodSetPayload2e1, 'idempotency_key') === false);
 
+// --- Phase 2E1 Task 5: panels tab UI ---
+$panelsUi2e1 = src($root . '/app-src/src/components/admin/admin-panels.tsx');
+$adminScreen2e1 = src($root . '/app-src/src/screens/admin.tsx');
+$i18n2e1 = src($root . '/app-src/src/lib/i18n.tsx');
+check('2E1 panels UI: list, per-row editor, method catalog and error surface',
+    $panelsUi2e1 !== ''
+    && strpos($panelsUi2e1, 'data-testid="admin-panels"') !== false
+    && strpos($panelsUi2e1, 'data-testid="admin-panel-row"') !== false
+    && strpos($panelsUi2e1, 'data-testid="admin-panel-edit"') !== false
+    && strpos($panelsUi2e1, 'data-testid="admin-panel-method-select"') !== false
+    && strpos($panelsUi2e1, 'data-testid="admin-panel-namecustom-input"') !== false
+    && strpos($panelsUi2e1, 'data-testid="admin-panel-save"') !== false
+    && strpos($panelsUi2e1, 'data-testid="admin-panel-cancel"') !== false
+    && strpos($panelsUi2e1, 'data-testid="admin-panel-error"') !== false
+    && strpos($panelsUi2e1, 'useAdminPanels(') !== false
+    && strpos($panelsUi2e1, 'adminPanelUsernameMethodSet(') !== false
+    && strpos($panelsUi2e1, 'panels.data?.methods') !== false
+    && strpos($panelsUi2e1, 'panels.data?.namecustom_methods') !== false
+    && strpos($panelsUi2e1, '/^\w{3,32}$/') !== false);
+check('2E1 panels UI: mirrors the bot menu by hiding the editor for mirza_agent',
+    $panelsUi2e1 !== '' && strpos($panelsUi2e1, "panel.type !== 'mirza_agent'") !== false);
+check('2E1 panels UI: unkeyed save, no attempt-key machinery',
+    $panelsUi2e1 !== ''
+    && strpos($panelsUi2e1, 'persistentIdempotencyKey') === false
+    && strpos($panelsUi2e1, 'crypto.randomUUID') === false
+    && strpos($panelsUi2e1, 'newIdempotencyKey') === false
+    && strpos($panelsUi2e1, 'idempotency') === false);
+check('2E1 panels UI: mounted as its own admin tab',
+    strpos($adminScreen2e1, "import { AdminPanels } from '../components/admin/admin-panels'") !== false
+    && strpos($adminScreen2e1, "{ id: 'panels', labelKey: 'admin.tabPanels', icon: Server }") !== false
+    && strpos($adminScreen2e1, "tab === 'panels' ? (") !== false
+    && strpos($adminScreen2e1, '<AdminPanels />') !== false);
+$usedKeys2e1 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $panelsUi2e1 . $adminScreen2e1, $used2e1)) { $usedKeys2e1 = array_values(array_unique($used2e1[1])); }
+$missingKeys2e1 = [];
+foreach ($usedKeys2e1 as $usedKey2e1) { if (substr_count($i18n2e1, "'{$usedKey2e1}'") !== 2) { $missingKeys2e1[] = $usedKey2e1; } }
+check('2E1 i18n: every admin.* key used by the panels UI exists in fa and en', $usedKeys2e1 !== [] && $missingKeys2e1 === []);
+$missingMethodKeys2e1 = [];
+foreach (['usernameSequential', 'numericIdRandom', 'customUsername', 'customUsernameRandom', 'customTextRandom', 'customTextSequential', 'numericIdSequential', 'agentCustomTextSequential'] as $methodLabel2e1) {
+    if (substr_count($i18n2e1, "'admin.usernameMethod.{$methodLabel2e1}'") !== 2) { $missingMethodKeys2e1[] = $methodLabel2e1; }
+}
+check('2E1 i18n: all 8 username method labels exist in fa and en', $missingMethodKeys2e1 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

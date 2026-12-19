@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   Package,
+  Server,
   Settings,
   ShieldAlert,
   Store,
@@ -31,6 +32,7 @@ import { AdminManualConfigs } from '../components/admin/admin-manual-configs'
 import { AdminManualOrder } from '../components/admin/admin-manual-order'
 import { AdminMassBalance } from '../components/admin/admin-mass-balance'
 import { AdminOverview } from '../components/admin/admin-overview'
+import { AdminPanels } from '../components/admin/admin-panels'
 import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
 import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings'
@@ -50,7 +52,7 @@ import { useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support' | 'settings' | 'content' | 'accounts'
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support' | 'settings' | 'content' | 'accounts' | 'panels'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
@@ -62,6 +64,7 @@ const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> 
   { id: 'settings', labelKey: 'admin.tabSettings', icon: Settings },
   { id: 'content', labelKey: 'admin.tabContent', icon: BookOpen },
   { id: 'accounts', labelKey: 'admin.tabAccounts', icon: UserCog },
+  { id: 'panels', labelKey: 'admin.tabPanels', icon: Server },
 ]
 
 /**
@@ -178,6 +181,8 @@ export function AdminScreen() {
               </div>
             ) : tab === 'accounts' ? (
               <AdminAccounts />
+            ) : tab === 'panels' ? (
+              <AdminPanels />
             ) : null}
           </div>
         </>
