@@ -6552,5 +6552,18 @@ $actions2d4c = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4c admin-actions: one keyed manual-order create with guards', $actions2d4c !== '' && substr_count($actions2d4c, 'export async function adminManualOrderCreate(') === 1 && strpos($actions2d4c, 'requireTargetUserId(payload.target_user_id)') !== false && strpos($actions2d4c, 'requirePositiveInt(payload.product_id') !== false && strpos($actions2d4c, 'requireServiceUsername(payload.username)') !== false && strpos($actions2d4c, 'requireOrderMode(payload.mode)') !== false && strpos($actions2d4c, 'requireNonNegativeInt(payload.expected_price') !== false && strpos($actions2d4c, 'crypto.randomUUID') === false);
 check('2D4c admin-actions: counts and stored key', substr_count($actions2d4c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 47 && substr_count($actions2d4c, 'return response.obj') === 79);
 
+// --- Phase 2D4c Task 5: manual order orders-tab section ---
+$manualOrderUi2d4c = src($root . '/app-src/src/components/admin/admin-manual-order.tsx');
+$adminScreen2d4c = src($root . '/app-src/src/screens/admin.tsx');
+$i18n2d4c = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D4c manual order UI: form fields, summary and confirm surface', $manualOrderUi2d4c !== '' && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-user"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-panel"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-product"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-username"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-mode-pay"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-mode-free"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-note"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-summary"') !== false && strpos($manualOrderUi2d4c, 'data-testid="admin-manual-order-create"') !== false);
+check('2D4c manual order UI: keyed attempt reuse, error mapping, no raw key minting', $manualOrderUi2d4c !== '' && strpos($manualOrderUi2d4c, 'useAdminManualOrderMeta(') !== false && strpos($manualOrderUi2d4c, 'persistentIdempotencyKey(') !== false && strpos($manualOrderUi2d4c, 'clearIdempotencyKey(') !== false && strpos($manualOrderUi2d4c, "'insufficient_balance'") !== false && strpos($manualOrderUi2d4c, "'price_changed'") !== false && strpos($manualOrderUi2d4c, "'panel_user_exists'") !== false && strpos($manualOrderUi2d4c, 'crypto.randomUUID') === false && strpos($manualOrderUi2d4c, 'newIdempotencyKey(') === false);
+check('2D4c manual order mounted in the Orders tab before services', strpos($adminScreen2d4c, "import { AdminManualOrder } from '../components/admin/admin-manual-order'") !== false && strpos($adminScreen2d4c, '<AdminManualOrder />') !== false && strpos($adminScreen2d4c, '<AdminManualOrder />') < strpos($adminScreen2d4c, '<AdminServices />'));
+$usedKeys2d4c = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $manualOrderUi2d4c, $used2d4c)) { $usedKeys2d4c = array_values(array_unique($used2d4c[1])); }
+$missingKeys2d4c = [];
+foreach ($usedKeys2d4c as $usedKey2d4c) { if (substr_count($i18n2d4c, "'{$usedKey2d4c}'") !== 2) { $missingKeys2d4c[] = $usedKey2d4c; } }
+check('2D4c manual order i18n: every admin.* key exists in fa and en', $usedKeys2d4c !== [] && $missingKeys2d4c === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

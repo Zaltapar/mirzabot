@@ -28,6 +28,7 @@ import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminImports } from '../components/admin/admin-imports'
 import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
 import { AdminManualConfigs } from '../components/admin/admin-manual-configs'
+import { AdminManualOrder } from '../components/admin/admin-manual-order'
 import { AdminMassBalance } from '../components/admin/admin-mass-balance'
 import { AdminOverview } from '../components/admin/admin-overview'
 import { AdminProducts } from '../components/admin/admin-products'
@@ -138,7 +139,10 @@ export function AdminScreen() {
                 <AdminUsers />
               </div>
             ) : tab === 'orders' ? (
-              <AdminServices />
+              <div className="space-y-6">
+                <AdminManualOrder />
+                <AdminServices />
+              </div>
             ) : tab === 'payments' ? (
               <AdminReceipts />
             ) : tab === 'catalog' ? (
