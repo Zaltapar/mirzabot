@@ -3786,8 +3786,9 @@ $t20Phase2d2FrontendReads = ['admin_broadcast_meta', 'admin_broadcast_status'];
 $t20Phase2d2FrontendMutations = ['admin_broadcast_preview', 'admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'];
 $t20Phase2d3FrontendReads = ['admin_users_mass_balance_meta'];
 $t20Phase2d3FrontendMutations = ['admin_user_channel_exempt', 'admin_users_mass_balance', 'admin_receipt_delete'];
+$t20Phase2d4FrontendReads = ['admin_import_requests'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3816,6 +3817,8 @@ check('Task20 frontend parity: queries.ts Phase 2D2 literals match allow-list ex
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d2Admin))) === $t20Sorted($t20Phase2d2FrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D3 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d3Admin))) === $t20Sorted($t20Phase2d3FrontendReads));
+check('Task20 frontend parity: queries.ts Phase 2D4 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4Admin))) === $t20Sorted($t20Phase2d4FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 2D3 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d3Admin))) === $t20Sorted($t20Phase2d3FrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D2 literals match allow-list exactly',
@@ -6327,6 +6330,12 @@ check('2D4 import decide: keyed 422-before-claim, single store, store-before-ech
 check('2D4 import decide: allow-listed decision, positive id, locked pending row', $importDecide2d4 !== '' && strpos($importDecide2d4, "mini_scalar_int(\$data, 'import_id', 0)") !== false && strpos($importDecide2d4, "in_array(\$decision, ['approve', 'deny'], true)") !== false && strpos($importDecide2d4, 'FOR UPDATE') !== false && strpos($importDecide2d4, "'not_found'") !== false && strpos($importDecide2d4, "'conflict'") !== false && strpos($importDecide2d4, 'beginTransaction()') !== false && strpos($importDecide2d4, 'commit()') !== false && strpos($importDecide2d4, 'rollBack()') !== false && strpos($importDecide2d4, 'SELECT status FROM import_request') !== false && strpos($importDecide2d4, 'SELECT status FROM import_request') < strpos($importDecide2d4, '$pdo->commit();') && strpos($importDecide2d4, 'decision left the row undecided') !== false && strpos($importDecide2d4, 'importSubApprove($importId, (int) $actorId)') < strpos($importDecide2d4, 'SELECT status FROM import_request'));
 check('2D4 import decide: delegates to shared helpers, no duplicated side effects', $importDecide2d4 !== '' && strpos($importDecide2d4, 'importSubApprove($importId, (int) $actorId)') !== false && strpos($importDecide2d4, 'importSubDeny($importId, (int) $actorId)') !== false && strpos($importDecide2d4, 'sendmessage(') === false && strpos($importDecide2d4, 'telegram(') === false && strpos($importDecide2d4, 'INSERT INTO invoice') === false && strpos($importDecide2d4, 'UPDATE import_request') === false);
 check('2D4 import decide: result DTO and non-secret audit', $importDecide2d4 !== '' && strpos($importDecide2d4, "'status' => \$resultStatus") !== false && ($importDecideAudit2d4 = between($importDecide2d4, 'logApiRequest(', 'admin_import_decide')) !== '' && strpos($importDecideAudit2d4, 'sub_url') === false && strpos($importDecideAudit2d4, 'username') === false && strpos($importDecideAudit2d4, 'actor_id') !== false && strpos($importDecideAudit2d4, 'import_id') !== false && strpos($importDecideAudit2d4, 'decision') !== false && strpos($importDecideAudit2d4, 'result_status') !== false);
+
+// --- Phase 2D4 Task 3: frontend types + import requests hook ---
+$types2d4 = src($root . '/app-src/src/lib/types.ts');
+$queries2d4 = src($root . '/app-src/src/lib/queries.ts');
+check('2D4 types: import request, list and decision DTOs', strpos($types2d4, 'export interface AdminImportRequest {') !== false && strpos($types2d4, 'export interface AdminImportRequestsData {') !== false && strpos($types2d4, 'export interface AdminImportDecideResult {') !== false && strpos($types2d4, 'sub_url: string') !== false && strpos($types2d4, "decision: 'approve' | 'deny'") !== false && strpos($types2d4, "status: 'approved' | 'denied'") !== false);
+check('2D4 queries: import requests key and hook', strpos($queries2d4, "adminImportRequests: () => ['admin', 'import-requests'] as const") !== false && strpos($queries2d4, 'export function useAdminImportRequests(') !== false && strpos($queries2d4, "action<AdminImportRequestsData>('admin_import_requests'") !== false && strpos($queries2d4, 'crypto.randomUUID') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
