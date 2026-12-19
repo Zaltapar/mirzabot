@@ -16,6 +16,9 @@ import type {
   AdminDepositSettings,
   AdminImportDecideResult,
   AdminLocationResetResult,
+  AdminManualConfigAddResult,
+  AdminManualConfigDeleteResult,
+  AdminManualConfigUpdateResult,
   AdminMassBalanceResult,
   AdminReceiptDeleteResult,
   AdminRemoveRequestDecideResult,
@@ -56,6 +59,9 @@ const MAX_REASON = 255
 const MAX_TEXT = 4096
 const MAX_TOKEN = 200
 const MAX_PANEL_NAME = 200
+const MAX_CONFIGS_TEXT = 200_000
+const MAX_CONFIG_CONTENT = 60_000
+const MAX_PRODUCT_CODE = 100
 
 function fail(message: string): never {
   throw new ApiError(message, 0, 'invalid')
@@ -143,6 +149,28 @@ function requireReason(value: unknown): string {
 function requirePanelName(value: unknown): string {
   const clean = guardText(value, MAX_PANEL_NAME)
   if (!clean) fail('Invalid panel name.')
+  return clean
+}
+
+/** Raw multi-record config text: kept verbatim (never truncated), bounded. */
+function requireConfigsText(value: unknown): string {
+  if (typeof value !== 'string') fail('Config text is required.')
+  const clean = value.trim()
+  if (!clean || clean.length > MAX_CONFIGS_TEXT) fail('Config text is required.')
+  return value
+}
+
+/** One stored config record: trimmed, non-empty, bounded to the column. */
+function requireConfigContent(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim() : ''
+  if (!clean || clean.length > MAX_CONFIG_CONTENT) fail('Config content is required.')
+  return clean
+}
+
+/** Product code from the shop catalog (opaque short token, server cap 100). */
+function requireProductCode(value: unknown): string {
+  const clean = guardText(value, MAX_PRODUCT_CODE)
+  if (!clean) fail('Invalid product code.')
   return clean
 }
 
@@ -2136,6 +2164,57 @@ export async function adminImportDecide(
     {
       import_id: requirePositiveInt(importId, 'Invalid import id.'),
       decision: requireImportDecision(decision),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminManualConfigAdd(
+  panelName: unknown,
+  productCode: unknown,
+  configs: unknown,
+  idempotencyKey?: string,
+): Promise<AdminManualConfigAddResult> {
+  const response = await action<AdminManualConfigAddResult>(
+    'admin_manual_config_add',
+    {
+      panel_name: requirePanelName(panelName),
+      product_code: requireProductCode(productCode),
+      configs: requireConfigsText(configs),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminManualConfigDelete(
+  configId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminManualConfigDeleteResult> {
+  const response = await action<AdminManualConfigDeleteResult>(
+    'admin_manual_config_delete',
+    {
+      config_id: requirePositiveInt(configId, 'Invalid config id.'),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminManualConfigUpdate(
+  configId: unknown,
+  content: unknown,
+  idempotencyKey?: string,
+): Promise<AdminManualConfigUpdateResult> {
+  const response = await action<AdminManualConfigUpdateResult>(
+    'admin_manual_config_update',
+    {
+      config_id: requirePositiveInt(configId, 'Invalid config id.'),
+      content: requireConfigContent(content),
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
     { method: 'POST' },
