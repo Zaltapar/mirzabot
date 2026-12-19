@@ -15,6 +15,7 @@ import type {
   AdminCategoryPage,
   AdminChangeLocationLimits,
   AdminChannelsData,
+  AdminCronStatus,
   AdminDepartmentsData,
   AdminDepositSettings,
   AdminDiscount,
@@ -155,6 +156,7 @@ export const queryKeys = {
   adminManualOrderMeta: (targetUserId: number, panelName: string, productId: number) => ['admin', 'manual-order-meta', targetUserId, panelName, productId] as const,
   adminUserTransferPreview: (fromUserId: string, toUserId: string) => ['admin', 'user-transfer-preview', fromUserId, toUserId] as const,
   adminPanels: () => ['admin', 'panels'] as const,
+  adminCronStatus: () => ['admin', 'cron-status'] as const,
 }
 
 export interface InvoicesData {
@@ -1386,6 +1388,23 @@ export function useAdminPanels(enabled: boolean) {
       (
         await action<AdminPanelsData>(
           'admin_panels_list',
+          {},
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useAdminCronStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminCronStatus(),
+    queryFn: async () =>
+      (
+        await action<AdminCronStatus>(
+          'admin_cron_status',
           {},
           { method: 'GET' },
         )
