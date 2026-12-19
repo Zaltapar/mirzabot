@@ -36,6 +36,7 @@ import { Input, Label, Textarea } from '../ui/input'
 import { Sheet } from '../ui/sheet'
 import { ErrorState, ListSkeleton } from '../ui/state'
 import { ConfirmSheet } from '../service/confirm-sheet'
+import { AdminUserTransfer } from './admin-user-transfer'
 
 /**
  * One stored idempotency key per mutation attempt. `beginAttempt(slot)`
@@ -650,6 +651,10 @@ export function AdminUserDetailSheet({
           )}
         </>
       )}
+
+      {detail.data ? (
+        <AdminUserTransfer key={detail.data.id} fromUserId={detail.data.id} />
+      ) : null}
 
       {formKind === 'balanceAdjust' ? (
         <Sheet

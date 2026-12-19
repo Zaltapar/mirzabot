@@ -35,6 +35,7 @@ import type {
   AdminUserCardBatchResult,
   AdminUserCardVisibilityResult,
   AdminUserTestLimitResult,
+  AdminUserTransferResult,
 } from './types'
 
 /**
@@ -205,6 +206,20 @@ function requireAccountId(value: unknown): string {
     : typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value)
     : ''
   if (!/^[1-9]\d{0,19}$/.test(clean)) fail('Invalid admin id.')
+  return clean
+}
+
+/** Bot user id: digits only, bounded to the narrowest moved column. */
+function requireTransferUserId(value: unknown, label: string): string {
+  const clean = typeof value === 'string' ? value.trim() : ''
+  if (!/^[1-9]\d{0,99}$/.test(clean)) fail(label)
+  return clean
+}
+
+/** Preview state token: 64 lowercase hex chars. */
+function requirePlanToken(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim() : ''
+  if (!/^[a-f0-9]{64}$/.test(clean)) fail('Invalid transfer plan.')
   return clean
 }
 
@@ -2269,6 +2284,31 @@ export async function adminManualOrderCreate(
       mode: requireOrderMode(payload.mode),
       expected_price: requireNonNegativeInt(payload.expected_price, 'Invalid price.'),
       note: requireOrderNote(payload.note),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminUserTransferPayload {
+  from_user_id: unknown
+  to_user_id: unknown
+  confirm_user_id: unknown
+  expected_plan: unknown
+}
+
+export async function adminUserTransfer(
+  payload: AdminUserTransferPayload,
+  idempotencyKey?: string,
+): Promise<AdminUserTransferResult> {
+  const response = await action<AdminUserTransferResult>(
+    'admin_user_transfer',
+    {
+      from_user_id: requireTransferUserId(payload.from_user_id, 'Invalid source account id.'),
+      to_user_id: requireTransferUserId(payload.to_user_id, 'Invalid target account id.'),
+      confirm_user_id: requireTransferUserId(payload.confirm_user_id, 'Invalid confirmation id.'),
+      expected_plan: requirePlanToken(payload.expected_plan),
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
     { method: 'POST' },

@@ -813,3 +813,10 @@ export interface AdminManualOrderPanel { name: string; code: string; status: str
 export interface AdminManualOrderProduct { id: number; code: string; name: string; price: number; volume: number; service_time: number }
 export interface AdminManualOrderMeta { user: AdminManualOrderUser | null; panels: AdminManualOrderPanel[]; panel_name: string; products: AdminManualOrderProduct[]; price: number | null; can_pay: boolean | null }
 export interface AdminManualOrderResult { username: string; mode: 'pay' | 'free'; price: number; charged: number; balance_after: number }
+export type AdminUserTransferTableKey = 'payment_report' | 'invoice' | 'support_message' | 'service_other' | 'giftcode_consumed' | 'cancel_service' | 'import_request' | 'wheel_list' | 'balance_log' | 'botsaz' | 'message_rule_sent' | 'user_action_stats' | 'reagent_report'
+export interface AdminUserTransferAccount { id: string; username: string; balance: number; agent: string; user_status: string; register: number; affiliatescount: number; invoices: number; active_invoices: number; panels: string[]; botsaz: boolean }
+export interface AdminUserTransferCount { from: number; to: number }
+export type AdminUserTransferCounts = Record<AdminUserTransferTableKey, AdminUserTransferCount>
+export type AdminUserTransferMoved = Record<AdminUserTransferTableKey, number>
+export interface AdminUserTransferPreview { from: AdminUserTransferAccount; to: AdminUserTransferAccount; counts: AdminUserTransferCounts; blockers: string[]; warnings: string[]; plan: string; can_transfer: boolean }
+export interface AdminUserTransferResult { from_user_id: string; to_user_id: string; balance_moved: number; balance_after: number; moved: AdminUserTransferMoved }

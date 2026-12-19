@@ -44,6 +44,7 @@ import type {
   AdminUserDetail,
   AdminUserPaymentsPage,
   AdminUserSummary,
+  AdminUserTransferPreview,
   AgentCustomerDetail,
   AgentCustomersPage,
   AgentDepositsPage,
@@ -151,6 +152,7 @@ export const queryKeys = {
   adminImportRequests: () => ['admin', 'import-requests'] as const,
   adminManualConfigs: (panelName: string, page: number) => ['admin', 'manual-configs', panelName, page] as const,
   adminManualOrderMeta: (targetUserId: number, panelName: string, productId: number) => ['admin', 'manual-order-meta', targetUserId, panelName, productId] as const,
+  adminUserTransferPreview: (fromUserId: string, toUserId: string) => ['admin', 'user-transfer-preview', fromUserId, toUserId] as const,
 }
 
 export interface InvoicesData {
@@ -1354,5 +1356,23 @@ export function useAdminManualOrderMeta(
     enabled,
     retry: false,
     staleTime: 15_000,
+  })
+}
+
+export function useAdminUserTransferPreview(
+  enabled: boolean,
+  fromUserId: string,
+  toUserId: string,
+) {
+  return useQuery({
+    queryKey: queryKeys.adminUserTransferPreview(fromUserId, toUserId),
+    queryFn: async () =>
+      (await action<AdminUserTransferPreview>('admin_user_transfer_preview', {
+        from_user_id: fromUserId,
+        to_user_id: toUserId,
+      }, { method: 'GET' })).obj,
+    enabled: enabled && fromUserId !== '' && toUserId !== '',
+    retry: false,
+    staleTime: 0,
   })
 }
