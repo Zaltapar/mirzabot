@@ -21,6 +21,7 @@ import type {
   AdminDiscountPage,
   AdminGiftCode,
   AdminGiftCodePage,
+  AdminImportRequestsData,
   AdminMassBalanceMeta,
   AdminPage,
   AdminProductDetail,
@@ -145,6 +146,7 @@ export const queryKeys = {
   adminBroadcastMeta: () => ['admin', 'broadcast-meta'] as const,
   adminBroadcastStatus: () => ['admin', 'broadcast-status'] as const,
   adminMassBalanceMeta: () => ['admin', 'mass-balance-meta'] as const,
+  adminImportRequests: () => ['admin', 'import-requests'] as const,
 }
 
 export interface InvoicesData {
@@ -1300,6 +1302,18 @@ export function useAdminMassBalanceMeta(enabled: boolean) {
     queryKey: queryKeys.adminMassBalanceMeta(),
     queryFn: async () =>
       (await action<AdminMassBalanceMeta>('admin_users_mass_balance_meta', {}, { method: 'GET' })).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Pending subscription import requests awaiting an administrator decision. */
+export function useAdminImportRequests(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminImportRequests(),
+    queryFn: async () =>
+      (await action<AdminImportRequestsData>('admin_import_requests', {}, { method: 'GET' })).obj,
     enabled,
     retry: false,
     staleTime: 30_000,

@@ -14,6 +14,7 @@ import type {
   AdminDepartment,
   AdminDepartmentDeleteResult,
   AdminDepositSettings,
+  AdminImportDecideResult,
   AdminLocationResetResult,
   AdminMassBalanceResult,
   AdminReceiptDeleteResult,
@@ -294,6 +295,14 @@ function requireMassBalanceAgent(value: unknown): string {
 function requireMassBalanceCustomerType(value: unknown): string {
   const clean = guardText(value, 20)
   if (!(MASS_BALANCE_CUSTOMER_TYPES as readonly string[]).includes(clean)) fail('Invalid customer type.')
+  return clean
+}
+
+const IMPORT_DECISIONS = ['approve', 'deny'] as const
+
+function requireImportDecision(value: unknown): string {
+  const clean = guardText(value, 20)
+  if (!(IMPORT_DECISIONS as readonly string[]).includes(clean)) fail('Invalid decision.')
   return clean
 }
 
@@ -2110,6 +2119,23 @@ export async function adminReceiptDelete(
     'admin_receipt_delete',
     {
       receipt_id: requireTokenId(receiptIdValue, 'Invalid receipt id.'),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminImportDecide(
+  importId: unknown,
+  decision: unknown,
+  idempotencyKey?: string,
+): Promise<AdminImportDecideResult> {
+  const response = await action<AdminImportDecideResult>(
+    'admin_import_decide',
+    {
+      import_id: requirePositiveInt(importId, 'Invalid import id.'),
+      decision: requireImportDecision(decision),
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
     { method: 'POST' },

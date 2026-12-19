@@ -798,3 +798,6 @@ export interface AdminMassBalanceMeta { agents: string[]; customer_types: string
 export interface AdminMassBalanceResult { affected: number; amount: number; agent: string; customer_type: string; notified: boolean }
 export interface AdminChannelExemptResult { joinchannel: string; changed: boolean }
 export interface AdminReceiptDeleteResult { receipt_id: string; deleted: boolean }
+export interface AdminImportRequest { id: number; user_id: string; username: string; panel_name: string; sub_username: string; sub_url: string; remaining_traffic: string; remaining_days: string; created_at: number }
+export interface AdminImportRequestsData { items: AdminImportRequest[]; count: number }
+export interface AdminImportDecideResult { import_id: number; decision: 'approve' | 'deny'; status: 'approved' | 'denied' }
