@@ -15372,6 +15372,90 @@ function mini_admin_manual_config_add(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * admin_manual_config_delete owns the bot's getnameremove branch
+ * (admin.php:7631-7636) for one record addressed by id. The row is locked
+ * FOR UPDATE and a record already attached to a sold service is refused: the
+ * Manualsale driver serves that customer's subscription from this row.
+ */
+function mini_admin_manual_config_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_manual_config_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $configId = mini_scalar_int($data, 'config_id', 0);
+    if ($configId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, username, status FROM manualsell WHERE id = :config_id LIMIT 1 FOR UPDATE');
+        $stmt->bindValue(':config_id', $configId, PDO::PARAM_INT);
+        $stmt->execute();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if (trim((string) ($row['username'] ?? '')) !== '' || (string) ($row['status'] ?? '') === 'selled') {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'conflict', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('DELETE FROM manualsell WHERE id = :config_id');
+        $stmt->bindValue(':config_id', $configId, PDO::PARAM_INT);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_manual_config_delete: delete failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['config_id' => $configId, 'result' => 'deleted', 'actor_id' => $actorId], 'admin_manual_config_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_manual_config_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15528,6 +15612,7 @@ match ($action) {
     'admin_import_decide' => mini_admin_import_decide($data, $method),
     'admin_manual_configs_list' => mini_admin_manual_configs_list($data, $method),
     'admin_manual_config_add' => mini_admin_manual_config_add($data, $method),
+    'admin_manual_config_delete' => mini_admin_manual_config_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
