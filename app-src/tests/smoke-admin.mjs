@@ -284,6 +284,22 @@ const MANUAL_CONFIGS = [
   { id: 61, panel_code: 'PNA', name: 'cfg-alpha', product_code: 'prd101', username: '', status: 'active' },
   { id: 62, panel_code: 'PNA', name: 'cfg-beta', product_code: 'prd101', username: 'solduser', status: 'selled' },
 ]
+// Phase 2D5 account transfer: the frozen per-table keys of the moved/count DTOs.
+const TRANSFER_TABLES = [
+  'payment_report',
+  'invoice',
+  'support_message',
+  'service_other',
+  'giftcode_consumed',
+  'cancel_service',
+  'import_request',
+  'wheel_list',
+  'balance_log',
+  'botsaz',
+  'message_rule_sent',
+  'user_action_stats',
+  'reagent_report',
+]
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -300,6 +316,9 @@ const state = {
   massBalanceMeta: structuredClone(ADMIN_MASS_BALANCE_META),
   massBalanceApplied: [],
   massBalanceConflictOnce: true,
+  transferStateConflictOnce: true,
+  transferFailOnce: true,
+  transfers: [],
   heldReceiptHeldOnce: true,
   users: [
     { id: '7001', username: 'alice', balance: 125000, agent: 'f', user_status: 'normal', phone: '09121111111', register: 1700000000, affiliatescount: 3, limitchangeloc: 2, limit_usertest: 1, hide_panel: null, cardpayment: true },
@@ -393,6 +412,7 @@ const SLOW_ACTIONS = new Set([
   'admin_smart_cancel',
   'admin_users_mass_balance',
   'admin_user_channel_exempt',
+  'admin_user_transfer',
   'admin_receipt_delete',
   'admin_import_decide',
   'admin_manual_config_add',
@@ -698,6 +718,77 @@ function handleAction(action, params) {
     case 'admin_user_channel_exempt':
       state.channelExemptRequests.push(String(params.target_user_id))
       return ok({ joinchannel: 'active', changed: true })
+    case 'admin_user_transfer_preview': {
+      const fromUser = state.users.find((item) => item.id === String(params.from_user_id))
+      const toUser = state.users.find((item) => item.id === String(params.to_user_id))
+      if (!fromUser || !toUser) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      const account = (user) => {
+        const services = state.services.filter((svc) => svc.id_user === user.id)
+        return {
+          id: user.id,
+          username: user.username,
+          balance: user.balance,
+          agent: user.agent,
+          user_status: user.user_status,
+          register: user.register,
+          affiliatescount: user.affiliatescount,
+          invoices: services.length,
+          active_invoices: services.filter((svc) => svc.status === 'active').length,
+          panels: [...new Set(services.map((svc) => svc.location))],
+          botsaz: false,
+        }
+      }
+      const from = account(fromUser)
+      const to = account(toUser)
+      const blockers = from.id === to.id ? ['same_user'] : []
+      const counts = Object.fromEntries(TRANSFER_TABLES.map((table) => [table, { from: 0, to: 0 }]))
+      counts.invoice = { from: 1, to: 0 }
+      counts.payment_report = { from: 2, to: 1 }
+      return ok({
+        from,
+        to,
+        counts,
+        blockers,
+        warnings: [],
+        plan: 'a'.repeat(64),
+        can_transfer: blockers.length === 0,
+      })
+    }
+    case 'admin_user_transfer': {
+      if (state.transferStateConflictOnce) {
+        state.transferStateConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'state_changed', obj: [] } }
+      }
+      if (params.expected_plan !== 'a'.repeat(64)) {
+        return { __httpStatus: 409, body: { status: false, msg: 'state_changed', obj: [] } }
+      }
+      if (params.confirm_user_id !== params.from_user_id) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.transferFailOnce) {
+        state.transferFailOnce = false
+        return { __httpStatus: 500, body: { status: false, msg: 'error', obj: [] } }
+      }
+      const fromUser = state.users.find((item) => item.id === String(params.from_user_id))
+      const toUser = state.users.find((item) => item.id === String(params.to_user_id))
+      if (!fromUser || !toUser) {
+        return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      }
+      const balanceMoved = Number(fromUser.balance) || 0
+      toUser.balance += balanceMoved
+      state.users = state.users.filter((item) => item.id !== fromUser.id)
+      state.transfers.push({ from: fromUser.id, to: toUser.id, payload: params })
+      const moved = Object.fromEntries(TRANSFER_TABLES.map((table) => [table, table === 'invoice' ? 1 : 0]))
+      return ok({
+        from_user_id: fromUser.id,
+        to_user_id: toUser.id,
+        balance_moved: balanceMoved,
+        balance_after: toUser.balance,
+        moved,
+      })
+    }
     case 'admin_users_mass_balance': {
       if (state.massBalanceConflictOnce) {
         state.massBalanceConflictOnce = false
@@ -2815,6 +2906,23 @@ async function run() {
         }
       }
       assert.ok(match, `${action} POST ${JSON.stringify(expected)} not observed`)
+      return match
+    }
+    // GET counterpart of waitForPost: the preview is a GET whose params live
+    // in the query string, and the harness has no GET helper.
+    const waitForGet = async (action, expected, count = 1) => {
+      let match
+      for (let attempt = 0; attempt < 100 && !match; attempt += 1) {
+        const matches = state.requests.filter(
+          (request) =>
+            request.action === action &&
+            request.method === 'GET' &&
+            Object.entries(expected).every(([key, value]) => request.params[key] === value),
+        )
+        if (matches.length >= count) match = matches.at(-1)
+        else await delay(50)
+      }
+      assert.ok(match, `${action} GET ${JSON.stringify(expected)} (${count}) not observed`)
       return match
     }
 
@@ -5454,6 +5562,97 @@ async function run() {
       } finally {
         orderUser.balance = savedBalance
         orderProduct.price = savedPrice
+      }
+    })
+
+    // ------------------------------------------------------------------
+    // Account transfer (Phase 2D5): blocked preview, stale-plan 409 on a
+    // new attempt key, failed merge retried with the same key, then merge.
+    // ------------------------------------------------------------------
+    await step('account transfer previews blockers and retries keyed merges', async () => {
+      const savedUsers = state.users.map((user) => ({ ...user }))
+      const sourceUser = state.users.find((user) => user.id === '7001')
+      const targetUser = state.users.find((user) => user.id === '7002')
+      const savedSourceBalance = sourceUser.balance
+      const savedTargetBalance = targetUser.balance
+      try {
+        await openAdminTab('Users')
+        const users = en.locator('[data-testid="admin-users"]')
+        await users.getByText('alice', { exact: true }).waitFor()
+        await users.getByText('alice', { exact: true }).click()
+        await en.locator('[data-testid="admin-user-detail"]').waitFor()
+        const transfer = en.locator('[data-testid="admin-user-transfer"]')
+        await transfer.waitFor()
+        const targetInput = transfer.locator('[data-testid="admin-user-transfer-to"]')
+        const confirmInput = transfer.locator('[data-testid="admin-user-transfer-confirm"]')
+        const submit = transfer.locator('[data-testid="admin-user-transfer-submit"]')
+
+        // Blocked preview: a source cannot be merged into itself.
+        await targetInput.fill('7001')
+        await waitForGet('admin_user_transfer_preview', { from_user_id: '7001', to_user_id: '7001' })
+        const blockers = transfer.locator('[data-testid="admin-user-transfer-blockers"]')
+        await blockers.getByText('The source and target are the same account.', { exact: true }).waitFor()
+        assert.equal(await submit.isDisabled(), true, 'submit must be disabled while the preview is blocked')
+        assert.equal(
+          state.requests.filter((request) => request.action === 'admin_user_transfer').length,
+          0,
+          'a blocked preview must never POST a transfer',
+        )
+
+        // Allowed preview; the first attempt answers a stale-plan 409.
+        await targetInput.fill('7002')
+        await waitForGet('admin_user_transfer_preview', { from_user_id: '7001', to_user_id: '7002' })
+        await confirmInput.fill('7001')
+        await submit.click()
+        await waitDialogs(en, 2)
+        await waitForPost('admin_user_transfer', { from_user_id: '7001', to_user_id: '7002' })
+        // openConfirm starts the write as the sheet opens, so the confirm
+        // button is already disabled while the 409-bound request is in
+        // flight (a real click could never be delivered).
+        await assertDisabledWhilePending(
+          topDialog(en).getByRole('button', { name: 'Transfer account', exact: true }),
+          'transfer confirm must be disabled while pending',
+        )
+        await en.getByText('The accounts changed; the preview is being refreshed.', { exact: true }).first().waitFor()
+        await waitDialogs(en, 1)
+        // The 409 closes the sheet, drops the key and refetches the preview.
+        await waitForGet('admin_user_transfer_preview', { from_user_id: '7001', to_user_id: '7002' }, 2)
+
+        // Second attempt fails once with a 500; the still-open sheet retries
+        // with its stored key and succeeds.
+        await submit.click()
+        await waitDialogs(en, 2)
+        await waitForPost('admin_user_transfer', { from_user_id: '7001', to_user_id: '7002' })
+        const retryConfirm = topDialog(en).getByRole('button', { name: 'Transfer account', exact: true })
+        await en.getByText('Server error. Please try again.', { exact: true }).first().waitFor()
+        assert.equal(await dialogCount(en), 2, 'the transfer sheet must stay open after the failed merge')
+        await retryConfirm.click()
+        await en.getByText('Account transferred successfully', { exact: true }).first().waitFor()
+        await waitDialogs(en, 1)
+
+        const transferPosts = state.requests.filter(
+          (request) => request.action === 'admin_user_transfer' && request.method === 'POST',
+        )
+        assert.equal(transferPosts.length, 3, 'expected exactly 409, 500 and successful transfer POSTs')
+        const [first, second, third] = transferPosts.map(payloadOf)
+        assert.notEqual(first.idempotency_key, second.idempotency_key, 'a 409 must start a new attempt with a new key')
+        assert.equal(second.idempotency_key, third.idempotency_key, 'the 500 retry must reuse the same key')
+        assert.deepEqual(
+          Object.keys(third).sort(),
+          ['confirm_user_id', 'expected_plan', 'from_user_id', 'idempotency_key', 'to_user_id'],
+        )
+        assert.equal(third.expected_plan, 'a'.repeat(64))
+        assert.equal(third.confirm_user_id, '7001')
+        assert.equal(state.transfers.length, 1, 'exactly one merge recorded')
+        assert.equal(state.users.some((user) => user.id === '7001'), false, 'source must be removed')
+        assert.equal(
+          state.users.find((user) => user.id === '7002').balance,
+          savedTargetBalance + savedSourceBalance,
+          'target must receive the source balance',
+        )
+        await snap(en, 'task-6-admin-transfer')
+      } finally {
+        state.users = savedUsers.map((user) => ({ ...user }))
       }
     })
 
