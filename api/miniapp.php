@@ -15256,6 +15256,122 @@ function mini_admin_manual_configs_list(array $data, string $method): void
     ]);
 }
 
+/**
+ * admin_manual_config_add replaces the bot's addConfig wizard
+ * (admin.php:7549-7607): one POST carries the panel, the product and the raw
+ * config text, and parseConfigs() splits it into named records. Every record
+ * becomes one manualsell row inside a transaction. Keyed because the insert
+ * has no natural unique constraint and a retried submit must not double stock.
+ */
+function mini_admin_manual_config_add(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_manual_config_add', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    // POST strings arrive HTML-escaped from the global sanitizer; the panel,
+    // product and config text are matched or stored in their raw form.
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    $productCode = trim(htmlspecialchars_decode(mini_scalar_str($data, 'product_code'), ENT_QUOTES));
+    $configsRaw = htmlspecialchars_decode(mini_scalar_str($data, 'configs'), ENT_QUOTES);
+    if ($panelName === '' || strlen($panelName) > 200 || $productCode === '' || strlen($productCode) > 100 || trim($configsRaw) === '' || strlen($configsRaw) > 200000) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT code_panel FROM marzban_panel WHERE name_panel = :panel_name AND type = :type LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->bindValue(':type', 'Manualsale', PDO::PARAM_STR);
+    $stmt->execute();
+    $panelCode = $stmt->fetchColumn();
+    if (!is_string($panelCode) || $panelCode === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare("SELECT code_product FROM product WHERE code_product = :code_product AND (Location = :panel_name OR Location = '/all') LIMIT 1");
+    $stmt->bindValue(':code_product', $productCode, PDO::PARAM_STR);
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $parsed = parseConfigs($configsRaw);
+    if (!is_array($parsed) || $parsed === [] || count($parsed) > 100) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    foreach ($parsed as $record) {
+        $recordName = trim((string) ($record['name'] ?? ''));
+        $nameLength = function_exists('mb_strlen') ? mb_strlen($recordName) : strlen($recordName);
+        $recordContent = (string) ($record['config'] ?? '');
+        if ($recordName === '' || $nameLength > 200 || $recordContent === '' || strlen($recordContent) > 60000) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('INSERT INTO manualsell (codepanel, namerecord, contentrecord, status, codeproduct) VALUES (:codepanel, :namerecord, :contentrecord, :status, :codeproduct)');
+        $inserted = 0;
+        foreach ($parsed as $record) {
+            $stmt->bindValue(':codepanel', $panelCode, PDO::PARAM_STR);
+            $stmt->bindValue(':namerecord', trim((string) ($record['name'] ?? '')), PDO::PARAM_STR);
+            $stmt->bindValue(':contentrecord', (string) ($record['config'] ?? ''), PDO::PARAM_STR);
+            $stmt->bindValue(':status', 'active', PDO::PARAM_STR);
+            $stmt->bindValue(':codeproduct', $productCode, PDO::PARAM_STR);
+            $stmt->execute();
+            $inserted++;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_manual_config_add: insert failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['panel_name' => $panelName, 'product_code' => $productCode, 'inserted' => $inserted, 'actor_id' => $actorId], 'admin_manual_config_add');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['inserted' => $inserted]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_manual_config_add', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15411,6 +15527,7 @@ match ($action) {
     'admin_import_requests' => mini_admin_import_requests($data, $method),
     'admin_import_decide' => mini_admin_import_decide($data, $method),
     'admin_manual_configs_list' => mini_admin_manual_configs_list($data, $method),
+    'admin_manual_config_add' => mini_admin_manual_config_add($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
