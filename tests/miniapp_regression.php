@@ -7277,5 +7277,41 @@ $missingKeys3a = [];
 foreach ($usedKeys3a as $usedKey3a) { if (substr_count($i18n3a, "'{$usedKey3a}'") !== 2) { $missingKeys3a[] = $usedKey3a; } }
 check('3A i18n: every admin.* key used by the exports UI exists in fa and en', $usedKeys3a !== [] && $missingKeys3a === []);
 
+// --- Phase 3A Task 5: smoke coverage (static pin deferred to Task 6 by file ownership) ---
+$smoke3a = src($root . '/app-src/tests/smoke-admin.mjs');
+check('3A smoke: export mock, slow action and retry-with-stored-key flow',
+    $smoke3a !== ''
+    && strpos($smoke3a, "case 'admin_export_create':") !== false
+    && strpos($smoke3a, 'exportFailOnce') !== false
+    && strpos($smoke3a, 'exportRequests') !== false
+    && strpos($smoke3a, "'admin_export_create',") !== false
+    && strpos($smoke3a, "waitForPost('admin_export_create', { kind: 'users' })") !== false
+    && strpos($smoke3a, 'task-5-admin-exports') !== false);
+
+// --- Phase 3A Task 6: cross-cutting regression sweep ---
+$phase3aHandlers = [
+    'admin_export_create' => ['mini_admin_export_create', 'POST'],
+];
+$phase3aPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase3aDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase3aHandlers as $phase3aAction => [$phase3aFn, $phase3aMethod]) {
+    $phase3aSlice = fnSlice($miniapp, $phase3aFn);
+    check("3A sweep: {$phase3aAction} dispatched once", substr_count($phase3aDispatch, "'{$phase3aAction}' =>") === 1);
+    check("3A sweep: {$phase3aAction} not public", $phase3aPublic !== '' && strpos($phase3aPublic, $phase3aAction) === false);
+    check("3A sweep: {$phase3aAction} method-first {$phase3aMethod}", $phase3aSlice !== '' && strpos($phase3aSlice, "if (\$method !== '{$phase3aMethod}')") !== false && strpos($phase3aSlice, "if (\$method !== '{$phase3aMethod}')") < strpos($phase3aSlice, 'mini_admin_context()'));
+    check("3A sweep: {$phase3aAction} 403 not_admin then 402 fresh blocked", $phase3aSlice !== '' && strpos($phase3aSlice, "'msg' => 'not_admin'") !== false && strpos($phase3aSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3aSlice, 'http_response_code(403)') !== false && strpos($phase3aSlice, 'http_response_code(402)') !== false && strpos($phase3aSlice, 'http_response_code(403)') < strpos($phase3aSlice, 'http_response_code(402)'));
+    check("3A sweep: {$phase3aAction} never reads client-supplied user or chat id", $phase3aSlice !== '' && strpos($phase3aSlice, "\$data['user_id']") === false && strpos($phase3aSlice, "\$data['chat_id']") === false);
+}
+$phase3aRegion = between($miniapp, 'function mini_admin_export_kinds', 'match ($action)');
+check('3A sweep: no legacy update() writer', $phase3aRegion !== '' && strpos($phase3aRegion, 'update("') === false && strpos($phase3aRegion, "update('") === false);
+check('3A sweep: no SELECT * or column discovery', $phase3aRegion !== '' && strpos($phase3aRegion, 'SELECT *') === false && strpos($phase3aRegion, 'information_schema') === false && strpos($phase3aRegion, "\$data['table']") === false && strpos($phase3aRegion, "\$data['column']") === false);
+check('3A sweep: no credential columns referenced', $phase3aRegion !== '' && strpos($phase3aRegion, 'webhook_secret') === false && strpos($phase3aRegion, 'oidc_client_secret') === false && strpos($phase3aRegion, 'password_panel') === false && strpos($phase3aRegion, 'url_panel') === false && strpos($phase3aRegion, 'secret_code') === false && strpos($phase3aRegion, 'bot_token') === false && strpos($phase3aRegion, 'walletaddress') === false);
+check('3A sweep: no panel driver side channel', $phase3aRegion !== '' && strpos($phase3aRegion, 'DataUser(') === false && strpos($phase3aRegion, 'createUser(') === false && strpos($phase3aRegion, 'RemoveUser(') === false);
+check('3A sweep: delivery is sendDocument only, never a chat message', $phase3aRegion !== '' && strpos($phase3aRegion, 'sendDocument(') !== false && strpos($phase3aRegion, 'sendmessage(') === false && strpos($phase3aRegion, 'telegram(') === false);
+check('3A sweep: no raw $_GET', $phase3aRegion !== '' && strpos($phase3aRegion, '$_GET') === false);
+check('3A sweep: kind list matches between backend and frontend',
+    strpos($miniapp, "return ['payments', 'users', 'invoices', 'summary'];") !== false
+    && strpos(src($root . '/app-src/src/lib/admin-actions.ts'), "export const EXPORT_KINDS = ['payments', 'users', 'invoices', 'summary'] as const") !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
