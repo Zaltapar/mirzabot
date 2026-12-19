@@ -21,6 +21,7 @@ import type {
   AdminManualConfigUpdateResult,
   AdminManualOrderResult,
   AdminMassBalanceResult,
+  AdminPanelSummary,
   AdminReceiptDeleteResult,
   AdminRemoveRequestDecideResult,
   AdminRewardsSettingKey,
@@ -2310,6 +2311,28 @@ export async function adminUserTransfer(
       confirm_user_id: requireTransferUserId(payload.confirm_user_id, 'Invalid confirmation id.'),
       expected_plan: requirePlanToken(payload.expected_plan),
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminPanelUsernameMethodSet(
+  panelName: unknown,
+  methodUsername: unknown,
+  namecustom: unknown,
+): Promise<AdminPanelSummary> {
+  const cleanPanel = requirePanelName(panelName)
+  const method = guardText(methodUsername, 100)
+  if (!method) fail('Invalid username method.')
+  const cleanNamecustom = guardText(namecustom, 100)
+  if (cleanNamecustom && !/^\w{3,32}$/.test(cleanNamecustom)) fail('Invalid username prefix.')
+  const response = await action<AdminPanelSummary>(
+    'admin_panel_username_method_set',
+    {
+      panel_name: cleanPanel,
+      method_username: method,
+      ...(cleanNamecustom ? { namecustom: cleanNamecustom } : {}),
     },
     { method: 'POST' },
   )
