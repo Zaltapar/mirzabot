@@ -350,6 +350,8 @@ const state = {
   panels: ADMIN_PANELS.map((row) => ({ ...row })),
   panelMethodFailOnce: true,
   panelMethodSets: [],
+  exportFailOnce: true,
+  exportRequests: [],
   products: ADMIN_PRODUCTS.map((row) => ({ ...row })),
   categories: ADMIN_CATEGORIES.map((row) => ({ ...row })),
   giftcodes: ADMIN_GIFTCODES.map((row) => ({ ...row })),
@@ -422,6 +424,7 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_config_update',
   'admin_manual_order_create',
   'admin_panel_username_method_set',
+  'admin_export_create',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -1999,6 +2002,18 @@ function handleAction(action, params) {
       if (namecustom !== '') panel.namecustom = namecustom
       state.panelMethodSets.push({ ...params })
       return ok({ ...panel })
+    }
+    case 'admin_export_create': {
+      const kind = String(params.kind ?? '')
+      if (!['payments', 'users', 'invoices', 'summary'].includes(kind)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.exportFailOnce) {
+        state.exportFailOnce = false
+        return { __httpStatus: 502, body: { status: false, msg: 'export_failed', obj: [] } }
+      }
+      state.exportRequests.push({ ...params })
+      return ok({ sent: true, kind, rows: 3 })
     }
 
     // --- admin accounts -----------------------------------------------------
@@ -5739,6 +5754,40 @@ async function run() {
         state.panelMethodFailOnce = true
         state.panelMethodSets = []
       }
+    })
+
+    await step('admin exports: failed send retries with the stored idempotency key', async () => {
+      await openAdminTab('System')
+      const exportsSection = en.locator('[data-testid="admin-exports"]')
+      await exportsSection.waitFor({ timeout: 15_000 })
+      await exportsSection.locator('[data-testid="admin-export-kind"]').selectOption('users')
+      await exportsSection.locator('[data-testid="admin-export-trigger"]').click()
+      await assertDisabledWhilePending(
+        exportsSection.locator('[data-testid="admin-export-trigger"]'),
+        'export trigger must be disabled while pending',
+      )
+      await en.getByText('Export failed. Please try again.', { exact: true }).first().waitFor()
+      await exportsSection.locator('[data-testid="admin-export-error"]').waitFor()
+      const firstExport = await waitForPost('admin_export_create', { kind: 'users' })
+      await exportsSection.locator('[data-testid="admin-export-trigger"]').click()
+      await en.getByText('Export sent to your Telegram chat', { exact: true }).first().waitFor()
+      const exportPosts = state.requests.filter(
+        (request) => request.action === 'admin_export_create' && request.method === 'POST',
+      )
+      assert.equal(exportPosts.length, 2, 'expected exactly one failed and one retried export')
+      const secondExport = exportPosts[1]
+      assert.deepEqual(Object.keys(payloadOf(firstExport)).sort(), ['idempotency_key', 'kind'])
+      assert.deepEqual(Object.keys(payloadOf(secondExport)).sort(), ['idempotency_key', 'kind'])
+      assert.equal(
+        payloadOf(secondExport).idempotency_key,
+        payloadOf(firstExport).idempotency_key,
+        'a retry must reuse the stored key',
+      )
+      assert.equal(state.exportRequests.length, 1, 'only the successful export is recorded')
+      await exportsSection.locator('[data-testid="admin-export-result"]').waitFor()
+      await snap(en, 'task-5-admin-exports')
+      state.exportFailOnce = true
+      state.exportRequests = []
     })
 
     await enContext.close()
