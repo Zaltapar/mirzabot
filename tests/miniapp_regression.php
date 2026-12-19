@@ -6243,5 +6243,18 @@ foreach (['adminUserChannelExempt', 'adminUsersMassBalance', 'adminReceiptDelete
 check('2D3 admin-actions: mass-balance allow-list guards, receipt token passthrough, no raw uuid', $actions2d3 !== '' && strpos($actions2d3, 'MASS_BALANCE_AGENTS') !== false && strpos($actions2d3, 'MASS_BALANCE_CUSTOMER_TYPES') !== false && strpos($actions2d3, 'requireTokenId(receiptIdValue') !== false && strpos($actions2d3, 'crypto.randomUUID') === false);
 check('2D3 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 42 && substr_count($actions2d3, 'return response.obj') === 74);
 
+// --- Phase 2D3 Task 7: mass balance section ---
+$massBalanceUi2d3 = src($root . '/app-src/src/components/admin/admin-mass-balance.tsx');
+$adminScreen2d3 = src($root . '/app-src/src/screens/admin.tsx');
+$i18n2d3 = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D3 mass balance UI: controls, live target count, confirm and error mapping', $massBalanceUi2d3 !== '' && strpos($massBalanceUi2d3, 'data-testid="admin-mass-balance"') !== false && strpos($massBalanceUi2d3, 'id="admin-mass-balance-agent"') !== false && strpos($massBalanceUi2d3, 'id="admin-mass-balance-customer-type"') !== false && strpos($massBalanceUi2d3, 'id="admin-mass-balance-amount"') !== false && strpos($massBalanceUi2d3, 'id="admin-mass-balance-notify"') !== false && strpos($massBalanceUi2d3, 'data-testid="admin-mass-balance-targets"') !== false && strpos($massBalanceUi2d3, 'data-testid="admin-mass-balance-apply"') !== false && strpos($massBalanceUi2d3, 'ConfirmSheet') !== false && strpos($massBalanceUi2d3, "'queue_busy'") !== false && strpos($massBalanceUi2d3, "'overflow'") !== false && strpos($massBalanceUi2d3, "'no_recipients'") !== false);
+check('2D3 mass balance UI: options come from meta, persistent keyed attempt, no raw key minting', $massBalanceUi2d3 !== '' && strpos($massBalanceUi2d3, 'meta.data.agents') !== false && strpos($massBalanceUi2d3, 'meta.data.customer_types') !== false && strpos($massBalanceUi2d3, 'meta.data.counts') !== false && strpos($massBalanceUi2d3, 'persistentIdempotencyKey(') !== false && strpos($massBalanceUi2d3, 'clearIdempotencyKey(') !== false && strpos($massBalanceUi2d3, 'crypto.randomUUID') === false && strpos($massBalanceUi2d3, 'newIdempotencyKey(') === false);
+check('2D3 mass balance mounted under Users', strpos($adminScreen2d3, "import { AdminMassBalance } from '../components/admin/admin-mass-balance'") !== false && strpos($adminScreen2d3, '<AdminMassBalance />') !== false && strpos($adminScreen2d3, '<AdminMassBalance />') < strpos($adminScreen2d3, '<AdminUsers />'));
+$usedKeys2d3 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $massBalanceUi2d3, $used2d3)) { $usedKeys2d3 = array_values(array_unique($used2d3[1])); }
+$missingKeys2d3 = [];
+foreach ($usedKeys2d3 as $usedKey2d3) { if (substr_count($i18n2d3, "'{$usedKey2d3}'") !== 2) { $missingKeys2d3[] = $usedKey2d3; } }
+check('2D3 mass balance i18n: every admin.* key exists in fa and en', $usedKeys2d3 !== [] && $missingKeys2d3 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
