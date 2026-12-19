@@ -3607,7 +3607,7 @@ $t20Phase2d3Admin = ['admin_user_channel_exempt', 'admin_users_mass_balance_meta
 $t20Phase2d4Admin = ['admin_import_requests', 'admin_import_decide'];
 $t20Phase2d4bAdmin = ['admin_manual_configs_list', 'admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update'];
 $t20Phase2d4cAdmin = ['admin_manual_order_meta', 'admin_manual_order_create'];
-$t20Phase2d5Admin = ['admin_user_transfer_preview'];
+$t20Phase2d5Admin = ['admin_user_transfer_preview', 'admin_user_transfer'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
@@ -3620,6 +3620,7 @@ $t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActio
 $t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
 $t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
 $t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2d5 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3644,6 +3645,8 @@ check('Task20 dispatch Phase 2D4b delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d4b) === $t20Sorted($t20Phase2d4bAdmin));
 check('Task20 dispatch Phase 2D4c delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d4c) === $t20Sorted($t20Phase2d4cAdmin));
+check('Task20 dispatch Phase 2D5 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2d5) === $t20Sorted($t20Phase2d5Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -6669,6 +6672,85 @@ check('2D5 transfer preview: exact DTO keys, blocker gate, read-only',
     && strpos($transferPreview2d5, 'mini_idempotency') === false
     && strpos($transferPreview2d5, 'DataUser(') === false
     && strpos($transferPreview2d5, 'createUser(') === false);
+
+// --- Phase 2D5 Task 2: account transfer write ---
+$transferWrite2d5 = fnSlice($miniapp, 'mini_admin_user_transfer');
+checkAdminGate($miniapp, 'mini_admin_user_transfer', 'POST');
+check('2D5 transfer write: keyed 422-before-claim, single store, store-before-echo, actor from context',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, 'mini_idempotency_key($data)') !== false
+    && strpos($transferWrite2d5, 'idempotency_key_required') !== false
+    && strpos($transferWrite2d5, 'idempotency_key_required') < strpos($transferWrite2d5, 'mini_idempotency_claim($pdo,')
+    && strpos($transferWrite2d5, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_user_transfer', \$idemKey)") !== false
+    && substr_count($transferWrite2d5, 'mini_idempotency_store($pdo,') === 1
+    && stores_before_echo($transferWrite2d5)
+    && strpos($transferWrite2d5, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false
+    && strpos($transferWrite2d5, "\$data['user_id']") === false);
+check('2D5 transfer write: digits-only ids, typed source confirm, 64-hex plan token',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, "preg_match('/^[1-9]\\d{0,99}$/', \$fromId)") !== false
+    && strpos($transferWrite2d5, "preg_match('/^[1-9]\\d{0,99}$/', \$toId)") !== false
+    && strpos($transferWrite2d5, '$confirmId !== $fromId') !== false
+    && strpos($transferWrite2d5, "preg_match('/^[a-f0-9]{64}$/', \$expectedPlan)") !== false
+    && strpos($transferWrite2d5, "if (\$state === null)") !== false
+    && strpos($transferWrite2d5, "'transfer_blocked'") !== false
+    && strpos($transferWrite2d5, "'state_changed'") !== false);
+check('2D5 transfer write: both rows locked in deterministic order before any move',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, '$lockIds = [$fromId, $toId];') !== false
+    && strpos($transferWrite2d5, 'sort($lockIds, SORT_STRING);') !== false
+    && strpos($transferWrite2d5, 'SELECT id FROM user WHERE id = :id FOR UPDATE') !== false
+    && strpos($transferWrite2d5, 'FOR UPDATE') < strpos($transferWrite2d5, 'mini_admin_transfer_move('));
+check('2D5 transfer write: plan and blockers re-checked under the locks and rolled back',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, '$locked = mini_admin_transfer_state($pdo, $fromId, $toId);') !== false
+    && strpos($transferWrite2d5, "hash_equals(\$locked['plan'], \$expectedPlan)") !== false
+    && strpos($transferWrite2d5, "\$locked['blockers'] !== []") !== false
+    && strpos($transferWrite2d5, 'rollBack()') !== false
+    && strpos($transferWrite2d5, 'inTransaction()') !== false);
+check('2D5 transfer write: specials use collision-aware explicit SQL',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, 'UPDATE botsaz SET id_user = :to_id WHERE id_user = :from_id') !== false
+    && strpos($transferWrite2d5, 'INSERT IGNORE INTO message_rule_sent (rule_id, id_user, sent_at) SELECT rule_id, :to_id, sent_at FROM message_rule_sent WHERE id_user = :from_id') !== false
+    && strpos($transferWrite2d5, 'DELETE FROM message_rule_sent WHERE id_user = :from_id') !== false
+    && strpos($transferWrite2d5, 'ON DUPLICATE KEY UPDATE counter = user_action_stats.counter + VALUES(counter)') !== false
+    && strpos($transferWrite2d5, "label = COALESCE(NULLIF(user_action_stats.label, ''), VALUES(label))") !== false
+    && strpos($transferWrite2d5, 'last_used = COALESCE(user_action_stats.last_used, VALUES(last_used))') !== false
+    && strpos($transferWrite2d5, 'DELETE FROM user_action_stats WHERE id_user = :from_id') !== false
+    && strpos($transferWrite2d5, 'UPDATE reagent_report SET user_id = :to_id WHERE user_id = :from_id') !== false);
+check('2D5 transfer write: conserved balance, logged merge, source deleted last, single commit',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, '$balanceAfter = $toBefore + $balanceMoved;') !== false
+    && strpos($transferWrite2d5, 'UPDATE user SET Balance = :balance WHERE id = :to_id') !== false
+    && strpos($transferWrite2d5, 'log_balance_change($toId, $balanceMoved, $toBefore, $balanceAfter') !== false
+    && strpos($transferWrite2d5, 'if ($balanceMoved !== 0)') !== false
+    && strpos($transferWrite2d5, 'strlen($fromId) <= 80 ? $fromId :') !== false
+    && strpos($transferWrite2d5, '$responseJson = json_encode') < strpos($transferWrite2d5, '$pdo->commit()')
+    && strpos($transferWrite2d5, 'rowCount() === 1') !== false
+    && strpos($transferWrite2d5, 'DELETE FROM user WHERE id = :from_id') !== false
+    && strpos($transferWrite2d5, 'DELETE FROM user WHERE id = :from_id') > strpos($transferWrite2d5, 'mini_admin_transfer_move(')
+    && strpos($transferWrite2d5, 'DELETE FROM user WHERE id = :from_id') < strpos($transferWrite2d5, 'commit()')
+    && substr_count($transferWrite2d5, 'commit()') === 1
+    && strpos($transferWrite2d5, "clearSelectCache('user')") !== false
+    && strpos($transferWrite2d5, "clearSelectCache('user')") > strpos($transferWrite2d5, 'commit()'));
+check('2D5 transfer write: no panel call, no notification, no balance helper, no update()',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, 'DataUser(') === false && strpos($transferWrite2d5, 'createUser(') === false && strpos($transferWrite2d5, 'RemoveUser(') === false
+    && strpos($transferWrite2d5, 'sendmessage(') === false && strpos($transferWrite2d5, 'sendMessageService(') === false && strpos($transferWrite2d5, 'sendReport(') === false
+    && strpos($transferWrite2d5, 'addBalance(') === false && strpos($transferWrite2d5, 'deductBalance(') === false
+    && strpos($transferWrite2d5, 'update("') === false && strpos($transferWrite2d5, "update('") === false);
+check('2D5 transfer write: generic 500 after rollback, no raw exception text',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, 'catch (Throwable $e)') !== false
+    && strpos($transferWrite2d5, "error_log('admin_user_transfer: transfer failed')") !== false
+    && strpos($transferWrite2d5, '$e->getMessage()') === false);
+$transferAudit2d5 = between($transferWrite2d5, 'logApiRequest(', 'admin_user_transfer');
+check('2D5 transfer write: non-secret audit with ids, counts and amount only',
+    $transferAudit2d5 !== ''
+    && strpos($transferAudit2d5, 'from_user_id') !== false && strpos($transferAudit2d5, 'to_user_id') !== false
+    && strpos($transferAudit2d5, 'balance_moved') !== false && strpos($transferAudit2d5, 'moved_rows') !== false
+    && strpos($transferAudit2d5, 'actor_id') !== false
+    && strpos($transferAudit2d5, 'username') === false && strpos($transferAudit2d5, 'id_invoice') === false && strpos($transferAudit2d5, 'token') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

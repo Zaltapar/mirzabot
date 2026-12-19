@@ -16329,6 +16329,205 @@ function mini_admin_user_transfer_preview(array $data, string $method): void
     ]);
 }
 
+/**
+ * Phase 2D5 account transfer write: absorb the source account into the target.
+ * The destructive merge runs in one transaction: both user rows are locked in
+ * sorted id order (deadlock-free), the plan token and blockers are re-derived
+ * under the locks, the reference matrix is moved/merged, the conserved source
+ * balance is credited to the target with a BalanceLog row, and the source row
+ * is deleted last. The response is built before commit and only stored and
+ * echoed after the commit succeeds.
+ */
+function mini_admin_user_transfer(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_transfer', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $fromId = trim(mini_scalar_str($data, 'from_user_id'));
+    $toId = trim(mini_scalar_str($data, 'to_user_id'));
+    $confirmId = trim(mini_scalar_str($data, 'confirm_user_id'));
+    $expectedPlan = trim(mini_scalar_str($data, 'plan'));
+    if (!preg_match('/^[1-9]\d{0,99}$/', $fromId)
+        || !preg_match('/^[1-9]\d{0,99}$/', $toId)
+        || $confirmId !== $fromId
+        || !preg_match('/^[a-f0-9]{64}$/', $expectedPlan)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $state = mini_admin_transfer_state($pdo, $fromId, $toId);
+    if ($state === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if ($state['blockers'] !== []) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'transfer_blocked', 'obj' => []]);
+        return;
+    }
+    if (!hash_equals($state['plan'], $expectedPlan)) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'state_changed', 'obj' => []]);
+        return;
+    }
+
+    $lockIds = [$fromId, $toId];
+    sort($lockIds, SORT_STRING);
+    $pdo->beginTransaction();
+    try {
+        foreach ($lockIds as $lockId) {
+            $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :id FOR UPDATE');
+            $stmt->bindValue(':id', $lockId, PDO::PARAM_STR);
+            $stmt->execute();
+            if ($stmt->fetchColumn() === false) {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+                return;
+            }
+        }
+        $locked = mini_admin_transfer_state($pdo, $fromId, $toId);
+        if ($locked === null) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if ($locked['blockers'] !== []) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'transfer_blocked', 'obj' => []]);
+            return;
+        }
+        if (!hash_equals($locked['plan'], $expectedPlan)) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'state_changed', 'obj' => []]);
+            return;
+        }
+
+        $balanceMoved = (int) ($locked['from_row']['Balance'] ?? 0);
+        $toBefore = (int) ($locked['to_row']['Balance'] ?? 0);
+        $balanceAfter = $toBefore + $balanceMoved;
+        $moved = 0;
+
+        foreach (array_keys(mini_admin_transfer_refs()) as $refKey) {
+            $moved += mini_admin_transfer_move($pdo, (string) $refKey, $fromId, $toId);
+        }
+
+        // botsaz holds one panel identity per user; the botsaz_conflict blocker
+        // guarantees the target has none, so a plain reassignment is exact.
+        $stmt = $pdo->prepare('UPDATE botsaz SET id_user = :to_id WHERE id_user = :from_id');
+        $stmt->bindValue(':to_id', $toId, PDO::PARAM_STR);
+        $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+        $stmt->execute();
+        $moved += $stmt->rowCount();
+
+        // message_rule_sent is keyed by (rule_id, id_user): insert-ignore keeps
+        // an existing target row, then the remaining source rows are dropped.
+        $stmt = $pdo->prepare('INSERT IGNORE INTO message_rule_sent (rule_id, id_user, sent_at) SELECT rule_id, :to_id, sent_at FROM message_rule_sent WHERE id_user = :from_id');
+        $stmt->bindValue(':to_id', $toId, PDO::PARAM_STR);
+        $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+        $stmt->execute();
+
+        $stmt = $pdo->prepare('DELETE FROM message_rule_sent WHERE id_user = :from_id');
+        $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+        $stmt->execute();
+        $moved += $stmt->rowCount();
+
+        // user_action_stats is keyed by (id_user, kind, value): merge counters
+        // and keep the target's non-empty label and non-null last_used.
+        $stmt = $pdo->prepare("INSERT INTO user_action_stats (id_user, kind, value, label, counter, last_used) SELECT :to_id, kind, value, label, counter, last_used FROM user_action_stats WHERE id_user = :from_id ON DUPLICATE KEY UPDATE counter = user_action_stats.counter + VALUES(counter), label = COALESCE(NULLIF(user_action_stats.label, ''), VALUES(label)), last_used = COALESCE(user_action_stats.last_used, VALUES(last_used))");
+        $stmt->bindValue(':to_id', $toId, PDO::PARAM_STR);
+        $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+        $stmt->execute();
+
+        $stmt = $pdo->prepare('DELETE FROM user_action_stats WHERE id_user = :from_id');
+        $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+        $stmt->execute();
+        $moved += $stmt->rowCount();
+
+        // reagent_report.user_id is BIGINT: bind an int inside the signed
+        // 64-bit range so MySQL never compares through a lossy double. An id
+        // beyond BIGINT cannot own a row, so no move is needed for it.
+        if (strlen($fromId) <= 18 || (strlen($fromId) === 19 && strcmp($fromId, '9223372036854775807') <= 0)) {
+            $stmt = $pdo->prepare('UPDATE reagent_report SET user_id = :to_id WHERE user_id = :from_id');
+            $stmt->bindValue(':to_id', (int) $toId, PDO::PARAM_INT);
+            $stmt->bindValue(':from_id', (int) $fromId, PDO::PARAM_INT);
+            $stmt->execute();
+            $moved += $stmt->rowCount();
+        }
+
+        $stmt = $pdo->prepare('UPDATE user SET Balance = :balance WHERE id = :to_id');
+        $stmt->bindValue(':balance', $balanceAfter, PDO::PARAM_INT);
+        $stmt->bindValue(':to_id', $toId, PDO::PARAM_STR);
+        $stmt->execute();
+
+        if ($balanceMoved !== 0) {
+            log_balance_change($toId, $balanceMoved, $toBefore, $balanceAfter, 'transfer', 'account transfer from ' . $fromId, $actorId, strlen($fromId) <= 80 ? $fromId : '');
+        }
+
+        // Delete the absorbed source row last: losing it to a concurrent
+        // writer must abort the whole merge, never commit a partial move.
+        $stmt = $pdo->prepare('DELETE FROM user WHERE id = :from_id');
+        $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+        $stmt->execute();
+        $sourceDeleted = $stmt->rowCount() === 1;
+        if (!$sourceDeleted) {
+            throw new RuntimeException('source row was not deleted');
+        }
+
+        $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => [
+            'from_user_id' => $fromId, 'to_user_id' => $toId,
+            'balance_moved' => $balanceMoved, 'balance_after' => $balanceAfter, 'moved' => $moved,
+        ]]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_user_transfer: transfer failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('user');
+    logApiRequest($headers, ['from_user_id' => $fromId, 'to_user_id' => $toId, 'balance_moved' => $balanceMoved, 'moved_rows' => $moved, 'actor_id' => $actorId], 'admin_user_transfer');
+    mini_idempotency_store($pdo, $actorId, 'admin_user_transfer', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -16490,6 +16689,7 @@ match ($action) {
     'admin_manual_order_meta' => mini_admin_manual_order_meta($data, $method),
     'admin_manual_order_create' => mini_admin_manual_order_create($data, $method),
     'admin_user_transfer_preview' => mini_admin_user_transfer_preview($data, $method),
+    'admin_user_transfer' => mini_admin_user_transfer($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
