@@ -7531,5 +7531,50 @@ $missingKeys3b = [];
 foreach ($usedKeys3b as $usedKey3b) { if (substr_count($i18n3b, "'{$usedKey3b}'") !== 2) { $missingKeys3b[] = $usedKey3b; } }
 check('3B i18n: every admin.* key used by the cron UI exists in fa and en', $usedKeys3b !== [] && $missingKeys3b === []);
 
+// --- Phase 3B Task 5: smoke coverage (static pin deferred to Task 6 by file ownership) ---
+$smoke3b = src($root . '/app-src/tests/smoke-admin.mjs');
+check('3B smoke: cron mocks, slow actions and fix/times flow',
+    $smoke3b !== ''
+    && strpos($smoke3b, "case 'admin_cron_status':") !== false
+    && strpos($smoke3b, "case 'admin_cron_fix':") !== false
+    && strpos($smoke3b, "case 'admin_cron_times_set':") !== false
+    && strpos($smoke3b, 'cronTimesFailOnce') !== false
+    && strpos($smoke3b, 'cronTimesSets') !== false
+    && strpos($smoke3b, "'admin_cron_fix',") !== false
+    && strpos($smoke3b, "'admin_cron_times_set',") !== false
+    && strpos($smoke3b, 'task-5-admin-cron') !== false);
+
+// --- Phase 3B Task 6: cross-cutting regression sweep ---
+$phase3bHandlers = [
+    'admin_cron_status' => ['mini_admin_cron_status', 'GET'],
+    'admin_cron_fix' => ['mini_admin_cron_fix', 'POST'],
+    'admin_cron_times_set' => ['mini_admin_cron_times_set', 'POST'],
+];
+$phase3bPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase3bDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase3bHandlers as $phase3bAction => [$phase3bFn, $phase3bMethod]) {
+    $phase3bSlice = fnSlice($miniapp, $phase3bFn);
+    check("3B sweep: {$phase3bAction} dispatched once", substr_count($phase3bDispatch, "'{$phase3bAction}' =>") === 1);
+    check("3B sweep: {$phase3bAction} not public", $phase3bPublic !== '' && strpos($phase3bPublic, $phase3bAction) === false);
+    check("3B sweep: {$phase3bAction} method-first {$phase3bMethod}", $phase3bSlice !== '' && strpos($phase3bSlice, "if (\$method !== '{$phase3bMethod}')") !== false && strpos($phase3bSlice, "if (\$method !== '{$phase3bMethod}')") < strpos($phase3bSlice, 'mini_admin_context()'));
+    check("3B sweep: {$phase3bAction} 403 not_admin then 402 fresh blocked", $phase3bSlice !== '' && strpos($phase3bSlice, "'msg' => 'not_admin'") !== false && strpos($phase3bSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3bSlice, 'http_response_code(403)') !== false && strpos($phase3bSlice, 'http_response_code(402)') !== false && strpos($phase3bSlice, 'http_response_code(403)') < strpos($phase3bSlice, 'http_response_code(402)'));
+    check("3B sweep: {$phase3bAction} never reads client-supplied user or chat id", $phase3bSlice !== '' && strpos($phase3bSlice, "\$data['user_id']") === false && strpos($phase3bSlice, "\$data['chat_id']") === false);
+}
+$phase3bRegion = between($miniapp, 'function mini_admin_cron_times_fields', 'match ($action)');
+check('3B sweep: no legacy update() writer', $phase3bRegion !== '' && strpos($phase3bRegion, 'update("') === false && strpos($phase3bRegion, "update('") === false);
+check('3B sweep: no SELECT * or column discovery', $phase3bRegion !== '' && strpos($phase3bRegion, 'SELECT *') === false && strpos($phase3bRegion, 'information_schema') === false && strpos($phase3bRegion, "\$data['table']") === false && strpos($phase3bRegion, "\$data['column']") === false);
+check('3B sweep: no credential columns referenced', $phase3bRegion !== '' && strpos($phase3bRegion, 'webhook_secret') === false && strpos($phase3bRegion, 'oidc_client_secret') === false && strpos($phase3bRegion, 'password_panel') === false && strpos($phase3bRegion, 'url_panel') === false && strpos($phase3bRegion, 'secret_code') === false && strpos($phase3bRegion, 'bot_token') === false && strpos($phase3bRegion, 'walletaddress') === false);
+check('3B sweep: no panel driver or Telegram side channel', $phase3bRegion !== '' && strpos($phase3bRegion, 'DataUser(') === false && strpos($phase3bRegion, 'createUser(') === false && strpos($phase3bRegion, 'RemoveUser(') === false && strpos($phase3bRegion, 'sendmessage(') === false && strpos($phase3bRegion, 'telegram(') === false);
+check('3B sweep: no raw $_GET and no idempotency machinery', $phase3bRegion !== '' && strpos($phase3bRegion, '$_GET') === false && strpos($phase3bRegion, 'mini_idempotency') === false);
+check('3B sweep: fix never expands beyond activecron', $phase3bRegion !== '' && substr_count($phase3bRegion, 'activecron();') === 1 && strpos($phase3bRegion, 'removeCron(') === false && strpos($phase3bRegion, 'addCronIfNotExists(') === false && strpos($phase3bRegion, 'shell_exec(') === false && strpos($phase3bRegion, 'exec(') === false);
+check('3B sweep: no cron secret or curl dispatcher command', $phase3bRegion !== '' && strpos($phase3bRegion, 'mirza_cron_configured_secret') === false && strpos($phase3bRegion, 'mirza_cron_dispatcher_curl_command') === false);
+$phase3bMissingTimes = [];
+foreach (['cronvolumere', 'on_hold_day', 'removedayc', 'volumewarn', 'balance_value_alert'] as $phase3bColumn) {
+    if (strpos($cronTimesFields3b, "'{$phase3bColumn}' => '{$phase3bColumn}'") === false || strpos($cronStatus3b, $phase3bColumn) === false) {
+        $phase3bMissingTimes[] = $phase3bColumn;
+    }
+}
+check('3B sweep: every time field is allow-listed and status-reported', $phase3bMissingTimes === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
