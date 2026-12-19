@@ -15541,6 +15541,132 @@ function mini_admin_manual_config_update(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * admin_manual_order_meta feeds the manual-sale form (bot wizard steps
+ * admin.php:6548-6603): the administrator enters a target customer id, picks a
+ * panel and one of that panel's products, and this read returns the customer
+ * summary, both pickers and the exact price with the customer's own discount.
+ * Nothing is charged here.
+ */
+function mini_admin_manual_order_meta(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    $productId = mini_scalar_int($data, 'product_id', 0);
+    if (strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, status, type FROM marzban_panel ORDER BY display_order, id');
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $panelRow) {
+        $panels[] = [
+            'name' => (string) ($panelRow['name_panel'] ?? ''),
+            'code' => (string) ($panelRow['code_panel'] ?? ''),
+            'status' => (string) ($panelRow['status'] ?? ''),
+            'type' => (string) ($panelRow['type'] ?? ''),
+        ];
+    }
+
+    $user = null;
+    $userRow = null;
+    if ($targetUserId > 0) {
+        $stmt = $pdo->prepare('SELECT id, username, Balance, agent, maxbuyagent, pricediscount FROM user WHERE id = :target_user_id LIMIT 1');
+        $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+        $stmt->execute();
+        $userRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($userRow)) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $user = [
+            'id' => (string) ($userRow['id'] ?? ''),
+            'username' => (string) ($userRow['username'] ?? ''),
+            'balance' => (int) ($userRow['Balance'] ?? 0),
+        ];
+    }
+
+    $products = [];
+    if ($panelName !== '') {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM marzban_panel WHERE name_panel = :panel_name');
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        if ((int) $stmt->fetchColumn() === 0) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare("SELECT id, code_product, name_product, price_product, Volume_constraint, Service_time FROM product WHERE Location = :panel_name OR Location = '/all' ORDER BY display_order, id");
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $productRow) {
+            $products[] = [
+                'id' => (int) ($productRow['id'] ?? 0),
+                'code' => (string) ($productRow['code_product'] ?? ''),
+                'name' => (string) ($productRow['name_product'] ?? ''),
+                'price' => (int) ($productRow['price_product'] ?? 0),
+                'volume' => (int) ($productRow['Volume_constraint'] ?? 0),
+                'service_time' => (int) ($productRow['Service_time'] ?? 0),
+            ];
+        }
+    }
+
+    $price = null;
+    $canPay = null;
+    if (is_array($userRow) && $productId > 0 && $panelName !== '') {
+        $stmt = $pdo->prepare("SELECT id, code_product, name_product, price_product, Volume_constraint, Service_time FROM product WHERE id = :product_id AND (Location = :panel_name OR Location = '/all') LIMIT 1");
+        $stmt->bindValue(':product_id', $productId, PDO::PARAM_INT);
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        $productRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($productRow)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $price = admin_order_price($userRow, $productRow);
+        $minBalance = ((string) ($userRow['agent'] ?? 'f')) === 'n2'
+            ? ((int) ($userRow['maxbuyagent'] ?? 0) !== 0 ? -(int) $userRow['maxbuyagent'] : PHP_INT_MIN)
+            : 0;
+        $canPay = ((int) ($userRow['Balance'] ?? 0) - $price) >= $minBalance;
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'user' => $user,
+            'panels' => $panels,
+            'panel_name' => $panelName,
+            'products' => $products,
+            'price' => $price,
+            'can_pay' => $canPay,
+        ],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15699,6 +15825,7 @@ match ($action) {
     'admin_manual_config_add' => mini_admin_manual_config_add($data, $method),
     'admin_manual_config_delete' => mini_admin_manual_config_delete($data, $method),
     'admin_manual_config_update' => mini_admin_manual_config_update($data, $method),
+    'admin_manual_order_meta' => mini_admin_manual_order_meta($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
