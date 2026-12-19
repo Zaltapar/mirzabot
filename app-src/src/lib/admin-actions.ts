@@ -14,6 +14,7 @@ import type {
   AdminDepartment,
   AdminDepartmentDeleteResult,
   AdminDepositSettings,
+  AdminExportResult,
   AdminImportDecideResult,
   AdminLocationResetResult,
   AdminManualConfigAddResult,
@@ -2333,6 +2334,25 @@ export async function adminPanelUsernameMethodSet(
       panel_name: cleanPanel,
       method_username: method,
       ...(cleanNamecustom ? { namecustom: cleanNamecustom } : {}),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export const EXPORT_KINDS = ['payments', 'users', 'invoices', 'summary'] as const
+
+export async function adminExportCreate(
+  kind: unknown,
+  idempotencyKey?: string,
+): Promise<AdminExportResult> {
+  const cleanKind = guardText(kind, 20)
+  if (!EXPORT_KINDS.includes(cleanKind as (typeof EXPORT_KINDS)[number])) fail('Invalid export kind.')
+  const response = await action<AdminExportResult>(
+    'admin_export_create',
+    {
+      kind: cleanKind,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
     { method: 'POST' },
   )
