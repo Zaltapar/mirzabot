@@ -15151,6 +15151,111 @@ function mini_admin_import_decide(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * admin_manual_configs_list folds the bot's manualsell inventory screens
+ * (admin.php:7549-7636, 7809-7842) into one panel-scoped read. The deliverable
+ * config text is never returned: the DTO carries record identity and state only.
+ */
+function mini_admin_manual_configs_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    if (strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, status FROM marzban_panel WHERE type = :type ORDER BY display_order, id');
+    $stmt->bindValue(':type', 'Manualsale', PDO::PARAM_STR);
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $panelRow) {
+        $panels[] = mini_admin_panel_option($panelRow);
+    }
+
+    $items = [];
+    $products = [];
+    $total = 0;
+    $pages = 0;
+    if ($panelName !== '') {
+        $stmt = $pdo->prepare('SELECT code_panel FROM marzban_panel WHERE name_panel = :panel_name AND type = :type LIMIT 1');
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->bindValue(':type', 'Manualsale', PDO::PARAM_STR);
+        $stmt->execute();
+        $panelCode = $stmt->fetchColumn();
+        if (!is_string($panelCode) || $panelCode === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM manualsell WHERE codepanel = :codepanel');
+        $stmt->bindValue(':codepanel', $panelCode, PDO::PARAM_STR);
+        $stmt->execute();
+        $total = (int) $stmt->fetchColumn();
+        $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+        $stmt = $pdo->prepare('SELECT id, namerecord, codeproduct, username, status FROM manualsell WHERE codepanel = :codepanel ORDER BY id DESC LIMIT :limit OFFSET :offset');
+        $stmt->bindValue(':codepanel', $panelCode, PDO::PARAM_STR);
+        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $items[] = [
+                'id' => (int) ($row['id'] ?? 0),
+                'name' => (string) ($row['namerecord'] ?? ''),
+                'product_code' => (string) ($row['codeproduct'] ?? ''),
+                'status' => (string) ($row['status'] ?? ''),
+                'sold' => trim((string) ($row['username'] ?? '')) !== '' || (string) ($row['status'] ?? '') === 'selled',
+            ];
+        }
+
+        $stmt = $pdo->prepare("SELECT code_product, name_product FROM product WHERE Location = :panel_name OR Location = '/all' ORDER BY display_order, id");
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $productRow) {
+            $products[] = [
+                'code' => (string) ($productRow['code_product'] ?? ''),
+                'name' => (string) ($productRow['name_product'] ?? ''),
+            ];
+        }
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'panels' => $panels,
+            'panel_name' => $panelName,
+            'items' => $items,
+            'products' => $products,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15305,6 +15410,7 @@ match ($action) {
     'admin_receipt_delete' => mini_admin_receipt_delete($data, $method),
     'admin_import_requests' => mini_admin_import_requests($data, $method),
     'admin_import_decide' => mini_admin_import_decide($data, $method),
+    'admin_manual_configs_list' => mini_admin_manual_configs_list($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

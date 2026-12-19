@@ -3605,16 +3605,18 @@ $t20Phase2d1Admin = ['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin
 $t20Phase2d2Admin = ['admin_broadcast_meta', 'admin_broadcast_status', 'admin_broadcast_preview', 'admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'];
 $t20Phase2d3Admin = ['admin_user_channel_exempt', 'admin_users_mass_balance_meta', 'admin_users_mass_balance', 'admin_receipt_delete'];
 $t20Phase2d4Admin = ['admin_import_requests', 'admin_import_decide'];
+$t20Phase2d4bAdmin = ['admin_manual_configs_list'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin));
-$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin));
-$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin));
-$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin));
-$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3635,6 +3637,8 @@ check('Task20 dispatch Phase 2D3 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d3) === $t20Sorted($t20Phase2d3Admin));
 check('Task20 dispatch Phase 2D4 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d4) === $t20Sorted($t20Phase2d4Admin));
+check('Task20 dispatch Phase 2D4b delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2d4b) === $t20Sorted($t20Phase2d4bAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -6392,6 +6396,14 @@ foreach (['admin_import_requests', 'admin_import_decide'] as $phase2d4BrowserAct
     check("2D4 browser authed: {$phase2d4BrowserAction}", strpos($authedLine2d4, "'{$phase2d4BrowserAction}'") !== false);
 }
 check('2D4 browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2d4, '7 public -> 200, 92 authed -> 403') !== false && strpos($browserSrc2d4, 'all 92 authed actions') !== false && strpos($browserSrc2d4, 'all 99 token-less -> 403') !== false && strpos($browserSrc2d4, 'all 99 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4) === 92);
+
+// --- Phase 2D4b Task 1: manual configs read surface ---
+$manualConfigsList2d4b = fnSlice($miniapp, 'mini_admin_manual_configs_list');
+checkAdminGate($miniapp, 'mini_admin_manual_configs_list', 'GET');
+check('2D4b manual configs list: panel-scoped explicit read, paged', $manualConfigsList2d4b !== '' && strpos($manualConfigsList2d4b, 'SELECT id, namerecord, codeproduct, username, status FROM manualsell WHERE codepanel = :codepanel ORDER BY id DESC LIMIT :limit OFFSET :offset') !== false && strpos($manualConfigsList2d4b, 'SELECT COUNT(*) FROM manualsell WHERE codepanel = :codepanel') !== false && strpos($manualConfigsList2d4b, 'mini_history_pagination($data, 10, 50)') !== false && strpos($manualConfigsList2d4b, "htmlspecialchars_decode(mini_scalar_str(\$data, 'panel_name'), ENT_QUOTES)") !== false && strpos($manualConfigsList2d4b, 'SELECT *') === false);
+check('2D4b manual configs list: Manualsale panels and panel products', $manualConfigsList2d4b !== '' && strpos($manualConfigsList2d4b, 'SELECT name_panel, code_panel, status FROM marzban_panel WHERE type = :type ORDER BY display_order, id') !== false && substr_count($manualConfigsList2d4b, "bindValue(':type', 'Manualsale', PDO::PARAM_STR)") === 2 && strpos($manualConfigsList2d4b, 'mini_admin_panel_option(') !== false && strpos($manualConfigsList2d4b, "SELECT code_product, name_product FROM product WHERE Location = :panel_name OR Location = '/all' ORDER BY display_order, id") !== false && strpos($manualConfigsList2d4b, "SELECT code_panel FROM marzban_panel WHERE name_panel = :panel_name AND type = :type LIMIT 1") !== false);
+check('2D4b manual configs list: DTO never returns stored config text or credentials', $manualConfigsList2d4b !== '' && strpos($manualConfigsList2d4b, 'contentrecord') === false && strpos($manualConfigsList2d4b, "'sold' =>") !== false && strpos($manualConfigsList2d4b, "'items' => \$items") !== false && strpos($manualConfigsList2d4b, "'products' => \$products") !== false && strpos($manualConfigsList2d4b, "'panels' => \$panels") !== false && strpos($manualConfigsList2d4b, "'total' => \$total") !== false && strpos($manualConfigsList2d4b, 'url_panel') === false && strpos($manualConfigsList2d4b, 'password_panel') === false);
+check('2D4b manual configs list: unkeyed read', $manualConfigsList2d4b !== '' && strpos($manualConfigsList2d4b, 'mini_idempotency') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
