@@ -463,7 +463,7 @@ check('agent deposits binds pagination as integers', strpos($agentDepositsSrc, "
 $agentCustomerIdSrc = between($miniapp, 'function mini_agent_customer_id', 'function mini_agent_wallet_balance');
 $agentWalletSrc = between($miniapp, 'function mini_agent_wallet_balance', 'function mini_agent_customers');
 $agentCustomersSrc = between($miniapp, 'function mini_agent_customers', 'function mini_agent_customer(');
-$agentCustomerSrc = between($miniapp, 'function mini_agent_customer(', 'match ($action)');
+$agentCustomerSrc = between($miniapp, 'function mini_agent_customer(', 'function mini_admin_export_kinds');
 check('agent customers action is registered', strpos($miniapp, "'agent_customers' => mini_agent_customers(") !== false);
 check('agent customer action is registered', strpos($miniapp, "'agent_customer' => mini_agent_customer(") !== false);
 check('agent customers rejects non-representatives', strpos($agentCustomersSrc, 'mini_agent_context()') !== false && strpos($agentCustomersSrc, "'not_agent'") !== false);
@@ -3609,20 +3609,22 @@ $t20Phase2d4bAdmin = ['admin_manual_configs_list', 'admin_manual_config_add', 'a
 $t20Phase2d4cAdmin = ['admin_manual_order_meta', 'admin_manual_order_create'];
 $t20Phase2d5Admin = ['admin_user_transfer_preview', 'admin_user_transfer'];
 $t20Phase2e1Admin = ['admin_panels_list', 'admin_panel_username_method_set'];
+$t20Phase3aAdmin = ['admin_export_create'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
-$t20DispatchPhase2d5 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2e1Admin));
-$t20DispatchPhase2e1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2d5 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase2e1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase3aAdmin));
+$t20DispatchPhase3a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3651,6 +3653,8 @@ check('Task20 dispatch Phase 2D5 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d5) === $t20Sorted($t20Phase2d5Admin));
 check('Task20 dispatch Phase 2E1 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2e1) === $t20Sorted($t20Phase2e1Admin));
+check('Task20 dispatch Phase 3A delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase3a) === $t20Sorted($t20Phase3aAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -7088,7 +7092,7 @@ foreach ($phase2e1Handlers as $phase2e1Action => [$phase2e1Fn, $phase2e1Method])
     check("2E1 sweep: {$phase2e1Action} 403 not_admin then 402 fresh blocked", $phase2e1Slice !== '' && strpos($phase2e1Slice, "'msg' => 'not_admin'") !== false && strpos($phase2e1Slice, "\$ctx['user']['User_Status']") !== false && strpos($phase2e1Slice, 'http_response_code(403)') !== false && strpos($phase2e1Slice, 'http_response_code(402)') !== false && strpos($phase2e1Slice, 'http_response_code(403)') < strpos($phase2e1Slice, 'http_response_code(402)'));
     check("2E1 sweep: {$phase2e1Action} never reads client-supplied user_id", $phase2e1Slice !== '' && strpos($phase2e1Slice, "\$data['user_id']") === false);
 }
-$phase2e1Region = between($miniapp, 'function mini_admin_panel_dto', 'match ($action)');
+$phase2e1Region = between($miniapp, 'function mini_admin_panel_dto', 'function mini_admin_export_kinds');
 check('2E1 sweep: no legacy update() writer', $phase2e1Region !== '' && strpos($phase2e1Region, 'update("') === false && strpos($phase2e1Region, "update('") === false);
 check('2E1 sweep: no SELECT * or column discovery', $phase2e1Region !== '' && strpos($phase2e1Region, 'SELECT *') === false && strpos($phase2e1Region, 'information_schema') === false && strpos($phase2e1Region, "\$data['table']") === false && strpos($phase2e1Region, "\$data['column']") === false);
 check('2E1 sweep: no credential columns referenced', $phase2e1Region !== '' && strpos($phase2e1Region, 'webhook_secret') === false && strpos($phase2e1Region, 'oidc_client_secret') === false && strpos($phase2e1Region, 'oidc_client_id') === false && strpos($phase2e1Region, 'password_panel') === false && strpos($phase2e1Region, 'url_panel') === false && strpos($phase2e1Region, 'secret_code') === false && strpos($phase2e1Region, 'bot_token') === false && strpos($phase2e1Region, 'walletaddress') === false);
@@ -7159,6 +7163,60 @@ check('3A export helpers: no writer, delivery or credential literal',
     && strpos($exportHelpers3a, 'sendDocument(') === false
     && strpos($exportHelpers3a, 'bot_token') === false
     && strpos($exportHelpers3a, 'password_panel') === false);
+
+// --- Phase 3A Task 2: export workbook and trigger ---
+$exportCreate3a = fnSlice($miniapp, 'mini_admin_export_create');
+$exportWorkbook3a = fnSlice($miniapp, 'mini_admin_export_workbook');
+checkAdminGate($miniapp, 'mini_admin_export_create', 'POST');
+check('3A export create: registered once in dispatch and never public',
+    substr_count(between($miniapp, 'match ($action) {', '};'), "'admin_export_create' => mini_admin_export_create(\$data, \$method)") === 1
+    && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_export_create') === false);
+check('3A export create: key required before claim, replay echoes the stored response',
+    $exportCreate3a !== ''
+    && strpos($exportCreate3a, 'mini_idempotency_key($data)') !== false
+    && strpos($exportCreate3a, "'idempotency_key_required'") !== false
+    && strpos($exportCreate3a, "'idempotency_key_required'") < strpos($exportCreate3a, 'mini_idempotency_claim')
+    && strpos($exportCreate3a, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_export_create', \$idemKey)") !== false
+    && strpos($exportCreate3a, "\$idem['state'] === 'replay'") !== false
+    && strpos($exportCreate3a, "echo \$idem['response']") !== false);
+check('3A export create: kind allow-list validated before generation',
+    $exportCreate3a !== ''
+    && strpos($exportCreate3a, 'in_array($kind, mini_admin_export_kinds(), true)') !== false
+    && strpos($exportCreate3a, "'msg' => 'invalid'") !== false
+    && strpos($exportCreate3a, 'http_response_code(422)') !== false
+    && strpos($exportCreate3a, 'mini_admin_export_kinds()') < strpos($exportCreate3a, 'mini_admin_export_workbook('));
+check('3A export create: document is sent only to the acting admin id',
+    $exportCreate3a !== ''
+    && strpos($exportCreate3a, 'sendDocument($actorId, $path,') !== false
+    && strpos($exportCreate3a, "\$data['chat_id']") === false
+    && strpos($exportCreate3a, "\$data['user_id']") === false
+    && strpos($exportCreate3a, 'sendmessage(') === false);
+check('3A export create: send failure is a 502 with nothing stored',
+    $exportCreate3a !== ''
+    && strpos($exportCreate3a, 'http_response_code(502)') !== false
+    && strpos($exportCreate3a, "'msg' => 'export_failed'") !== false
+    && strpos($exportCreate3a, "(\$sent['ok'] ?? false) !== true") !== false
+    && strpos($exportCreate3a, 'sendDocument($actorId') < strpos($exportCreate3a, 'mini_idempotency_store('));
+check('3A export create: temp file removed in finally, store only after delivery',
+    $exportCreate3a !== ''
+    && strpos($exportCreate3a, '} finally {') !== false
+    && strpos($exportCreate3a, 'unlink($path)') !== false
+    && strpos($exportCreate3a, 'mini_idempotency_store($pdo, $actorId,') !== false);
+check('3A export create: envelope carries no file bytes, filename or path',
+    $exportCreate3a !== ''
+    && strpos($exportCreate3a, "'obj' => ['sent' => true, 'kind' => \$kind, 'rows' => \$rows]") !== false
+    && strpos($exportCreate3a, 'base64') === false
+    && strpos($exportCreate3a, 'CURLFile') === false);
+check('3A export workbook: panel workbook written to a temp xlsx with failure cleanup',
+    $exportWorkbook3a !== ''
+    && strpos($exportWorkbook3a, "tempnam(sys_get_temp_dir(), 'mirza_export_')") !== false
+    && strpos($exportWorkbook3a, 'new \PhpOffice\PhpSpreadsheet\Spreadsheet()') !== false
+    && strpos($exportWorkbook3a, 'new \PhpOffice\PhpSpreadsheet\Writer\Xlsx(') !== false
+    && strpos($exportWorkbook3a, '->save($path)') !== false
+    && strpos($exportWorkbook3a, 'unlink($path)') !== false
+    && strpos($exportWorkbook3a, 'mini_admin_export_summary($pdo)') !== false
+    && strpos($exportWorkbook3a, 'mini_admin_export_neutralize_row(') !== false
+    && strpos($exportWorkbook3a, 'mini_admin_export_format_row(') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

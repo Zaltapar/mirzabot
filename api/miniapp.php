@@ -16774,6 +16774,145 @@ function mini_admin_export_summary(PDO $pdo): array
     return ['stats' => $stats, 'groups' => $groups];
 }
 
+/**
+ * Build one export workbook and write it to a temp .xlsx path.
+ * Returns ['path' => string, 'rows' => int]; throws on any failure and
+ * removes its own temp file before rethrowing. The caller owns the file on
+ * success and must unlink it after delivery.
+ */
+function mini_admin_export_workbook(PDO $pdo, string $kind): array
+{
+    $path = '';
+    try {
+        if (!class_exists(\PhpOffice\PhpSpreadsheet\Spreadsheet::class)) {
+            throw new RuntimeException('export writer unavailable');
+        }
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $rows = 0;
+        if ($kind === 'summary') {
+            $sheet->setTitle('Summary');
+            $summary = mini_admin_export_summary($pdo);
+            $line = 1;
+            foreach ($summary['stats'] as $label => $value) {
+                $sheet->fromArray([$label, $value], null, "A$line");
+                $line++;
+                $rows++;
+            }
+            foreach ($summary['groups'] as $title => $groupRows) {
+                $line++;
+                $sheet->fromArray([$title], null, "A$line");
+                $sheet->getStyle("A$line")->getFont()->setBold(true);
+                $line++;
+                $sheet->fromArray(['status', 'total'], null, "A$line");
+                $line++;
+                foreach ($groupRows as $groupRow) {
+                    $sheet->fromArray([$groupRow['status'] ?? 'unknown', (int) ($groupRow['total'] ?? 0)], null, "A$line");
+                    $line++;
+                    $rows++;
+                }
+            }
+        } else {
+            $tables = mini_admin_export_tables();
+            $export = $tables[$kind];
+            $sheet->setTitle($export['title']);
+            $sheet->fromArray($export['headers'], null, 'A1');
+            foreach ($pdo->query($export['query'])->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $sheet->fromArray(mini_admin_export_neutralize_row(mini_admin_export_format_row($kind, $row)), null, 'A' . ($rows + 2));
+                $rows++;
+            }
+            $lastCol = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($export['headers']));
+            $sheet->getStyle("A1:{$lastCol}1")->getFont()->setBold(true);
+        }
+        $tempBase = tempnam(sys_get_temp_dir(), 'mirza_export_');
+        if ($tempBase === false) {
+            throw new RuntimeException('export temp file');
+        }
+        $path = $tempBase . '.xlsx';
+        unlink($tempBase);
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($path);
+        return ['path' => $path, 'rows' => $rows];
+    } catch (Throwable $e) {
+        if ($path !== '' && is_file($path)) {
+            unlink($path);
+        }
+        throw $e;
+    }
+}
+
+/**
+ * XLSX export trigger (T2): builds one of the four panel export datasets
+ * with PhpSpreadsheet and sends it as a Telegram document to the acting
+ * administrator. The miniapp envelope never carries file bytes; the temp
+ * file is deleted on success and on failure, and nothing is stored.
+ */
+function mini_admin_export_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_export_create', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $kind = trim(mini_scalar_str($data, 'kind'));
+    if (!in_array($kind, mini_admin_export_kinds(), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $path = '';
+    $rows = 0;
+    try {
+        $built = mini_admin_export_workbook($pdo, $kind);
+        $path = $built['path'];
+        $rows = $built['rows'];
+        $sent = sendDocument($actorId, $path, "Export {$kind} ({$rows} rows)");
+        if (!is_array($sent) || ($sent['ok'] ?? false) !== true) {
+            throw new RuntimeException('export send failed');
+        }
+    } catch (Throwable $e) {
+        error_log('admin_export_create: export failed');
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'export_failed', 'obj' => []]);
+        return;
+    } finally {
+        if ($path !== '' && is_file($path)) {
+            unlink($path);
+        }
+    }
+
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['sent' => true, 'kind' => $kind, 'rows' => $rows]]);
+    logApiRequest($headers, ['kind' => $kind, 'rows' => $rows, 'actor_id' => $actorId], 'admin_export_create');
+    mini_idempotency_store($pdo, $actorId, 'admin_export_create', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -16938,6 +17077,7 @@ match ($action) {
     'admin_user_transfer' => mini_admin_user_transfer($data, $method),
     'admin_panels_list' => mini_admin_panels_list($data, $method),
     'admin_panel_username_method_set' => mini_admin_panel_username_method_set($data, $method),
+    'admin_export_create' => mini_admin_export_create($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
