@@ -7101,5 +7101,64 @@ foreach (['admin_panels_list', 'admin_panel_username_method_set'] as $phase2e1Br
 }
 check('2E1 browser count labels refreshed to 102 authed / 109 token-less', strpos($browserSrc2e1, '7 public -> 200, 102 authed -> 403') !== false && strpos($browserSrc2e1, 'all 102 authed actions') !== false && strpos($browserSrc2e1, 'all 109 token-less -> 403') !== false && strpos($browserSrc2e1, 'all 109 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2e1) === 102);
 
+// --- Phase 3A Task 1: export catalog, formatters and summary ---
+$exportKinds3a = fnSlice($miniapp, 'mini_admin_export_kinds');
+$exportTables3a = fnSlice($miniapp, 'mini_admin_export_tables');
+$exportFormat3a = fnSlice($miniapp, 'mini_admin_export_format_row');
+$exportNeutralize3a = fnSlice($miniapp, 'mini_admin_export_neutralize_row');
+$exportSummary3a = fnSlice($miniapp, 'mini_admin_export_summary');
+$exportHelpers3a = $exportKinds3a . $exportTables3a . $exportFormat3a . $exportNeutralize3a . $exportSummary3a;
+check('3A export kinds: exactly the four panel kinds',
+    $exportKinds3a !== ''
+    && strpos($exportKinds3a, "return ['payments', 'users', 'invoices', 'summary'];") !== false);
+check('3A export tables: panel queries verbatim under the 50k cap',
+    $exportTables3a !== ''
+    && substr_count($exportTables3a, 'LIMIT 50000') === 3
+    && strpos($exportTables3a, 'SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, bottype FROM Payment_report ORDER BY time DESC') !== false
+    && strpos($exportTables3a, 'SELECT id, username, namecustom, Balance, User_Status, agent, register, limit_usertest FROM user ORDER BY register DESC') !== false
+    && strpos($exportTables3a, 'SELECT id_invoice, id_user, username, Service_location, time_sell, name_product, price_product, Volume, Service_time, Status, refral, auto_extend, id_payment FROM invoice ORDER BY time_sell DESC') !== false
+    && strpos($exportTables3a, 'SELECT *') === false);
+check('3A export tables: panel headers verbatim, no credential columns',
+    $exportTables3a !== ''
+    && strpos($exportTables3a, "'headers' => ['id_order', 'id_user', 'price', 'status', 'method', 'time', 'id_invoice', 'bot']") !== false
+    && strpos($exportTables3a, "'headers' => ['id', 'username', 'name', 'balance', 'status', 'role', 'register', 'usertest_limit']") !== false
+    && strpos($exportTables3a, "'headers' => ['id_invoice', 'id_user', 'username', 'location', 'time_sell', 'product', 'price', 'volume', 'service_time', 'status', 'referral', 'auto_extend', 'id_payment']") !== false
+    && strpos($exportTables3a, 'password_panel') === false
+    && strpos($exportTables3a, 'url_panel') === false
+    && strpos($exportTables3a, 'bot_token') === false);
+check('3A export formatters: users register/balance and invoices time/price',
+    $exportFormat3a !== ''
+    && strpos($exportFormat3a, 'is_numeric($register)') !== false
+    && strpos($exportFormat3a, "date('Y/m/d H:i', (int) \$register)") !== false
+    && strpos($exportFormat3a, "(string) (int) \$row['Balance']") !== false
+    && strpos($exportFormat3a, 'is_numeric($timeSell)') !== false
+    && strpos($exportFormat3a, "date('Y/m/d H:i', (int) \$timeSell)") !== false
+    && strpos($exportFormat3a, "(string) (int) \$row['price_product']") !== false);
+check('3A formula neutralization: exact panel character set and apostrophe prefix',
+    $exportNeutralize3a !== ''
+    && strpos($exportNeutralize3a, 'in_array($cell[0],') !== false
+    && strpos($exportNeutralize3a, "'@'") !== false
+    && strpos($exportNeutralize3a, '"\t"') !== false
+    && strpos($exportNeutralize3a, '"\r"') !== false
+    && strpos($exportNeutralize3a, '$cell = "\'" . $cell') !== false);
+check('3A export summary: active-set aggregate and parameterized today cutoffs',
+    $exportSummary3a !== ''
+    && strpos($exportSummary3a, "('active','end_of_time','end_of_volume','sendedwarn','send_on_hold')") !== false
+    && substr_count($exportSummary3a, '>= ?') === 2
+    && strpos($exportSummary3a, 'GROUP BY Status') !== false
+    && strpos($exportSummary3a, 'GROUP BY payment_Status') !== false
+    && strpos($exportSummary3a, "'Total users'") !== false
+    && strpos($exportSummary3a, "'Active now'") !== false
+    && strpos($exportSummary3a, "'Pending payments'") !== false
+    && strpos($exportSummary3a, 'SELECT *') === false);
+check('3A export helpers: no writer, delivery or credential literal',
+    $exportHelpers3a !== ''
+    && strpos($exportHelpers3a, 'update("') === false
+    && strpos($exportHelpers3a, "update('") === false
+    && strpos($exportHelpers3a, 'telegram(') === false
+    && strpos($exportHelpers3a, 'sendDocument(') === false
+    && strpos($exportHelpers3a, 'bot_token') === false
+    && strpos($exportHelpers3a, 'password_panel') === false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

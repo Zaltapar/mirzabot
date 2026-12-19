@@ -16681,6 +16681,99 @@ function mini_admin_panel_username_method_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_dto($row)]);
 }
 
+/** Kinds accepted by admin_export_create (panel/export.php datasets + summary). */
+function mini_admin_export_kinds(): array
+{
+    return ['payments', 'users', 'invoices', 'summary'];
+}
+
+/**
+ * The three tabular panel export datasets, copied verbatim from
+ * panel/export.php:8-36. The 50k cap of panel/export.php:6 is baked into
+ * every query; headers are the panel's header row.
+ */
+function mini_admin_export_tables(): array
+{
+    return [
+        'payments' => [
+            'title' => 'Payments',
+            'query' => "SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, bottype FROM Payment_report ORDER BY time DESC LIMIT 50000",
+            'headers' => ['id_order', 'id_user', 'price', 'status', 'method', 'time', 'id_invoice', 'bot'],
+        ],
+        'users' => [
+            'title' => 'Users',
+            'query' => "SELECT id, username, namecustom, Balance, User_Status, agent, register, limit_usertest FROM user ORDER BY register DESC LIMIT 50000",
+            'headers' => ['id', 'username', 'name', 'balance', 'status', 'role', 'register', 'usertest_limit'],
+        ],
+        'invoices' => [
+            'title' => 'Orders',
+            'query' => "SELECT id_invoice, id_user, username, Service_location, time_sell, name_product, price_product, Volume, Service_time, Status, refral, auto_extend, id_payment FROM invoice ORDER BY time_sell DESC LIMIT 50000",
+            'headers' => ['id_invoice', 'id_user', 'username', 'location', 'time_sell', 'product', 'price', 'volume', 'service_time', 'status', 'referral', 'auto_extend', 'id_payment'],
+        ],
+    ];
+}
+
+/** Panel row formatters (panel/export.php:18-23, 29-34). */
+function mini_admin_export_format_row(string $kind, array $row): array
+{
+    if ($kind === 'users') {
+        $register = $row['register'] ?? '';
+        $row['register'] = is_numeric($register) ? date('Y/m/d H:i', (int) $register) : (string) $register;
+        $row['Balance'] = (string) (int) $row['Balance'];
+    } elseif ($kind === 'invoices') {
+        $timeSell = $row['time_sell'] ?? '';
+        $row['time_sell'] = is_numeric($timeSell) ? date('Y/m/d H:i', (int) $timeSell) : (string) $timeSell;
+        $row['price_product'] = (string) (int) $row['price_product'];
+    }
+    return $row;
+}
+
+/** Formula neutralization for tabular cells (panel/export.php:111-123). */
+function mini_admin_export_neutralize_row(array $row): array
+{
+    $safe = [];
+    foreach ($row as $cell) {
+        if (is_string($cell) && $cell !== '' && in_array($cell[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            $cell = "'" . $cell;
+        }
+        $safe[] = $cell;
+    }
+    return $safe;
+}
+
+/**
+ * Summary dataset of panel/export.php:50-95: aggregate stats plus the two
+ * GROUP BY count tables. Unlike the panel, a failing query is not swallowed:
+ * the caller turns it into a 502 so no partial workbook is delivered (T2).
+ */
+function mini_admin_export_summary(PDO $pdo): array
+{
+    $today = strtotime('today');
+    $activeStatuses = "('active','end_of_time','end_of_volume','sendedwarn','send_on_hold')";
+
+    $stats = [];
+    $stats['Total users'] = (int) $pdo->query('SELECT COUNT(*) FROM user')->fetchColumn();
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM user WHERE CAST(register AS UNSIGNED) >= ?');
+    $stmt->execute([$today]);
+    $stats['Users today'] = (int) $stmt->fetchColumn();
+    $stats['Total revenue'] = number_format((int) $pdo->query("SELECT COALESCE(SUM(price_product),0) FROM invoice WHERE Status IN $activeStatuses")->fetchColumn());
+    $stats['Active now'] = (int) $pdo->query("SELECT COUNT(*) FROM invoice WHERE Status='active'")->fetchColumn();
+    $stmt = $pdo->prepare("SELECT COALESCE(SUM(price_product),0) FROM invoice WHERE Status IN $activeStatuses AND CAST(time_sell AS UNSIGNED) >= ?");
+    $stmt->execute([$today]);
+    $stats['Revenue today'] = number_format((int) $stmt->fetchColumn());
+    $stats['Pending payments'] = (int) $pdo->query("SELECT COUNT(*) FROM Payment_report WHERE payment_Status='waiting'")->fetchColumn();
+
+    $groups = [];
+    foreach ([
+        'Orders' => "SELECT COALESCE(Status, 'unknown') AS status, COUNT(*) AS total FROM invoice GROUP BY Status",
+        'Payments' => "SELECT COALESCE(payment_Status, 'unknown') AS status, COUNT(*) AS total FROM Payment_report GROUP BY payment_Status",
+    ] as $title => $query) {
+        $groups[$title] = $pdo->query($query)->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    return ['stats' => $stats, 'groups' => $groups];
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
