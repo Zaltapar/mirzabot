@@ -14903,6 +14903,109 @@ function mini_admin_users_mass_balance(array $data, string $method): void
     }
 }
 
+/**
+ * admin_receipt_delete hard-deletes one pending main-bot receipt
+ * (Payment_report row) behind the admin gate. The bot UI offers delete only
+ * on waiting rows, so paid rows are refused with 409 settled and every other
+ * non-waiting status with 409 conflict (terminal/held rows keep their review
+ * history and go through reject/refund). The conditional DELETE re-checks
+ * bottype and status so a concurrent settle can never remove a paid receipt;
+ * a lost race re-reads and answers 404/409. The Telegram receipt file is not
+ * touched: deleting the row only drops the local reference.
+ */
+function mini_admin_receipt_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_receipt_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $receiptId = trim(mini_scalar_str($data, 'receipt_id'));
+    if ($receiptId === '' || preg_match('/^[A-Za-z0-9_]{1,80}$/', $receiptId) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id_order, id_user, price, payment_Status, bottype FROM Payment_report WHERE id_order = :receipt_id LIMIT 1');
+    $stmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
+    $stmt->execute();
+    $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($payment)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!admin_payment_is_main_bot($payment)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $statusLower = strtolower(trim((string) ($payment['payment_Status'] ?? '')));
+    if ($statusLower === 'paid') {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'settled', 'obj' => []]);
+        return;
+    }
+    if ($statusLower !== 'waiting') {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'conflict', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare("DELETE FROM Payment_report WHERE id_order = :receipt_id AND (bottype IS NULL OR bottype = '') AND payment_Status = 'waiting'");
+    $stmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        // Race guard: the row was settled, handed to an agent bot or removed
+        // between the read and the conditional delete.
+        $checkStmt = $pdo->prepare('SELECT payment_Status FROM Payment_report WHERE id_order = :receipt_id LIMIT 1');
+        $checkStmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        $current = $checkStmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($current)) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $currentLower = strtolower(trim((string) ($current['payment_Status'] ?? '')));
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => $currentLower === 'paid' ? 'settled' : 'conflict', 'obj' => []]);
+        return;
+    }
+    clearSelectCache('Payment_report');
+    logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => (int) ($payment['price'] ?? 0), 'target_user_id' => (string) ($payment['id_user'] ?? ''), 'status' => $statusLower, 'actor_id' => $actorId, 'result' => 'deleted'], 'admin_receipt_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['receipt_id' => $receiptId, 'deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_receipt_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15054,6 +15157,7 @@ match ($action) {
     'admin_user_channel_exempt' => mini_admin_user_channel_exempt($data, $method),
     'admin_users_mass_balance_meta' => mini_admin_users_mass_balance_meta($data, $method),
     'admin_users_mass_balance' => mini_admin_users_mass_balance($data, $method),
+    'admin_receipt_delete' => mini_admin_receipt_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
