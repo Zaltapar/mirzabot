@@ -6444,5 +6444,18 @@ $actions2d4b = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4b admin-actions: three keyed manual-config mutations with guards', $actions2d4b !== '' && substr_count($actions2d4b, 'export async function adminManualConfigAdd(') === 1 && substr_count($actions2d4b, 'export async function adminManualConfigDelete(') === 1 && substr_count($actions2d4b, 'export async function adminManualConfigUpdate(') === 1 && strpos($actions2d4b, 'requirePanelName(panelName)') !== false && strpos($actions2d4b, 'requireProductCode(productCode)') !== false && strpos($actions2d4b, 'requireConfigsText(configs)') !== false && strpos($actions2d4b, 'requirePositiveInt(configId') !== false && strpos($actions2d4b, 'requireConfigContent(content)') !== false && strpos($actions2d4b, 'crypto.randomUUID') === false);
 check('2D4b admin-actions: keyed mutations resolve stored keys', substr_count($actions2d4b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 46 && substr_count($actions2d4b, 'return response.obj') === 78);
 
+// --- Phase 2D4b Task 7: manual configs catalog section ---
+$manualUi2d4b = src($root . '/app-src/src/components/admin/admin-manual-configs.tsx');
+$adminScreen2d4b = src($root . '/app-src/src/screens/admin.tsx');
+$i18n2d4b = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D4b manual configs UI: panel picker, rows and locked sold records', $manualUi2d4b !== '' && strpos($manualUi2d4b, 'data-testid="admin-manual-configs"') !== false && strpos($manualUi2d4b, 'data-testid="admin-manual-configs-panel"') !== false && strpos($manualUi2d4b, 'data-testid="admin-manual-config-row"') !== false && strpos($manualUi2d4b, 'data-testid="admin-manual-config-edit"') !== false && strpos($manualUi2d4b, 'data-testid="admin-manual-config-delete"') !== false && strpos($manualUi2d4b, 'const locked = item.sold') !== false);
+check('2D4b manual configs UI: add form, keyed attempt reuse, error mapping, no raw key minting', $manualUi2d4b !== '' && strpos($manualUi2d4b, 'data-testid="admin-manual-config-product"') !== false && strpos($manualUi2d4b, 'data-testid="admin-manual-config-content"') !== false && strpos($manualUi2d4b, 'data-testid="admin-manual-config-add"') !== false && strpos($manualUi2d4b, 'useAdminManualConfigs(true,') !== false && strpos($manualUi2d4b, 'persistentIdempotencyKey(') !== false && strpos($manualUi2d4b, 'clearIdempotencyKey(') !== false && strpos($manualUi2d4b, "'conflict'") !== false && strpos($manualUi2d4b, "'not_found'") !== false && strpos($manualUi2d4b, 'crypto.randomUUID') === false && strpos($manualUi2d4b, 'newIdempotencyKey(') === false);
+check('2D4b manual configs mounted in the Catalog tab after products', strpos($adminScreen2d4b, "import { AdminManualConfigs } from '../components/admin/admin-manual-configs'") !== false && strpos($adminScreen2d4b, '<AdminManualConfigs />') !== false && strpos($adminScreen2d4b, '<AdminProducts />') < strpos($adminScreen2d4b, '<AdminManualConfigs />') && strpos($adminScreen2d4b, '<AdminManualConfigs />') < strpos($adminScreen2d4b, '<AdminCategories />'));
+$usedKeys2d4b = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $manualUi2d4b, $used2d4b)) { $usedKeys2d4b = array_values(array_unique($used2d4b[1])); }
+$missingKeys2d4b = [];
+foreach ($usedKeys2d4b as $usedKey2d4b) { if (substr_count($i18n2d4b, "'{$usedKey2d4b}'") !== 2) { $missingKeys2d4b[] = $usedKey2d4b; } }
+check('2D4b manual configs i18n: every admin.* key exists in fa and en', $usedKeys2d4b !== [] && $missingKeys2d4b === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
