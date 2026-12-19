@@ -793,3 +793,8 @@ export interface AdminBroadcastPreview { count: number }
 export interface AdminBroadcastSendResult { queued: number }
 export interface AdminBroadcastCancelResult { cancelled: boolean }
 export interface AdminSmartCancelResult { cancelled: boolean }
+export interface AdminMassBalanceCounts { all: number; customer: number; notcustomer: number }
+export interface AdminMassBalanceMeta { agents: string[]; customer_types: string[]; counts: Record<string, AdminMassBalanceCounts> }
+export interface AdminMassBalanceResult { affected: number; amount: number; agent: string; customer_type: string; notified: boolean }
+export interface AdminChannelExemptResult { joinchannel: string; changed: boolean }
+export interface AdminReceiptDeleteResult { receipt_id: string; deleted: boolean }

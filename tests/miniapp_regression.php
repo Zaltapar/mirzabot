@@ -3780,8 +3780,9 @@ $t20Phase2d1FrontendReads = ['admin_smart_rules_list', 'admin_smart_rule_detail'
 $t20Phase2d1FrontendMutations = ['admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rule_run', 'admin_smart_rule_delete', 'admin_department_create', 'admin_department_delete'];
 $t20Phase2d2FrontendReads = ['admin_broadcast_meta', 'admin_broadcast_status'];
 $t20Phase2d2FrontendMutations = ['admin_broadcast_preview', 'admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'];
+$t20Phase2d3FrontendReads = ['admin_users_mass_balance_meta'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3808,6 +3809,8 @@ check('Task20 frontend parity: queries.ts Phase 2D1 literals match allow-list ex
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d1Admin))) === $t20Sorted($t20Phase2d1FrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D2 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d2Admin))) === $t20Sorted($t20Phase2d2FrontendReads));
+check('Task20 frontend parity: queries.ts Phase 2D3 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d3Admin))) === $t20Sorted($t20Phase2d3FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 2D2 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d2Admin))) === $t20Sorted($t20Phase2d2FrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D1 literals match allow-list exactly',
@@ -6222,6 +6225,12 @@ checkAdminGate($miniapp, 'mini_admin_receipt_delete', 'POST');
 check('2D3 receipt delete: keyed 422-before-claim, single store, store-before-echo, actor from context', $receiptDelete2d3 !== '' && strpos($receiptDelete2d3, 'mini_idempotency_key($data)') !== false && strpos($receiptDelete2d3, 'idempotency_key_required') !== false && strpos($receiptDelete2d3, 'idempotency_key_required') < strpos($receiptDelete2d3, 'mini_idempotency_claim($pdo,') && strpos($receiptDelete2d3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_receipt_delete', \$idemKey)") !== false && substr_count($receiptDelete2d3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($receiptDelete2d3) && strpos($receiptDelete2d3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
 check('2D3 receipt delete: token id shape, fresh explicit read, main-bot 422, settled 409', $receiptDelete2d3 !== '' && strpos($receiptDelete2d3, "mini_scalar_str(\$data, 'receipt_id')") !== false && strpos($receiptDelete2d3, "preg_match('/^[A-Za-z0-9_]{1,80}$/', \$receiptId)") !== false && strpos($receiptDelete2d3, "'SELECT id_order, id_user, price, payment_Status, bottype FROM Payment_report WHERE id_order = :receipt_id LIMIT 1'") !== false && strpos($receiptDelete2d3, 'admin_payment_is_main_bot($payment)') !== false && strpos($receiptDelete2d3, "'settled'") !== false && strpos($receiptDelete2d3, "'not_found'") !== false);
 check('2D3 receipt delete: conditional main-bot waiting DELETE, race re-read, audited, no receipt file ids', $receiptDelete2d3 !== '' && strpos($receiptDelete2d3, "DELETE FROM Payment_report WHERE id_order = :receipt_id AND (bottype IS NULL OR bottype = '') AND payment_Status = 'waiting'") !== false && strpos($receiptDelete2d3, "\$statusLower !== 'waiting'") !== false && strpos($receiptDelete2d3, "clearSelectCache('Payment_report')") !== false && strpos($receiptDelete2d3, "'deleted' => true") !== false && ($receiptDeleteAudit2d3 = between($receiptDelete2d3, 'logApiRequest(', 'admin_receipt_delete')) !== '' && strpos($receiptDeleteAudit2d3, 'receipt_file_id') === false && strpos($receiptDeleteAudit2d3, 'receipt_id') !== false && strpos($receiptDeleteAudit2d3, 'actor_id') !== false);
+
+// --- Phase 2D3 Task 5: frontend types + mass balance read hook ---
+$types2d3 = src($root . '/app-src/src/lib/types.ts');
+$queries2d3 = src($root . '/app-src/src/lib/queries.ts');
+check('2D3 types: mass balance, channel exempt and receipt delete DTOs', strpos($types2d3, 'export interface AdminMassBalanceCounts {') !== false && strpos($types2d3, 'export interface AdminMassBalanceMeta {') !== false && strpos($types2d3, 'export interface AdminMassBalanceResult {') !== false && strpos($types2d3, 'export interface AdminChannelExemptResult {') !== false && strpos($types2d3, 'export interface AdminReceiptDeleteResult {') !== false);
+check('2D3 queries: mass balance key and hook', strpos($queries2d3, "adminMassBalanceMeta: () => ['admin', 'mass-balance-meta'] as const") !== false && strpos($queries2d3, 'export function useAdminMassBalanceMeta(') !== false && strpos($queries2d3, "action<AdminMassBalanceMeta>('admin_users_mass_balance_meta'") !== false && strpos($queries2d3, 'crypto.randomUUID') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
