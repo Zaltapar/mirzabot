@@ -3607,18 +3607,19 @@ $t20Phase2d3Admin = ['admin_user_channel_exempt', 'admin_users_mass_balance_meta
 $t20Phase2d4Admin = ['admin_import_requests', 'admin_import_decide'];
 $t20Phase2d4bAdmin = ['admin_manual_configs_list', 'admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update'];
 $t20Phase2d4cAdmin = ['admin_manual_order_meta', 'admin_manual_order_create'];
+$t20Phase2d5Admin = ['admin_user_transfer_preview'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin));
-$t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin, $t20Phase2d5Admin));
+$t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d5Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -6600,6 +6601,74 @@ foreach (['admin_manual_order_meta', 'admin_manual_order_create'] as $phase2d4cB
     check("2D4c browser authed: {$phase2d4cBrowserAction}", strpos($authedLine2d4c, "'{$phase2d4cBrowserAction}'") !== false);
 }
 check('2D4c browser count labels refreshed to 98 authed / 105 token-less', strpos($browserSrc2d4c, '7 public -> 200, 98 authed -> 403') !== false && strpos($browserSrc2d4c, 'all 98 authed actions') !== false && strpos($browserSrc2d4c, 'all 105 token-less -> 403') !== false && strpos($browserSrc2d4c, 'all 105 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4c) === 98);
+
+// --- Phase 2D5 Task 1: account transfer preview read ---
+$transferPreview2d5 = fnSlice($miniapp, 'mini_admin_user_transfer_preview');
+$transferState2d5 = fnSlice($miniapp, 'mini_admin_transfer_state');
+$transferCount2d5 = fnSlice($miniapp, 'mini_admin_transfer_count');
+$transferMove2d5 = fnSlice($miniapp, 'mini_admin_transfer_move');
+$transferRefs2d5 = fnSlice($miniapp, 'mini_admin_transfer_refs');
+$transferSpecial2d5 = fnSlice($miniapp, 'mini_admin_transfer_special_refs');
+$transferBlockers2d5 = fnSlice($miniapp, 'mini_admin_transfer_blockers');
+$transferPlan2d5 = fnSlice($miniapp, 'mini_admin_transfer_plan_hash');
+checkAdminGate($miniapp, 'mini_admin_user_transfer_preview', 'GET');
+$getParser2d5 = between($miniapp, '$data = array(', '} elseif ($method == "POST")');
+check('2D5 transfer preview: GET parser exposes from/to ids as sanitized strings',
+    strpos($getParser2d5, "'from_user_id' => isset(\$_GET['from_user_id']) && is_string(\$_GET['from_user_id']) ? \$_GET['from_user_id'] : ''") !== false
+    && strpos($getParser2d5, "'to_user_id' => isset(\$_GET['to_user_id']) && is_string(\$_GET['to_user_id']) ? \$_GET['to_user_id'] : ''") !== false
+    && strpos($getParser2d5, "'target_user_id'") < strpos($getParser2d5, "'from_user_id'"));
+check('2D5 transfer state: explicit user columns, shared blockers and plan hash, no raw rows',
+    $transferState2d5 !== ''
+    && substr_count($transferState2d5, 'SELECT id, username, Balance, agent, User_Status, register, affiliatescount, checkstatus, pricediscount, maxbuyagent FROM user WHERE id = :id LIMIT 1') === 2
+    && strpos($transferState2d5, 'mini_admin_transfer_blockers($pdo, $fromRow, $toRow, $counts)') !== false
+    && strpos($transferState2d5, 'mini_admin_transfer_plan_hash($fromRow, $toRow, $counts)') !== false
+    && strpos($transferState2d5, 'SELECT *') === false);
+check('2D5 transfer refs: frozen literal allow-list, specials are count-only',
+    $transferRefs2d5 !== '' && $transferSpecial2d5 !== ''
+    && strpos($transferRefs2d5, "'payment_report' => ['Payment_report', 'id_user']") !== false
+    && strpos($transferRefs2d5, "'invoice' => ['invoice', 'id_user']") !== false
+    && strpos($transferRefs2d5, "'support_message' => ['support_message', 'iduser']") !== false
+    && strpos($transferRefs2d5, "'balance_log' => ['BalanceLog', 'id_user']") !== false
+    && strpos($transferSpecial2d5, "'botsaz' => ['botsaz', 'id_user']") !== false
+    && strpos($transferSpecial2d5, "'message_rule_sent' => ['message_rule_sent', 'id_user']") !== false
+    && strpos($transferSpecial2d5, "'user_action_stats' => ['user_action_stats', 'id_user']") !== false
+    && strpos($transferSpecial2d5, "'reagent_report' => ['reagent_report', 'user_id']") !== false);
+check('2D5 transfer count/move: keyed allow-list lookup, bound values, no request-derived identifier',
+    $transferCount2d5 !== '' && $transferMove2d5 !== ''
+    && strpos($transferCount2d5, '$refs = mini_admin_transfer_refs() + mini_admin_transfer_special_refs();') !== false
+    && strpos($transferCount2d5, 'SELECT COUNT(*) FROM `{$table}` WHERE `{$column}` = :user_id') !== false
+    && strpos($transferMove2d5, '$refs = mini_admin_transfer_refs();') !== false
+    && strpos($transferMove2d5, 'SET `{$column}` = :to_id WHERE `{$column}` = :from_id') !== false
+    && strpos($transferMove2d5, 'mini_admin_transfer_special_refs') === false
+    && strpos($transferCount2d5, '$data') === false && strpos($transferMove2d5, '$data') === false);
+$blockerCodes2d5 = ['same_user', 'source_agent', 'source_referrals', 'admin_account', 'source_busy', 'target_busy', 'botsaz_conflict', 'reagent_conflict', 'target_id_too_long', 'target_id_exceeds_bigint', 'balance_overflow', 'source_reserved'];
+$missingBlockers2d5 = [];
+foreach ($blockerCodes2d5 as $blockerCode2d5) { if (strpos($transferBlockers2d5, "'{$blockerCode2d5}'") === false) { $missingBlockers2d5[] = $blockerCode2d5; } }
+check('2D5 transfer blockers: every stable code is derived', $transferBlockers2d5 !== '' && $missingBlockers2d5 === []);
+$transferWarnings2d5 = fnSlice($miniapp, 'mini_admin_transfer_warnings');
+$warningCodes2d5 = ['source_balance_nonzero', 'source_blocked', 'target_blocked', 'profile_discarded', 'shared_panel_username', 'botsaz_moved'];
+$missingWarnings2d5 = [];
+foreach ($warningCodes2d5 as $warningCode2d5) { if (strpos($transferWarnings2d5, "'{$warningCode2d5}'") === false) { $missingWarnings2d5[] = $warningCode2d5; } }
+check('2D5 transfer warnings: every stable code is derived', $transferWarnings2d5 !== '' && $missingWarnings2d5 === []);
+check('2D5 transfer plan: versioned canonical sha256 of both rows and counts',
+    $transferPlan2d5 !== '' && strpos($transferPlan2d5, "'2d5-v1'") !== false
+    && strpos($transferPlan2d5, "hash('sha256'") !== false && strpos($transferPlan2d5, 'json_encode') !== false);
+check('2D5 transfer preview: exact DTO keys, blocker gate, read-only',
+    $transferPreview2d5 !== ''
+    && strpos($transferPreview2d5, "preg_match('/^[1-9]\\d{0,99}$/', \$fromId)") !== false
+    && strpos($transferPreview2d5, "preg_match('/^[1-9]\\d{0,99}$/', \$toId)") !== false
+    && strpos($transferPreview2d5, "'from' => \$state['from']") !== false
+    && strpos($transferPreview2d5, "'to' => \$state['to']") !== false
+    && strpos($transferPreview2d5, "'counts' => \$state['counts']") !== false
+    && strpos($transferPreview2d5, "'blockers' => \$state['blockers']") !== false
+    && strpos($transferPreview2d5, "'warnings' => \$state['warnings']") !== false
+    && strpos($transferPreview2d5, "'plan' => \$state['plan']") !== false
+    && strpos($transferPreview2d5, "'can_transfer' => \$state['blockers'] === []") !== false
+    && strpos($transferPreview2d5, 'intval(') === false
+    && strpos($transferPreview2d5, 'beginTransaction') === false
+    && strpos($transferPreview2d5, 'mini_idempotency') === false
+    && strpos($transferPreview2d5, 'DataUser(') === false
+    && strpos($transferPreview2d5, 'createUser(') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

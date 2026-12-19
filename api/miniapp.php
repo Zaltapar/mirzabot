@@ -38,6 +38,8 @@ if ($method == "GET") {
         'status' => isset($_GET['status']) && is_string($_GET['status']) ? $_GET['status'] : '',
         'order_id' => isset($_GET['order_id']) && is_scalar($_GET['order_id']) ? (string) $_GET['order_id'] : '',
         'target_user_id' => isset($_GET['target_user_id']) && is_numeric($_GET['target_user_id']) ? (int) $_GET['target_user_id'] : 0,
+        'from_user_id' => isset($_GET['from_user_id']) && is_string($_GET['from_user_id']) ? $_GET['from_user_id'] : '',
+        'to_user_id' => isset($_GET['to_user_id']) && is_string($_GET['to_user_id']) ? $_GET['to_user_id'] : '',
         'id_invoice' => isset($_GET['id_invoice']) && is_scalar($_GET['id_invoice']) ? (string) $_GET['id_invoice'] : '',
         'receipt_id' => isset($_GET['receipt_id']) && is_scalar($_GET['receipt_id']) ? (string) $_GET['receipt_id'] : '',
         'id_admin' => isset($_GET['id_admin']) && is_numeric($_GET['id_admin']) ? (int) $_GET['id_admin'] : 0,
@@ -16015,6 +16017,318 @@ function mini_admin_manual_order_create(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * Phase 2D5 account transfer: frozen literal allow-list of the user-owned
+ * reference tables moved by the merge. Only these table/column pairs are ever
+ * used as SQL identifiers; every request value is a bound parameter.
+ */
+function mini_admin_transfer_refs(): array
+{
+    return [
+        'payment_report' => ['Payment_report', 'id_user'],
+        'invoice' => ['invoice', 'id_user'],
+        'support_message' => ['support_message', 'iduser'],
+        'service_other' => ['service_other', 'id_user'],
+        'giftcode_consumed' => ['Giftcodeconsumed', 'id_user'],
+        'cancel_service' => ['cancel_service', 'id_user'],
+        'import_request' => ['import_request', 'id_user'],
+        'wheel_list' => ['wheel_list', 'id_user'],
+        'balance_log' => ['BalanceLog', 'id_user'],
+    ];
+}
+
+function mini_admin_transfer_special_refs(): array
+{
+    return [
+        'botsaz' => ['botsaz', 'id_user'],
+        'message_rule_sent' => ['message_rule_sent', 'id_user'],
+        'user_action_stats' => ['user_action_stats', 'id_user'],
+        'reagent_report' => ['reagent_report', 'user_id'],
+    ];
+}
+
+function mini_admin_transfer_count(PDO $pdo, string $key, string $userId): int
+{
+    $refs = mini_admin_transfer_refs() + mini_admin_transfer_special_refs();
+    if (!isset($refs[$key])) {
+        return 0;
+    }
+    [$table, $column] = $refs[$key];
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM `{$table}` WHERE `{$column}` = :user_id");
+    $stmt->bindValue(':user_id', $userId, PDO::PARAM_STR);
+    $stmt->execute();
+    return (int) $stmt->fetchColumn();
+}
+
+function mini_admin_transfer_move(PDO $pdo, string $key, string $fromId, string $toId): int
+{
+    $refs = mini_admin_transfer_refs();
+    if (!isset($refs[$key])) {
+        return 0;
+    }
+    [$table, $column] = $refs[$key];
+    $stmt = $pdo->prepare("UPDATE `{$table}` SET `{$column}` = :to_id WHERE `{$column}` = :from_id");
+    $stmt->bindValue(':to_id', $toId, PDO::PARAM_STR);
+    $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+    $stmt->execute();
+    return $stmt->rowCount();
+}
+
+function mini_admin_transfer_account_dto(PDO $pdo, array $row): array
+{
+    $userId = (string) ($row['id'] ?? '');
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM invoice WHERE id_user = :id');
+    $stmt->bindValue(':id', $userId, PDO::PARAM_STR);
+    $stmt->execute();
+    $invoices = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE id_user = :id AND Status = 'active'");
+    $stmt->bindValue(':id', $userId, PDO::PARAM_STR);
+    $stmt->execute();
+    $activeInvoices = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare('SELECT DISTINCT Service_location FROM invoice WHERE id_user = :id AND Service_location IS NOT NULL ORDER BY Service_location LIMIT 50');
+    $stmt->bindValue(':id', $userId, PDO::PARAM_STR);
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $panel) {
+        $panels[] = (string) $panel;
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM botsaz WHERE id_user = :id');
+    $stmt->bindValue(':id', $userId, PDO::PARAM_STR);
+    $stmt->execute();
+    $botsaz = (int) $stmt->fetchColumn();
+
+    return [
+        'id' => $userId,
+        'username' => (string) ($row['username'] ?? ''),
+        'balance' => (int) ($row['Balance'] ?? 0),
+        'agent' => (string) ($row['agent'] ?? ''),
+        'user_status' => (string) ($row['User_Status'] ?? ''),
+        'register' => (int) ($row['register'] ?? 0),
+        'affiliatescount' => (int) ($row['affiliatescount'] ?? 0),
+        'invoices' => $invoices,
+        'active_invoices' => $activeInvoices,
+        'panels' => $panels,
+        'botsaz' => $botsaz > 0,
+    ];
+}
+
+function mini_admin_transfer_plan_hash(array $fromRow, array $toRow, array $counts): string
+{
+    $pick = static function (array $row): array {
+        return [
+            (string) ($row['id'] ?? ''),
+            (int) ($row['Balance'] ?? 0),
+            (string) ($row['agent'] ?? ''),
+            (int) ($row['affiliatescount'] ?? 0),
+            (string) ($row['checkstatus'] ?? ''),
+            (string) ($row['pricediscount'] ?? ''),
+            (string) ($row['maxbuyagent'] ?? ''),
+            (string) ($row['User_Status'] ?? ''),
+        ];
+    };
+    return hash('sha256', json_encode([
+        'v' => '2d5-v1',
+        'from' => $pick($fromRow),
+        'to' => $pick($toRow),
+        'counts' => $counts,
+    ]));
+}
+
+function mini_admin_transfer_blockers(PDO $pdo, array $fromRow, array $toRow, array $counts): array
+{
+    $fromId = (string) ($fromRow['id'] ?? '');
+    $toId = (string) ($toRow['id'] ?? '');
+    $blockers = [];
+
+    if ($fromId === $toId) {
+        $blockers[] = 'same_user';
+    }
+    if (!in_array((string) ($fromRow['agent'] ?? ''), ['f', ''], true)) {
+        $blockers[] = 'source_agent';
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM user WHERE affiliates = :from_id');
+    $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+    $stmt->execute();
+    $referralChildren = (int) $stmt->fetchColumn();
+    if ((int) ($fromRow['affiliatescount'] ?? 0) > 0 || $referralChildren > 0) {
+        $blockers[] = 'source_referrals';
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM admin WHERE id_admin IN (:from_id, :to_id)');
+    $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+    $stmt->bindValue(':to_id', $toId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() > 0) {
+        $blockers[] = 'admin_account';
+    }
+
+    if (!in_array((string) ($fromRow['checkstatus'] ?? ''), ['0', ''], true)) {
+        $blockers[] = 'source_busy';
+    }
+    if (!in_array((string) ($toRow['checkstatus'] ?? ''), ['0', ''], true)) {
+        $blockers[] = 'target_busy';
+    }
+    if ((int) ($counts['botsaz']['from'] ?? 0) > 0 && (int) ($counts['botsaz']['to'] ?? 0) > 0) {
+        $blockers[] = 'botsaz_conflict';
+    }
+    if ((int) ($counts['reagent_report']['from'] ?? 0) > 0 && (int) ($counts['reagent_report']['to'] ?? 0) > 0) {
+        $blockers[] = 'reagent_conflict';
+    }
+    if (strlen($toId) > 100) {
+        $blockers[] = 'target_id_too_long';
+    }
+    if (strlen($toId) > 19 || (strlen($toId) === 19 && strcmp($toId, '9223372036854775807') > 0)) {
+        $blockers[] = 'target_id_exceeds_bigint';
+    }
+    $balanceSum = (int) ($fromRow['Balance'] ?? 0) + (int) ($toRow['Balance'] ?? 0);
+    if ($balanceSum < -2147483648 || $balanceSum > 2147483647) {
+        $blockers[] = 'balance_overflow';
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM Requestagent WHERE id = :from_id');
+    $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+    $stmt->execute();
+    $requestAgent = (int) $stmt->fetchColumn();
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM agent_login_codes WHERE user_id = :from_id');
+    $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+    $stmt->execute();
+    $loginCodes = (int) $stmt->fetchColumn();
+    if ($requestAgent > 0 || $loginCodes > 0) {
+        $blockers[] = 'source_reserved';
+    }
+
+    return $blockers;
+}
+
+function mini_admin_transfer_warnings(PDO $pdo, array $fromRow, array $toRow, array $counts): array
+{
+    $fromId = (string) ($fromRow['id'] ?? '');
+    $toId = (string) ($toRow['id'] ?? '');
+    $warnings = [];
+
+    if ((int) ($fromRow['Balance'] ?? 0) !== 0) {
+        $warnings[] = 'source_balance_nonzero';
+    }
+    if ((string) ($fromRow['User_Status'] ?? '') === 'block') {
+        $warnings[] = 'source_blocked';
+    }
+    if ((string) ($toRow['User_Status'] ?? '') === 'block') {
+        $warnings[] = 'target_blocked';
+    }
+    if ((string) ($fromRow['pricediscount'] ?? '') !== (string) ($toRow['pricediscount'] ?? '')
+        || (string) ($fromRow['maxbuyagent'] ?? '') !== (string) ($toRow['maxbuyagent'] ?? '')) {
+        $warnings[] = 'profile_discarded';
+    }
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM invoice a JOIN invoice b ON a.Service_location = b.Service_location AND a.username = b.username WHERE a.id_user = :from_id AND b.id_user = :to_id');
+    $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
+    $stmt->bindValue(':to_id', $toId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() > 0) {
+        $warnings[] = 'shared_panel_username';
+    }
+    if ((int) ($counts['botsaz']['from'] ?? 0) > 0 && (int) ($counts['botsaz']['to'] ?? 0) === 0) {
+        $warnings[] = 'botsaz_moved';
+    }
+
+    return $warnings;
+}
+
+function mini_admin_transfer_state(PDO $pdo, string $fromId, string $toId): ?array
+{
+    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, User_Status, register, affiliatescount, checkstatus, pricediscount, maxbuyagent FROM user WHERE id = :id LIMIT 1');
+    $stmt->bindValue(':id', $fromId, PDO::PARAM_STR);
+    $stmt->execute();
+    $fromRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($fromRow)) {
+        return null;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, User_Status, register, affiliatescount, checkstatus, pricediscount, maxbuyagent FROM user WHERE id = :id LIMIT 1');
+    $stmt->bindValue(':id', $toId, PDO::PARAM_STR);
+    $stmt->execute();
+    $toRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($toRow)) {
+        return null;
+    }
+
+    $counts = [];
+    foreach (array_keys(mini_admin_transfer_refs() + mini_admin_transfer_special_refs()) as $key) {
+        $counts[$key] = [
+            'from' => mini_admin_transfer_count($pdo, (string) $key, $fromId),
+            'to' => mini_admin_transfer_count($pdo, (string) $key, $toId),
+        ];
+    }
+    $blockers = mini_admin_transfer_blockers($pdo, $fromRow, $toRow, $counts);
+    $warnings = mini_admin_transfer_warnings($pdo, $fromRow, $toRow, $counts);
+
+    return [
+        'from_row' => $fromRow,
+        'to_row' => $toRow,
+        'from' => mini_admin_transfer_account_dto($pdo, $fromRow),
+        'to' => mini_admin_transfer_account_dto($pdo, $toRow),
+        'counts' => $counts,
+        'blockers' => $blockers,
+        'warnings' => $warnings,
+        'plan' => mini_admin_transfer_plan_hash($fromRow, $toRow, $counts),
+    ];
+}
+
+function mini_admin_user_transfer_preview(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $fromId = trim(mini_scalar_str($data, 'from_user_id'));
+    $toId = trim(mini_scalar_str($data, 'to_user_id'));
+    if (!preg_match('/^[1-9]\d{0,99}$/', $fromId) || !preg_match('/^[1-9]\d{0,99}$/', $toId)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $state = mini_admin_transfer_state($pdo, $fromId, $toId);
+    if ($state === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'from' => $state['from'],
+            'to' => $state['to'],
+            'counts' => $state['counts'],
+            'blockers' => $state['blockers'],
+            'warnings' => $state['warnings'],
+            'plan' => $state['plan'],
+            'can_transfer' => $state['blockers'] === [],
+        ],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -16175,6 +16489,7 @@ match ($action) {
     'admin_manual_config_update' => mini_admin_manual_config_update($data, $method),
     'admin_manual_order_meta' => mini_admin_manual_order_meta($data, $method),
     'admin_manual_order_create' => mini_admin_manual_order_create($data, $method),
+    'admin_user_transfer_preview' => mini_admin_user_transfer_preview($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
