@@ -6695,6 +6695,7 @@ check('2D5 transfer write: digits-only ids, typed source confirm, 64-hex plan to
     && strpos($transferWrite2d5, "preg_match('/^[1-9]\\d{0,99}$/', \$toId)") !== false
     && strpos($transferWrite2d5, '$confirmId !== $fromId') !== false
     && strpos($transferWrite2d5, "preg_match('/^[a-f0-9]{64}$/', \$expectedPlan)") !== false
+    && strpos($transferWrite2d5, "mini_scalar_str(\$data, 'expected_plan')") !== false
     && strpos($transferWrite2d5, "if (\$state === null)") !== false
     && strpos($transferWrite2d5, "'transfer_blocked'") !== false
     && strpos($transferWrite2d5, "'state_changed'") !== false);
@@ -6736,6 +6737,17 @@ check('2D5 transfer write: conserved balance, logged merge, source deleted last,
     && substr_count($transferWrite2d5, 'commit()') === 1
     && strpos($transferWrite2d5, "clearSelectCache('user')") !== false
     && strpos($transferWrite2d5, "clearSelectCache('user')") > strpos($transferWrite2d5, 'commit()'));
+check('2D5 transfer write: moved record over the 13 frozen keys with per-table sources',
+    $transferWrite2d5 !== ''
+    && strpos($transferWrite2d5, '$moved = array_fill_keys(array_keys(mini_admin_transfer_refs() + mini_admin_transfer_special_refs()), 0);') !== false
+    && strpos($transferWrite2d5, '$moved[$refKey] = mini_admin_transfer_move($pdo, (string) $refKey, $fromId, $toId);') !== false
+    && strpos($transferWrite2d5, "\$moved['botsaz'] = \$stmt->rowCount();") !== false
+    && strpos($transferWrite2d5, "\$moved['message_rule_sent'] = \$stmt->rowCount();") !== false
+    && strpos($transferWrite2d5, "\$moved['user_action_stats'] = \$stmt->rowCount();") !== false
+    && strpos($transferWrite2d5, "\$moved['reagent_report'] = \$stmt->rowCount();") !== false
+    && strpos($transferWrite2d5, "'moved' => \$moved") !== false
+    && strpos($transferWrite2d5, "'moved_rows' => array_sum(\$moved)") !== false
+    && strpos($transferWrite2d5, 'mini_admin_transfer_move(') < strpos($transferWrite2d5, 'log_balance_change('));
 check('2D5 transfer write: no panel call, no notification, no balance helper, no update()',
     $transferWrite2d5 !== ''
     && strpos($transferWrite2d5, 'DataUser(') === false && strpos($transferWrite2d5, 'createUser(') === false && strpos($transferWrite2d5, 'RemoveUser(') === false

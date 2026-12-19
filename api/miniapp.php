@@ -16374,7 +16374,7 @@ function mini_admin_user_transfer(array $data, string $method): void
     $fromId = trim(mini_scalar_str($data, 'from_user_id'));
     $toId = trim(mini_scalar_str($data, 'to_user_id'));
     $confirmId = trim(mini_scalar_str($data, 'confirm_user_id'));
-    $expectedPlan = trim(mini_scalar_str($data, 'plan'));
+    $expectedPlan = trim(mini_scalar_str($data, 'expected_plan'));
     if (!preg_match('/^[1-9]\d{0,99}$/', $fromId)
         || !preg_match('/^[1-9]\d{0,99}$/', $toId)
         || $confirmId !== $fromId
@@ -16439,10 +16439,13 @@ function mini_admin_user_transfer(array $data, string $method): void
         $balanceMoved = (int) ($locked['from_row']['Balance'] ?? 0);
         $toBefore = (int) ($locked['to_row']['Balance'] ?? 0);
         $balanceAfter = $toBefore + $balanceMoved;
-        $moved = 0;
+        // Per-table Moved record: every frozen key starts at zero and is set
+        // from the actual operation result; balance_log is filled by the
+        // generic move above, so the new merge entry is never counted.
+        $moved = array_fill_keys(array_keys(mini_admin_transfer_refs() + mini_admin_transfer_special_refs()), 0);
 
         foreach (array_keys(mini_admin_transfer_refs()) as $refKey) {
-            $moved += mini_admin_transfer_move($pdo, (string) $refKey, $fromId, $toId);
+            $moved[$refKey] = mini_admin_transfer_move($pdo, (string) $refKey, $fromId, $toId);
         }
 
         // botsaz holds one panel identity per user; the botsaz_conflict blocker
@@ -16451,7 +16454,7 @@ function mini_admin_user_transfer(array $data, string $method): void
         $stmt->bindValue(':to_id', $toId, PDO::PARAM_STR);
         $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
         $stmt->execute();
-        $moved += $stmt->rowCount();
+        $moved['botsaz'] = $stmt->rowCount();
 
         // message_rule_sent is keyed by (rule_id, id_user): insert-ignore keeps
         // an existing target row, then the remaining source rows are dropped.
@@ -16463,7 +16466,7 @@ function mini_admin_user_transfer(array $data, string $method): void
         $stmt = $pdo->prepare('DELETE FROM message_rule_sent WHERE id_user = :from_id');
         $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
         $stmt->execute();
-        $moved += $stmt->rowCount();
+        $moved['message_rule_sent'] = $stmt->rowCount();
 
         // user_action_stats is keyed by (id_user, kind, value): merge counters
         // and keep the target's non-empty label and non-null last_used.
@@ -16475,7 +16478,7 @@ function mini_admin_user_transfer(array $data, string $method): void
         $stmt = $pdo->prepare('DELETE FROM user_action_stats WHERE id_user = :from_id');
         $stmt->bindValue(':from_id', $fromId, PDO::PARAM_STR);
         $stmt->execute();
-        $moved += $stmt->rowCount();
+        $moved['user_action_stats'] = $stmt->rowCount();
 
         // reagent_report.user_id is BIGINT: bind an int inside the signed
         // 64-bit range so MySQL never compares through a lossy double. An id
@@ -16485,7 +16488,7 @@ function mini_admin_user_transfer(array $data, string $method): void
             $stmt->bindValue(':to_id', (int) $toId, PDO::PARAM_INT);
             $stmt->bindValue(':from_id', (int) $fromId, PDO::PARAM_INT);
             $stmt->execute();
-            $moved += $stmt->rowCount();
+            $moved['reagent_report'] = $stmt->rowCount();
         }
 
         $stmt = $pdo->prepare('UPDATE user SET Balance = :balance WHERE id = :to_id');
@@ -16523,7 +16526,7 @@ function mini_admin_user_transfer(array $data, string $method): void
     }
 
     clearSelectCache('user');
-    logApiRequest($headers, ['from_user_id' => $fromId, 'to_user_id' => $toId, 'balance_moved' => $balanceMoved, 'moved_rows' => $moved, 'actor_id' => $actorId], 'admin_user_transfer');
+    logApiRequest($headers, ['from_user_id' => $fromId, 'to_user_id' => $toId, 'balance_moved' => $balanceMoved, 'moved_rows' => array_sum($moved), 'actor_id' => $actorId], 'admin_user_transfer');
     mini_idempotency_store($pdo, $actorId, 'admin_user_transfer', $idemKey, $responseJson);
     echo $responseJson;
 }
