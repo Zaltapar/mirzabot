@@ -318,6 +318,8 @@ const state = {
   manualConfigAdds: [],
   manualConfigUpdates: [],
   manualConfigAddFailOnce: true,
+  manualOrders: [],
+  manualOrderFailOnce: true,
   removeRequests: [
     { id_invoice: '1111aaaa1111aaaa1111aaaa1111aaaa', username: 'reqrefund', id_user: '7001', description: 'please remove my service', status: 'waiting', time: null },
     { id_invoice: '2222bbbb2222bbbb2222bbbb2222bbbb', username: 'reqreject', id_user: '7002', description: 'cancel please', status: 'waiting', time: null },
@@ -396,6 +398,7 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_config_add',
   'admin_manual_config_delete',
   'admin_manual_config_update',
+  'admin_manual_order_create',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -864,6 +867,51 @@ function handleAction(action, params) {
       if (row.username || row.status === 'selled') return { __httpStatus: 409, body: { status: false, msg: 'conflict', obj: [] } }
       state.manualConfigUpdates.push({ config_id: configId, content: String(params.content), idempotency_key: params.idempotency_key })
       return ok({ updated: true })
+    }
+
+    // --- admin manual order -------------------------------------------------
+    case 'admin_manual_order_meta': {
+      const targetUserId = String(params.target_user_id ?? '')
+      const user = targetUserId ? state.users.find((row) => row.id === targetUserId) : null
+      if (targetUserId && !user) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const panelName = String(params.panel_name ?? '')
+      const panels = state.panels.map((panel) => ({ ...panel, type: panel.type ?? 'marzban' }))
+      const products = panelName
+        ? state.products
+            .filter((product) => product.location === panelName || product.location === '/all')
+            .map(({ id, code, name, price, volume, service_time }) => ({ id, code, name, price, volume, service_time }))
+        : []
+      const product = products.find((row) => row.id === (Number(params.product_id) || 0))
+      const price = user && product ? product.price : null
+      return ok({
+        user: user ? { id: user.id, username: user.username, balance: user.balance } : null,
+        panels,
+        panel_name: panelName,
+        products,
+        price,
+        can_pay: price === null ? null : user.balance >= price,
+      })
+    }
+    case 'admin_manual_order_create': {
+      const user = state.users.find((row) => row.id === String(params.target_user_id))
+      if (!user) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const panel = state.panels.find((row) => row.name === String(params.panel_name))
+      if (!panel) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      const product = state.products.find((row) => row.id === Number(params.product_id))
+      if (!product) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      if (Number(params.expected_price) !== product.price) return { __httpStatus: 409, body: { status: false, msg: 'price_changed', obj: [] } }
+      const username = String(params.username ?? '')
+      if (username === 'dupsvc') return { __httpStatus: 409, body: { status: false, msg: 'username_exists', obj: [] } }
+      if (state.manualOrderFailOnce) {
+        state.manualOrderFailOnce = false
+        return { __httpStatus: 500, body: { status: false, msg: 'error', obj: [] } }
+      }
+      const mode = String(params.mode)
+      if (mode === 'pay' && user.balance < product.price) return { __httpStatus: 422, body: { status: false, msg: 'insufficient_balance', obj: [] } }
+      const charged = mode === 'pay' ? product.price : 0
+      user.balance -= charged
+      state.manualOrders.push({ username, target_user_id: user.id, panel_name: panel.name, product_id: product.id, mode, expected_price: Number(params.expected_price), charged, idempotency_key: params.idempotency_key })
+      return ok({ username, mode, price: product.price, charged, balance_after: user.balance })
     }
 
     // --- admin catalog products ---------------------------------------------
@@ -5343,6 +5391,70 @@ async function run() {
       assert.deepEqual(Object.keys(deletePayload).sort(), ['config_id', 'idempotency_key'])
       await alphaRow.waitFor({ state: 'detached' })
       await snap(en, 'task-8-admin-manual-configs')
+    })
+
+    // ------------------------------------------------------------------
+    // Manual order (Phase 2D4c): one POST with a failed same-key retry,
+    // free mode, and the duplicate-identity error.
+    // ------------------------------------------------------------------
+    await step('manual order creates with a same-key retry, free mode and duplicate guard', async () => {
+      // Earlier smoke flows mutate the shared fixtures this flow asserts on
+      // (the catalog group-price step raises product 101 to 138000 and user
+      // operations credit 7001), so re-pin the preconditions from the plan
+      // (GF-06: user 7001 balance 125000, product 101 price 120000) and
+      // restore them afterwards.
+      const orderUser = state.users.find((user) => user.id === '7001')
+      const orderProduct = state.products.find((product) => product.id === 101)
+      const savedBalance = orderUser.balance
+      const savedPrice = orderProduct.price
+      orderUser.balance = 125000
+      orderProduct.price = 120000
+      try {
+        await openAdminTab('Orders')
+        const manualOrder = en.locator('[data-testid="admin-manual-order"]')
+        await manualOrder.waitFor()
+        await manualOrder.locator('[data-testid="admin-manual-order-user"]').fill('7001')
+        await manualOrder.locator('[data-testid="admin-manual-order-panel"]').selectOption('panel-a')
+        await manualOrder.locator('[data-testid="admin-manual-order-product"]').selectOption('101')
+        await manualOrder.locator('[data-testid="admin-manual-order-username"]').fill('newsvc1')
+        await manualOrder.locator('[data-testid="admin-manual-order-create"]').click()
+        await waitDialogs(en, 1)
+        await en.getByRole('button', { name: 'Create order', exact: true }).click()
+        await en.getByText('Server error. Please try again.', { exact: true }).first().waitFor()
+        await waitDialogs(en, 1)
+        await en.getByRole('button', { name: 'Create order', exact: true }).click()
+        await en.getByText('Order created', { exact: true }).first().waitFor()
+        await waitDialogs(en, 0)
+        const orderCalls = state.requests.filter((request) => request.action === 'admin_manual_order_create' && request.method === 'POST')
+        assert.equal(orderCalls.length, 2, 'expected exactly one failed and one retried create')
+        assert.equal(payloadOf(orderCalls[1]).idempotency_key, payloadOf(orderCalls[0]).idempotency_key, 'manual order retry must reuse the same key')
+        assert.deepEqual(Object.keys(payloadOf(orderCalls[1])).sort(), ['expected_price', 'idempotency_key', 'mode', 'note', 'panel_name', 'product_id', 'target_user_id', 'username'])
+        assert.equal(state.manualOrders.at(-1).charged, 120000)
+
+        await manualOrder.locator('[data-testid="admin-manual-order-mode-free"]').click()
+        await manualOrder.locator('[data-testid="admin-manual-order-username"]').fill('newsvc2')
+        await manualOrder.locator('[data-testid="admin-manual-order-create"]').click()
+        await waitDialogs(en, 1)
+        await en.getByRole('button', { name: 'Create order', exact: true }).click()
+        const freeCall = await waitForPost('admin_manual_order_create', { username: 'newsvc2' })
+        await waitDialogs(en, 0)
+        assert.equal(payloadOf(freeCall).mode, 'free')
+        assert.notEqual(payloadOf(freeCall).idempotency_key, payloadOf(orderCalls[0]).idempotency_key, 'a new order must mint a new key')
+        assert.equal(state.manualOrders.at(-1).charged, 0)
+
+        await manualOrder.locator('[data-testid="admin-manual-order-username"]').fill('dupsvc')
+        await manualOrder.locator('[data-testid="admin-manual-order-create"]').click()
+        await waitDialogs(en, 1)
+        await en.getByRole('button', { name: 'Create order', exact: true }).click()
+        await en.getByText('This service username already exists.', { exact: true }).first().waitFor()
+        await waitDialogs(en, 1)
+        await topDialog(en).getByRole('button', { name: 'Cancel', exact: true }).click()
+        await waitDialogs(en, 0)
+        await snap(en, 'task-6-admin-manual-order')
+      } finally {
+        orderUser.balance = savedBalance
+        orderProduct.price = savedPrice
+      }
     })
 
     await enContext.close()
