@@ -3810,8 +3810,9 @@ $t20Phase2d4cFrontendReads = ['admin_manual_order_meta'];
 $t20Phase2d4cFrontendMutations = ['admin_manual_order_create'];
 $t20Phase2d5FrontendReads = ['admin_user_transfer_preview'];
 $t20Phase2d5FrontendMutations = ['admin_user_transfer'];
+$t20Phase2e1FrontendReads = ['admin_panels_list'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations, $t20Phase2d4bFrontendMutations, $t20Phase2d4cFrontendMutations, $t20Phase2d5FrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads, $t20Phase2e1FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3848,6 +3849,8 @@ check('Task20 frontend parity: queries.ts Phase 2D4c literals match allow-list e
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4cAdmin))) === $t20Sorted($t20Phase2d4cFrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D5 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d5Admin))) === $t20Sorted($t20Phase2d5FrontendReads));
+check('Task20 frontend parity: queries.ts Phase 2E1 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2e1Admin))) === $t20Sorted($t20Phase2e1FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 2D5 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d5Admin))) === $t20Sorted($t20Phase2d5FrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D4c literals match allow-list exactly',
@@ -6981,6 +6984,20 @@ check('2E1 method set: no panel driver, Telegram call or credential literal',
     && strpos($methodSet2e1, 'password_panel') === false
     && strpos($methodSet2e1, 'secret_code') === false
     && strpos($methodSet2e1, 'bot_token') === false);
+
+// --- Phase 2E1 Task 3: panel types and list hook ---
+$types2e1 = src($root . '/app-src/src/lib/types.ts');
+$queries2e1 = src($root . '/app-src/src/lib/queries.ts');
+check('2E1 types: panel summary and panels data allow-lists',
+    strpos($types2e1, 'export interface AdminPanelSummary { name: string; code: string; type: string; agent: string; status: string; method_username: string; namecustom: string }') !== false
+    && strpos($types2e1, 'export interface AdminPanelsData { items: AdminPanelSummary[]; methods: string[]; namecustom_methods: string[] }') !== false);
+check('2E1 queries: panels key and hook use the GET action',
+    strpos($queries2e1, "adminPanels: () => ['admin', 'panels'] as const") !== false
+    && strpos($queries2e1, 'export function useAdminPanels(enabled: boolean)') !== false
+    && strpos($queries2e1, 'action<AdminPanelsData>(') !== false
+    && strpos($queries2e1, "'admin_panels_list',") !== false
+    && strpos($queries2e1, "{ method: 'GET' }") !== false
+    && strpos($queries2e1, 'crypto.randomUUID') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
