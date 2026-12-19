@@ -4912,7 +4912,7 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2, 'all 92 authed actions') !== false && strpos($browserSrc2, 'all 99 actions') !== false);
+check('2A browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2, 'all 96 authed actions') !== false && strpos($browserSrc2, 'all 103 actions') !== false);
 
 // --- Phase 2B: settings & content ---
 $settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
@@ -5346,7 +5346,7 @@ $authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
 foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
     check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
 }
-check('2B browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2b, 'all 92 authed actions') !== false && strpos($browserSrc2b, 'all 99 actions') !== false);
+check('2B browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2b, 'all 96 authed actions') !== false && strpos($browserSrc2b, 'all 103 actions') !== false);
 
 // --- Auto-renew technical retry: manual clear paths + DTO allow-list pins ---
 $techRenewStatusPos = strpos($renewSrc, 'update("invoice", "Status", "active", "id_invoice", $invoice[\'id_invoice\']);');
@@ -5574,7 +5574,7 @@ $authedLine2c = between($browserSrc2c, '$authedActions = [', '];');
 foreach (['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'] as $phase2cReadAction) {
     check("2C browser authed: {$phase2cReadAction}", strpos($authedLine2c, "'{$phase2cReadAction}'") !== false);
 }
-check('2C browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2c, 'all 92 authed actions') !== false && strpos($browserSrc2c, 'all 99 actions') !== false);
+check('2C browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2c, 'all 96 authed actions') !== false && strpos($browserSrc2c, 'all 103 actions') !== false);
 
 // --- Phase 2C2: card settings and visibility ---
 $cardItem2c2 = fnSlice($miniapp, 'mini_admin_card_item');
@@ -5745,7 +5745,7 @@ check('2C2 sweep: user.cardpayment column exists with default 1', strpos($phase2
 $browserSrc2c2 = src($root . '/tests/browser_mode_regression.php');
 $authedLine2c2 = between($browserSrc2c2, '$authedActions = [', '];');
 check('2C2 browser authed: admin_card_settings_get', strpos($authedLine2c2, "'admin_card_settings_get'") !== false);
-check('2C2 browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2c2, 'all 92 authed actions') !== false && strpos($browserSrc2c2, 'all 99 actions') !== false);
+check('2C2 browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2c2, 'all 96 authed actions') !== false && strpos($browserSrc2c2, 'all 103 actions') !== false);
 
 // --- Phase 2C3 Task 1: global test-account limits ---
 $testLimitsDto2c3 = fnSlice($miniapp, 'mini_admin_test_limits_dto');
@@ -5939,7 +5939,7 @@ $authedLine2c3 = between($browserSrc2c3, '$authedActions = [', '];');
 foreach (['admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get'] as $phase2c3BrowserGet) {
     check("2C3 browser authed: {$phase2c3BrowserGet}", strpos($authedLine2c3, "'{$phase2c3BrowserGet}'") !== false);
 }
-check('2C3 browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2c3, 'all 92 authed actions') !== false && strpos($browserSrc2c3, 'all 99 actions') !== false);
+check('2C3 browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2c3, 'all 96 authed actions') !== false && strpos($browserSrc2c3, 'all 103 actions') !== false);
 
 // --- Phase 2D1 Task 1: smart-rule read surface ---
 $smartRuleSummary2d1 = fnSlice($miniapp, 'mini_admin_smart_rule_summary');
@@ -6090,7 +6090,7 @@ $authedLine2d1 = between($browserSrc2d1, '$authedActions = [', '];');
 foreach (['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_departments_list'] as $phase2d1BrowserGet) {
     check("2D1 browser authed: {$phase2d1BrowserGet}", strpos($authedLine2d1, "'{$phase2d1BrowserGet}'") !== false);
 }
-check('2D1 browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2d1, 'all 92 authed actions') !== false && strpos($browserSrc2d1, 'all 99 actions') !== false);
+check('2D1 browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2d1, 'all 96 authed actions') !== false && strpos($browserSrc2d1, 'all 103 actions') !== false);
 
 // --- Phase 2D2 Task 1: broadcast meta + status ---
 $broadcastPaths2d2 = fnSlice($miniapp, 'mini_admin_broadcast_paths');
@@ -6212,7 +6212,7 @@ $authedLine2d2 = between($browserSrc2d2, '$authedActions = [', '];');
 foreach (['admin_broadcast_meta', 'admin_broadcast_status'] as $phase2d2BrowserGet) {
     check("2D2 browser authed: {$phase2d2BrowserGet}", strpos($authedLine2d2, "'{$phase2d2BrowserGet}'") !== false);
 }
-check('2D2 browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2d2, 'all 92 authed actions') !== false && strpos($browserSrc2d2, 'all 99 actions') !== false);
+check('2D2 browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2d2, 'all 96 authed actions') !== false && strpos($browserSrc2d2, 'all 103 actions') !== false);
 
 // --- Phase 2D3 Task 1: user channel exemption ---
 $channelExempt2d3 = fnSlice($miniapp, 'mini_admin_user_channel_exempt');
@@ -6327,7 +6327,7 @@ $authedLine2d3 = between($browserSrc2d3, '$authedActions = [', '];');
 foreach (['admin_user_channel_exempt', 'admin_users_mass_balance_meta', 'admin_users_mass_balance', 'admin_receipt_delete'] as $phase2d3BrowserAction) {
     check("2D3 browser authed: {$phase2d3BrowserAction}", strpos($authedLine2d3, "'{$phase2d3BrowserAction}'") !== false);
 }
-check('2D3 browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2d3, 'all 92 authed actions') !== false && strpos($browserSrc2d3, 'all 99 actions') !== false);
+check('2D3 browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2d3, 'all 96 authed actions') !== false && strpos($browserSrc2d3, 'all 103 actions') !== false);
 
 // --- Phase 2D4 Task 1: import requests read surface ---
 $importRequests2d4 = fnSlice($miniapp, 'mini_admin_import_requests');
@@ -6401,7 +6401,7 @@ $authedLine2d4 = between($browserSrc2d4, '$authedActions = [', '];');
 foreach (['admin_import_requests', 'admin_import_decide'] as $phase2d4BrowserAction) {
     check("2D4 browser authed: {$phase2d4BrowserAction}", strpos($authedLine2d4, "'{$phase2d4BrowserAction}'") !== false);
 }
-check('2D4 browser count labels refreshed to 92 authed / 99 token-less', strpos($browserSrc2d4, '7 public -> 200, 92 authed -> 403') !== false && strpos($browserSrc2d4, 'all 92 authed actions') !== false && strpos($browserSrc2d4, 'all 99 token-less -> 403') !== false && strpos($browserSrc2d4, 'all 99 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4) === 92);
+check('2D4 browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2d4, '7 public -> 200, 96 authed -> 403') !== false && strpos($browserSrc2d4, 'all 96 authed actions') !== false && strpos($browserSrc2d4, 'all 103 token-less -> 403') !== false && strpos($browserSrc2d4, 'all 103 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4) === 96);
 
 // --- Phase 2D4b Task 1: manual configs read surface ---
 $manualConfigsList2d4b = fnSlice($miniapp, 'mini_admin_manual_configs_list');
@@ -6456,6 +6456,60 @@ if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $manualUi2d4b, $used2d4b)) { 
 $missingKeys2d4b = [];
 foreach ($usedKeys2d4b as $usedKey2d4b) { if (substr_count($i18n2d4b, "'{$usedKey2d4b}'") !== 2) { $missingKeys2d4b[] = $usedKey2d4b; } }
 check('2D4b manual configs i18n: every admin.* key exists in fa and en', $usedKeys2d4b !== [] && $missingKeys2d4b === []);
+
+// --- Phase 2D4b Task 9: cross-cutting regression sweep ---
+$phase2d4bHandlers = [
+    'admin_manual_configs_list' => ['mini_admin_manual_configs_list', 'GET'],
+    'admin_manual_config_add' => ['mini_admin_manual_config_add', 'POST'],
+    'admin_manual_config_delete' => ['mini_admin_manual_config_delete', 'POST'],
+    'admin_manual_config_update' => ['mini_admin_manual_config_update', 'POST'],
+];
+$phase2d4bPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2d4bDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2d4bHandlers as $phase2d4bAction => [$phase2d4bFn, $phase2d4bMethod]) {
+    $phase2d4bSlice = fnSlice($miniapp, $phase2d4bFn);
+    check("2D4b sweep: {$phase2d4bAction} dispatched once", substr_count($phase2d4bDispatch, "'{$phase2d4bAction}' =>") === 1);
+    check("2D4b sweep: {$phase2d4bAction} not public", $phase2d4bPublic !== '' && strpos($phase2d4bPublic, $phase2d4bAction) === false);
+    check("2D4b sweep: {$phase2d4bAction} method-first {$phase2d4bMethod}", $phase2d4bSlice !== '' && strpos($phase2d4bSlice, "if (\$method !== '{$phase2d4bMethod}')") !== false && strpos($phase2d4bSlice, "if (\$method !== '{$phase2d4bMethod}')") < strpos($phase2d4bSlice, 'mini_admin_context()'));
+    check("2D4b sweep: {$phase2d4bAction} 403 not_admin then 402 fresh blocked", $phase2d4bSlice !== '' && strpos($phase2d4bSlice, "'msg' => 'not_admin'") !== false && strpos($phase2d4bSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase2d4bSlice, 'http_response_code(403)') !== false && strpos($phase2d4bSlice, 'http_response_code(402)') !== false && strpos($phase2d4bSlice, 'http_response_code(403)') < strpos($phase2d4bSlice, 'http_response_code(402)'));
+    check("2D4b sweep: {$phase2d4bAction} never reads client-supplied user_id", $phase2d4bSlice !== '' && strpos($phase2d4bSlice, "\$data['user_id']") === false);
+}
+$phase2d4bKeyedHandlers = [
+    'admin_manual_config_add' => 'mini_admin_manual_config_add',
+    'admin_manual_config_delete' => 'mini_admin_manual_config_delete',
+    'admin_manual_config_update' => 'mini_admin_manual_config_update',
+];
+foreach ($phase2d4bKeyedHandlers as $phase2d4bKeyedAction => $phase2d4bKeyedFn) {
+    $phase2d4bKeyedSlice = fnSlice($miniapp, $phase2d4bKeyedFn);
+    $phase2d4bKeyPos = strpos($phase2d4bKeyedSlice, 'idempotency_key_required');
+    $phase2d4bClaimPos = strpos($phase2d4bKeyedSlice, 'mini_idempotency_claim');
+    check("2D4b sweep: {$phase2d4bKeyedAction} keyed 422-before-claim, single store, store-before-echo", $phase2d4bKeyedSlice !== '' && strpos($phase2d4bKeyedSlice, 'mini_idempotency_key($data)') !== false && $phase2d4bKeyPos !== false && $phase2d4bClaimPos !== false && $phase2d4bKeyPos < $phase2d4bClaimPos && strpos($phase2d4bKeyedSlice, 'http_response_code(422)') !== false && strpos($phase2d4bKeyedSlice, 'http_response_code(422)') < $phase2d4bClaimPos && substr_count($phase2d4bKeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2d4bKeyedSlice) && strpos($phase2d4bKeyedSlice, "mini_idempotency_claim(\$pdo, \$actorId, '{$phase2d4bKeyedAction}', \$idemKey)") !== false);
+}
+$phase2d4bLockedWrites = [
+    'mini_admin_manual_config_delete' => 'DELETE FROM manualsell',
+    'mini_admin_manual_config_update' => 'UPDATE manualsell',
+];
+foreach ($phase2d4bLockedWrites as $phase2d4bLockedFn => $phase2d4bWrite) {
+    $phase2d4bLockedSlice = fnSlice($miniapp, $phase2d4bLockedFn);
+    check("2D4b sweep: {$phase2d4bLockedFn} locked sold guard before the write", $phase2d4bLockedSlice !== '' && strpos($phase2d4bLockedSlice, 'FOR UPDATE') !== false && strpos($phase2d4bLockedSlice, "(\$row['username'] ?? '')") !== false && strpos($phase2d4bLockedSlice, "(\$row['username'] ?? '')") < strpos($phase2d4bLockedSlice, $phase2d4bWrite));
+}
+$phase2d4bRegion = between($miniapp, 'function mini_admin_manual_configs_list', 'match ($action)');
+check('2D4b sweep: no legacy update() writer in Phase 2D4b handlers', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, 'update("') === false && strpos($phase2d4bRegion, "update('") === false);
+check('2D4b sweep: no SELECT * in Phase 2D4b handlers', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, 'SELECT *') === false);
+check('2D4b sweep: no generic settings/deposit writers or column discovery', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, 'information_schema') === false && strpos($phase2d4bRegion, 'setShopSettingValue(') === false && strpos($phase2d4bRegion, 'admin_deposit_group_save(') === false);
+check('2D4b sweep: no credential columns referenced in Phase 2D4b handlers', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, 'webhook_secret') === false && strpos($phase2d4bRegion, 'oidc_client_secret') === false && strpos($phase2d4bRegion, 'oidc_client_id') === false && strpos($phase2d4bRegion, 'password_panel') === false && strpos($phase2d4bRegion, 'url_panel') === false && strpos($phase2d4bRegion, 'bot_token') === false && strpos($phase2d4bRegion, 'walletaddress') === false);
+check('2D4b sweep: no direct Telegram send literal in Phase 2D4b handlers', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, 'sendmessage(') === false && strpos($phase2d4bRegion, 'telegram(') === false);
+check('2D4b sweep: no raw $_GET in handlers', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, '$_GET') === false);
+foreach (['mini_admin_manual_config_delete', 'mini_admin_manual_config_update'] as $phase2d4bAuditFn) {
+    $phase2d4bAudit = between(fnSlice($miniapp, $phase2d4bAuditFn), 'logApiRequest(', $phase2d4bAuditFn === 'mini_admin_manual_config_delete' ? 'admin_manual_config_delete' : 'admin_manual_config_update');
+    check("2D4b sweep: {$phase2d4bAuditFn} audit has ids only", $phase2d4bAudit !== '' && strpos($phase2d4bAudit, 'config_id') !== false && strpos($phase2d4bAudit, 'actor_id') !== false && strpos($phase2d4bAudit, 'content') === false);
+}
+$browserSrc2d4b = src($root . '/tests/browser_mode_regression.php');
+$authedLine2d4b = between($browserSrc2d4b, '$authedActions = [', '];');
+foreach (['admin_manual_configs_list', 'admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update'] as $phase2d4bBrowserAction) {
+    check("2D4b browser authed: {$phase2d4bBrowserAction}", strpos($authedLine2d4b, "'{$phase2d4bBrowserAction}'") !== false);
+}
+check('2D4b browser count labels refreshed to 96 authed / 103 token-less', strpos($browserSrc2d4b, '7 public -> 200, 96 authed -> 403') !== false && strpos($browserSrc2d4b, 'all 96 authed actions') !== false && strpos($browserSrc2d4b, 'all 103 token-less -> 403') !== false && strpos($browserSrc2d4b, 'all 103 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4b) === 96);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
