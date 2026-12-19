@@ -16591,6 +16591,96 @@ function mini_admin_panels_list(array $data, string $method): void
     ]);
 }
 
+/**
+ * Set one panel's username generation method and optional namecustom prefix
+ * (admin.php:3046-3078). This is a pure marzban_panel settings write: no
+ * panel driver call, no Telegram call, no transaction and no idempotency key
+ * (the per-admin request lock serializes mutations, and the write converges).
+ */
+function mini_admin_panel_username_method_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    $methodKey = trim(mini_scalar_str($data, 'method_username'));
+    $namecustom = trim(mini_scalar_str($data, 'namecustom'));
+    if ($panelName === '' || strlen($panelName) > 200 || !in_array($methodKey, usernameMethodKeys(), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if ($namecustom !== '' && preg_match('/^\w{3,32}$/', $namecustom) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if ($namecustom === '' && mini_admin_username_needs_namecustom($methodKey)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    if ($namecustom !== '') {
+        $stmt = $pdo->prepare('UPDATE marzban_panel SET MethodUsername = :method, namecustom = :namecustom WHERE name_panel = :panel_name');
+        $stmt->bindValue(':namecustom', $namecustom, PDO::PARAM_STR);
+    } else {
+        $stmt = $pdo->prepare('UPDATE marzban_panel SET MethodUsername = :method WHERE name_panel = :panel_name');
+    }
+    $stmt->bindValue(':method', $methodKey, PDO::PARAM_STR);
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        if ($stmt->fetchColumn() === false) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+    }
+
+    clearSelectCache('marzban_panel');
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, type, agent, status, MethodUsername, namecustom FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['panel_name' => $panelName, 'method_username' => $methodKey, 'namecustom_set' => $namecustom !== '', 'actor_id' => $actorId], 'admin_panel_username_method_set');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_dto($row)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -16754,6 +16844,7 @@ match ($action) {
     'admin_user_transfer_preview' => mini_admin_user_transfer_preview($data, $method),
     'admin_user_transfer' => mini_admin_user_transfer($data, $method),
     'admin_panels_list' => mini_admin_panels_list($data, $method),
+    'admin_panel_username_method_set' => mini_admin_panel_username_method_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

@@ -3608,7 +3608,7 @@ $t20Phase2d4Admin = ['admin_import_requests', 'admin_import_decide'];
 $t20Phase2d4bAdmin = ['admin_manual_configs_list', 'admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update'];
 $t20Phase2d4cAdmin = ['admin_manual_order_meta', 'admin_manual_order_create'];
 $t20Phase2d5Admin = ['admin_user_transfer_preview', 'admin_user_transfer'];
-$t20Phase2e1Admin = ['admin_panels_list'];
+$t20Phase2e1Admin = ['admin_panels_list', 'admin_panel_username_method_set'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin));
@@ -6930,6 +6930,57 @@ check('2E1 panels list: no panel call, no Telegram, no writer',
     && strpos($panelsList2e1, 'sendmessage(') === false
     && strpos($panelsList2e1, 'telegram(') === false
     && strpos($panelsList2e1, 'update(') === false);
+
+// --- Phase 2E1 Task 2: panel username method write ---
+$methodSet2e1 = fnSlice($miniapp, 'mini_admin_panel_username_method_set');
+checkAdminGate($miniapp, 'mini_admin_panel_username_method_set', 'POST');
+check('2E1 method set: registered once in dispatch and never public',
+    substr_count(between($miniapp, 'match ($action) {', '};'), "'admin_panel_username_method_set' => mini_admin_panel_username_method_set(\$data, \$method)") === 1
+    && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_panel_username_method_set') === false);
+check('2E1 method set: panel name decoded, trimmed and bounded to the established 200 cap',
+    $methodSet2e1 !== ''
+    && strpos($methodSet2e1, "trim(htmlspecialchars_decode(mini_scalar_str(\$data, 'panel_name'), ENT_QUOTES))") !== false
+    && strpos($methodSet2e1, 'strlen($panelName) > 200') !== false);
+check('2E1 method set: canonical method key and pattern-checked prefix',
+    $methodSet2e1 !== ''
+    && strpos($methodSet2e1, 'in_array($methodKey, usernameMethodKeys(), true)') !== false
+    && strpos($methodSet2e1, 'mini_admin_username_needs_namecustom($methodKey)') !== false
+    && strpos($methodSet2e1, '^\w{3,32}$') !== false);
+check('2E1 method set: existing panel required (404) before any write',
+    $methodSet2e1 !== ''
+    && strpos($methodSet2e1, 'SELECT name_panel FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1') !== false
+    && strpos($methodSet2e1, "'msg' => 'not_found'") !== false
+    && strpos($methodSet2e1, 'http_response_code(404)') !== false
+    && strpos($methodSet2e1, 'http_response_code(404)') < strpos($methodSet2e1, 'UPDATE marzban_panel SET'));
+check('2E1 method set: two explicit single-row UPDATEs, no generic writer',
+    $methodSet2e1 !== ''
+    && strpos($methodSet2e1, 'UPDATE marzban_panel SET MethodUsername = :method, namecustom = :namecustom WHERE name_panel = :panel_name') !== false
+    && strpos($methodSet2e1, 'UPDATE marzban_panel SET MethodUsername = :method WHERE name_panel = :panel_name') !== false
+    && strpos($methodSet2e1, 'update("') === false
+    && strpos($methodSet2e1, "update('") === false
+    && strpos($methodSet2e1, 'SELECT *') === false);
+check('2E1 method set: unchanged value still succeeds after a rowCount re-check',
+    $methodSet2e1 !== ''
+    && strpos($methodSet2e1, 'rowCount()') !== false
+    && substr_count($methodSet2e1, 'SELECT name_panel FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1') === 2);
+check('2E1 method set: cache cleared before the non-secret audit, no idempotency key',
+    $methodSet2e1 !== ''
+    && strpos($methodSet2e1, "clearSelectCache('marzban_panel')") !== false
+    && strpos($methodSet2e1, 'logApiRequest($headers,') !== false
+    && strpos($methodSet2e1, "'admin_panel_username_method_set'") !== false
+    && strpos($methodSet2e1, "clearSelectCache('marzban_panel')") < strpos($methodSet2e1, 'logApiRequest($headers,')
+    && strpos($methodSet2e1, 'mini_idempotency') === false);
+check('2E1 method set: no panel driver, Telegram call or credential literal',
+    $methodSet2e1 !== ''
+    && strpos($methodSet2e1, 'DataUser(') === false
+    && strpos($methodSet2e1, 'createUser(') === false
+    && strpos($methodSet2e1, 'RemoveUser(') === false
+    && strpos($methodSet2e1, 'sendmessage(') === false
+    && strpos($methodSet2e1, 'telegram(') === false
+    && strpos($methodSet2e1, 'url_panel') === false
+    && strpos($methodSet2e1, 'password_panel') === false
+    && strpos($methodSet2e1, 'secret_code') === false
+    && strpos($methodSet2e1, 'bot_token') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
