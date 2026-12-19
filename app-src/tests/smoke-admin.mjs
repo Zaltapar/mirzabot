@@ -274,6 +274,11 @@ const ADMIN_MASS_BALANCE_META = {
     n2: { all: 0, customer: 0, notcustomer: 0 },
   },
 }
+// Phase 2D4 pending subscription import requests (mirrors admin_import_requests).
+const IMPORT_REQUESTS = [
+  { id: 41, user_id: '7001', username: 'alice', panel_name: 'Panel A', sub_username: 'sub_alpha', sub_url: '', remaining_traffic: '12.5', remaining_days: '20', created_at: 1765000000 },
+  { id: 42, user_id: '7002', username: 'bob', panel_name: 'Panel A', sub_username: '', sub_url: 'https://sub.example.com/url-token', remaining_traffic: '', remaining_days: '', created_at: 1765000100 },
+]
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -301,6 +306,9 @@ const state = {
   refundHeldRequests: [],
   overrideClaims: [],
   channelExemptRequests: [],
+  importRequests: IMPORT_REQUESTS.map((row) => ({ ...row })),
+  importDecisions: [],
+  importFailOnce: true,
   removeRequests: [
     { id_invoice: '1111aaaa1111aaaa1111aaaa1111aaaa', username: 'reqrefund', id_user: '7001', description: 'please remove my service', status: 'waiting', time: null },
     { id_invoice: '2222bbbb2222bbbb2222bbbb2222bbbb', username: 'reqreject', id_user: '7002', description: 'cancel please', status: 'waiting', time: null },
@@ -375,6 +383,7 @@ const SLOW_ACTIONS = new Set([
   'admin_users_mass_balance',
   'admin_user_channel_exempt',
   'admin_receipt_delete',
+  'admin_import_decide',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -776,6 +785,23 @@ function handleAction(action, params) {
     case 'admin_receipt_delete': {
       state.receipts = state.receipts.filter((item) => item.id_order !== String(params.receipt_id))
       return ok({ receipt_id: String(params.receipt_id), deleted: true })
+    }
+
+    // --- admin subscription import approvals -------------------------------
+    case 'admin_import_requests':
+      return ok({ items: state.importRequests.map((row) => ({ ...row })), count: state.importRequests.length })
+    case 'admin_import_decide': {
+      const importId = Number(params.import_id) || 0
+      if (state.importFailOnce) {
+        state.importFailOnce = false
+        return { __httpStatus: 500, body: { status: false, msg: 'error', obj: [] } }
+      }
+      const row = state.importRequests.find((item) => item.id === importId)
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      state.importRequests = state.importRequests.filter((item) => item.id !== importId)
+      const status = params.decision === 'approve' ? 'approved' : 'denied'
+      state.importDecisions.push({ import_id: importId, decision: String(params.decision), status, idempotency_key: params.idempotency_key })
+      return ok({ import_id: importId, decision: String(params.decision), status })
     }
 
     // --- admin catalog products ---------------------------------------------
@@ -5159,6 +5185,50 @@ async function run() {
       await receipts.locator('li', { hasText: rowId }).waitFor({ state: 'detached' })
       assert.equal(await receipts.locator('li').count(), rowsBefore - 1, 'deleted receipt must leave the list')
       await snap(en, 'task-9-admin-receipt-delete')
+    })
+
+    // ------------------------------------------------------------------
+    // Import approvals (Phase 2D4): approve with a failed same-key retry,
+    // then deny the next pending request.
+    // ------------------------------------------------------------------
+    await step('import approvals decide with a retried key and refresh the queue', async () => {
+      await openAdminTab('Users')
+      const imports = en.locator('[data-testid="admin-imports"]')
+      await imports.waitFor()
+      const importReads = state.requests.filter((request) => request.action === 'admin_import_requests' && request.method === 'GET')
+      assert.ok(importReads.length > 0, 'admin_import_requests GET not called')
+
+      const approveRow = imports.locator('li', { hasText: '#41' })
+      await approveRow.locator('[data-testid="admin-import-approve"]').click()
+      await waitDialogs(en, 1)
+      const approveConfirm = topDialog(en).getByRole('button', { name: 'Approve', exact: true })
+      await approveConfirm.click()
+      await assertDisabledWhilePending(approveConfirm, 'import approve confirm must be disabled while pending')
+      await topDialog(en).getByText('Server error. Please try again.', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'import sheet must stay open after the failed decision')
+      const failedPayload = payloadOf(await waitForPost('admin_import_decide', { import_id: 41 }))
+      await approveConfirm.click()
+      await en.getByText('Import request approved', { exact: true }).first().waitFor()
+      await waitDialogs(en, 0)
+      const approvedPayload = payloadOf(await waitForPost('admin_import_decide', { import_id: 41 }))
+      assert.deepEqual(Object.keys(approvedPayload).sort(), ['decision', 'idempotency_key', 'import_id'])
+      assert.equal(state.requests.filter((request) => request.action === 'admin_import_decide').length, 2, 'expected exactly one failed and one retried decision')
+      assert.equal(approvedPayload.idempotency_key, failedPayload.idempotency_key, 'import decision retry must reuse the same key')
+      assert.equal(approvedPayload.decision, 'approve')
+      await approveRow.waitFor({ state: 'detached' })
+
+      const denyRow = imports.locator('li', { hasText: '#42' })
+      await denyRow.getByText('https://sub.example.com/url-token', { exact: true }).waitFor()
+      assert.equal(await denyRow.locator('a').count(), 0, 'sub_url must render as plain text, never an anchor')
+      await denyRow.locator('[data-testid="admin-import-deny"]').click()
+      await waitDialogs(en, 1)
+      await topDialog(en).getByRole('button', { name: 'Deny', exact: true }).click()
+      await en.getByText('Import request denied', { exact: true }).first().waitFor()
+      await waitDialogs(en, 0)
+      const deniedPayload = payloadOf(await waitForPost('admin_import_decide', { import_id: 42 }))
+      assert.equal(deniedPayload.decision, 'deny')
+      assert.deepEqual(state.importDecisions.map((row) => [row.import_id, row.status]), [[41, 'approved'], [42, 'denied']])
+      await snap(en, 'task-6-admin-imports')
     })
 
     await enContext.close()
