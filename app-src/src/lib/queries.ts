@@ -22,6 +22,7 @@ import type {
   AdminGiftCode,
   AdminGiftCodePage,
   AdminImportRequestsData,
+  AdminManualConfigsData,
   AdminMassBalanceMeta,
   AdminPage,
   AdminProductDetail,
@@ -147,6 +148,7 @@ export const queryKeys = {
   adminBroadcastStatus: () => ['admin', 'broadcast-status'] as const,
   adminMassBalanceMeta: () => ['admin', 'mass-balance-meta'] as const,
   adminImportRequests: () => ['admin', 'import-requests'] as const,
+  adminManualConfigs: (panelName: string, page: number) => ['admin', 'manual-configs', panelName, page] as const,
 }
 
 export interface InvoicesData {
@@ -1314,6 +1316,18 @@ export function useAdminImportRequests(enabled: boolean) {
     queryKey: queryKeys.adminImportRequests(),
     queryFn: async () =>
       (await action<AdminImportRequestsData>('admin_import_requests', {}, { method: 'GET' })).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Manual-sale config inventory of one panel plus its panel/product pickers. */
+export function useAdminManualConfigs(enabled: boolean, panelName: string, page: number) {
+  return useQuery({
+    queryKey: queryKeys.adminManualConfigs(panelName, page),
+    queryFn: async () =>
+      (await action<AdminManualConfigsData>('admin_manual_configs_list', { panel_name: panelName || undefined, page }, { method: 'GET' })).obj,
     enabled,
     retry: false,
     staleTime: 30_000,

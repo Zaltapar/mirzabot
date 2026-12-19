@@ -15151,6 +15151,396 @@ function mini_admin_import_decide(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * admin_manual_configs_list folds the bot's manualsell inventory screens
+ * (admin.php:7549-7636, 7809-7842) into one panel-scoped read. The deliverable
+ * config text is never returned: the DTO carries record identity and state only.
+ */
+function mini_admin_manual_configs_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 10, 50);
+    $offset = ($page - 1) * $limit;
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    if (strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, status FROM marzban_panel WHERE type = :type ORDER BY display_order, id');
+    $stmt->bindValue(':type', 'Manualsale', PDO::PARAM_STR);
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $panelRow) {
+        $panels[] = mini_admin_panel_option($panelRow);
+    }
+
+    $items = [];
+    $products = [];
+    $total = 0;
+    $pages = 0;
+    if ($panelName !== '') {
+        $stmt = $pdo->prepare('SELECT code_panel FROM marzban_panel WHERE name_panel = :panel_name AND type = :type LIMIT 1');
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->bindValue(':type', 'Manualsale', PDO::PARAM_STR);
+        $stmt->execute();
+        $panelCode = $stmt->fetchColumn();
+        if (!is_string($panelCode) || $panelCode === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM manualsell WHERE codepanel = :codepanel');
+        $stmt->bindValue(':codepanel', $panelCode, PDO::PARAM_STR);
+        $stmt->execute();
+        $total = (int) $stmt->fetchColumn();
+        $pages = $total > 0 ? (int) ceil($total / $limit) : 0;
+
+        $stmt = $pdo->prepare('SELECT id, namerecord, codeproduct, username, status FROM manualsell WHERE codepanel = :codepanel ORDER BY id DESC LIMIT :limit OFFSET :offset');
+        $stmt->bindValue(':codepanel', $panelCode, PDO::PARAM_STR);
+        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $items[] = [
+                'id' => (int) ($row['id'] ?? 0),
+                'name' => (string) ($row['namerecord'] ?? ''),
+                'product_code' => (string) ($row['codeproduct'] ?? ''),
+                'status' => (string) ($row['status'] ?? ''),
+                'sold' => trim((string) ($row['username'] ?? '')) !== '' || (string) ($row['status'] ?? '') === 'selled',
+            ];
+        }
+
+        $stmt = $pdo->prepare("SELECT code_product, name_product FROM product WHERE Location = :panel_name OR Location = '/all' ORDER BY display_order, id");
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $productRow) {
+            $products[] = [
+                'code' => (string) ($productRow['code_product'] ?? ''),
+                'name' => (string) ($productRow['name_product'] ?? ''),
+            ];
+        }
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'panels' => $panels,
+            'panel_name' => $panelName,
+            'items' => $items,
+            'products' => $products,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ],
+    ]);
+}
+
+/**
+ * admin_manual_config_add replaces the bot's addConfig wizard
+ * (admin.php:7549-7607): one POST carries the panel, the product and the raw
+ * config text, and parseConfigs() splits it into named records. Every record
+ * becomes one manualsell row inside a transaction. Keyed because the insert
+ * has no natural unique constraint and a retried submit must not double stock.
+ */
+function mini_admin_manual_config_add(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_manual_config_add', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    // POST strings arrive HTML-escaped from the global sanitizer; the panel,
+    // product and config text are matched or stored in their raw form.
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    $productCode = trim(htmlspecialchars_decode(mini_scalar_str($data, 'product_code'), ENT_QUOTES));
+    $configsRaw = htmlspecialchars_decode(mini_scalar_str($data, 'configs'), ENT_QUOTES);
+    if ($panelName === '' || strlen($panelName) > 200 || $productCode === '' || strlen($productCode) > 100 || trim($configsRaw) === '' || strlen($configsRaw) > 200000) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT code_panel FROM marzban_panel WHERE name_panel = :panel_name AND type = :type LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->bindValue(':type', 'Manualsale', PDO::PARAM_STR);
+    $stmt->execute();
+    $panelCode = $stmt->fetchColumn();
+    if (!is_string($panelCode) || $panelCode === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare("SELECT code_product FROM product WHERE code_product = :code_product AND (Location = :panel_name OR Location = '/all') LIMIT 1");
+    $stmt->bindValue(':code_product', $productCode, PDO::PARAM_STR);
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $parsed = parseConfigs($configsRaw);
+    if (!is_array($parsed) || $parsed === [] || count($parsed) > 100) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    foreach ($parsed as $record) {
+        $recordName = trim((string) ($record['name'] ?? ''));
+        $nameLength = function_exists('mb_strlen') ? mb_strlen($recordName) : strlen($recordName);
+        $recordContent = (string) ($record['config'] ?? '');
+        if ($recordName === '' || $nameLength > 200 || $recordContent === '' || strlen($recordContent) > 60000) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('INSERT INTO manualsell (codepanel, namerecord, contentrecord, status, codeproduct) VALUES (:codepanel, :namerecord, :contentrecord, :status, :codeproduct)');
+        $inserted = 0;
+        foreach ($parsed as $record) {
+            $stmt->bindValue(':codepanel', $panelCode, PDO::PARAM_STR);
+            $stmt->bindValue(':namerecord', trim((string) ($record['name'] ?? '')), PDO::PARAM_STR);
+            $stmt->bindValue(':contentrecord', (string) ($record['config'] ?? ''), PDO::PARAM_STR);
+            $stmt->bindValue(':status', 'active', PDO::PARAM_STR);
+            $stmt->bindValue(':codeproduct', $productCode, PDO::PARAM_STR);
+            $stmt->execute();
+            $inserted++;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_manual_config_add: insert failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['panel_name' => $panelName, 'product_code' => $productCode, 'inserted' => $inserted, 'actor_id' => $actorId], 'admin_manual_config_add');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['inserted' => $inserted]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_manual_config_add', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_manual_config_delete owns the bot's getnameremove branch
+ * (admin.php:7631-7636) for one record addressed by id. The row is locked
+ * FOR UPDATE and a record already attached to a sold service is refused: the
+ * Manualsale driver serves that customer's subscription from this row.
+ */
+function mini_admin_manual_config_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_manual_config_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $configId = mini_scalar_int($data, 'config_id', 0);
+    if ($configId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, username, status FROM manualsell WHERE id = :config_id LIMIT 1 FOR UPDATE');
+        $stmt->bindValue(':config_id', $configId, PDO::PARAM_INT);
+        $stmt->execute();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if (trim((string) ($row['username'] ?? '')) !== '' || (string) ($row['status'] ?? '') === 'selled') {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'conflict', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('DELETE FROM manualsell WHERE id = :config_id');
+        $stmt->bindValue(':config_id', $configId, PDO::PARAM_INT);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_manual_config_delete: delete failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['config_id' => $configId, 'result' => 'deleted', 'actor_id' => $actorId], 'admin_manual_config_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_manual_config_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_manual_config_update replaces the bot's editConfig/getcontentedit
+ * branches (admin.php:7809-7842) for one record addressed by id: the stored
+ * config text is replaced, never returned. Same locked sold guard as delete.
+ */
+function mini_admin_manual_config_update(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_manual_config_update', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $configId = mini_scalar_int($data, 'config_id', 0);
+    $content = htmlspecialchars_decode(mini_scalar_str($data, 'content'), ENT_QUOTES);
+    if ($configId <= 0 || trim($content) === '' || strlen($content) > 60000) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, username, status FROM manualsell WHERE id = :config_id LIMIT 1 FOR UPDATE');
+        $stmt->bindValue(':config_id', $configId, PDO::PARAM_INT);
+        $stmt->execute();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if (trim((string) ($row['username'] ?? '')) !== '' || (string) ($row['status'] ?? '') === 'selled') {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'conflict', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('UPDATE manualsell SET contentrecord = :contentrecord WHERE id = :config_id');
+        $stmt->bindValue(':contentrecord', $content, PDO::PARAM_STR);
+        $stmt->bindValue(':config_id', $configId, PDO::PARAM_INT);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_manual_config_update: update failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['config_id' => $configId, 'result' => 'updated', 'actor_id' => $actorId], 'admin_manual_config_update');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['updated' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_manual_config_update', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15305,6 +15695,10 @@ match ($action) {
     'admin_receipt_delete' => mini_admin_receipt_delete($data, $method),
     'admin_import_requests' => mini_admin_import_requests($data, $method),
     'admin_import_decide' => mini_admin_import_decide($data, $method),
+    'admin_manual_configs_list' => mini_admin_manual_configs_list($data, $method),
+    'admin_manual_config_add' => mini_admin_manual_config_add($data, $method),
+    'admin_manual_config_delete' => mini_admin_manual_config_delete($data, $method),
+    'admin_manual_config_update' => mini_admin_manual_config_update($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
