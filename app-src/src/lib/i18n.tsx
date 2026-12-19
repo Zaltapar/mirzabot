@@ -1420,6 +1420,18 @@ const fa = {
   'admin.usernameMethod.customTextSequential': 'متن دلخواه + عدد ترتیبی',
   'admin.usernameMethod.numericIdSequential': 'آیدی عددی+عدد ترتیبی',
   'admin.usernameMethod.agentCustomTextSequential': 'متن دلخواه نماینده + عدد ترتیبی',
+  'admin.tabSystem': 'سیستم',
+  'admin.exportsTitle': 'خروجی‌گیری',
+  'admin.exportsDesc': 'فایل اکسل داده‌های انتخابی به چت تلگرام شما ارسال می‌شود و هرگز در برنامه نمایش داده نمی‌شود.',
+  'admin.exportKindLabel': 'نوع خروجی',
+  'admin.exportTrigger': 'ارسال خروجی',
+  'admin.exportSending': 'در حال ارسال…',
+  'admin.exportSent': 'خروجی به چت تلگرام شما ارسال شد',
+  'admin.exportFailed': 'ارسال خروجی ناموفق بود. دوباره تلاش کنید.',
+  'admin.exportKind.payments': 'پرداخت‌ها',
+  'admin.exportKind.users': 'کاربران',
+  'admin.exportKind.invoices': 'سفارش‌ها',
+  'admin.exportKind.summary': 'خلاصه',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -2828,6 +2840,18 @@ const en: Record<TranslationKey, string> = {
   'admin.usernameMethod.customTextSequential': 'Custom text + sequential number',
   'admin.usernameMethod.numericIdSequential': 'Numeric ID+sequential number',
   'admin.usernameMethod.agentCustomTextSequential': 'Custom agent text + sequential number',
+  'admin.tabSystem': 'System',
+  'admin.exportsTitle': 'Exports',
+  'admin.exportsDesc': 'An Excel file of the selected data is sent to your Telegram chat and is never shown in the app.',
+  'admin.exportKindLabel': 'Export kind',
+  'admin.exportTrigger': 'Send export',
+  'admin.exportSending': 'Sending…',
+  'admin.exportSent': 'Export sent to your Telegram chat',
+  'admin.exportFailed': 'Export failed. Please try again.',
+  'admin.exportKind.payments': 'Payments',
+  'admin.exportKind.users': 'Users',
+  'admin.exportKind.invoices': 'Orders',
+  'admin.exportKind.summary': 'Summary',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

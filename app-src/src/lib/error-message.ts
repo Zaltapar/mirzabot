@@ -12,6 +12,7 @@ export function apiErrorMessage(error: unknown, t: Translate): string {
     if (error.message === 'panel_failed') return t('service.deletePanelFailed')
     // Exact panel message from mini_service when the marzban_panel row is gone.
     if (error.message === 'Panel Not Found') return t('service.panelUnavailable')
+    if (error.message === 'export_failed') return t('admin.exportFailed')
     switch (error.code) {
       case 'blocked':
         return t('errors.blocked')

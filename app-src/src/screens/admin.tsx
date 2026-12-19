@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Download,
   LayoutDashboard,
   LifeBuoy,
   Package,
@@ -25,6 +26,7 @@ import { AdminChannels } from '../components/admin/admin-channels'
 import { AdminDepartments } from '../components/admin/admin-departments'
 import { AdminDepositSettings } from '../components/admin/admin-deposit-settings'
 import { AdminDiscounts } from '../components/admin/admin-discounts'
+import { AdminExports } from '../components/admin/admin-exports'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminImports } from '../components/admin/admin-imports'
 import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
@@ -52,7 +54,7 @@ import { useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support' | 'settings' | 'content' | 'accounts' | 'panels'
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'system'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
@@ -65,6 +67,7 @@ const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> 
   { id: 'content', labelKey: 'admin.tabContent', icon: BookOpen },
   { id: 'accounts', labelKey: 'admin.tabAccounts', icon: UserCog },
   { id: 'panels', labelKey: 'admin.tabPanels', icon: Server },
+  { id: 'system', labelKey: 'admin.tabSystem', icon: Download },
 ]
 
 /**
@@ -183,6 +186,8 @@ export function AdminScreen() {
               <AdminAccounts />
             ) : tab === 'panels' ? (
               <AdminPanels />
+            ) : tab === 'system' ? (
+              <AdminExports />
             ) : null}
           </div>
         </>

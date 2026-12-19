@@ -7238,5 +7238,44 @@ check('3A admin-actions: export payload is kind plus key only',
     && strpos($exportPayload3a, 'kind: cleanKind') !== false
     && strpos($exportPayload3a, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') !== false);
 
+// --- Phase 3A Task 4: System tab and exports UI ---
+$exportsUi3a = src($root . '/app-src/src/components/admin/admin-exports.tsx');
+$adminScreen3a = src($root . '/app-src/src/screens/admin.tsx');
+$errorMessage3a = src($root . '/app-src/src/lib/error-message.ts');
+$i18n3a = src($root . '/app-src/src/lib/i18n.tsx');
+check('3A exports UI: kind select, trigger, result and error surfaces',
+    $exportsUi3a !== ''
+    && strpos($exportsUi3a, 'data-testid="admin-exports"') !== false
+    && strpos($exportsUi3a, 'data-testid="admin-export-kind"') !== false
+    && strpos($exportsUi3a, 'data-testid="admin-export-trigger"') !== false
+    && strpos($exportsUi3a, 'data-testid="admin-export-result"') !== false
+    && strpos($exportsUi3a, 'data-testid="admin-export-error"') !== false
+    && strpos($exportsUi3a, 'adminExportCreate(') !== false
+    && strpos($exportsUi3a, 'disabled={trigger.isPending}') !== false);
+check('3A exports UI: key persisted per kind and cleared only on success',
+    $exportsUi3a !== ''
+    && strpos($exportsUi3a, "persistentIdempotencyKey('admin-export', exportKind)") !== false
+    && strpos($exportsUi3a, "clearIdempotencyKey('admin-export', exportKind)") !== false
+    && strpos($exportsUi3a, "persistentIdempotencyKey('admin-export', exportKind)") < strpos($exportsUi3a, "clearIdempotencyKey('admin-export', exportKind)")
+    && strpos($exportsUi3a, 'crypto.randomUUID') === false);
+check('3A exports UI: mounted as the System tab',
+    strpos($adminScreen3a, "import { AdminExports } from '../components/admin/admin-exports'") !== false
+    && strpos($adminScreen3a, "{ id: 'system', labelKey: 'admin.tabSystem', icon: Download }") !== false
+    && strpos($adminScreen3a, "tab === 'system' ? (") !== false
+    && strpos($adminScreen3a, '<AdminExports />') !== false);
+check('3A error mapping: export_failed has a specific message',
+    strpos($errorMessage3a, "error.message === 'export_failed'") !== false
+    && strpos($errorMessage3a, "t('admin.exportFailed')") !== false);
+check('3A i18n: export copy and kinds exist in fa and en',
+    substr_count($i18n3a, "'admin.exportSent'") === 2
+    && strpos($i18n3a, "'admin.exportSent': 'Export sent to your Telegram chat'") !== false
+    && strpos($i18n3a, "'admin.exportFailed': 'Export failed. Please try again.'") !== false
+    && substr_count($i18n3a, "'admin.exportKind.") === 8);
+$usedKeys3a = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $exportsUi3a . $adminScreen3a, $used3a)) { $usedKeys3a = array_values(array_unique($used3a[1])); }
+$missingKeys3a = [];
+foreach ($usedKeys3a as $usedKey3a) { if (substr_count($i18n3a, "'{$usedKey3a}'") !== 2) { $missingKeys3a[] = $usedKey3a; } }
+check('3A i18n: every admin.* key used by the exports UI exists in fa and en', $usedKeys3a !== [] && $missingKeys3a === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
