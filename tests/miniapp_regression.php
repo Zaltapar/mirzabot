@@ -6345,5 +6345,18 @@ $actions2d4 = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4 admin-actions: decision allow-list, positive id, stored key, no raw uuid', $actions2d4 !== '' && substr_count($actions2d4, 'export async function adminImportDecide(') === 1 && strpos($actions2d4, 'IMPORT_DECISIONS') !== false && strpos($actions2d4, 'requirePositiveInt(importId') !== false && strpos($actions2d4, "'admin_import_decide'") !== false && strpos($actions2d4, 'crypto.randomUUID') === false);
 check('2D4 admin-actions: keyed mutation resolves stored keys', substr_count($actions2d4, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 43 && substr_count($actions2d4, 'return response.obj') === 75);
 
+// --- Phase 2D4 Task 5: import approvals section ---
+$importsUi2d4 = src($root . '/app-src/src/components/admin/admin-imports.tsx');
+$adminScreen2d4 = src($root . '/app-src/src/screens/admin.tsx');
+$i18n2d4 = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D4 imports UI: list rows, decision buttons and confirm sheet', $importsUi2d4 !== '' && strpos($importsUi2d4, 'data-testid="admin-imports"') !== false && strpos($importsUi2d4, 'data-testid="admin-import-row"') !== false && strpos($importsUi2d4, 'data-testid="admin-import-approve"') !== false && strpos($importsUi2d4, 'data-testid="admin-import-deny"') !== false && strpos($importsUi2d4, 'ConfirmSheet') !== false && strpos($importsUi2d4, 'formatUnixDate(item.created_at, lang)') !== false && strpos($importsUi2d4, 'break-all') !== false && strpos($importsUi2d4, 'href=') === false);
+check('2D4 imports UI: read hook, persistent keyed attempt, error mapping, no raw key minting', $importsUi2d4 !== '' && strpos($importsUi2d4, 'useAdminImportRequests(true)') !== false && strpos($importsUi2d4, 'persistentIdempotencyKey(') !== false && strpos($importsUi2d4, 'clearIdempotencyKey(') !== false && strpos($importsUi2d4, "'conflict'") !== false && strpos($importsUi2d4, "'not_found'") !== false && strpos($importsUi2d4, 'crypto.randomUUID') === false && strpos($importsUi2d4, 'newIdempotencyKey(') === false);
+check('2D4 imports mounted under Users before the users list', strpos($adminScreen2d4, "import { AdminImports } from '../components/admin/admin-imports'") !== false && strpos($adminScreen2d4, '<AdminImports />') !== false && strpos($adminScreen2d4, '<AdminImports />') < strpos($adminScreen2d4, '<AdminUsers />'));
+$usedKeys2d4 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $importsUi2d4, $used2d4)) { $usedKeys2d4 = array_values(array_unique($used2d4[1])); }
+$missingKeys2d4 = [];
+foreach ($usedKeys2d4 as $usedKey2d4) { if (substr_count($i18n2d4, "'{$usedKey2d4}'") !== 2) { $missingKeys2d4[] = $usedKey2d4; } }
+check('2D4 imports i18n: every admin.* key exists in fa and en', $usedKeys2d4 !== [] && $missingKeys2d4 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
