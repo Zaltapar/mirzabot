@@ -15667,6 +15667,354 @@ function mini_admin_manual_order_meta(array $data, string $method): void
     ]);
 }
 
+/**
+ * admin_manual_order_create collapses the bot's five-step manual-order wizard
+ * (admin.php:6548-6733) into one keyed POST. The product owns volume, time and
+ * the base price; the price is always recomputed server-side with the
+ * customer's own discount, never taken from the client. The wallet charge and
+ * the invoice insert share one transaction with the panel call: a panel
+ * failure rolls all of them back, so a customer is never charged for a service
+ * that was not created. Notifications run after the commit and are
+ * best-effort; the idempotent success envelope is stored first.
+ */
+function mini_admin_manual_order_create(array $data, string $method): void
+{
+    global $pdo, $headers, $ManagePanel, $setting, $textbotlang, $buyreport;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_manual_order_create', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    $productId = mini_scalar_int($data, 'product_id', 0);
+    $username = strtolower(trim(htmlspecialchars_decode(mini_scalar_str($data, 'username'), ENT_QUOTES)));
+    $mode = trim(mini_scalar_str($data, 'mode'));
+    $expectedPrice = mini_scalar_int($data, 'expected_price', -1);
+    $note = trim(htmlspecialchars_decode(mini_scalar_str($data, 'note'), ENT_QUOTES));
+    $noteLength = function_exists('mb_strlen') ? mb_strlen($note) : strlen($note);
+    if ($targetUserId <= 0 || $panelName === '' || strlen($panelName) > 200 || $productId <= 0
+        || !preg_match('/^[a-z0-9_]{3,32}$/', $username)
+        || !in_array($mode, ['pay', 'free'], true)
+        || $expectedPrice < 0
+        || $noteLength > 500) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, maxbuyagent, pricediscount FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    $owner = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($owner)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, type, config, sublink, inboundid FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    $panel = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($panel)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare("SELECT id, code_product, name_product, price_product, Volume_constraint, Service_time FROM product WHERE id = :product_id AND (Location = :panel_name OR Location = '/all') LIMIT 1");
+    $stmt->bindValue(':product_id', $productId, PDO::PARAM_INT);
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    $product = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($product)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $productCode = (string) ($product['code_product'] ?? '');
+
+    $stmt = $pdo->prepare('SELECT 1 FROM invoice WHERE BINARY username = :username LIMIT 1');
+    $stmt->bindValue(':username', $username, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() !== false) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'username_exists', 'obj' => []]);
+        return;
+    }
+
+    $orderPrice = admin_order_price($owner, $product);
+    if ($orderPrice !== $expectedPrice) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'price_changed', 'obj' => []]);
+        return;
+    }
+
+    // Never charge for a panel identity that already exists: an invoice would
+    // be attached to a service this sale did not create.
+    try {
+        $panelUser = $ManagePanel->DataUser($panelName, $username);
+    } catch (Throwable $e) {
+        error_log('admin_manual_order_create: panel check failed');
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+        return;
+    }
+    if (is_array($panelUser) && (string) ($panelUser['status'] ?? '') !== 'Unsuccessful' && trim((string) ($panelUser['username'] ?? '')) !== '') {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'panel_user_exists', 'obj' => []]);
+        return;
+    }
+
+    $invoiceId = bin2hex(random_bytes(16));
+    $charged = 0;
+    $balanceAfter = (int) ($owner['Balance'] ?? 0);
+    $invoicePrice = 0;
+    $lockedOwner = $owner;
+    $DataUserOut = null;
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, username, Balance, agent, maxbuyagent, pricediscount FROM user WHERE id = :target_user_id FOR UPDATE');
+        $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+        $stmt->execute();
+        $lockedOwner = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($lockedOwner)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $balanceBefore = (int) ($lockedOwner['Balance'] ?? 0);
+        $orderPrice = admin_order_price($lockedOwner, $product);
+        if ($orderPrice !== $expectedPrice) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'price_changed', 'obj' => []]);
+            return;
+        }
+        if ((string) ($panel['type'] ?? '') === 'Manualsale') {
+            // The driver picks a random active inventory row and still reports
+            // a username when none exists; re-check under the customer lock so
+            // a concurrent sale cannot consume the last row unnoticed.
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM manualsell WHERE codepanel = :codepanel AND status = 'active' AND codeproduct = :codeproduct");
+            $stmt->bindValue(':codepanel', (string) ($panel['code_panel'] ?? ''), PDO::PARAM_STR);
+            $stmt->bindValue(':codeproduct', $productCode, PDO::PARAM_STR);
+            $stmt->execute();
+            if ((int) $stmt->fetchColumn() === 0) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'no_inventory', 'obj' => []]);
+                return;
+            }
+        }
+        if ($mode === 'pay' && $orderPrice > 0) {
+            if (!deductBalance($lockedOwner, $orderPrice)) {
+                $pdo->rollBack();
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'insufficient_balance', 'obj' => []]);
+                return;
+            }
+            $charged = $orderPrice;
+            $balanceAfter = $balanceBefore - $charged;
+            log_balance_change($targetUserId, -$charged, $balanceBefore, $balanceAfter, 'manual', 'manual order', $actorId, '');
+        } else {
+            $balanceAfter = $balanceBefore;
+        }
+
+        $invoicePrice = $mode === 'pay' ? $orderPrice : 0;
+        $notifctions = json_encode(['volume' => false, 'time' => false]);
+        $stmt = $pdo->prepare('INSERT INTO invoice (id_user, id_invoice, username, time_sell, Service_location, name_product, price_product, Volume, Service_time, Status, note, notifctions) VALUES (:id_user, :id_invoice, :username, :time_sell, :Service_location, :name_product, :price_product, :Volume, :Service_time, :Status, :note, :notifctions)');
+        $stmt->execute([
+            ':id_user' => (string) $targetUserId,
+            ':id_invoice' => $invoiceId,
+            ':username' => $username,
+            ':time_sell' => (string) time(),
+            ':Service_location' => $panelName,
+            ':name_product' => (string) ($product['name_product'] ?? ''),
+            ':price_product' => (string) $invoicePrice,
+            ':Volume' => (string) ($product['Volume_constraint'] ?? ''),
+            ':Service_time' => (string) ($product['Service_time'] ?? ''),
+            ':Status' => 'active',
+            ':note' => $note !== '' ? $note : null,
+            ':notifctions' => $notifctions,
+        ]);
+
+        $serviceTime = intval($product['Service_time'] ?? 0);
+        $datac = [
+            'expire' => $serviceTime === 0 ? 0 : strtotime(date('Y-m-d H:i:s', strtotime('+' . $serviceTime . 'days'))),
+            'data_limit' => intval($product['Volume_constraint'] ?? 0) * pow(1024, 3),
+            'from_id' => $targetUserId,
+            'username' => '',
+            'type' => 'add order by admin',
+        ];
+        try {
+            $DataUserOut = $ManagePanel->createUser($panelName, $productCode, $username, $datac);
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            error_log('admin_manual_order_create: panel create failed');
+            http_response_code(502);
+            echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+            return;
+        }
+        if (!is_array($DataUserOut) || strcasecmp(trim((string) ($DataUserOut['username'] ?? '')), $username) !== 0) {
+            $pdo->rollBack();
+            error_log('admin_manual_order_create: panel identity mismatch');
+            http_response_code(502);
+            echo json_encode(['status' => false, 'msg' => 'panel_failed', 'obj' => []]);
+            return;
+        }
+        if ((string) ($panel['type'] ?? '') === 'Manualsale') {
+            // A concurrent sale can still consume the last row between the
+            // check above and the driver claim: confirm the row this order
+            // depends on was actually marked sold for this identity.
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM manualsell WHERE codepanel = :codepanel AND codeproduct = :codeproduct AND username = :username AND status = 'selled'");
+            $stmt->bindValue(':codepanel', (string) ($panel['code_panel'] ?? ''), PDO::PARAM_STR);
+            $stmt->bindValue(':codeproduct', $productCode, PDO::PARAM_STR);
+            $stmt->bindValue(':username', $username, PDO::PARAM_STR);
+            $stmt->execute();
+            if ((int) $stmt->fetchColumn() === 0) {
+                $pdo->rollBack();
+                error_log('admin_manual_order_create: inventory not consumed');
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'no_inventory', 'obj' => []]);
+                return;
+            }
+        }
+        if (in_array((string) ($panel['type'] ?? ''), ['Manualsale', 'ibsng', 'mikrotik'], true)) {
+            $stmt = $pdo->prepare('UPDATE invoice SET user_info = :user_info WHERE id_invoice = :id_invoice');
+            $stmt->bindValue(':user_info', (string) ($DataUserOut['subscription_url'] ?? ''), PDO::PARAM_STR);
+            $stmt->bindValue(':id_invoice', $invoiceId, PDO::PARAM_STR);
+            $stmt->execute();
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_manual_order_create: order failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    // Best-effort like the per-request audit: a failed supplemental log must
+    // never skip the replay store below a committed order.
+    try {
+        logApiRequest($headers, [
+            'target_user_id' => (string) $targetUserId,
+            'panel_name' => $panelName,
+            'product_code' => $productCode,
+            'mode' => $mode,
+            'charged' => $charged,
+            'actor_id' => $actorId,
+        ], 'admin_manual_order_create');
+    } catch (Throwable $e) {
+        error_log('admin_manual_order_create: audit failed');
+    }
+
+    $responseJson = json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'username' => (string) $DataUserOut['username'],
+            'mode' => $mode,
+            'price' => $orderPrice,
+            'charged' => $charged,
+            'balance_after' => $balanceAfter,
+        ],
+    ]);
+    mini_idempotency_store($pdo, $actorId, 'admin_manual_order_create', $idemKey, $responseJson);
+
+    // The order is committed: notification failures are logged, never turned
+    // into an error the administrator would retry.
+    try {
+        $Shoppinginfo = json_encode([
+            'inline_keyboard' => [
+                [['text' => $textbotlang['users']['help']['btninlinebuy'], 'callback_data' => 'helpbtn']],
+            ],
+        ]);
+        $outputConfigLink = (string) ($panel['sublink'] ?? '') === 'onsublink' ? (string) ($DataUserOut['subscription_url'] ?? '') : '';
+        $config = '';
+        if ((string) ($panel['config'] ?? '') === 'onconfig' && is_array($DataUserOut['configs'] ?? null)) {
+            foreach ($DataUserOut['configs'] as $link) {
+                $config .= "\n" . $link;
+            }
+        }
+        $afterPay = (string) ($textbotlang['textbot']['afterPay'] ?? '');
+        if ((string) ($panel['type'] ?? '') === 'Manualsale') {
+            $afterPay = (string) ($textbotlang['textbot']['manual'] ?? $afterPay);
+        }
+        if ((string) ($panel['type'] ?? '') === 'WGDashboard') {
+            $afterPay = (string) ($textbotlang['textbot']['wgDashboard'] ?? $afterPay);
+        }
+        if (in_array((string) ($panel['type'] ?? ''), ['ibsng', 'mikrotik'], true)) {
+            $afterPay = (string) ($textbotlang['textbot']['afterPayIbsng'] ?? $afterPay);
+        }
+        $displayTime = intval($product['Service_time'] ?? 0) === 0 ? ($textbotlang['users']['status']['unlimited'] ?? '') : (string) ($product['Service_time'] ?? '');
+        $displayVolume = intval($product['Volume_constraint'] ?? 0) === 0 ? ($textbotlang['users']['status']['unlimited'] ?? '') : (string) ($product['Volume_constraint'] ?? '');
+        $caption = str_replace('{username}', '<code>' . (string) $DataUserOut['username'] . '</code>', $afterPay);
+        $caption = str_replace('{name_service}', htmlspecialchars((string) ($product['name_product'] ?? ''), ENT_QUOTES), $caption);
+        $caption = str_replace('{location}', htmlspecialchars($panelName, ENT_QUOTES), $caption);
+        $caption = str_replace('{day}', $displayTime, $caption);
+        $caption = str_replace('{volume}', $displayVolume, $caption);
+        $caption = str_replace('{config}', '<code>' . htmlspecialchars($outputConfigLink, ENT_QUOTES) . '</code>', $caption);
+        $caption = str_replace('{links}', htmlspecialchars($config, ENT_QUOTES), $caption);
+        $caption = str_replace('{links2}', htmlspecialchars($outputConfigLink, ENT_QUOTES), $caption);
+        if (in_array((string) ($panel['type'] ?? ''), ['Manualsale', 'ibsng', 'mikrotik'], true)) {
+            $caption = str_replace('{password}', htmlspecialchars((string) ($DataUserOut['subscription_url'] ?? ''), ENT_QUOTES), $caption);
+        }
+        $gigabytesLabel = (string) ($textbotlang['Admin']['unit']['gigabytes'] ?? '');
+        if (intval($product['Volume_constraint'] ?? 0) === 0 && $gigabytesLabel !== '') {
+            $caption = str_replace($gigabytesLabel, '', $caption);
+        }
+        sendMessageService($panel, $DataUserOut['configs'] ?? null, $outputConfigLink, (string) $DataUserOut['username'], $Shoppinginfo, $caption, $invoiceId, $targetUserId, __DIR__ . '/../images.jpg', wireguard: $DataUserOut['wireguard'] ?? []);
+
+        $ownerName = !empty($lockedOwner['username']) && $lockedOwner['username'] != 'none' ? '@' . htmlspecialchars((string) $lockedOwner['username']) : '';
+        $reportText = sprintf(
+            $textbotlang['Admin']['addorder']['orderReport'],
+            $mode === 'pay' ? $textbotlang['Admin']['addorder']['orderModePaid'] : $textbotlang['Admin']['addorder']['orderModeFree'],
+            $targetUserId,
+            $ownerName,
+            htmlspecialchars($username),
+            htmlspecialchars($panelName),
+            htmlspecialchars((string) ($product['name_product'] ?? '')),
+            number_format($invoicePrice),
+            $actorId
+        );
+        sendReport($reportText, $setting['Channel_Report'], $buyreport);
+    } catch (Throwable $e) {
+        error_log('admin_manual_order_create: notification failed');
+    }
+
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15826,6 +16174,7 @@ match ($action) {
     'admin_manual_config_delete' => mini_admin_manual_config_delete($data, $method),
     'admin_manual_config_update' => mini_admin_manual_config_update($data, $method),
     'admin_manual_order_meta' => mini_admin_manual_order_meta($data, $method),
+    'admin_manual_order_create' => mini_admin_manual_order_create($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
