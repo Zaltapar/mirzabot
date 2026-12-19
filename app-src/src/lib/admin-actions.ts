@@ -24,6 +24,7 @@ import type {
   AdminManualConfigUpdateResult,
   AdminManualOrderResult,
   AdminMassBalanceResult,
+  AdminPanelCredentials,
   AdminPanelSummary,
   AdminReceiptDeleteResult,
   AdminRemoveRequestDecideResult,
@@ -2337,6 +2338,43 @@ export async function adminPanelUsernameMethodSet(
       method_username: method,
       ...(cleanNamecustom ? { namecustom: cleanNamecustom } : {}),
     },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export const PANEL_CREDENTIAL_FIELDS = ['url_panel', 'username_panel', 'password_panel', 'secret_code'] as const
+export type PanelCredentialField = (typeof PANEL_CREDENTIAL_FIELDS)[number]
+/** Column-derived caps (url_panel 2000, username_panel/secret_code 200, password_panel TEXT). */
+export const PANEL_CREDENTIAL_MAX: Record<PanelCredentialField, number> = {
+  url_panel: 2000,
+  username_panel: 200,
+  password_panel: 65535,
+  secret_code: 200,
+}
+
+export async function adminPanelCredentialsSet(
+  panelName: unknown,
+  values: Partial<Record<PanelCredentialField, string>>,
+  clears: Partial<Record<PanelCredentialField, boolean>>,
+): Promise<AdminPanelCredentials> {
+  const cleanPanel = requirePanelName(panelName)
+  const payload: Record<string, string | boolean> = { panel_name: cleanPanel }
+  for (const field of PANEL_CREDENTIAL_FIELDS) {
+    if (clears[field]) {
+      payload[`clear_${field}`] = true
+      continue
+    }
+    const value = values[field]
+    if (value === undefined || value.trim() === '') continue
+    if (value.trim().startsWith('••••')) fail('Enter a new value, not the masked hint.')
+    if (value.length > PANEL_CREDENTIAL_MAX[field]) fail('Credential is too long.')
+    payload[field] = value
+  }
+  if (Object.keys(payload).length === 1) fail('No credential to save.')
+  const response = await action<AdminPanelCredentials>(
+    'admin_panel_credentials_set',
+    payload,
     { method: 'POST' },
   )
   return response.obj

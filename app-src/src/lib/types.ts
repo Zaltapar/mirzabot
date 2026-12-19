@@ -823,6 +823,19 @@ export interface AdminUserTransferResult { from_user_id: string; to_user_id: str
 
 export interface AdminPanelSummary { name: string; code: string; type: string; agent: string; status: string; method_username: string; namecustom: string }
 export interface AdminPanelsData { items: AdminPanelSummary[]; methods: string[]; namecustom_methods: string[] }
+export interface AdminCredentialField {
+  configured: boolean
+  hint: string
+}
+export interface AdminPanelCredentials {
+  panel_name: string
+  fields: {
+    url_panel: AdminCredentialField
+    username_panel: AdminCredentialField
+    password_panel: AdminCredentialField
+    secret_code: AdminCredentialField
+  }
+}
 export interface AdminExportResult { sent: boolean; kind: string; rows: number }
 
 export interface AdminCronJob {
