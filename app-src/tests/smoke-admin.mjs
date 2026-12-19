@@ -82,8 +82,8 @@ const DELETE_RECEIPT = { id_order: 'eeee5555eeee5555eeee5555eeee5555', id_user: 
 
 // Catalog + support fixtures (integer row ids, hex ticket trackings).
 const ADMIN_PANELS = [
-  { name: 'panel-a', code: 'PNA', status: 'active' },
-  { name: 'panel-b', code: 'PNB', status: 'disabled' },
+  { name: 'panel-a', code: 'PNA', status: 'active', type: 'marzban', agent: 'all', method_username: 'numericIdRandom', namecustom: 'vpn' },
+  { name: 'panel-b', code: 'PNB', status: 'disabled', type: 'marzban', agent: 'all', method_username: 'numericIdRandom', namecustom: 'vpn' },
 ]
 const ADMIN_PRODUCTS = [
   { id: 101, code: 'prd101', name: 'Starter 30GB', price: 120000, volume: 30, service_time: 30, location: 'panel-a', agent: 'f', note: '', data_limit_reset: 'no_reset', category: 'General', status: 'active', one_buy: false, limit_ip: 0, display_order: 101 },
@@ -348,6 +348,8 @@ const state = {
   deleteServiceRequests: [],
   deleteServiceMismatches: [],
   panels: ADMIN_PANELS.map((row) => ({ ...row })),
+  panelMethodFailOnce: true,
+  panelMethodSets: [],
   products: ADMIN_PRODUCTS.map((row) => ({ ...row })),
   categories: ADMIN_CATEGORIES.map((row) => ({ ...row })),
   giftcodes: ADMIN_GIFTCODES.map((row) => ({ ...row })),
@@ -419,6 +421,7 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_config_delete',
   'admin_manual_config_update',
   'admin_manual_order_create',
+  'admin_panel_username_method_set',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -1975,6 +1978,27 @@ function handleAction(action, params) {
       }
       state.reportChannel = channelId
       return ok({ channel_id: channelId, topics_synced: true })
+    }
+
+    // --- admin panels -------------------------------------------------------
+    case 'admin_panels_list':
+      return ok({
+        items: state.panels,
+        methods: ['usernameSequential', 'numericIdRandom', 'customUsername', 'customUsernameRandom', 'customTextRandom', 'customTextSequential', 'numericIdSequential', 'agentCustomTextSequential'],
+        namecustom_methods: ['customTextRandom', 'customTextSequential', 'agentCustomTextSequential', 'usernameSequential'],
+      })
+    case 'admin_panel_username_method_set': {
+      const panel = state.panels.find((item) => item.name === String(params.panel_name))
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (state.panelMethodFailOnce) {
+        state.panelMethodFailOnce = false
+        return { __httpStatus: 500, body: { status: false, msg: 'error', obj: [] } }
+      }
+      panel.method_username = String(params.method_username)
+      const namecustom = String(params.namecustom ?? '')
+      if (namecustom !== '') panel.namecustom = namecustom
+      state.panelMethodSets.push({ ...params })
+      return ok({ ...panel })
     }
 
     // --- admin accounts -----------------------------------------------------
@@ -5653,6 +5677,67 @@ async function run() {
         await snap(en, 'task-6-admin-transfer')
       } finally {
         state.users = savedUsers.map((user) => ({ ...user }))
+      }
+    })
+
+    // ------------------------------------------------------------------
+    // Panels (Phase 2E1): the method editor fails once, then saves without
+    // an idempotency key; the namecustom prefix goes only with prefix methods.
+    // ------------------------------------------------------------------
+    await step('panels username method editor fails once then saves', async () => {
+      const savedPanels = state.panels.map((row) => ({ ...row }))
+      try {
+        await openAdminTab('Panels')
+        const panels = en.locator('[data-testid="admin-panels"]')
+        await panels.waitFor()
+        const row = en.locator('[data-testid="admin-panel-row"]').filter({ hasText: 'panel-a' })
+        await row.waitFor()
+        await row.locator('[data-testid="admin-panel-edit"]').click()
+        await row.locator('[data-testid="admin-panel-method-select"]').selectOption('customTextSequential')
+        const namecustom = row.locator('[data-testid="admin-panel-namecustom-input"]')
+        await namecustom.waitFor()
+        await namecustom.fill('mirza')
+        await row.locator('[data-testid="admin-panel-save"]').click()
+        await assertDisabledWhilePending(
+          row.locator('[data-testid="admin-panel-save"]'),
+          'panel save must be disabled while pending',
+        )
+        await en.getByText('Server error. Please try again.', { exact: true }).first().waitFor()
+        await panels.locator('[data-testid="admin-panel-error"]').waitFor()
+        assert.equal(
+          await row.locator('[data-testid="admin-panel-method-select"]').isVisible(),
+          true,
+          'the editor must stay open after a failed save',
+        )
+        const firstSet = await waitForPost('admin_panel_username_method_set', { panel_name: 'panel-a' })
+
+        await row.locator('[data-testid="admin-panel-save"]').click()
+        await en.getByText('Username method saved', { exact: true }).first().waitFor()
+        const posts = state.requests.filter(
+          (request) =>
+            request.action === 'admin_panel_username_method_set' && request.method === 'POST',
+        )
+        assert.equal(posts.length, 2, 'expected exactly one failed and one retried set')
+        const secondSet = posts[1]
+        assert.deepEqual(Object.keys(payloadOf(firstSet)).sort(), [
+          'method_username',
+          'namecustom',
+          'panel_name',
+        ])
+        assert.deepEqual(Object.keys(payloadOf(secondSet)).sort(), [
+          'method_username',
+          'namecustom',
+          'panel_name',
+        ])
+        assert.deepEqual(payloadOf(secondSet), payloadOf(firstSet))
+        assert.equal(state.panelMethodSets.length, 1, 'only the successful set is recorded')
+        await row.getByText('Custom text + sequential number', { exact: true }).waitFor()
+        await row.getByText('mirza', { exact: true }).waitFor()
+        await snap(en, 'task-6-admin-panels')
+      } finally {
+        state.panels = savedPanels
+        state.panelMethodFailOnce = true
+        state.panelMethodSets = []
       }
     })
 
