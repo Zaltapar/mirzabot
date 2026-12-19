@@ -15006,6 +15006,54 @@ function mini_admin_receipt_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * admin_import_requests folds the bot's importlist/importdetail_ branches
+ * (admin.php:11368-11414) into one read: the pending subscription-import
+ * review queue, newest first, capped at the bot's 50 rows. The bot reads whole
+ * rows; this projects an explicit DTO only. sub_url is included because a URL
+ * import can only be reviewed by its URL - it is administrator-gated and is
+ * never logged, audited or replayed.
+ */
+function mini_admin_import_requests(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, id_user, username, panel_name, sub_username, sub_url, remaining_traffic, remaining_days, created_at FROM import_request WHERE status = :status ORDER BY id DESC LIMIT 50');
+    $stmt->bindValue(':status', 'pending', PDO::PARAM_STR);
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = [
+            'id' => (int) ($row['id'] ?? 0),
+            'user_id' => (string) ($row['id_user'] ?? ''),
+            'username' => (string) ($row['username'] ?? ''),
+            'panel_name' => (string) ($row['panel_name'] ?? ''),
+            'sub_username' => (string) ($row['sub_username'] ?? ''),
+            'sub_url' => (string) ($row['sub_url'] ?? ''),
+            'remaining_traffic' => (string) ($row['remaining_traffic'] ?? ''),
+            'remaining_days' => (string) ($row['remaining_days'] ?? ''),
+            'created_at' => (int) ($row['created_at'] ?? 0),
+        ];
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['items' => $items, 'count' => count($items)]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15158,6 +15206,7 @@ match ($action) {
     'admin_users_mass_balance_meta' => mini_admin_users_mass_balance_meta($data, $method),
     'admin_users_mass_balance' => mini_admin_users_mass_balance($data, $method),
     'admin_receipt_delete' => mini_admin_receipt_delete($data, $method),
+    'admin_import_requests' => mini_admin_import_requests($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
