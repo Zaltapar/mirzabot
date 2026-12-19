@@ -139,6 +139,13 @@ foreach ($iterator as $file) {
         if (!preg_match('/\bVALUES\s*\(/i', $sql, $vm, PREG_OFFSET_CAPTURE, $columnsOpen)) {
             continue;
         }
+        // INSERT ... SELECT feeds the columns from a query, not a literal VALUES
+        // list, so the first VALUES( after the column list may just be the
+        // VALUES(col) function of ON DUPLICATE KEY UPDATE. Nothing to compare.
+        $columnsClose = $columnsOpen + strlen($columnsText) + 2;
+        if (preg_match('/\bSELECT\b/i', substr($sql, $columnsClose, (int) $vm[0][1] - $columnsClose))) {
+            continue;
+        }
         $valuesOpen = strpos($sql, '(', (int) $vm[0][1] + strlen($vm[0][0]) - 1);
         $valuesText = $valuesOpen === false ? null : mirzaBalancedGroup($sql, $valuesOpen);
         if ($valuesText === null) {
