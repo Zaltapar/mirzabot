@@ -4947,7 +4947,7 @@ foreach (['admin_product_delete', 'admin_products_group_price', 'admin_category_
     $phase2aClaimPos = strpos($phase2aKeyedSlice, 'mini_idempotency_claim');
     check("2A sweep: {$phase2aKeyedAction} idempotent single-store + key-before-claim + supplemental audit", $phase2aKeyedSlice !== '' && $phase2aKeyPos !== false && $phase2aClaimPos !== false && $phase2aKeyPos < $phase2aClaimPos && substr_count($phase2aKeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2aKeyedSlice) && strpos($phase2aKeyedSlice, 'logApiRequest($headers,') !== false && strpos($phase2aKeyedSlice, "'{$phase2aKeyedAction}'") !== false);
 }
-$phase2aRegion = between($miniapp, 'function mini_admin_product_summary', 'match ($action)');
+$phase2aRegion = between($miniapp, 'function mini_admin_product_summary', 'function mini_admin_panel_credential_fields');
 check('2A sweep: no legacy update() writer in Phase 2A handlers', strpos($phase2aRegion, 'update("') === false);
 check('2A sweep: no SELECT * in Phase 2A handlers', strpos($phase2aRegion, 'SELECT *') === false);
 foreach (['mini_admin_product_summary', 'mini_admin_panel_option', 'mini_admin_category_summary', 'mini_admin_giftcode_dto', 'mini_admin_discount_dto', 'mini_admin_ticket_dto'] as $phase2aDtoFn) {
@@ -5380,7 +5380,7 @@ foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_delete', '
     $phase2bActorSlice = fnSlice($miniapp, $phase2bHandlers[$phase2bActorAction][0]);
     check("2B sweep: {$phase2bActorAction} actor id from fresh context only", $phase2bActorSlice !== '' && strpos($phase2bActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
 }
-$phase2bRegion = between($miniapp, 'function mini_admin_feature_switch_map', 'match ($action)');
+$phase2bRegion = between($miniapp, 'function mini_admin_feature_switch_map', 'function mini_admin_panel_credential_fields');
 check('2B sweep: no legacy update() writer in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'update("') === false);
 check('2B sweep: no SELECT * in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'SELECT *') === false);
 check('2B sweep: no generic settings/column discovery or credential columns in Phase 2B handlers', $phase2bRegion !== '' && strpos($phase2bRegion, 'information_schema') === false && strpos($phase2bRegion, 'webhook_secret') === false && strpos($phase2bRegion, 'oidc_client_secret') === false && strpos($phase2bRegion, 'oidc_client_id') === false && strpos($phase2bRegion, 'password_panel') === false && strpos($phase2bRegion, 'url_panel') === false && strpos($phase2bRegion, 'bot_token') === false);
@@ -5588,7 +5588,7 @@ foreach (['admin_account_create', 'admin_account_update', 'admin_account_delete'
     $phase2cActorSlice = fnSlice($miniapp, $phase2cHandlers[$phase2cActorAction][0]);
     check("2C sweep: {$phase2cActorAction} actor id from fresh context only", $phase2cActorSlice !== '' && strpos($phase2cActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
 }
-$phase2cRegion = between($miniapp, 'function mini_admin_account_dto', 'match ($action)');
+$phase2cRegion = between($miniapp, 'function mini_admin_account_dto', 'function mini_admin_panel_credential_fields');
 check('2C sweep: no legacy update() writer in Phase 2C handlers', $phase2cRegion !== '' && strpos($phase2cRegion, 'update("') === false);
 check('2C sweep: no SELECT * in Phase 2C handlers', $phase2cRegion !== '' && strpos($phase2cRegion, 'SELECT *') === false);
 check('2C sweep: no generic settings/shop/deposit writers or column discovery', $phase2cRegion !== '' && strpos($phase2cRegion, 'information_schema') === false && strpos($phase2cRegion, 'setShopSettingValue(') === false && strpos($phase2cRegion, 'admin_deposit_group_save(') === false);
@@ -5764,7 +5764,7 @@ foreach (['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'adm
     $phase2c2ActorSlice = fnSlice($miniapp, $phase2c2Handlers[$phase2c2ActorAction][0]);
     check("2C2 sweep: {$phase2c2ActorAction} actor id from fresh context only", $phase2c2ActorSlice !== '' && strpos($phase2c2ActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
 }
-$phase2c2Region = between($miniapp, 'function mini_admin_card_item', 'match ($action)');
+$phase2c2Region = between($miniapp, 'function mini_admin_card_item', 'function mini_admin_panel_credential_fields');
 check('2C2 sweep: no legacy update() writer in Phase 2C2 handlers', $phase2c2Region !== '' && strpos($phase2c2Region, 'update("') === false && strpos($phase2c2Region, "update('") === false);
 check('2C2 sweep: no SELECT * in Phase 2C2 handlers', $phase2c2Region !== '' && strpos($phase2c2Region, 'SELECT *') === false);
 check('2C2 sweep: no generic settings/deposit writers or column discovery', $phase2c2Region !== '' && strpos($phase2c2Region, 'information_schema') === false && strpos($phase2c2Region, 'setShopSettingValue(') === false && strpos($phase2c2Region, 'admin_deposit_group_save(') === false);
@@ -5962,7 +5962,7 @@ foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_locati
     $phase2c3ActorSlice = fnSlice($miniapp, $phase2c3Handlers[$phase2c3ActorAction][0]);
     check("2C3 sweep: {$phase2c3ActorAction} actor id from fresh context only", $phase2c3ActorSlice !== '' && strpos($phase2c3ActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
 }
-$phase2c3Region = between($miniapp, 'function mini_admin_test_limits_dto', 'match ($action)');
+$phase2c3Region = between($miniapp, 'function mini_admin_test_limits_dto', 'function mini_admin_panel_credential_fields');
 check('2C3 sweep: no legacy update() writer in Phase 2C3 handlers', $phase2c3Region !== '' && strpos($phase2c3Region, 'update("') === false && strpos($phase2c3Region, "update('") === false);
 check('2C3 sweep: no SELECT * in Phase 2C3 handlers', $phase2c3Region !== '' && strpos($phase2c3Region, 'SELECT *') === false);
 check('2C3 sweep: no generic settings/deposit writers or column discovery', $phase2c3Region !== '' && strpos($phase2c3Region, 'information_schema') === false && strpos($phase2c3Region, 'setShopSettingValue(') === false && strpos($phase2c3Region, 'admin_deposit_group_save(') === false);
@@ -6115,7 +6115,7 @@ foreach (['admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rul
     $phase2d1ActorSlice = fnSlice($miniapp, $phase2d1Handlers[$phase2d1ActorAction][0]);
     check("2D1 sweep: {$phase2d1ActorAction} actor id from fresh context only", $phase2d1ActorSlice !== '' && strpos($phase2d1ActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
 }
-$phase2d1Region = between($miniapp, 'function mini_admin_smart_rule_summary', 'match ($action)');
+$phase2d1Region = between($miniapp, 'function mini_admin_smart_rule_summary', 'function mini_admin_panel_credential_fields');
 check('2D1 sweep: no legacy update() writer in Phase 2D1 handlers', $phase2d1Region !== '' && strpos($phase2d1Region, 'update("') === false && strpos($phase2d1Region, "update('") === false);
 check('2D1 sweep: no SELECT * in Phase 2D1 handlers', $phase2d1Region !== '' && strpos($phase2d1Region, 'SELECT *') === false);
 check('2D1 sweep: no generic settings/deposit writers or column discovery', $phase2d1Region !== '' && strpos($phase2d1Region, 'information_schema') === false && strpos($phase2d1Region, 'setShopSettingValue(') === false && strpos($phase2d1Region, 'admin_deposit_group_save(') === false);
@@ -6241,7 +6241,7 @@ foreach (['admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'
     $phase2d2ActorSlice = fnSlice($miniapp, $phase2d2Handlers[$phase2d2ActorAction][0]);
     check("2D2 sweep: {$phase2d2ActorAction} actor id from fresh context only", $phase2d2ActorSlice !== '' && strpos($phase2d2ActorSlice, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
 }
-$phase2d2Region = between($miniapp, 'function mini_admin_broadcast_paths', 'match ($action)');
+$phase2d2Region = between($miniapp, 'function mini_admin_broadcast_paths', 'function mini_admin_panel_credential_fields');
 check('2D2 sweep: no legacy update() writer in Phase 2D2 handlers', $phase2d2Region !== '' && strpos($phase2d2Region, 'update("') === false && strpos($phase2d2Region, "update('") === false);
 check('2D2 sweep: no SELECT * in Phase 2D2 handlers', $phase2d2Region !== '' && strpos($phase2d2Region, 'SELECT *') === false);
 check('2D2 sweep: no generic settings/deposit writers or column discovery', $phase2d2Region !== '' && strpos($phase2d2Region, 'information_schema') === false && strpos($phase2d2Region, 'setShopSettingValue(') === false && strpos($phase2d2Region, 'admin_deposit_group_save(') === false);
@@ -6358,7 +6358,7 @@ foreach (['admin_user_channel_exempt', 'admin_users_mass_balance', 'admin_receip
 }
 $phase2d3MetaSlice = fnSlice($miniapp, 'mini_admin_users_mass_balance_meta');
 check('2D3 sweep: meta read unkeyed (no idempotency claim/store)', $phase2d3MetaSlice !== '' && strpos($phase2d3MetaSlice, 'mini_idempotency') === false);
-$phase2d3Region = between($miniapp, 'function mini_admin_user_channel_exempt', 'match ($action)');
+$phase2d3Region = between($miniapp, 'function mini_admin_user_channel_exempt', 'function mini_admin_panel_credential_fields');
 check('2D3 sweep: no legacy update() writer in Phase 2D3 handlers', $phase2d3Region !== '' && strpos($phase2d3Region, 'update("') === false && strpos($phase2d3Region, "update('") === false);
 check('2D3 sweep: no SELECT * in Phase 2D3 handlers', $phase2d3Region !== '' && strpos($phase2d3Region, 'SELECT *') === false);
 check('2D3 sweep: no generic settings/deposit writers or column discovery', $phase2d3Region !== '' && strpos($phase2d3Region, 'information_schema') === false && strpos($phase2d3Region, 'setShopSettingValue(') === false && strpos($phase2d3Region, 'admin_deposit_group_save(') === false);
@@ -6434,7 +6434,7 @@ $phase2d4KeyedSlice = fnSlice($miniapp, 'mini_admin_import_decide');
 $phase2d4KeyPos = strpos($phase2d4KeyedSlice, 'idempotency_key_required');
 $phase2d4ClaimPos = strpos($phase2d4KeyedSlice, 'mini_idempotency_claim');
 check('2D4 sweep: admin_import_decide keyed 422-before-claim, single store, store-before-echo', $phase2d4KeyedSlice !== '' && strpos($phase2d4KeyedSlice, 'mini_idempotency_key($data)') !== false && $phase2d4KeyPos !== false && $phase2d4ClaimPos !== false && $phase2d4KeyPos < $phase2d4ClaimPos && strpos($phase2d4KeyedSlice, 'http_response_code(422)') !== false && strpos($phase2d4KeyedSlice, 'http_response_code(422)') < $phase2d4ClaimPos && substr_count($phase2d4KeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2d4KeyedSlice) && strpos($phase2d4KeyedSlice, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_import_decide', \$idemKey)") !== false);
-$phase2d4Region = between($miniapp, 'function mini_admin_import_requests', 'match ($action)');
+$phase2d4Region = between($miniapp, 'function mini_admin_import_requests', 'function mini_admin_panel_credential_fields');
 check('2D4 sweep: no legacy update() writer in Phase 2D4 handlers', $phase2d4Region !== '' && strpos($phase2d4Region, 'update("') === false && strpos($phase2d4Region, "update('") === false);
 check('2D4 sweep: no SELECT * in Phase 2D4 handlers', $phase2d4Region !== '' && strpos($phase2d4Region, 'SELECT *') === false);
 check('2D4 sweep: no generic settings/deposit writers or column discovery', $phase2d4Region !== '' && strpos($phase2d4Region, 'information_schema') === false && strpos($phase2d4Region, 'setShopSettingValue(') === false && strpos($phase2d4Region, 'admin_deposit_group_save(') === false);
@@ -6540,7 +6540,7 @@ foreach ($phase2d4bLockedWrites as $phase2d4bLockedFn => $phase2d4bWrite) {
     $phase2d4bLockedSlice = fnSlice($miniapp, $phase2d4bLockedFn);
     check("2D4b sweep: {$phase2d4bLockedFn} locked sold guard before the write", $phase2d4bLockedSlice !== '' && strpos($phase2d4bLockedSlice, 'FOR UPDATE') !== false && strpos($phase2d4bLockedSlice, "(\$row['username'] ?? '')") !== false && strpos($phase2d4bLockedSlice, "(\$row['username'] ?? '')") < strpos($phase2d4bLockedSlice, $phase2d4bWrite));
 }
-$phase2d4bRegion = between($miniapp, 'function mini_admin_manual_configs_list', 'match ($action)');
+$phase2d4bRegion = between($miniapp, 'function mini_admin_manual_configs_list', 'function mini_admin_panel_credential_fields');
 check('2D4b sweep: no legacy update() writer in Phase 2D4b handlers', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, 'update("') === false && strpos($phase2d4bRegion, "update('") === false);
 check('2D4b sweep: no SELECT * in Phase 2D4b handlers', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, 'SELECT *') === false);
 check('2D4b sweep: no generic settings/deposit writers or column discovery', $phase2d4bRegion !== '' && strpos($phase2d4bRegion, 'information_schema') === false && strpos($phase2d4bRegion, 'setShopSettingValue(') === false && strpos($phase2d4bRegion, 'admin_deposit_group_save(') === false);
@@ -6622,7 +6622,7 @@ $phase2d4cKeyPos = strpos($phase2d4cCreate, 'idempotency_key_required');
 $phase2d4cClaimPos = strpos($phase2d4cCreate, 'mini_idempotency_claim');
 check('2D4c sweep: create keyed 422-before-claim, single store, store-before-echo', $phase2d4cCreate !== '' && strpos($phase2d4cCreate, 'mini_idempotency_key($data)') !== false && $phase2d4cKeyPos !== false && $phase2d4cClaimPos !== false && $phase2d4cKeyPos < $phase2d4cClaimPos && substr_count($phase2d4cCreate, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2d4cCreate));
 check('2D4c sweep: money moves only under the row lock and rolls back', $phase2d4cCreate !== '' && strpos($phase2d4cCreate, 'FOR UPDATE') !== false && strpos($phase2d4cCreate, 'beginTransaction()') !== false && strpos($phase2d4cCreate, 'commit()') !== false && strpos($phase2d4cCreate, 'deductBalance(') !== false && substr_count($phase2d4cCreate, 'addBalance(') === 0 && strpos($phase2d4cCreate, 'FOR UPDATE') < strpos($phase2d4cCreate, 'deductBalance(') && strpos($phase2d4cCreate, 'deductBalance(') < strpos($phase2d4cCreate, 'createUser(') && strpos($phase2d4cCreate, 'createUser(') < strpos($phase2d4cCreate, 'commit()'));
-$phase2d4cRegion = between($miniapp, 'function mini_admin_manual_order_meta', 'match ($action)');
+$phase2d4cRegion = between($miniapp, 'function mini_admin_manual_order_meta', 'function mini_admin_panel_credential_fields');
 check('2D4c sweep: no legacy update() writer in Phase 2D4c handlers', $phase2d4cRegion !== '' && strpos($phase2d4cRegion, 'update("') === false && strpos($phase2d4cRegion, "update('") === false);
 check('2D4c sweep: no SELECT * in Phase 2D4c handlers', $phase2d4cRegion !== '' && strpos($phase2d4cRegion, 'SELECT *') === false);
 check('2D4c sweep: no generic settings/deposit writers or column discovery', $phase2d4cRegion !== '' && strpos($phase2d4cRegion, 'information_schema') === false && strpos($phase2d4cRegion, 'setShopSettingValue(') === false && strpos($phase2d4cRegion, 'admin_deposit_group_save(') === false);
@@ -6898,7 +6898,7 @@ foreach ($phase2d5Handlers as $phase2d5Action => [$phase2d5Fn, $phase2d5Method])
     check("2D5 sweep: {$phase2d5Action} 403 not_admin then 402 fresh blocked", $phase2d5Slice !== '' && strpos($phase2d5Slice, "'msg' => 'not_admin'") !== false && strpos($phase2d5Slice, "\$ctx['user']['User_Status']") !== false && strpos($phase2d5Slice, 'http_response_code(403)') !== false && strpos($phase2d5Slice, 'http_response_code(402)') !== false && strpos($phase2d5Slice, 'http_response_code(403)') < strpos($phase2d5Slice, 'http_response_code(402)'));
     check("2D5 sweep: {$phase2d5Action} never reads client-supplied user_id", $phase2d5Slice !== '' && strpos($phase2d5Slice, "\$data['user_id']") === false);
 }
-$phase2d5Region = between($miniapp, 'function mini_admin_transfer_refs', 'match ($action)');
+$phase2d5Region = between($miniapp, 'function mini_admin_transfer_refs', 'function mini_admin_panel_credential_fields');
 check('2D5 sweep: no legacy update() writer', $phase2d5Region !== '' && strpos($phase2d5Region, 'update("') === false && strpos($phase2d5Region, "update('") === false);
 check('2D5 sweep: no SELECT * or column discovery', $phase2d5Region !== '' && strpos($phase2d5Region, 'SELECT *') === false && strpos($phase2d5Region, 'information_schema') === false && strpos($phase2d5Region, "\$data['table']") === false && strpos($phase2d5Region, "\$data['column']") === false);
 check('2D5 sweep: no credential columns referenced', $phase2d5Region !== '' && strpos($phase2d5Region, 'webhook_secret') === false && strpos($phase2d5Region, 'oidc_client_secret') === false && strpos($phase2d5Region, 'oidc_client_id') === false && strpos($phase2d5Region, 'password_panel') === false && strpos($phase2d5Region, 'url_panel') === false && strpos($phase2d5Region, 'bot_token') === false && strpos($phase2d5Region, 'walletaddress') === false);
@@ -7312,7 +7312,7 @@ foreach ($phase3aHandlers as $phase3aAction => [$phase3aFn, $phase3aMethod]) {
     check("3A sweep: {$phase3aAction} 403 not_admin then 402 fresh blocked", $phase3aSlice !== '' && strpos($phase3aSlice, "'msg' => 'not_admin'") !== false && strpos($phase3aSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3aSlice, 'http_response_code(403)') !== false && strpos($phase3aSlice, 'http_response_code(402)') !== false && strpos($phase3aSlice, 'http_response_code(403)') < strpos($phase3aSlice, 'http_response_code(402)'));
     check("3A sweep: {$phase3aAction} never reads client-supplied user or chat id", $phase3aSlice !== '' && strpos($phase3aSlice, "\$data['user_id']") === false && strpos($phase3aSlice, "\$data['chat_id']") === false);
 }
-$phase3aRegion = between($miniapp, 'function mini_admin_export_kinds', 'match ($action)');
+$phase3aRegion = between($miniapp, 'function mini_admin_export_kinds', 'function mini_admin_panel_credential_fields');
 check('3A sweep: no legacy update() writer', $phase3aRegion !== '' && strpos($phase3aRegion, 'update("') === false && strpos($phase3aRegion, "update('") === false);
 check('3A sweep: no SELECT * or column discovery', $phase3aRegion !== '' && strpos($phase3aRegion, 'SELECT *') === false && strpos($phase3aRegion, 'information_schema') === false && strpos($phase3aRegion, "\$data['table']") === false && strpos($phase3aRegion, "\$data['column']") === false);
 check('3A sweep: no credential columns referenced', $phase3aRegion !== '' && strpos($phase3aRegion, 'webhook_secret') === false && strpos($phase3aRegion, 'oidc_client_secret') === false && strpos($phase3aRegion, 'password_panel') === false && strpos($phase3aRegion, 'url_panel') === false && strpos($phase3aRegion, 'secret_code') === false && strpos($phase3aRegion, 'bot_token') === false && strpos($phase3aRegion, 'walletaddress') === false);
@@ -7560,7 +7560,7 @@ foreach ($phase3bHandlers as $phase3bAction => [$phase3bFn, $phase3bMethod]) {
     check("3B sweep: {$phase3bAction} 403 not_admin then 402 fresh blocked", $phase3bSlice !== '' && strpos($phase3bSlice, "'msg' => 'not_admin'") !== false && strpos($phase3bSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3bSlice, 'http_response_code(403)') !== false && strpos($phase3bSlice, 'http_response_code(402)') !== false && strpos($phase3bSlice, 'http_response_code(403)') < strpos($phase3bSlice, 'http_response_code(402)'));
     check("3B sweep: {$phase3bAction} never reads client-supplied user or chat id", $phase3bSlice !== '' && strpos($phase3bSlice, "\$data['user_id']") === false && strpos($phase3bSlice, "\$data['chat_id']") === false);
 }
-$phase3bRegion = between($miniapp, 'function mini_admin_cron_times_fields', 'match ($action)');
+$phase3bRegion = between($miniapp, 'function mini_admin_cron_times_fields', 'function mini_admin_panel_credential_fields');
 check('3B sweep: no legacy update() writer', $phase3bRegion !== '' && strpos($phase3bRegion, 'update("') === false && strpos($phase3bRegion, "update('") === false);
 check('3B sweep: no SELECT * or column discovery', $phase3bRegion !== '' && strpos($phase3bRegion, 'SELECT *') === false && strpos($phase3bRegion, 'information_schema') === false && strpos($phase3bRegion, "\$data['table']") === false && strpos($phase3bRegion, "\$data['column']") === false);
 check('3B sweep: no credential columns referenced', $phase3bRegion !== '' && strpos($phase3bRegion, 'webhook_secret') === false && strpos($phase3bRegion, 'oidc_client_secret') === false && strpos($phase3bRegion, 'password_panel') === false && strpos($phase3bRegion, 'url_panel') === false && strpos($phase3bRegion, 'secret_code') === false && strpos($phase3bRegion, 'bot_token') === false && strpos($phase3bRegion, 'walletaddress') === false);
@@ -7581,6 +7581,51 @@ $browserSrc3b = src($root . '/tests/browser_mode_regression.php');
 $authedLine3b = between($browserSrc3b, '$authedActions = [', '];');
 check('3B browser authed: three cron actions', strpos($authedLine3b, "'admin_cron_status'") !== false && strpos($authedLine3b, "'admin_cron_fix'") !== false && strpos($authedLine3b, "'admin_cron_times_set'") !== false);
 check('3B browser count labels refreshed to 106 authed / 113 token-less', strpos($browserSrc3b, '7 public -> 200, 106 authed -> 403') !== false && strpos($browserSrc3b, 'all 106 authed actions') !== false && strpos($browserSrc3b, 'all 113 token-less -> 403') !== false && strpos($browserSrc3b, 'all 113 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3b) === 106);
+
+// --- Phase 3C Task 1: credential catalog, hints and masked DTO ---
+$panelCredFields3c = fnSlice($miniapp, 'mini_admin_panel_credential_fields');
+$panelSecretHint3c = fnSlice($miniapp, 'mini_admin_secret_hint');
+$panelUrlHint3c = fnSlice($miniapp, 'mini_admin_panel_url_hint');
+$panelCredDto3c = fnSlice($miniapp, 'mini_admin_panel_credentials_dto');
+$panelSchema3c = src($root . '/db/tables/marzban_panel.php');
+check('3C credential fields: exactly the four write-only panel columns',
+    $panelCredFields3c !== ''
+    && substr_count($panelCredFields3c, "=> '") === 4
+    && strpos($panelCredFields3c, "'url_panel' => 'url_panel'") !== false
+    && strpos($panelCredFields3c, "'username_panel' => 'username_panel'") !== false
+    && strpos($panelCredFields3c, "'password_panel' => 'password_panel'") !== false
+    && strpos($panelCredFields3c, "'secret_code' => 'secret_code'") !== false
+    && strpos($panelCredFields3c, 'bot_token') === false
+    && strpos($panelCredFields3c, 'webhook_secret') === false);
+check('3C credential fields: every column exists in the marzban_panel schema',
+    $panelSchema3c !== ''
+    && strpos($panelSchema3c, 'url_panel') !== false
+    && strpos($panelSchema3c, 'username_panel') !== false
+    && strpos($panelSchema3c, 'password_panel') !== false
+    && strpos($panelSchema3c, 'secret_code') !== false);
+check('3C secret hint: last-4 only and fully masked at <= 4 chars',
+    $panelSecretHint3c !== ''
+    && strpos($panelSecretHint3c, 'mb_strlen($trimmed) > 4') !== false
+    && strpos($panelSecretHint3c, 'mb_substr($trimmed, -4)') !== false
+    && strpos($panelSecretHint3c, "'••••' . \$last4") !== false
+    && strpos($panelSecretHint3c, 'return $value') === false);
+check('3C URL hint: host only, never userinfo/path/query',
+    $panelUrlHint3c !== ''
+    && strpos($panelUrlHint3c, 'parse_url(trim($url), PHP_URL_HOST)') !== false
+    && strpos($panelUrlHint3c, "'••••@' . \$host") !== false
+    && strpos($panelUrlHint3c, 'PHP_URL_USER') === false
+    && strpos($panelUrlHint3c, 'PHP_URL_PASS') === false
+    && strpos($panelUrlHint3c, 'PHP_URL_PATH') === false
+    && strpos($panelUrlHint3c, 'PHP_URL_QUERY') === false
+    && strpos($panelUrlHint3c, 'return $url') === false);
+check('3C credentials DTO: configured/hint allow-list only, no raw values',
+    $panelCredDto3c !== ''
+    && strpos($panelCredDto3c, 'foreach (mini_admin_panel_credential_fields() as $key => $column)') !== false
+    && substr_count($panelCredDto3c, "'configured' =>") === 1
+    && substr_count($panelCredDto3c, "'hint' =>") === 1
+    && strpos($panelCredDto3c, "'value' =>") === false
+    && strpos($panelCredDto3c, 'SELECT') === false
+    && strpos($panelCredDto3c, 'datelogin') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

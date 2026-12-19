@@ -17159,6 +17159,63 @@ function mini_admin_cron_times_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_cron_times_dto($row)]);
 }
 
+/**
+ * Write-only panel credential fields (spec §B.3; inventory §I.17). Key and
+ * marzban_panel column are identical by design, so this map is the only
+ * source of column names for the masked read and the set action.
+ */
+function mini_admin_panel_credential_fields(): array
+{
+    return [
+        'url_panel' => 'url_panel',
+        'username_panel' => 'username_panel',
+        'password_panel' => 'password_panel',
+        'secret_code' => 'secret_code',
+    ];
+}
+
+/** Last-4 mask for a stored secret, mirroring mini_admin_card_item(). */
+function mini_admin_secret_hint(string $value): string
+{
+    $trimmed = trim($value);
+    // Character-based so a multibyte secret can never be split mid-sequence
+    // (an invalid UTF-8 hint would make json_encode() return false).
+    $last4 = mb_strlen($trimmed) > 4 ? mb_substr($trimmed, -4) : '';
+    return '••••' . $last4;
+}
+
+/**
+ * Panel URL hint: host only, never userinfo, path or query (§B.3:
+ * "userinfo stripped to ••••@host"). A URL without a parsable host is fully
+ * masked.
+ */
+function mini_admin_panel_url_hint(string $url): string
+{
+    $host = parse_url(trim($url), PHP_URL_HOST);
+    return is_string($host) && $host !== '' ? '••••@' . $host : '••••';
+}
+
+/**
+ * Masked credential read DTO for one panel: every field is
+ * {configured, hint}; raw values never leave the builder.
+ */
+function mini_admin_panel_credentials_dto(array $row): array
+{
+    $fields = [];
+    foreach (mini_admin_panel_credential_fields() as $key => $column) {
+        $value = (string) ($row[$column] ?? '');
+        $configured = trim($value) !== '';
+        $fields[$key] = [
+            'configured' => $configured,
+            'hint' => !$configured ? '' : ($column === 'url_panel' ? mini_admin_panel_url_hint($value) : mini_admin_secret_hint($value)),
+        ];
+    }
+    return [
+        'panel_name' => (string) ($row['name_panel'] ?? ''),
+        'fields' => $fields,
+    ];
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
