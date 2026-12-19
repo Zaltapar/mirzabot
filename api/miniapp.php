@@ -16531,6 +16531,66 @@ function mini_admin_user_transfer(array $data, string $method): void
     echo $responseJson;
 }
 
+/**
+ * Non-secret panel row allow-list for the admin panels tab. Credential
+ * columns are never read or returned; the username method is normalized to
+ * its canonical key exactly as username generation reads it.
+ */
+function mini_admin_panel_dto(array $row): array
+{
+    return [
+        'name' => (string) ($row['name_panel'] ?? ''),
+        'code' => (string) ($row['code_panel'] ?? ''),
+        'type' => (string) ($row['type'] ?? ''),
+        'agent' => (string) ($row['agent'] ?? ''),
+        'status' => (string) ($row['status'] ?? ''),
+        'method_username' => usernameMethodKey((string) ($row['MethodUsername'] ?? '')),
+        'namecustom' => (string) ($row['namecustom'] ?? ''),
+    ];
+}
+
+/** Methods whose bot wizard asks for a namecustom prefix (admin.php:3057-3067). */
+function mini_admin_username_needs_namecustom(string $method): bool
+{
+    return in_array($method, ['customTextRandom', 'customTextSequential', 'agentCustomTextSequential', 'usernameSequential'], true);
+}
+
+function mini_admin_panels_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, type, agent, status, MethodUsername, namecustom FROM marzban_panel ORDER BY display_order, id');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_panel_dto($row);
+    }
+    $methods = usernameMethodKeys();
+    $namecustomMethods = array_values(array_filter($methods, 'mini_admin_username_needs_namecustom'));
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => ['items' => $items, 'methods' => $methods, 'namecustom_methods' => $namecustomMethods],
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -16693,6 +16753,7 @@ match ($action) {
     'admin_manual_order_create' => mini_admin_manual_order_create($data, $method),
     'admin_user_transfer_preview' => mini_admin_user_transfer_preview($data, $method),
     'admin_user_transfer' => mini_admin_user_transfer($data, $method),
+    'admin_panels_list' => mini_admin_panels_list($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
