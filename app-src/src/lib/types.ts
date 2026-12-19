@@ -823,3 +823,4 @@ export interface AdminUserTransferResult { from_user_id: string; to_user_id: str
 
 export interface AdminPanelSummary { name: string; code: string; type: string; agent: string; status: string; method_username: string; namecustom: string }
 export interface AdminPanelsData { items: AdminPanelSummary[]; methods: string[]; namecustom_methods: string[] }
+export interface AdminExportResult { sent: boolean; kind: string; rows: number }

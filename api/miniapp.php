@@ -16681,6 +16681,238 @@ function mini_admin_panel_username_method_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_dto($row)]);
 }
 
+/** Kinds accepted by admin_export_create (panel/export.php datasets + summary). */
+function mini_admin_export_kinds(): array
+{
+    return ['payments', 'users', 'invoices', 'summary'];
+}
+
+/**
+ * The three tabular panel export datasets, copied verbatim from
+ * panel/export.php:8-36. The 50k cap of panel/export.php:6 is baked into
+ * every query; headers are the panel's header row.
+ */
+function mini_admin_export_tables(): array
+{
+    return [
+        'payments' => [
+            'title' => 'Payments',
+            'query' => "SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, bottype FROM Payment_report ORDER BY time DESC LIMIT 50000",
+            'headers' => ['id_order', 'id_user', 'price', 'status', 'method', 'time', 'id_invoice', 'bot'],
+        ],
+        'users' => [
+            'title' => 'Users',
+            'query' => "SELECT id, username, namecustom, Balance, User_Status, agent, register, limit_usertest FROM user ORDER BY register DESC LIMIT 50000",
+            'headers' => ['id', 'username', 'name', 'balance', 'status', 'role', 'register', 'usertest_limit'],
+        ],
+        'invoices' => [
+            'title' => 'Orders',
+            'query' => "SELECT id_invoice, id_user, username, Service_location, time_sell, name_product, price_product, Volume, Service_time, Status, refral, auto_extend, id_payment FROM invoice ORDER BY time_sell DESC LIMIT 50000",
+            'headers' => ['id_invoice', 'id_user', 'username', 'location', 'time_sell', 'product', 'price', 'volume', 'service_time', 'status', 'referral', 'auto_extend', 'id_payment'],
+        ],
+    ];
+}
+
+/** Panel row formatters (panel/export.php:18-23, 29-34). */
+function mini_admin_export_format_row(string $kind, array $row): array
+{
+    if ($kind === 'users') {
+        $register = $row['register'] ?? '';
+        $row['register'] = is_numeric($register) ? date('Y/m/d H:i', (int) $register) : (string) $register;
+        $row['Balance'] = (string) (int) $row['Balance'];
+    } elseif ($kind === 'invoices') {
+        $timeSell = $row['time_sell'] ?? '';
+        $row['time_sell'] = is_numeric($timeSell) ? date('Y/m/d H:i', (int) $timeSell) : (string) $timeSell;
+        $row['price_product'] = (string) (int) $row['price_product'];
+    }
+    return $row;
+}
+
+/** Formula neutralization for tabular cells (panel/export.php:111-123). */
+function mini_admin_export_neutralize_row(array $row): array
+{
+    $safe = [];
+    foreach ($row as $cell) {
+        if (is_string($cell) && $cell !== '' && in_array($cell[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            $cell = "'" . $cell;
+        }
+        $safe[] = $cell;
+    }
+    return $safe;
+}
+
+/**
+ * Summary dataset of panel/export.php:50-95: aggregate stats plus the two
+ * GROUP BY count tables. Unlike the panel, a failing query is not swallowed:
+ * the caller turns it into a 502 so no partial workbook is delivered (T2).
+ */
+function mini_admin_export_summary(PDO $pdo): array
+{
+    $today = strtotime('today');
+    $activeStatuses = "('active','end_of_time','end_of_volume','sendedwarn','send_on_hold')";
+
+    $stats = [];
+    $stats['Total users'] = (int) $pdo->query('SELECT COUNT(*) FROM user')->fetchColumn();
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM user WHERE CAST(register AS UNSIGNED) >= ?');
+    $stmt->execute([$today]);
+    $stats['Users today'] = (int) $stmt->fetchColumn();
+    $stats['Total revenue'] = number_format((int) $pdo->query("SELECT COALESCE(SUM(price_product),0) FROM invoice WHERE Status IN $activeStatuses")->fetchColumn());
+    $stats['Active now'] = (int) $pdo->query("SELECT COUNT(*) FROM invoice WHERE Status='active'")->fetchColumn();
+    $stmt = $pdo->prepare("SELECT COALESCE(SUM(price_product),0) FROM invoice WHERE Status IN $activeStatuses AND CAST(time_sell AS UNSIGNED) >= ?");
+    $stmt->execute([$today]);
+    $stats['Revenue today'] = number_format((int) $stmt->fetchColumn());
+    $stats['Pending payments'] = (int) $pdo->query("SELECT COUNT(*) FROM Payment_report WHERE payment_Status='waiting'")->fetchColumn();
+
+    $groups = [];
+    foreach ([
+        'Orders' => "SELECT COALESCE(Status, 'unknown') AS status, COUNT(*) AS total FROM invoice GROUP BY Status",
+        'Payments' => "SELECT COALESCE(payment_Status, 'unknown') AS status, COUNT(*) AS total FROM Payment_report GROUP BY payment_Status",
+    ] as $title => $query) {
+        $groups[$title] = $pdo->query($query)->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    return ['stats' => $stats, 'groups' => $groups];
+}
+
+/**
+ * Build one export workbook and write it to a temp .xlsx path.
+ * Returns ['path' => string, 'rows' => int]; throws on any failure and
+ * removes its own temp file before rethrowing. The caller owns the file on
+ * success and must unlink it after delivery.
+ */
+function mini_admin_export_workbook(PDO $pdo, string $kind): array
+{
+    $path = '';
+    try {
+        if (!class_exists(\PhpOffice\PhpSpreadsheet\Spreadsheet::class)) {
+            throw new RuntimeException('export writer unavailable');
+        }
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $rows = 0;
+        if ($kind === 'summary') {
+            $sheet->setTitle('Summary');
+            $summary = mini_admin_export_summary($pdo);
+            $line = 1;
+            foreach ($summary['stats'] as $label => $value) {
+                $sheet->fromArray([$label, $value], null, "A$line");
+                $line++;
+                $rows++;
+            }
+            foreach ($summary['groups'] as $title => $groupRows) {
+                $line++;
+                $sheet->fromArray([$title], null, "A$line");
+                $sheet->getStyle("A$line")->getFont()->setBold(true);
+                $line++;
+                $sheet->fromArray(['status', 'total'], null, "A$line");
+                $line++;
+                foreach ($groupRows as $groupRow) {
+                    $sheet->fromArray([$groupRow['status'] ?? 'unknown', (int) ($groupRow['total'] ?? 0)], null, "A$line");
+                    $line++;
+                    $rows++;
+                }
+            }
+        } else {
+            $tables = mini_admin_export_tables();
+            $export = $tables[$kind];
+            $sheet->setTitle($export['title']);
+            $sheet->fromArray($export['headers'], null, 'A1');
+            foreach ($pdo->query($export['query'])->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $sheet->fromArray(mini_admin_export_neutralize_row(mini_admin_export_format_row($kind, $row)), null, 'A' . ($rows + 2));
+                $rows++;
+            }
+            $lastCol = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($export['headers']));
+            $sheet->getStyle("A1:{$lastCol}1")->getFont()->setBold(true);
+        }
+        $tempBase = tempnam(sys_get_temp_dir(), 'mirza_export_');
+        if ($tempBase === false) {
+            throw new RuntimeException('export temp file');
+        }
+        $path = $tempBase . '.xlsx';
+        unlink($tempBase);
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($path);
+        return ['path' => $path, 'rows' => $rows];
+    } catch (Throwable $e) {
+        if ($path !== '' && is_file($path)) {
+            unlink($path);
+        }
+        throw $e;
+    }
+}
+
+/**
+ * XLSX export trigger (T2): builds one of the four panel export datasets
+ * with PhpSpreadsheet and sends it as a Telegram document to the acting
+ * administrator. The miniapp envelope never carries file bytes; the temp
+ * file is deleted on success and on failure, and nothing is stored.
+ */
+function mini_admin_export_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_export_create', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $kind = trim(mini_scalar_str($data, 'kind'));
+    if (!in_array($kind, mini_admin_export_kinds(), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $path = '';
+    $rows = 0;
+    try {
+        $built = mini_admin_export_workbook($pdo, $kind);
+        $path = $built['path'];
+        $rows = $built['rows'];
+        $sent = sendDocument($actorId, $path, "Export {$kind} ({$rows} rows)");
+        if (!is_array($sent) || ($sent['ok'] ?? false) !== true) {
+            throw new RuntimeException('export send failed');
+        }
+    } catch (Throwable $e) {
+        error_log('admin_export_create: export failed');
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'export_failed', 'obj' => []]);
+        return;
+    } finally {
+        if ($path !== '' && is_file($path)) {
+            unlink($path);
+        }
+    }
+
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['sent' => true, 'kind' => $kind, 'rows' => $rows]]);
+    logApiRequest($headers, ['kind' => $kind, 'rows' => $rows, 'actor_id' => $actorId], 'admin_export_create');
+    mini_idempotency_store($pdo, $actorId, 'admin_export_create', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -16845,6 +17077,7 @@ match ($action) {
     'admin_user_transfer' => mini_admin_user_transfer($data, $method),
     'admin_panels_list' => mini_admin_panels_list($data, $method),
     'admin_panel_username_method_set' => mini_admin_panel_username_method_set($data, $method),
+    'admin_export_create' => mini_admin_export_create($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
