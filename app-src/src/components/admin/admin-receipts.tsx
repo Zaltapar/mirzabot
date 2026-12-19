@@ -5,10 +5,12 @@ import { toast } from 'sonner'
 
 import {
   adminReceiptConfirm,
+  adminReceiptDelete,
   adminReceiptOverride,
   adminReceiptRefundHeld,
   adminReceiptReject,
 } from '../../lib/admin-actions'
+import { ApiError } from '../../lib/api'
 import { formatGregorianDate } from '../../lib/dates'
 import { apiErrorMessage } from '../../lib/error-message'
 import { formatNumber, formatToman, parseAmount } from '../../lib/format'
@@ -85,6 +87,7 @@ type FormKind = 'reject' | 'override'
 type ConfirmState =
   | { kind: 'confirmReceipt'; serial: number; receipt: AdminReceiptSummary }
   | { kind: 'refundHeld'; serial: number; receipt: AdminReceiptSummary }
+  | { kind: 'deleteReceipt'; serial: number; receipt: AdminReceiptSummary }
   | { kind: 'reject'; serial: number; receipt: AdminReceiptSummary; reason: string }
   | {
       kind: 'override'
@@ -182,6 +185,20 @@ export function AdminReceipts() {
       adminReceiptRefundHeld(v.receiptId, keys.attemptKey('receipt-refund-held', v.serial, v.intent)),
     onSuccess: (_data, v) => finishSuccess('receipt-refund-held', v.serial, v.intent),
     onError: showError,
+  })
+
+  const deleteReceipt = useMutation({
+    mutationFn: (v: { serial: number; intent: string; receiptId: string }) =>
+      adminReceiptDelete(v.receiptId, keys.attemptKey('receipt-delete', v.serial, v.intent)),
+    onSuccess: (_data, v) => finishSuccess('receipt-delete', v.serial, v.intent),
+    onError: (error) => {
+      if (error instanceof ApiError && error.message === 'settled') {
+        haptic.notification('error')
+        toast.error(t('admin.receiptSettled'))
+        return
+      }
+      showError(error)
+    },
   })
 
   const openForm = (kind: FormKind, receipt: AdminReceiptSummary) => {
@@ -325,6 +342,21 @@ export function AdminReceipts() {
                           onClick={() => openForm('override', item)}
                         >
                           {t('admin.overrideReceipt')}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          data-testid="admin-receipt-delete"
+                          onClick={() => {
+                            haptic.selection()
+                            setConfirm({
+                              kind: 'deleteReceipt',
+                              serial: keys.beginAttempt('receipt-delete'),
+                              receipt: item,
+                            })
+                          }}
+                        >
+                          {t('admin.receiptDelete')}
                         </Button>
                       </>
                     )}
@@ -543,6 +575,24 @@ export function AdminReceipts() {
                 amount: confirm.amount,
                 reason: confirm.reason,
               }),
+            })
+          }
+          onClose={() => setConfirm(null)}
+        />
+      ) : null}
+
+      {confirm?.kind === 'deleteReceipt' ? (
+        <ConfirmSheet
+          title={t('admin.receiptDeleteTitle')}
+          description={t('admin.receiptDeleteDesc', { id: confirm.receipt.id_order })}
+          confirmLabel={t('admin.receiptDelete')}
+          pending={deleteReceipt.isPending}
+          destructive
+          onConfirm={() =>
+            deleteReceipt.mutate({
+              serial: confirm.serial,
+              receiptId: confirm.receipt.id_order,
+              intent: JSON.stringify({ receiptId: confirm.receipt.id_order }),
             })
           }
           onClose={() => setConfirm(null)}

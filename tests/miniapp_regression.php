@@ -6256,5 +6256,15 @@ $missingKeys2d3 = [];
 foreach ($usedKeys2d3 as $usedKey2d3) { if (substr_count($i18n2d3, "'{$usedKey2d3}'") !== 2) { $missingKeys2d3[] = $usedKey2d3; } }
 check('2D3 mass balance i18n: every admin.* key exists in fa and en', $usedKeys2d3 !== [] && $missingKeys2d3 === []);
 
+// --- Phase 2D3 Task 8: user-detail exemption + receipt delete actions ---
+$userDetail2d3 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+$receipts2d3 = src($root . '/app-src/src/components/admin/admin-receipts.tsx');
+$i18n2d3b = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D3 user detail: channel exempt confirm wired to keyed mutation', $userDetail2d3 !== '' && strpos($userDetail2d3, 'data-testid="admin-user-channel-exempt"') !== false && strpos($userDetail2d3, 'adminUserChannelExempt(') !== false && strpos($userDetail2d3, "kind: 'channelExempt'") !== false && ($exemptSheet2d3 = between($userDetail2d3, "confirm?.kind === 'channelExempt'", 'onClose={() => setConfirm(null)}')) !== '' && strpos($exemptSheet2d3, 'admin.channelExemptDesc') !== false && strpos($userDetail2d3, 'crypto.randomUUID') === false);
+check('2D3 receipts: delete confirm wired to keyed mutation', $receipts2d3 !== '' && strpos($receipts2d3, 'data-testid="admin-receipt-delete"') !== false && strpos($receipts2d3, 'adminReceiptDelete(') !== false && strpos($receipts2d3, "kind: 'deleteReceipt'") !== false && ($deleteSheet2d3 = between($receipts2d3, "confirm?.kind === 'deleteReceipt'", 'onClose={() => setConfirm(null)}')) !== '' && strpos($deleteSheet2d3, 'destructive') !== false && strpos($deleteSheet2d3, 'admin.receiptDeleteTitle') !== false && strpos($receipts2d3, 'crypto.randomUUID') === false);
+foreach (['admin.channelExempt', 'admin.channelExemptDesc', 'admin.channelAlreadyExempt', 'admin.receiptDelete', 'admin.receiptDeleteTitle', 'admin.receiptDeleteDesc', 'admin.receiptSettled'] as $newKey2d3) {
+    check("2D3 i18n key {$newKey2d3} exists once in fa and en", substr_count($i18n2d3b, "'{$newKey2d3}'") === 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

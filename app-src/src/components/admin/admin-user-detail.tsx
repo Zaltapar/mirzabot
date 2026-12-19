@@ -8,6 +8,7 @@ import {
   adminUserBalanceAdjust,
   adminUserBlock,
   adminUserCardVisibility,
+  adminUserChannelExempt,
   adminUserConfirmPhone,
   adminUserHidePanel,
   adminUserLocationLimit,
@@ -106,6 +107,7 @@ type ConfirmState =
   | { kind: 'affiliatesRemove'; serial: number }
   | { kind: 'hidePanel'; serial: number; hidden: boolean; panelName: string }
   | { kind: 'cardVisibility'; serial: number; enabled: boolean }
+  | { kind: 'channelExempt'; serial: number }
 
 const FORM_SLOTS: Record<FormKind, string> = {
   balanceAdjust: 'user-balance-adjust',
@@ -304,6 +306,24 @@ export function AdminUserDetailSheet({
         keys.attemptKey('user-send-message', v.serial, v.intent),
       ),
     onSuccess: (_data, v) => finishSuccess('user-send-message', v.serial, v.intent),
+    onError: showError,
+  })
+
+  const channelExempt = useMutation({
+    mutationFn: (v: { serial: number; intent: string; targetUserId: string }) =>
+      adminUserChannelExempt(
+        v.targetUserId,
+        keys.attemptKey('user-channel-exempt', v.serial, v.intent),
+      ),
+    onSuccess: (data, v) => {
+      keys.clearAttempt('user-channel-exempt', v.serial, v.intent)
+      haptic.notification('success')
+      toast.success(
+        data?.changed === false ? t('admin.channelAlreadyExempt') : t('admin.operationDone'),
+      )
+      invalidateAdmin()
+      setConfirm(null)
+    },
     onError: showError,
   })
 
@@ -522,6 +542,20 @@ export function AdminUserDetailSheet({
               }}
             >
               {t('admin.unverifyUser')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="admin-user-channel-exempt"
+              onClick={() => {
+                haptic.selection()
+                setConfirm({
+                  kind: 'channelExempt',
+                  serial: keys.beginAttempt('user-channel-exempt'),
+                })
+              }}
+            >
+              {t('admin.channelExempt')}
             </Button>
             <Button
               variant="outline"
@@ -1060,6 +1094,23 @@ export function AdminUserDetailSheet({
               targetUserId: targetId,
               enabled: confirm.enabled,
               intent: JSON.stringify({ targetUserId: targetId, enabled: confirm.enabled }),
+            })
+          }
+          onClose={() => setConfirm(null)}
+        />
+      ) : null}
+
+      {confirm?.kind === 'channelExempt' ? (
+        <ConfirmSheet
+          title={t('admin.channelExempt')}
+          description={t('admin.channelExemptDesc')}
+          confirmLabel={t('common.confirm')}
+          pending={channelExempt.isPending}
+          onConfirm={() =>
+            channelExempt.mutate({
+              serial: confirm.serial,
+              targetUserId: targetId,
+              intent: JSON.stringify({ targetUserId: targetId }),
             })
           }
           onClose={() => setConfirm(null)}

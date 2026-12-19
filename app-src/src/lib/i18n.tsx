@@ -1276,6 +1276,13 @@ const fa = {
   'admin.massBalanceCustomer.all': 'همه کاربران',
   'admin.massBalanceCustomer.customer': 'مشتریان (خرید داشته‌اند)',
   'admin.massBalanceCustomer.notcustomer': 'بدون خرید',
+  'admin.channelExempt': 'معاف کردن بررسی کانال',
+  'admin.channelExemptDesc': 'کاربر دیگر نیازی به عضویت در کانال‌های اجباری ندارد.',
+  'admin.channelAlreadyExempt': 'کاربر از قبل معاف بود.',
+  'admin.receiptDelete': 'حذف رسید',
+  'admin.receiptDeleteTitle': 'حذف رسید',
+  'admin.receiptDeleteDesc': 'رسید {id} برای همیشه حذف می‌شود.',
+  'admin.receiptSettled': 'این رسید قبلاً پرداخت شده و قابل حذف نیست.',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -2540,6 +2547,13 @@ const en: Record<TranslationKey, string> = {
   'admin.massBalanceCustomer.all': 'All users',
   'admin.massBalanceCustomer.customer': 'Customers (have purchases)',
   'admin.massBalanceCustomer.notcustomer': 'No purchase yet',
+  'admin.channelExempt': 'Exempt channel check',
+  'admin.channelExemptDesc': 'The user no longer needs to join the required channels.',
+  'admin.channelAlreadyExempt': 'The user was already exempt.',
+  'admin.receiptDelete': 'Delete receipt',
+  'admin.receiptDeleteTitle': 'Delete receipt',
+  'admin.receiptDeleteDesc': 'Receipt {id} will be permanently deleted.',
+  'admin.receiptSettled': 'This receipt is already settled and cannot be deleted.',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }
