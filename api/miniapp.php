@@ -17014,6 +17014,151 @@ function mini_admin_cron_status_dto(array $settingRow, string $domainHosts): arr
     ];
 }
 
+/** Cron dashboard read (admin.php:7369-7370: cronStatusMenu render). */
+function mini_admin_cron_status(array $data, string $method): void
+{
+    global $pdo, $domainhosts;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->query('SELECT scorestatus, cronvolumere, on_hold_day, removedayc, volumewarn, balance_value_alert FROM setting LIMIT 1');
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_cron_status_dto($row, (string) ($domainhosts ?? ''))]);
+}
+
+/**
+ * Cron fix (A3): exactly activecron() (admin.php:7372-7377). The helper has
+ * no return value, so the response is the refreshed dashboard DTO and makes
+ * no success claim about the host cron state - the bot likewise re-renders
+ * the status menu after the call.
+ */
+function mini_admin_cron_fix(array $data, string $method): void
+{
+    global $pdo, $headers, $domainhosts;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    activecron();
+
+    $stmt = $pdo->query('SELECT scorestatus, cronvolumere, on_hold_day, removedayc, volumewarn, balance_value_alert FROM setting LIMIT 1');
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['actor_id' => $actorId], 'admin_cron_fix');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_cron_status_dto($row, (string) ($domainhosts ?? ''))]);
+}
+
+/**
+ * Update the five cron time settings with one prepared per-column UPDATE
+ * each (M14; bot steps admin.php:6409-6442, 7043-7062). daywarn is absent on
+ * purpose: it is an agent warning setting owned by admin_agents_*.
+ */
+function mini_admin_cron_times_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $fields = mini_admin_cron_times_fields();
+    $provided = [];
+    foreach ($fields as $key => $column) {
+        if (!array_key_exists($key, $data)) {
+            continue;
+        }
+        $raw = $data[$key];
+        if (!(is_string($raw) || is_int($raw)) || preg_match('/^\d{1,10}$/', trim((string) $raw)) !== 1) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $value = (int) trim((string) $raw);
+        if ($value > 2147483647) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $provided[$key] = $value;
+    }
+    if ($provided === []) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    foreach ($provided as $key => $value) {
+        $column = $fields[$key];
+        $stmt = $pdo->prepare("UPDATE setting SET {$column} = :value");
+        $stmt->bindValue(':value', (string) $value, PDO::PARAM_STR);
+        $stmt->execute();
+    }
+    clearSelectCache('setting');
+
+    $stmt = $pdo->query('SELECT cronvolumere, on_hold_day, removedayc, volumewarn, balance_value_alert FROM setting LIMIT 1');
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['fields' => array_keys($provided), 'actor_id' => $actorId], 'admin_cron_times_set');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_cron_times_dto($row)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -17179,6 +17324,9 @@ match ($action) {
     'admin_panels_list' => mini_admin_panels_list($data, $method),
     'admin_panel_username_method_set' => mini_admin_panel_username_method_set($data, $method),
     'admin_export_create' => mini_admin_export_create($data, $method),
+    'admin_cron_status' => mini_admin_cron_status($data, $method),
+    'admin_cron_fix' => mini_admin_cron_fix($data, $method),
+    'admin_cron_times_set' => mini_admin_cron_times_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
