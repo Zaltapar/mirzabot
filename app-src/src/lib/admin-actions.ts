@@ -10,10 +10,13 @@ import type {
   AdminCardSettings,
   AdminCardShowcardResult,
   AdminChangeLocationLimits,
+  AdminChannelExemptResult,
   AdminDepartment,
   AdminDepartmentDeleteResult,
   AdminDepositSettings,
   AdminLocationResetResult,
+  AdminMassBalanceResult,
+  AdminReceiptDeleteResult,
   AdminRemoveRequestDecideResult,
   AdminRewardsSettingKey,
   AdminRewardsSettings,
@@ -276,6 +279,21 @@ function requireBroadcastAudience(value: unknown): string {
 function requireBroadcastAgent(value: unknown): string {
   const clean = guardText(value, 50)
   if (!(BROADCAST_AGENTS as readonly string[]).includes(clean)) fail('Invalid broadcast agent.')
+  return clean
+}
+
+const MASS_BALANCE_AGENTS = ['all', 'f', 'n', 'n2'] as const
+const MASS_BALANCE_CUSTOMER_TYPES = ['all', 'customer', 'notcustomer'] as const
+
+function requireMassBalanceAgent(value: unknown): string {
+  const clean = guardText(value, 20)
+  if (!(MASS_BALANCE_AGENTS as readonly string[]).includes(clean)) fail('Invalid agent group.')
+  return clean
+}
+
+function requireMassBalanceCustomerType(value: unknown): string {
+  const clean = guardText(value, 20)
+  if (!(MASS_BALANCE_CUSTOMER_TYPES as readonly string[]).includes(clean)) fail('Invalid customer type.')
   return clean
 }
 
@@ -2043,6 +2061,57 @@ export async function adminSmartCancel(): Promise<AdminSmartCancelResult> {
   const response = await action<AdminSmartCancelResult>(
     'admin_smart_cancel',
     {},
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminUserChannelExempt(
+  targetUserId: unknown,
+  idempotencyKey?: string,
+): Promise<AdminChannelExemptResult> {
+  const response = await action<AdminChannelExemptResult>(
+    'admin_user_channel_exempt',
+    {
+      target_user_id: requireTargetUserId(targetUserId),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminUsersMassBalance(
+  input: { amount: unknown; agent: unknown; customer_type: unknown; notify?: boolean },
+  idempotencyKey?: string,
+): Promise<AdminMassBalanceResult> {
+  const amount = requirePositiveInt(input.amount, 'Invalid amount.')
+  const agent = requireMassBalanceAgent(input.agent)
+  const customerType = requireMassBalanceCustomerType(input.customer_type)
+  const response = await action<AdminMassBalanceResult>(
+    'admin_users_mass_balance',
+    {
+      amount,
+      agent,
+      customer_type: customerType,
+      notify: Boolean(input.notify),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminReceiptDelete(
+  receiptIdValue: unknown,
+  idempotencyKey?: string,
+): Promise<AdminReceiptDeleteResult> {
+  const response = await action<AdminReceiptDeleteResult>(
+    'admin_receipt_delete',
+    {
+      receipt_id: requireTokenId(receiptIdValue, 'Invalid receipt id.'),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
     { method: 'POST' },
   )
   return response.obj
