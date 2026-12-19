@@ -15054,6 +15054,103 @@ function mini_admin_import_requests(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['items' => $items, 'count' => count($items)]]);
 }
 
+/**
+ * admin_import_decide owns the importapprove_/importdeny_ callbacks
+ * (admin.php:11356-11367) as one keyed decision. The panel re-check,
+ * invoice/service_other creation, status marking and user notification stay in
+ * the shared importSubApprove()/importSubDeny() helpers - this handler only
+ * validates, locks, delegates, verifies, audits and stores. The row is locked
+ * FOR UPDATE so two administrators cannot decide the same request
+ * concurrently; the transaction covers the helper's writes.
+ */
+function mini_admin_import_decide(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_import_decide', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $importId = mini_scalar_int($data, 'import_id', 0);
+    $decision = trim(mini_scalar_str($data, 'decision'));
+    if ($importId <= 0 || !in_array($decision, ['approve', 'deny'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, status FROM import_request WHERE id = :import_id LIMIT 1 FOR UPDATE');
+        $stmt->bindValue(':import_id', $importId, PDO::PARAM_INT);
+        $stmt->execute();
+        $importRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($importRow)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if ((string) ($importRow['status'] ?? '') !== 'pending') {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'conflict', 'obj' => []]);
+            return;
+        }
+        if ($decision === 'approve') {
+            importSubApprove($importId, (int) $actorId);
+        } else {
+            importSubDeny($importId, (int) $actorId);
+        }
+        $stmt = $pdo->prepare('SELECT status FROM import_request WHERE id = :import_id LIMIT 1');
+        $stmt->bindValue(':import_id', $importId, PDO::PARAM_INT);
+        $stmt->execute();
+        $resultStatus = (string) ($stmt->fetchColumn() ?: '');
+        if ($resultStatus !== 'approved' && $resultStatus !== 'denied') {
+            throw new RuntimeException('decision left the row undecided');
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_import_decide: decision failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['import_id' => $importId, 'decision' => $decision, 'result_status' => $resultStatus, 'actor_id' => $actorId], 'admin_import_decide');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['import_id' => $importId, 'decision' => $decision, 'status' => $resultStatus]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_import_decide', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -15207,6 +15304,7 @@ match ($action) {
     'admin_users_mass_balance' => mini_admin_users_mass_balance($data, $method),
     'admin_receipt_delete' => mini_admin_receipt_delete($data, $method),
     'admin_import_requests' => mini_admin_import_requests($data, $method),
+    'admin_import_decide' => mini_admin_import_decide($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
