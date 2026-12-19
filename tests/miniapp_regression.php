@@ -7490,5 +7490,46 @@ check('3B admin-actions: times payload is validated allow-listed ints only',
     && strpos($cronTimesPayload3b, 'Object.keys(payload).length === 0') !== false
     && strpos($cronTimesPayload3b, 'crypto.randomUUID') === false);
 
+// --- Phase 3B Task 4: System tab cron card ---
+$cronUi3b = src($root . '/app-src/src/components/admin/admin-cron.tsx');
+$adminScreen3b = src($root . '/app-src/src/screens/admin.tsx');
+$i18n3b = src($root . '/app-src/src/lib/i18n.tsx');
+check('3B cron UI: dispatcher, command, fix, jobs and times testids',
+    $cronUi3b !== ''
+    && strpos($cronUi3b, 'data-testid="admin-cron"') !== false
+    && strpos($cronUi3b, 'data-testid="admin-cron-dispatcher"') !== false
+    && strpos($cronUi3b, 'data-testid="admin-cron-command"') !== false
+    && strpos($cronUi3b, 'data-testid="admin-cron-fix"') !== false
+    && strpos($cronUi3b, 'data-testid="admin-cron-jobs"') !== false
+    && strpos($cronUi3b, 'data-testid={`admin-cron-job-${job.job}`}') !== false
+    && strpos($cronUi3b, 'data-testid="admin-cron-times"') !== false
+    && strpos($cronUi3b, 'data-testid={`admin-cron-time-${field}`}') !== false
+    && strpos($cronUi3b, 'data-testid="admin-cron-times-save"') !== false
+    && strpos($cronUi3b, 'data-testid="admin-cron-error"') !== false);
+check('3B cron UI: pending disables and cache updates after both mutations',
+    $cronUi3b !== ''
+    && strpos($cronUi3b, 'disabled={fix.isPending}') !== false
+    && strpos($cronUi3b, 'disabled={save.isPending}') !== false
+    && strpos($cronUi3b, 'queryClient.setQueryData(queryKeys.adminCronStatus(), result)') !== false
+    && strpos($cronUi3b, 'parseIntegerInput(') !== false
+    && strpos($cronUi3b, 'crypto.randomUUID') === false);
+check('3B cron UI: mounted in the System tab beside exports',
+    strpos($adminScreen3b, "import { AdminCron } from '../components/admin/admin-cron'") !== false
+    && strpos($adminScreen3b, '<AdminCron />') !== false
+    && strpos($adminScreen3b, '<AdminExports />') !== false
+    && strpos($adminScreen3b, '<AdminCron />') < strpos($adminScreen3b, '<AdminExports />'));
+check('3B i18n: cron copy exists in fa and en',
+    substr_count($i18n3b, "'admin.cronTitle'") === 2
+    && substr_count($i18n3b, "'admin.cronFix'") === 2
+    && substr_count($i18n3b, "'admin.cronTimesSave'") === 2
+    && substr_count($i18n3b, "'admin.cronTimesSaved'") === 2
+    && substr_count($i18n3b, "'admin.cronState.") === 10
+    && substr_count($i18n3b, "'admin.cronTime.") === 10);
+$usedKeys3b = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $cronUi3b, $used3b)) { $usedKeys3b = array_values(array_unique($used3b[1])); }
+$missingKeys3b = [];
+foreach ($usedKeys3b as $usedKey3b) { if (substr_count($i18n3b, "'{$usedKey3b}'") !== 2) { $missingKeys3b[] = $usedKey3b; } }
+check('3B i18n: every admin.* key used by the cron UI exists in fa and en', $usedKeys3b !== [] && $missingKeys3b === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
