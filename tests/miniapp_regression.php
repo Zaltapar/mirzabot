@@ -3804,8 +3804,9 @@ $t20Phase2d4bFrontendReads = ['admin_manual_configs_list'];
 $t20Phase2d4bFrontendMutations = ['admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update'];
 $t20Phase2d4cFrontendReads = ['admin_manual_order_meta'];
 $t20Phase2d4cFrontendMutations = ['admin_manual_order_create'];
+$t20Phase2d5FrontendReads = ['admin_user_transfer_preview'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations, $t20Phase2d4bFrontendMutations, $t20Phase2d4cFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3840,6 +3841,8 @@ check('Task20 frontend parity: queries.ts Phase 2D4b literals match allow-list e
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4bAdmin))) === $t20Sorted($t20Phase2d4bFrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D4c literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4cAdmin))) === $t20Sorted($t20Phase2d4cFrontendReads));
+check('Task20 frontend parity: queries.ts Phase 2D5 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d5Admin))) === $t20Sorted($t20Phase2d5FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 2D4c literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d4cAdmin))) === $t20Sorted($t20Phase2d4cFrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D4b literals match allow-list exactly',
@@ -6751,6 +6754,24 @@ check('2D5 transfer write: non-secret audit with ids, counts and amount only',
     && strpos($transferAudit2d5, 'balance_moved') !== false && strpos($transferAudit2d5, 'moved_rows') !== false
     && strpos($transferAudit2d5, 'actor_id') !== false
     && strpos($transferAudit2d5, 'username') === false && strpos($transferAudit2d5, 'id_invoice') === false && strpos($transferAudit2d5, 'token') === false);
+
+// --- Phase 2D5 Task 3: transfer types and preview hook ---
+$types2d5 = src($root . '/app-src/src/lib/types.ts');
+$queries2d5 = src($root . '/app-src/src/lib/queries.ts');
+check('2D5 types: account/counts/preview/result allow-lists',
+    strpos($types2d5, 'export interface AdminUserTransferAccount { id: string; username: string; balance: number; agent: string; user_status: string; register: number; affiliatescount: number; invoices: number; active_invoices: number; panels: string[]; botsaz: boolean }') !== false
+    && strpos($types2d5, "export type AdminUserTransferTableKey = 'payment_report' | 'invoice' | 'support_message' | 'service_other' | 'giftcode_consumed' | 'cancel_service' | 'import_request' | 'wheel_list' | 'balance_log' | 'botsaz' | 'message_rule_sent' | 'user_action_stats' | 'reagent_report'") !== false
+    && strpos($types2d5, 'export type AdminUserTransferCounts = Record<AdminUserTransferTableKey, AdminUserTransferCount>') !== false
+    && strpos($types2d5, 'export interface AdminUserTransferPreview { from: AdminUserTransferAccount; to: AdminUserTransferAccount; counts: AdminUserTransferCounts; blockers: string[]; warnings: string[]; plan: string; can_transfer: boolean }') !== false
+    && strpos($types2d5, 'export interface AdminUserTransferResult { from_user_id: string; to_user_id: string; balance_moved: number; balance_after: number; moved: AdminUserTransferMoved }') !== false);
+check('2D5 queries: transfer preview key and hook with validated GET payload',
+    strpos($queries2d5, "adminUserTransferPreview: (fromUserId: string, toUserId: string) => ['admin', 'user-transfer-preview', fromUserId, toUserId] as const") !== false
+    && strpos($queries2d5, 'export function useAdminUserTransferPreview(') !== false
+    && strpos($queries2d5, "action<AdminUserTransferPreview>('admin_user_transfer_preview'") !== false
+    && strpos($queries2d5, 'from_user_id: fromUserId') !== false
+    && strpos($queries2d5, 'to_user_id: toUserId') !== false
+    && strpos($queries2d5, "enabled: enabled && fromUserId !== '' && toUserId !== ''") !== false
+    && strpos($queries2d5, 'crypto.randomUUID') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
