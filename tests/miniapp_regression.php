@@ -3798,8 +3798,9 @@ $t20Phase2d4FrontendReads = ['admin_import_requests'];
 $t20Phase2d4FrontendMutations = ['admin_import_decide'];
 $t20Phase2d4bFrontendReads = ['admin_manual_configs_list'];
 $t20Phase2d4bFrontendMutations = ['admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update'];
+$t20Phase2d4cFrontendReads = ['admin_manual_order_meta'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations, $t20Phase2d4bFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3832,6 +3833,8 @@ check('Task20 frontend parity: queries.ts Phase 2D4 literals match allow-list ex
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4Admin))) === $t20Sorted($t20Phase2d4FrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D4b literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4bAdmin))) === $t20Sorted($t20Phase2d4bFrontendReads));
+check('Task20 frontend parity: queries.ts Phase 2D4c literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4cAdmin))) === $t20Sorted($t20Phase2d4cFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 2D4b literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d4bAdmin))) === $t20Sorted($t20Phase2d4bFrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D4 literals match allow-list exactly',
@@ -6533,6 +6536,13 @@ check('2D4c manual order create: panel failure rolls back with no refund path', 
 check('2D4c manual order create: duplicate and existing identities refused', $manualOrderCreate2d4c !== '' && strpos($manualOrderCreate2d4c, 'SELECT 1 FROM invoice WHERE BINARY username = :username LIMIT 1') !== false && strpos($manualOrderCreate2d4c, "'username_exists'") !== false && strpos($manualOrderCreate2d4c, 'DataUser($panelName, $username)') !== false && strpos($manualOrderCreate2d4c, "'panel_user_exists'") !== false && strpos($manualOrderCreate2d4c, "FROM manualsell WHERE codepanel = :codepanel AND status = 'active' AND codeproduct = :codeproduct") !== false && strpos($manualOrderCreate2d4c, "'no_inventory'") !== false);
 check('2D4c manual order create: username normalized, panel identity and stock verified, audit best-effort', $manualOrderCreate2d4c !== '' && strpos($manualOrderCreate2d4c, "preg_match('/^[a-z0-9_]{3,32}$/', \$username)") !== false && strpos($manualOrderCreate2d4c, "strcasecmp(trim((string) (\$DataUserOut['username'] ?? '')), \$username)") !== false && strpos($manualOrderCreate2d4c, "SELECT COUNT(*) FROM manualsell WHERE codepanel = :codepanel AND codeproduct = :codeproduct AND username = :username AND status = 'selled'") !== false && strpos($manualOrderCreate2d4c, "error_log('admin_manual_order_create: audit failed')") !== false);
 check('2D4c manual order create: non-secret audit and best-effort notifications', $manualOrderCreate2d4c !== '' && ($manualOrderAudit2d4c = between($manualOrderCreate2d4c, 'logApiRequest(', 'admin_manual_order_create')) !== '' && strpos($manualOrderAudit2d4c, 'target_user_id') !== false && strpos($manualOrderAudit2d4c, 'charged') !== false && strpos($manualOrderAudit2d4c, 'actor_id') !== false && strpos($manualOrderAudit2d4c, 'id_invoice') === false && strpos($manualOrderAudit2d4c, 'username') === false && strpos($manualOrderAudit2d4c, 'token') === false && strpos($manualOrderCreate2d4c, 'sendMessageService(') !== false && strpos($manualOrderCreate2d4c, 'sendReport(') !== false);
+
+// --- Phase 2D4c Task 3: frontend types + manual order meta hook ---
+$types2d4c = src($root . '/app-src/src/lib/types.ts');
+$queries2d4c = src($root . '/app-src/src/lib/queries.ts');
+$manualOrderTypes2d4c = strstr($types2d4c, 'export interface AdminManualOrderUser {');
+check('2D4c types: manual order meta and result', $manualOrderTypes2d4c !== false && strpos($manualOrderTypes2d4c, 'export interface AdminManualOrderPanel {') !== false && strpos($manualOrderTypes2d4c, 'export interface AdminManualOrderProduct {') !== false && strpos($manualOrderTypes2d4c, 'export interface AdminManualOrderMeta {') !== false && strpos($manualOrderTypes2d4c, 'export interface AdminManualOrderResult {') !== false && strpos($manualOrderTypes2d4c, 'token') === false && strpos($manualOrderTypes2d4c, 'password') === false);
+check('2D4c queries: manual order meta key and hook', strpos($queries2d4c, "adminManualOrderMeta: (targetUserId: number, panelName: string, productId: number) => ['admin', 'manual-order-meta', targetUserId, panelName, productId] as const") !== false && strpos($queries2d4c, 'export function useAdminManualOrderMeta(') !== false && strpos($queries2d4c, "action<AdminManualOrderMeta>('admin_manual_order_meta'") !== false && strpos($queries2d4c, 'crypto.randomUUID') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -23,6 +23,7 @@ import type {
   AdminGiftCodePage,
   AdminImportRequestsData,
   AdminManualConfigsData,
+  AdminManualOrderMeta,
   AdminMassBalanceMeta,
   AdminPage,
   AdminProductDetail,
@@ -149,6 +150,7 @@ export const queryKeys = {
   adminMassBalanceMeta: () => ['admin', 'mass-balance-meta'] as const,
   adminImportRequests: () => ['admin', 'import-requests'] as const,
   adminManualConfigs: (panelName: string, page: number) => ['admin', 'manual-configs', panelName, page] as const,
+  adminManualOrderMeta: (targetUserId: number, panelName: string, productId: number) => ['admin', 'manual-order-meta', targetUserId, panelName, productId] as const,
 }
 
 export interface InvoicesData {
@@ -1331,5 +1333,26 @@ export function useAdminManualConfigs(enabled: boolean, panelName: string, page:
     enabled,
     retry: false,
     staleTime: 30_000,
+  })
+}
+
+/** Target customer, panel/product pickers and the exact server price of one manual order. */
+export function useAdminManualOrderMeta(
+  enabled: boolean,
+  targetUserId: number,
+  panelName: string,
+  productId: number,
+) {
+  return useQuery({
+    queryKey: queryKeys.adminManualOrderMeta(targetUserId, panelName, productId),
+    queryFn: async () =>
+      (await action<AdminManualOrderMeta>('admin_manual_order_meta', {
+        target_user_id: targetUserId || undefined,
+        panel_name: panelName || undefined,
+        product_id: productId || undefined,
+      }, { method: 'GET' })).obj,
+    enabled,
+    retry: false,
+    staleTime: 15_000,
   })
 }
