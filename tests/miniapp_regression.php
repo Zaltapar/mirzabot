@@ -3611,21 +3611,22 @@ $t20Phase2d5Admin = ['admin_user_transfer_preview', 'admin_user_transfer'];
 $t20Phase2e1Admin = ['admin_panels_list', 'admin_panel_username_method_set'];
 $t20Phase3aAdmin = ['admin_export_create'];
 $t20Phase3bAdmin = ['admin_cron_status', 'admin_cron_fix', 'admin_cron_times_set'];
+$t20Phase3cAdmin = ['admin_panel_credentials_get', 'admin_panel_credentials_set'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2d5 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase2e1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
-$t20DispatchPhase3a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3bAdmin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2d5 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2e1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase3a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3bAdmin, $t20Phase3cAdmin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3656,9 +3657,11 @@ check('Task20 dispatch Phase 2E1 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2e1) === $t20Sorted($t20Phase2e1Admin));
 check('Task20 dispatch Phase 3A delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase3a) === $t20Sorted($t20Phase3aAdmin));
-$t20DispatchPhase3b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin));
+$t20DispatchPhase3b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3cAdmin));
 check('Task20 dispatch Phase 3B delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase3b) === $t20Sorted($t20Phase3bAdmin));
+$t20DispatchPhase3c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
+check('Task20 dispatch Phase 3C delta matches allow-list exactly', $t20Sorted($t20DispatchPhase3c) === $t20Sorted($t20Phase3cAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -7626,6 +7629,84 @@ check('3C credentials DTO: configured/hint allow-list only, no raw values',
     && strpos($panelCredDto3c, "'value' =>") === false
     && strpos($panelCredDto3c, 'SELECT') === false
     && strpos($panelCredDto3c, 'datelogin') === false);
+
+// --- Phase 3C Task 2: credential get/set handlers ---
+$panelCredGet3c = fnSlice($miniapp, 'mini_admin_panel_credentials_get');
+$panelCredSet3c = fnSlice($miniapp, 'mini_admin_panel_credentials_set');
+checkAdminGate($miniapp, 'mini_admin_panel_credentials_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_panel_credentials_set', 'POST');
+$panelCredDispatch3c = between($miniapp, 'match ($action) {', '};');
+check('3C dispatch: two actions registered once and never public',
+    substr_count($panelCredDispatch3c, "'admin_panel_credentials_get' => mini_admin_panel_credentials_get(\$data, \$method)") === 1
+    && substr_count($panelCredDispatch3c, "'admin_panel_credentials_set' => mini_admin_panel_credentials_set(\$data, \$method)") === 1
+    && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_panel_credentials') === false);
+check('3C get: explicit credential columns for one panel, shared DTO',
+    $panelCredGet3c !== ''
+    && strpos($panelCredGet3c, 'SELECT name_panel, url_panel, username_panel, password_panel, secret_code FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1') !== false
+    && strpos($panelCredGet3c, 'SELECT *') === false
+    && strpos($panelCredGet3c, 'mini_admin_panel_credentials_dto($row)') !== false
+    && strpos($panelCredGet3c, '$_GET') === false
+    && strpos($panelCredGet3c, 'PDO::PARAM_STR') !== false);
+check('3C get/set: unknown panel is 404, bad panel name is 422',
+    $panelCredGet3c . $panelCredSet3c !== ''
+    && substr_count($panelCredGet3c . $panelCredSet3c, 'http_response_code(404)') === 3
+    && substr_count($panelCredGet3c . $panelCredSet3c, "'msg' => 'not_found'") === 3
+    && strpos($panelCredGet3c, "\$panelName === '' || strlen(\$panelName) > 200") !== false
+    && strpos($panelCredSet3c, "\$panelName === '' || strlen(\$panelName) > 200") !== false
+    && strpos($panelCredGet3c, 'http_response_code(422)') !== false);
+check('3C set: allow-list drives column names, never request input',
+    $panelCredSet3c !== ''
+    && strpos($panelCredSet3c, '$fields = mini_admin_panel_credential_fields();') !== false
+    && strpos($panelCredSet3c, 'foreach ($fields as $key => $column)') !== false
+    && strpos($panelCredSet3c, '$data[' . "'column'" . ']') === false
+    && strpos($panelCredSet3c, '$data[' . "'table'" . ']') === false
+    && strpos($panelCredSet3c, 'information_schema') === false);
+check('3C set: clear wins over the submitted value and skips its validation',
+    $panelCredSet3c !== ''
+    && strpos($panelCredSet3c, "filter_var(\$data['clear_' . \$key] ?? false, FILTER_VALIDATE_BOOLEAN)") !== false
+    && strpos($panelCredSet3c, '$writes[$column] = null;') !== false
+    && strpos($panelCredSet3c, "filter_var(\$data['clear_' . \$key] ?? false, FILTER_VALIDATE_BOOLEAN)") < strpos($panelCredSet3c, "str_starts_with(trim(\$value), '••••')"));
+check('3C set: absent and empty keep the stored secret',
+    $panelCredSet3c !== ''
+    && strpos($panelCredSet3c, 'if (!array_key_exists($key, $data)) {') !== false
+    && strpos($panelCredSet3c, "if (trim(\$value) === '') {") !== false);
+check('3C set: mask-prefixed value is 422 and can never be stored',
+    $panelCredSet3c !== ''
+    && strpos($panelCredSet3c, "str_starts_with(trim(\$value), '••••')") !== false
+    && strpos($panelCredSet3c, "str_starts_with(trim(\$value), '••••')") < strpos($panelCredSet3c, '$writes[$column] = $value')
+    && strpos($panelCredSet3c, 'http_response_code(422)') !== false);
+check('3C set: prepared per-field UPDATE with NULL clear',
+    $panelCredSet3c !== ''
+    && strpos($panelCredSet3c, 'UPDATE marzban_panel SET {$column} = :value WHERE name_panel = :panel_name') !== false
+    && strpos($panelCredSet3c, "bindValue(':value', null, PDO::PARAM_NULL)") !== false
+    && strpos($panelCredSet3c, "bindValue(':value', \$value, PDO::PARAM_STR)") !== false
+    && strpos($panelCredSet3c, "bindValue(':panel_name', \$panelName, PDO::PARAM_STR)") !== false
+    && strpos($panelCredSet3c, 'update("marzban_panel"') === false);
+check('3C set: existence checked before any UPDATE',
+    $panelCredSet3c !== ''
+    && strpos($panelCredSet3c, 'WHERE name_panel = :panel_name LIMIT 1') < strpos($panelCredSet3c, 'UPDATE marzban_panel SET {$column}'));
+check('3C set: panel session invalidated and select cache cleared',
+    $panelCredSet3c !== ''
+    && strpos($panelCredSet3c, "array_intersect(array_keys(\$writes), ['url_panel', 'username_panel', 'password_panel'])") !== false
+    && strpos($panelCredSet3c, 'UPDATE marzban_panel SET datelogin = NULL WHERE name_panel = :panel_name') !== false
+    && strpos($panelCredSet3c, "clearSelectCache('marzban_panel')") !== false);
+check('3C set: non-secret audit only, returns the masked DTO',
+    $panelCredSet3c !== ''
+    && strpos($panelCredSet3c, "if (\$writes !== []) {") !== false
+    && strpos($panelCredSet3c, "'fields' => array_keys(\$writes)") !== false
+    && strpos($panelCredSet3c, "'cleared' => \$cleared") !== false
+    && strpos($panelCredSet3c, "'actor_id' => \$actorId") !== false
+    && strpos($panelCredSet3c, "'admin_panel_credentials_set'") !== false
+    && preg_match('~logApiRequest\([^;]*\$(value|hint)~', $panelCredSet3c) === 0
+    && strpos($panelCredSet3c, 'mini_admin_panel_credentials_dto($row)') !== false);
+check('3C set: no response line echoes a submitted or stored value',
+    $panelCredSet3c !== ''
+    && preg_match('~echo[^;]*\$(value|writes|cleared)~', $panelCredSet3c) === 0);
+check('3C handlers: no idempotency machinery and no client-supplied ids',
+    $panelCredGet3c . $panelCredSet3c !== ''
+    && strpos($panelCredGet3c . $panelCredSet3c, 'mini_idempotency') === false
+    && strpos($panelCredGet3c . $panelCredSet3c, "\$data['user_id']") === false
+    && strpos($panelCredGet3c . $panelCredSet3c, "\$data['chat_id']") === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
