@@ -279,6 +279,11 @@ const IMPORT_REQUESTS = [
   { id: 41, user_id: '7001', username: 'alice', panel_name: 'Panel A', sub_username: 'sub_alpha', sub_url: '', remaining_traffic: '12.5', remaining_days: '20', created_at: 1765000000 },
   { id: 42, user_id: '7002', username: 'bob', panel_name: 'Panel A', sub_username: '', sub_url: 'https://sub.example.com/url-token', remaining_traffic: '', remaining_days: '', created_at: 1765000100 },
 ]
+// Phase 2D4b manualsell inventory (mirrors admin_manual_configs_list).
+const MANUAL_CONFIGS = [
+  { id: 61, panel_code: 'PNA', name: 'cfg-alpha', product_code: 'prd101', username: '', status: 'active' },
+  { id: 62, panel_code: 'PNA', name: 'cfg-beta', product_code: 'prd101', username: 'solduser', status: 'selled' },
+]
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -309,6 +314,10 @@ const state = {
   importRequests: IMPORT_REQUESTS.map((row) => ({ ...row })),
   importDecisions: [],
   importFailOnce: true,
+  manualConfigs: MANUAL_CONFIGS.map((row) => ({ ...row })),
+  manualConfigAdds: [],
+  manualConfigUpdates: [],
+  manualConfigAddFailOnce: true,
   removeRequests: [
     { id_invoice: '1111aaaa1111aaaa1111aaaa1111aaaa', username: 'reqrefund', id_user: '7001', description: 'please remove my service', status: 'waiting', time: null },
     { id_invoice: '2222bbbb2222bbbb2222bbbb2222bbbb', username: 'reqreject', id_user: '7002', description: 'cancel please', status: 'waiting', time: null },
@@ -384,6 +393,9 @@ const SLOW_ACTIONS = new Set([
   'admin_user_channel_exempt',
   'admin_receipt_delete',
   'admin_import_decide',
+  'admin_manual_config_add',
+  'admin_manual_config_delete',
+  'admin_manual_config_update',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -802,6 +814,56 @@ function handleAction(action, params) {
       const status = params.decision === 'approve' ? 'approved' : 'denied'
       state.importDecisions.push({ import_id: importId, decision: String(params.decision), status, idempotency_key: params.idempotency_key })
       return ok({ import_id: importId, decision: String(params.decision), status })
+    }
+
+    // --- admin manual configs inventory -------------------------------------
+    case 'admin_manual_configs_list': {
+      const panelName = String(params.panel_name ?? '')
+      if (!panelName) {
+        return ok({ panels: state.panels, panel_name: '', items: [], products: [], total: 0, page: 1, pages: 0 })
+      }
+      const panel = state.panels.find((item) => item.name === panelName)
+      if (!panel) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      const rows = state.manualConfigs.filter((row) => row.panel_code === panel.code)
+      const items = rows.map(({ id, name, product_code, username, status }) => ({ id, name, product_code, status, sold: username !== '' || status === 'selled' }))
+      const products = state.products
+        .filter((product) => product.location === panelName || product.location === '/all')
+        .map((product) => ({ code: product.code, name: product.name }))
+      return ok({ panels: state.panels, panel_name: panelName, items, products, total: items.length, page: 1, pages: items.length ? 1 : 0 })
+    }
+    case 'admin_manual_config_add': {
+      if (state.manualConfigAddFailOnce) {
+        state.manualConfigAddFailOnce = false
+        return { __httpStatus: 500, body: { status: false, msg: 'error', obj: [] } }
+      }
+      const panel = state.panels.find((item) => item.name === String(params.panel_name))
+      if (!panel) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      const records = String(params.configs ?? '')
+        .split('\n')
+        .filter((line) => line.startsWith('#'))
+        .map((line) => line.slice(1).trim())
+      let nextId = Math.max(0, ...state.manualConfigs.map((row) => row.id)) + 1
+      for (const name of records) {
+        state.manualConfigs.unshift({ id: nextId++, panel_code: panel.code, name, product_code: String(params.product_code), username: '', status: 'active' })
+      }
+      state.manualConfigAdds.push({ panel_name: String(params.panel_name), product_code: String(params.product_code), inserted: records.length, idempotency_key: params.idempotency_key })
+      return ok({ inserted: records.length })
+    }
+    case 'admin_manual_config_delete': {
+      const configId = Number(params.config_id) || 0
+      const row = state.manualConfigs.find((item) => item.id === configId)
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (row.username || row.status === 'selled') return { __httpStatus: 409, body: { status: false, msg: 'conflict', obj: [] } }
+      state.manualConfigs = state.manualConfigs.filter((item) => item.id !== configId)
+      return ok({ deleted: true })
+    }
+    case 'admin_manual_config_update': {
+      const configId = Number(params.config_id) || 0
+      const row = state.manualConfigs.find((item) => item.id === configId)
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (row.username || row.status === 'selled') return { __httpStatus: 409, body: { status: false, msg: 'conflict', obj: [] } }
+      state.manualConfigUpdates.push({ config_id: configId, content: String(params.content), idempotency_key: params.idempotency_key })
+      return ok({ updated: true })
     }
 
     // --- admin catalog products ---------------------------------------------
@@ -5229,6 +5291,58 @@ async function run() {
       assert.equal(deniedPayload.decision, 'deny')
       assert.deepEqual(state.importDecisions.map((row) => [row.import_id, row.status]), [[41, 'approved'], [42, 'denied']])
       await snap(en, 'task-6-admin-imports')
+    })
+
+    // ------------------------------------------------------------------
+    // Manual configs (Phase 2D4b): add with a failed same-key retry, edit,
+    // delete, and the locked sold record.
+    // ------------------------------------------------------------------
+    await step('manual configs add retries the same key, edits and deletes', async () => {
+      await openAdminTab('Catalog')
+      const manual = en.locator('[data-testid="admin-manual-configs"]')
+      await manual.waitFor()
+      await manual.locator('[data-testid="admin-manual-configs-panel"]').selectOption('panel-a')
+      const soldRow = manual.locator('li', { hasText: 'cfg-beta' })
+      await soldRow.waitFor()
+      assert.equal(await soldRow.locator('[data-testid="admin-manual-config-delete"]').isDisabled(), true, 'sold record delete must be locked')
+      assert.equal(await soldRow.locator('[data-testid="admin-manual-config-edit"]').isDisabled(), true, 'sold record edit must be locked')
+      await manual.locator('[data-testid="admin-manual-configs-panel"]').selectOption('panel-b')
+      await manual.locator('li', { hasText: 'cfg-alpha' }).waitFor({ state: 'detached' })
+      await manual.locator('[data-testid="admin-manual-configs-panel"]').selectOption('panel-a')
+      await manual.locator('li', { hasText: 'cfg-alpha' }).waitFor()
+
+      await manual.locator('[data-testid="admin-manual-config-product"]').selectOption('prd101')
+      await manual.locator('[data-testid="admin-manual-config-content"]').fill('#cfg-gamma\nvless://gamma')
+      await manual.locator('[data-testid="admin-manual-config-add"]').click()
+      await en.getByText('Server error. Please try again.', { exact: true }).first().waitFor()
+      await manual.locator('[data-testid="admin-manual-config-add"]').click()
+      await en.getByText('Configs added', { exact: true }).first().waitFor()
+      const addCalls = state.requests.filter((request) => request.action === 'admin_manual_config_add' && request.method === 'POST')
+      assert.equal(addCalls.length, 2, 'expected exactly one failed and one retried add')
+      assert.equal(payloadOf(addCalls[1]).idempotency_key, payloadOf(addCalls[0]).idempotency_key, 'manual config add retry must reuse the same key')
+      assert.deepEqual(Object.keys(payloadOf(addCalls[1])).sort(), ['configs', 'idempotency_key', 'panel_name', 'product_code'])
+      assert.ok(payloadOf(addCalls[1]).idempotency_key, 'add must carry an idempotency key')
+      await manual.locator('li', { hasText: 'cfg-gamma' }).waitFor()
+
+      const alphaRow = manual.locator('li', { hasText: 'cfg-alpha' })
+      await alphaRow.locator('[data-testid="admin-manual-config-edit"]').click()
+      await waitDialogs(en, 1)
+      await topDialog(en).locator('[data-testid="admin-manual-config-edit-content"]').fill('vless://alpha-updated')
+      await topDialog(en).locator('[data-testid="admin-manual-config-edit-save"]').click()
+      await en.getByText('Config updated', { exact: true }).first().waitFor()
+      await waitDialogs(en, 0)
+      assert.equal(state.manualConfigUpdates.at(-1).content, 'vless://alpha-updated')
+      assert.deepEqual(Object.keys(state.manualConfigUpdates.at(-1)).sort(), ['config_id', 'content', 'idempotency_key'])
+
+      await alphaRow.locator('[data-testid="admin-manual-config-delete"]').click()
+      await waitDialogs(en, 1)
+      await topDialog(en).getByRole('button', { name: 'Delete', exact: true }).click()
+      await en.getByText('Config deleted', { exact: true }).first().waitFor()
+      await waitDialogs(en, 0)
+      const deletePayload = payloadOf(state.requests.filter((request) => request.action === 'admin_manual_config_delete').at(-1))
+      assert.deepEqual(Object.keys(deletePayload).sort(), ['config_id', 'idempotency_key'])
+      await alphaRow.waitFor({ state: 'detached' })
+      await snap(en, 'task-8-admin-manual-configs')
     })
 
     await enContext.close()
