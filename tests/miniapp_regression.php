@@ -6810,5 +6810,40 @@ check('2D5 admin-actions: transfer id and plan guards are strict',
     && strpos($actions2d5, 'if (!/^[a-f0-9]{64}$/.test(clean)) fail(\'Invalid transfer plan.\')') !== false
     && strpos($actions2d5, 'crypto.randomUUID') === false);
 
+// --- Phase 2D5 Task 5: transfer UI ---
+$transferUi2d5 = src($root . '/app-src/src/components/admin/admin-user-transfer.tsx');
+$userDetail2d5 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+$i18n2d5 = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D5 transfer UI: preview, blockers, typed confirm and gated submit',
+    $transferUi2d5 !== ''
+    && strpos($transferUi2d5, 'data-testid="admin-user-transfer"') !== false
+    && strpos($transferUi2d5, 'data-testid="admin-user-transfer-to"') !== false
+    && strpos($transferUi2d5, 'data-testid="admin-user-transfer-preview"') !== false
+    && strpos($transferUi2d5, 'data-testid="admin-user-transfer-blockers"') !== false
+    && strpos($transferUi2d5, 'data-testid="admin-user-transfer-confirm"') !== false
+    && strpos($transferUi2d5, 'data-testid="admin-user-transfer-submit"') !== false
+    && strpos($transferUi2d5, 'useAdminUserTransferPreview(') !== false
+    && strpos($transferUi2d5, 'adminUserTransfer(') !== false
+    && strpos($transferUi2d5, 'expected_plan: preview.data.plan') !== false
+    && strpos($transferUi2d5, 'confirmId.trim() === fromUserId') !== false
+    && strpos($transferUi2d5, 'preview.data?.can_transfer') !== false
+    && strpos($transferUi2d5, "'state_changed'") !== false
+    && strpos($transferUi2d5, "'transfer_blocked'") !== false);
+check('2D5 transfer UI: keyed attempt reuse, no raw key minting',
+    $transferUi2d5 !== ''
+    && strpos($transferUi2d5, 'persistentIdempotencyKey(') !== false
+    && strpos($transferUi2d5, 'clearIdempotencyKey(') !== false
+    && strpos($transferUi2d5, 'crypto.randomUUID') === false
+    && strpos($transferUi2d5, 'newIdempotencyKey(') === false);
+check('2D5 transfer UI: mounted in the user detail sheet before the action forms',
+    strpos($userDetail2d5, "import { AdminUserTransfer } from './admin-user-transfer'") !== false
+    && strpos($userDetail2d5, '<AdminUserTransfer key={detail.data.id} fromUserId={detail.data.id} />') !== false
+    && strpos($userDetail2d5, '<AdminUserTransfer key={detail.data.id} fromUserId={detail.data.id} />') < strpos($userDetail2d5, "{formKind === 'balanceAdjust' ? ("));
+$usedKeys2d5 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $transferUi2d5, $used2d5)) { $usedKeys2d5 = array_values(array_unique($used2d5[1])); }
+$missingKeys2d5 = [];
+foreach ($usedKeys2d5 as $usedKey2d5) { if (substr_count($i18n2d5, "'{$usedKey2d5}'") !== 2) { $missingKeys2d5[] = $usedKey2d5; } }
+check('2D5 transfer i18n: every admin.* key exists in fa and en', $usedKeys2d5 !== [] && $missingKeys2d5 === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
