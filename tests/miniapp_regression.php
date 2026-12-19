@@ -7319,5 +7319,72 @@ $authedLine3a = between($browserSrc3a, '$authedActions = [', '];');
 check('3A browser authed: admin_export_create', strpos($authedLine3a, "'admin_export_create'") !== false);
 check('3A browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc3a, '7 public -> 200, 103 authed -> 403') !== false && strpos($browserSrc3a, 'all 103 authed actions') !== false && strpos($browserSrc3a, 'all 110 token-less -> 403') !== false && strpos($browserSrc3a, 'all 110 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3a) === 103);
 
+// --- Phase 3B Task 1: cron time catalog and status DTO ---
+$cronTimesFields3b = fnSlice($miniapp, 'mini_admin_cron_times_fields');
+$cronTimesDto3b = fnSlice($miniapp, 'mini_admin_cron_times_dto');
+$cronStatusDto3b = fnSlice($miniapp, 'mini_admin_cron_status_dto');
+$settingSchema3b = src($root . '/db/tables/setting.php');
+check('3B times fields: exactly the five cron time settings',
+    $cronTimesFields3b !== ''
+    && substr_count($cronTimesFields3b, "=> '") === 5
+    && strpos($cronTimesFields3b, "'cronvolumere' => 'cronvolumere'") !== false
+    && strpos($cronTimesFields3b, "'on_hold_day' => 'on_hold_day'") !== false
+    && strpos($cronTimesFields3b, "'removedayc' => 'removedayc'") !== false
+    && strpos($cronTimesFields3b, "'volumewarn' => 'volumewarn'") !== false
+    && strpos($cronTimesFields3b, "'balance_value_alert' => 'balance_value_alert'") !== false
+    && strpos($cronTimesFields3b, 'daywarn') === false);
+check('3B times fields: every column exists in the setting schema',
+    $settingSchema3b !== ''
+    && strpos($settingSchema3b, "'cronvolumere'") !== false
+    && strpos($settingSchema3b, "'on_hold_day'") !== false
+    && strpos($settingSchema3b, "'removedayc'") !== false
+    && strpos($settingSchema3b, "'volumewarn'") !== false
+    && strpos($settingSchema3b, "'balance_value_alert'") !== false);
+check('3B times DTO: integer allow-list only, never SQL',
+    $cronTimesDto3b !== ''
+    && strpos($cronTimesDto3b, 'mini_admin_cron_times_fields()') !== false
+    && strpos($cronTimesDto3b, '(int) ($row[$column] ?? 0)') !== false
+    && strpos($cronTimesDto3b, 'SELECT') === false);
+check('3B status DTO: reads the dispatcher state file with a decode fallback',
+    $cronStatusDto3b !== ''
+    && strpos($cronStatusDto3b, "require_once __DIR__ . '/../cronbot/jobs.php'") !== false
+    && strpos($cronStatusDto3b, "dirname(__DIR__) . '/storage/cron_status.json'") !== false
+    && strpos($cronStatusDto3b, '@file_get_contents($statusFile)') !== false
+    && strpos($cronStatusDto3b, 'json_decode($raw, true)') !== false
+    && strpos($cronStatusDto3b, '!is_array($cronStatus)') !== false);
+check('3B status DTO: dispatcher freshness mirrors the bot 180s window',
+    $cronStatusDto3b !== ''
+    && strpos($cronStatusDto3b, '$now - $dispatcher <= 180') !== false
+    && strpos($cronStatusDto3b, "'running' => \$running") !== false
+    && strpos($cronStatusDto3b, "'ago_seconds' =>") !== false
+    && strpos($cronStatusDto3b, 'max(0, $now - $dispatcher)') !== false);
+check('3B status DTO: job state precedence mirrors cronStatusMenu',
+    $cronStatusDto3b !== ''
+    && strpos($cronStatusDto3b, "\$job['job'] === 'lottery'") !== false
+    && strpos($cronStatusDto3b, "\$state = 'disabled'") !== false
+    && strpos($cronStatusDto3b, "\$state = 'never'") !== false
+    && strpos($cronStatusDto3b, "\$state = 'error'") !== false
+    && strpos($cronStatusDto3b, "\$state = 'ok'") !== false
+    && strpos($cronStatusDto3b, "\$state = 'stale'") !== false
+    && strpos($cronStatusDto3b, "\$state = 'disabled'") < strpos($cronStatusDto3b, "\$state = 'never'")
+    && strpos($cronStatusDto3b, "\$state = 'never'") < strpos($cronStatusDto3b, "\$state = 'error'")
+    && strpos($cronStatusDto3b, "\$state = 'error'") < strpos($cronStatusDto3b, "\$state = 'ok'")
+    && strpos($cronStatusDto3b, "\$state = 'ok'") < strpos($cronStatusDto3b, "\$state = 'stale'")
+    && strpos($cronStatusDto3b, '$interval * 120 + 120') !== false
+    && strpos($cronStatusDto3b, 'max(1, $interval)') !== false);
+check('3B status DTO: command only when stopped, CLI command only',
+    $cronStatusDto3b !== ''
+    && strpos($cronStatusDto3b, "'command' => \$running ? null : mirza_cron_dispatcher_command(") !== false
+    && strpos($cronStatusDto3b, 'mirza_cron_dispatcher_curl_command') === false
+    && strpos($cronStatusDto3b, 'mirza_cron_configured_secret') === false);
+check('3B status DTO: no job error text, secret or shell literal returned',
+    $cronStatusDto3b !== ''
+    && strpos($cronStatusDto3b, "'failed' => \$failed") !== false
+    && strpos($cronStatusDto3b, "'error' =>") === false
+    && strpos($cronStatusDto3b, 'shell_exec') === false
+    && strpos($cronStatusDto3b, 'crontab') === false
+    && strpos($cronStatusDto3b, 'bot_token') === false
+    && strpos($cronStatusDto3b, 'webhook_secret') === false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

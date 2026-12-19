@@ -16913,6 +16913,107 @@ function mini_admin_export_create(array $data, string $method): void
     echo $responseJson;
 }
 
+/** Cron time settings editable from the miniapp (admin.php cron steps). */
+function mini_admin_cron_times_fields(): array
+{
+    return [
+        'cronvolumere' => 'cronvolumere',
+        'on_hold_day' => 'on_hold_day',
+        'removedayc' => 'removedayc',
+        'volumewarn' => 'volumewarn',
+        'balance_value_alert' => 'balance_value_alert',
+    ];
+}
+
+/** Five-key integer DTO for the cron time settings. */
+function mini_admin_cron_times_dto(array $row): array
+{
+    $times = [];
+    foreach (mini_admin_cron_times_fields() as $key => $column) {
+        $times[$key] = (int) ($row[$column] ?? 0);
+    }
+    return $times;
+}
+
+/**
+ * Cron dashboard DTO, mirroring cronStatusMenu() (keyboard.php:572-613) as
+ * structured data instead of localized text. Reads the dispatcher state file
+ * and the five time settings; never returns the per-job error text (it can
+ * carry SQL or paths), the cron operator secret or the curl dispatcher
+ * command. Ages are clamped; a corrupt or half-written state file falls back
+ * to an empty status.
+ */
+function mini_admin_cron_status_dto(array $settingRow, string $domainHosts): array
+{
+    require_once __DIR__ . '/../cronbot/jobs.php';
+
+    $statusFile = dirname(__DIR__) . '/storage/cron_status.json';
+    $raw = @file_get_contents($statusFile);
+    $cronStatus = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_array($cronStatus)) {
+        $cronStatus = [];
+    }
+
+    $now = time();
+    $dispatcher = isset($cronStatus['dispatcher']) && is_numeric($cronStatus['dispatcher'])
+        ? (int) $cronStatus['dispatcher']
+        : null;
+    $running = $dispatcher !== null && $now - $dispatcher <= 180;
+
+    $jobs = [];
+    foreach (mirza_cron_jobs() as $job) {
+        $schedule = (string) ($job['schedule'] ?? '');
+        $parts = preg_split('/\s+/', trim($schedule)) ?: [];
+        $minute = $parts[0] ?? '*';
+        $hour = $parts[1] ?? '*';
+        $interval = str_starts_with($hour, '*/')
+            ? (int) substr($hour, 2) * 60
+            : (str_starts_with($minute, '*/') ? (int) substr($minute, 2) : 1);
+        $interval = max(1, $interval);
+
+        $last = $cronStatus['jobs'][$job['job']] ?? null;
+        $lastRun = is_array($last) && isset($last['time']) && is_numeric($last['time']) ? (int) $last['time'] : null;
+        $failed = is_array($last) && !empty($last['error']);
+        if ($job['job'] === 'lottery' && (string) ($settingRow['scorestatus'] ?? '') !== '1') {
+            $state = 'disabled';
+        } elseif ($lastRun === null) {
+            $state = 'never';
+        } elseif ($failed) {
+            $state = 'error';
+        } elseif ($now - $lastRun <= $interval * 120 + 120) {
+            $state = 'ok';
+        } else {
+            $state = 'stale';
+        }
+
+        $jobs[] = [
+            'job' => (string) $job['job'],
+            'title' => (string) ($job['title'] ?? ''),
+            'schedule' => $schedule,
+            'interval_minutes' => $interval,
+            'last_run' => $lastRun,
+            'ago_seconds' => $lastRun === null ? null : max(0, $now - $lastRun),
+            'failed' => $failed,
+            'state' => $state,
+        ];
+    }
+
+    return [
+        'dispatcher' => [
+            'last_run' => $dispatcher,
+            'running' => $running,
+            'ago_seconds' => $dispatcher === null ? null : max(0, $now - $dispatcher),
+        ],
+        'jobs' => $jobs,
+        'runtime' => [
+            'php_cli' => isset($cronStatus['php_cli']) && is_scalar($cronStatus['php_cli']) ? (string) $cronStatus['php_cli'] : null,
+            'pdo_mysql' => isset($cronStatus['pdo_mysql']) ? (bool) $cronStatus['pdo_mysql'] : null,
+        ],
+        'command' => $running ? null : mirza_cron_dispatcher_command($domainHosts),
+        'times' => mini_admin_cron_times_dto($settingRow),
+    ];
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
