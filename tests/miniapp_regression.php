@@ -3792,8 +3792,9 @@ $t20Phase2d3FrontendReads = ['admin_users_mass_balance_meta'];
 $t20Phase2d3FrontendMutations = ['admin_user_channel_exempt', 'admin_users_mass_balance', 'admin_receipt_delete'];
 $t20Phase2d4FrontendReads = ['admin_import_requests'];
 $t20Phase2d4FrontendMutations = ['admin_import_decide'];
+$t20Phase2d4bFrontendReads = ['admin_manual_configs_list'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3824,6 +3825,8 @@ check('Task20 frontend parity: queries.ts Phase 2D3 literals match allow-list ex
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d3Admin))) === $t20Sorted($t20Phase2d3FrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D4 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4Admin))) === $t20Sorted($t20Phase2d4FrontendReads));
+check('Task20 frontend parity: queries.ts Phase 2D4b literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d4bAdmin))) === $t20Sorted($t20Phase2d4bFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 2D4 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d4Admin))) === $t20Sorted($t20Phase2d4FrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D3 literals match allow-list exactly',
@@ -6426,6 +6429,12 @@ checkAdminGate($miniapp, 'mini_admin_manual_config_update', 'POST');
 check('2D4b manual config update: keyed 422-before-claim, single store, store-before-echo', $manualConfigUpdate2d4b !== '' && strpos($manualConfigUpdate2d4b, 'mini_idempotency_key($data)') !== false && strpos($manualConfigUpdate2d4b, 'idempotency_key_required') < strpos($manualConfigUpdate2d4b, 'mini_idempotency_claim($pdo,') && strpos($manualConfigUpdate2d4b, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_manual_config_update', \$idemKey)") !== false && substr_count($manualConfigUpdate2d4b, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($manualConfigUpdate2d4b));
 check('2D4b manual config update: decoded content bounded, locked sold guard, pinned update', $manualConfigUpdate2d4b !== '' && strpos($manualConfigUpdate2d4b, "htmlspecialchars_decode(mini_scalar_str(\$data, 'content'), ENT_QUOTES)") !== false && strpos($manualConfigUpdate2d4b, 'strlen($content) > 60000') !== false && strpos($manualConfigUpdate2d4b, 'SELECT id, username, status FROM manualsell WHERE id = :config_id LIMIT 1 FOR UPDATE') !== false && strpos($manualConfigUpdate2d4b, "trim((string) (\$row['username'] ?? '')) !== '' || (string) (\$row['status'] ?? '') === 'selled'") !== false && strpos($manualConfigUpdate2d4b, 'UPDATE manualsell SET contentrecord = :contentrecord WHERE id = :config_id') !== false && strpos($manualConfigUpdate2d4b, 'beginTransaction()') !== false && strpos($manualConfigUpdate2d4b, 'commit()') !== false && strpos($manualConfigUpdate2d4b, 'rollBack()') !== false && strpos($manualConfigUpdate2d4b, 'marzban_panel') === false);
 check('2D4b manual config update: non-secret audit, no config text', $manualConfigUpdate2d4b !== '' && ($manualConfigUpdateAudit2d4b = between($manualConfigUpdate2d4b, 'logApiRequest(', 'admin_manual_config_update')) !== '' && strpos($manualConfigUpdateAudit2d4b, 'config_id') !== false && strpos($manualConfigUpdateAudit2d4b, 'actor_id') !== false && strpos($manualConfigUpdateAudit2d4b, 'content') === false);
+
+// --- Phase 2D4b Task 5: frontend types + manual configs read hook ---
+$types2d4b = src($root . '/app-src/src/lib/types.ts');
+$queries2d4b = src($root . '/app-src/src/lib/queries.ts');
+check('2D4b types: manual config list and mutation results', strpos($types2d4b, 'export interface AdminManualConfigItem {') !== false && strpos($types2d4b, 'export interface AdminManualConfigsData {') !== false && strpos($types2d4b, 'export interface AdminManualConfigAddResult {') !== false && strpos($types2d4b, 'export interface AdminManualConfigDeleteResult {') !== false && strpos($types2d4b, 'export interface AdminManualConfigUpdateResult {') !== false && strpos($types2d4b, 'contentrecord') === false);
+check('2D4b queries: manual configs key and hook', strpos($queries2d4b, "adminManualConfigs: (panelName: string, page: number) => ['admin', 'manual-configs', panelName, page] as const") !== false && strpos($queries2d4b, 'export function useAdminManualConfigs(') !== false && strpos($queries2d4b, "action<AdminManualConfigsData>('admin_manual_configs_list'") !== false && strpos($queries2d4b, 'crypto.randomUUID') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

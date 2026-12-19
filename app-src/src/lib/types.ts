@@ -801,3 +801,10 @@ export interface AdminReceiptDeleteResult { receipt_id: string; deleted: boolean
 export interface AdminImportRequest { id: number; user_id: string; username: string; panel_name: string; sub_username: string; sub_url: string; remaining_traffic: string; remaining_days: string; created_at: number }
 export interface AdminImportRequestsData { items: AdminImportRequest[]; count: number }
 export interface AdminImportDecideResult { import_id: number; decision: 'approve' | 'deny'; status: 'approved' | 'denied' }
+export interface AdminManualConfigPanel { name: string; code: string; status: string }
+export interface AdminManualConfigProduct { code: string; name: string }
+export interface AdminManualConfigItem { id: number; name: string; product_code: string; status: string; sold: boolean }
+export interface AdminManualConfigsData { panels: AdminManualConfigPanel[]; panel_name: string; items: AdminManualConfigItem[]; products: AdminManualConfigProduct[]; total: number; page: number; pages: number }
+export interface AdminManualConfigAddResult { inserted: number }
+export interface AdminManualConfigDeleteResult { deleted: boolean }
+export interface AdminManualConfigUpdateResult { updated: boolean }
