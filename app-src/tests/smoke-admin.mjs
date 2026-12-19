@@ -157,6 +157,17 @@ const ADMIN_SETTINGS = {
     uptime_panel: false,
   },
 }
+// Phase 3B System tab cron fixture (mirrors admin_cron_status_dto).
+const ADMIN_CRON_STATUS = {
+  dispatcher: { last_run: 1765000000, running: true, ago_seconds: 30 },
+  jobs: [
+    { job: 'lottery', title: 'Lottery', schedule: '* * * * *', interval_minutes: 1, last_run: 1765000000, ago_seconds: 30, failed: false, state: 'ok' },
+    { job: 'backupbot', title: 'Backup bot', schedule: '0 3 * * *', interval_minutes: 1440, last_run: null, ago_seconds: null, failed: false, state: 'never' },
+  ],
+  runtime: { php_cli: '8.2', pdo_mysql: true },
+  command: null,
+  times: { cronvolumere: 5, on_hold_day: 4, removedayc: 0, volumewarn: 2, balance_value_alert: 10000 },
+}
 const ADMIN_BOT_TEXT_LANGS = [
   { code: 'fa', label: 'Persian' },
   { code: 'en', label: 'English' },
@@ -385,6 +396,10 @@ const state = {
   channelDeleteConflictOnce: true,
   reportChannelFailOnce: true,
   giftcodeDeleteConflictOnce: true,
+  cronStatus: structuredClone(ADMIN_CRON_STATUS),
+  cronFixes: [],
+  cronTimesSets: [],
+  cronTimesFailOnce: true,
 }
 
 function ok(obj) {
@@ -425,6 +440,8 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_order_create',
   'admin_panel_username_method_set',
   'admin_export_create',
+  'admin_cron_fix',
+  'admin_cron_times_set',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -2014,6 +2031,27 @@ function handleAction(action, params) {
       }
       state.exportRequests.push({ ...params })
       return ok({ sent: true, kind, rows: 3 })
+    }
+    case 'admin_cron_status':
+      return ok(structuredClone(state.cronStatus))
+    case 'admin_cron_fix':
+      state.cronFixes.push({ ...params })
+      state.cronStatus.dispatcher = { last_run: 1765000060, running: true, ago_seconds: 0 }
+      state.cronStatus.command = null
+      return ok(structuredClone(state.cronStatus))
+    case 'admin_cron_times_set': {
+      const allowed = ['cronvolumere', 'on_hold_day', 'removedayc', 'volumewarn', 'balance_value_alert']
+      const keys = Object.keys(params).filter((key) => key !== 'actions')
+      if (keys.length === 0 || keys.some((key) => !allowed.includes(key)) || keys.some((key) => !Number.isInteger(params[key]) || params[key] < 0)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.cronTimesFailOnce) {
+        state.cronTimesFailOnce = false
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      state.cronTimesSets.push(Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'actions')))
+      for (const key of keys) state.cronStatus.times[key] = params[key]
+      return ok({ ...state.cronStatus.times })
     }
 
     // --- admin accounts -----------------------------------------------------
@@ -5788,6 +5826,41 @@ async function run() {
       await snap(en, 'task-5-admin-exports')
       state.exportFailOnce = true
       state.exportRequests = []
+    })
+
+    await step('admin cron: status renders, fix refreshes, times retry after 422', async () => {
+      await openAdminTab('System')
+      const cron = en.locator('[data-testid="admin-cron"]')
+      await cron.waitFor({ timeout: 15_000 })
+      await cron.locator('[data-testid="admin-cron-job-lottery"]').waitFor()
+      await cron.locator('[data-testid="admin-cron-fix"]').click()
+      await assertDisabledWhilePending(
+        cron.locator('[data-testid="admin-cron-fix"]'),
+        'cron fix must be disabled while pending',
+      )
+      await en.getByText('Cron status refreshed', { exact: true }).first().waitFor()
+      assert.equal(state.cronFixes.length, 1, 'expected exactly one cron fix request')
+      const volumeInput = cron.locator('[data-testid="admin-cron-time-cronvolumere"]')
+      await volumeInput.fill('7')
+      await cron.locator('[data-testid="admin-cron-times-save"]').click()
+      await assertDisabledWhilePending(
+        cron.locator('[data-testid="admin-cron-times-save"]'),
+        'cron times save must be disabled while pending',
+      )
+      await cron.locator('[data-testid="admin-cron-error"]').waitFor()
+      await cron.locator('[data-testid="admin-cron-times-save"]').click()
+      await en.getByText('Cron times saved', { exact: true }).first().waitFor()
+      assert.equal(state.cronTimesSets.length, 1, 'expected exactly one successful times save')
+      assert.deepEqual(
+        Object.keys(state.cronTimesSets[0]).sort(),
+        ['balance_value_alert', 'cronvolumere', 'on_hold_day', 'removedayc', 'volumewarn'],
+        'the form submits all five time fields',
+      )
+      assert.equal(state.cronTimesSets[0].cronvolumere, 7)
+      await snap(en, 'task-5-admin-cron')
+      state.cronTimesFailOnce = true
+      state.cronTimesSets = []
+      state.cronFixes = []
     })
 
     await enContext.close()

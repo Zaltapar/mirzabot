@@ -824,3 +824,28 @@ export interface AdminUserTransferResult { from_user_id: string; to_user_id: str
 export interface AdminPanelSummary { name: string; code: string; type: string; agent: string; status: string; method_username: string; namecustom: string }
 export interface AdminPanelsData { items: AdminPanelSummary[]; methods: string[]; namecustom_methods: string[] }
 export interface AdminExportResult { sent: boolean; kind: string; rows: number }
+
+export interface AdminCronJob {
+  job: string
+  title: string
+  schedule: string
+  interval_minutes: number
+  last_run: number | null
+  ago_seconds: number | null
+  failed: boolean
+  state: 'ok' | 'stale' | 'never' | 'error' | 'disabled'
+}
+export interface AdminCronTimes {
+  cronvolumere: number
+  on_hold_day: number
+  removedayc: number
+  volumewarn: number
+  balance_value_alert: number
+}
+export interface AdminCronStatus {
+  dispatcher: { last_run: number | null; running: boolean; ago_seconds: number | null }
+  jobs: AdminCronJob[]
+  runtime: { php_cli: string | null; pdo_mysql: boolean | null }
+  command: string | null
+  times: AdminCronTimes
+}

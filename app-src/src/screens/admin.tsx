@@ -23,6 +23,7 @@ import { AdminBroadcast } from '../components/admin/admin-broadcast'
 import { AdminCardSettings } from '../components/admin/admin-card-settings'
 import { AdminCategories } from '../components/admin/admin-categories'
 import { AdminChannels } from '../components/admin/admin-channels'
+import { AdminCron } from '../components/admin/admin-cron'
 import { AdminDepartments } from '../components/admin/admin-departments'
 import { AdminDepositSettings } from '../components/admin/admin-deposit-settings'
 import { AdminDiscounts } from '../components/admin/admin-discounts'
@@ -187,7 +188,10 @@ export function AdminScreen() {
             ) : tab === 'panels' ? (
               <AdminPanels />
             ) : tab === 'system' ? (
-              <AdminExports />
+              <div className="space-y-6">
+                <AdminCron />
+                <AdminExports />
+              </div>
             ) : null}
           </div>
         </>

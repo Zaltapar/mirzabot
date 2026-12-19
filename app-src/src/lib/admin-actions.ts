@@ -11,6 +11,8 @@ import type {
   AdminCardShowcardResult,
   AdminChangeLocationLimits,
   AdminChannelExemptResult,
+  AdminCronStatus,
+  AdminCronTimes,
   AdminDepartment,
   AdminDepartmentDeleteResult,
   AdminDepositSettings,
@@ -2354,6 +2356,32 @@ export async function adminExportCreate(
       kind: cleanKind,
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export const CRON_TIME_FIELDS = ['cronvolumere', 'on_hold_day', 'removedayc', 'volumewarn', 'balance_value_alert'] as const
+export type CronTimeField = (typeof CRON_TIME_FIELDS)[number]
+
+export async function adminCronFix(): Promise<AdminCronStatus> {
+  const response = await action<AdminCronStatus>('admin_cron_fix', {}, { method: 'POST' })
+  return response.obj
+}
+
+export async function adminCronTimesSet(
+  times: Partial<Record<CronTimeField, number>>,
+): Promise<AdminCronTimes> {
+  const payload: Partial<Record<CronTimeField, number>> = {}
+  for (const field of CRON_TIME_FIELDS) {
+    const value = times[field]
+    if (value === undefined) continue
+    payload[field] = requireSettingInt(value, 'Invalid cron time.')
+  }
+  if (Object.keys(payload).length === 0) fail('No cron time to save.')
+  const response = await action<AdminCronTimes>(
+    'admin_cron_times_set',
+    payload,
     { method: 'POST' },
   )
   return response.obj
