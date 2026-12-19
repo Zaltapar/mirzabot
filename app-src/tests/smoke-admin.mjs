@@ -76,6 +76,9 @@ const HELD_REFUND_AMOUNT = 55000
 const HELD_RECEIPTS = [
   { id_order: HELD_REFUND_RECEIPT_ID, id_user: '7002', price: HELD_REFUND_AMOUNT, status: 'paid', method: 'variza', time: '2026/12/06 11:00:00', id_invoice: ADMIN_SERVICES[3].id_invoice },
 ]
+// Extra waiting receipt for the Phase 2D3 hard-delete flow; the four shared
+// waiting receipts above are all consumed by the earlier receipt flows.
+const DELETE_RECEIPT = { id_order: 'eeee5555eeee5555eeee5555eeee5555', id_user: '7001', price: 30000, status: 'waiting', method: 'variza', time: '2026/12/06 11:00:00', id_invoice: ADMIN_SERVICES[0].id_invoice }
 
 // Catalog + support fixtures (integer row ids, hex ticket trackings).
 const ADMIN_PANELS = [
@@ -260,6 +263,17 @@ const ADMIN_BROADCAST_META = {
   max_message_length: 4096,
   max_days: 3650,
 }
+// Phase 2D3 mass balance options + target counts (mirrors admin_users_mass_balance_meta).
+const ADMIN_MASS_BALANCE_META = {
+  agents: ['all', 'f', 'n', 'n2'],
+  customer_types: ['all', 'customer', 'notcustomer'],
+  counts: {
+    all: { all: 2, customer: 1, notcustomer: 1 },
+    f: { all: 2, customer: 1, notcustomer: 1 },
+    n: { all: 0, customer: 0, notcustomer: 0 },
+    n2: { all: 0, customer: 0, notcustomer: 0 },
+  },
+}
 
 // The caller's own services (user self-delete flows), mirroring smoke.mjs.
 const OWN_INVOICES = {
@@ -273,16 +287,20 @@ const state = {
   deleteServiceEnabled: false,
   autoRenewEnabled: true,
   balanceConflictOnce: true,
+  massBalanceMeta: structuredClone(ADMIN_MASS_BALANCE_META),
+  massBalanceApplied: [],
+  massBalanceConflictOnce: true,
   heldReceiptHeldOnce: true,
   users: [
     { id: '7001', username: 'alice', balance: 125000, agent: 'f', user_status: 'normal', phone: '09121111111', register: 1700000000, affiliatescount: 3, limitchangeloc: 2, limit_usertest: 1, hide_panel: null, cardpayment: true },
     { id: '7002', username: 'bob', balance: 80000, agent: 'f', user_status: 'normal', phone: '09122222222', register: 1710000000, affiliatescount: 0, limitchangeloc: 0, limit_usertest: 0, hide_panel: null, cardpayment: true },
   ],
   services: ADMIN_SERVICES.map((row) => ({ ...row })),
-  receipts: RECEIPTS.map((row) => ({ ...row })),
+  receipts: [...RECEIPTS.map((row) => ({ ...row })), { ...DELETE_RECEIPT }],
   heldReceipts: HELD_RECEIPTS.map((row) => ({ ...row })),
   refundHeldRequests: [],
   overrideClaims: [],
+  channelExemptRequests: [],
   removeRequests: [
     { id_invoice: '1111aaaa1111aaaa1111aaaa1111aaaa', username: 'reqrefund', id_user: '7001', description: 'please remove my service', status: 'waiting', time: null },
     { id_invoice: '2222bbbb2222bbbb2222bbbb2222bbbb', username: 'reqreject', id_user: '7002', description: 'cancel please', status: 'waiting', time: null },
@@ -354,6 +372,9 @@ const SLOW_ACTIONS = new Set([
   'admin_broadcast_send',
   'admin_broadcast_cancel',
   'admin_smart_cancel',
+  'admin_users_mass_balance',
+  'admin_user_channel_exempt',
+  'admin_receipt_delete',
 ])
 
 /** 17-field auto-renew DTO mirroring mini_auto_renew_dto(). */
@@ -609,6 +630,8 @@ function handleAction(action, params) {
       return pageOf(state.receipts, params)
     case 'admin_remove_requests':
       return pageOf(state.removeRequests, params)
+    case 'admin_users_mass_balance_meta':
+      return ok(structuredClone(state.massBalanceMeta))
 
     // --- admin user mutations ----------------------------------------------
     case 'admin_user_balance_adjust': {
@@ -648,6 +671,22 @@ function handleAction(action, params) {
       return ok({ hidden: params.hidden === true })
     case 'admin_user_send_message':
       return ok({ sent: true })
+    case 'admin_user_channel_exempt':
+      state.channelExemptRequests.push(String(params.target_user_id))
+      return ok({ joinchannel: 'active', changed: true })
+    case 'admin_users_mass_balance': {
+      if (state.massBalanceConflictOnce) {
+        state.massBalanceConflictOnce = false
+        return { __httpStatus: 409, body: { status: false, msg: 'conflict', obj: [] } }
+      }
+      const agent = String(params.agent)
+      const customerType = String(params.customer_type)
+      const amount = Number(params.amount) || 0
+      const targets = state.users.filter((user) => agent === 'all' || user.agent === agent)
+      state.massBalanceApplied.push({ amount, agent, customer_type: customerType, notify: params.notify === true, targets: targets.map((user) => user.id) })
+      targets.forEach((user) => { user.balance += amount })
+      return ok({ affected: targets.length, amount, agent, customer_type: customerType, notified: params.notify === true })
+    }
 
     // --- admin service mutations -------------------------------------------
     case 'admin_service_extend': {
@@ -733,6 +772,10 @@ function handleAction(action, params) {
         idempotency_key: params.idempotency_key,
       })
       return ok({ receipt_id: receipt.id_order, refunded: receipt.price })
+    }
+    case 'admin_receipt_delete': {
+      state.receipts = state.receipts.filter((item) => item.id_order !== String(params.receipt_id))
+      return ok({ receipt_id: String(params.receipt_id), deleted: true })
     }
 
     // --- admin catalog products ---------------------------------------------
@@ -5030,6 +5073,92 @@ async function run() {
       await smartCancelButton.waitFor({ state: 'detached' })
       await broadcast.getByText('Nothing is queued right now.', { exact: true }).waitFor()
       await snap(en, 'task-8-admin-broadcast')
+    })
+
+    // ------------------------------------------------------------------
+    // User operations (Phase 2D3): mass balance with a conflicted retry,
+    // channel exemption from user detail, receipt hard delete.
+    // ------------------------------------------------------------------
+    await step('mass balance confirms, retries the same key and credits targets', async () => {
+      await openAdminTab('Users')
+      const section = en.locator('[data-testid="admin-mass-balance"]')
+      await section.waitFor()
+      await en.locator('#admin-mass-balance-agent').waitFor()
+      const metaGets = state.requests.filter((request) => request.action === 'admin_users_mass_balance_meta' && request.method === 'GET')
+      assert.ok(metaGets.length > 0, 'admin_users_mass_balance_meta GET not called')
+      assert.equal(await en.locator('#admin-mass-balance-agent').inputValue(), 'all')
+      assert.equal(await en.locator('#admin-mass-balance-customer-type').inputValue(), 'all')
+      await en.locator('#admin-mass-balance-agent').selectOption('f')
+      assert.ok((await en.locator('[data-testid="admin-mass-balance-targets"]').innerText()).includes('2'), 'target count must come from meta counts')
+      await en.locator('#admin-mass-balance-amount').fill('1000')
+      await en.locator('#admin-mass-balance-notify').check()
+      const balancesBefore = state.users.map((user) => user.balance)
+      await en.locator('[data-testid="admin-mass-balance-apply"]').click()
+      await waitDialogs(en, 1)
+      const applyConfirm = topDialog(en).getByRole('button', { name: 'Add balance to targets', exact: true })
+      await applyConfirm.click()
+      await assertDisabledWhilePending(applyConfirm, 'mass balance confirm must be disabled while pending')
+      await topDialog(en).getByText('Targets changed; retry.', { exact: true }).waitFor()
+      assert.equal(await dialogCount(en), 1, 'mass balance sheet must stay open after the 409')
+      const conflictPayload = payloadOf(await waitForPost('admin_users_mass_balance', { agent: 'f' }))
+      await applyConfirm.click()
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const appliedCall = await waitForPost('admin_users_mass_balance', { agent: 'f' })
+      const appliedPayload = payloadOf(appliedCall)
+      assert.deepEqual(Object.keys(appliedPayload).sort(), ['agent', 'amount', 'customer_type', 'idempotency_key', 'notify'])
+      assert.ok(typeof appliedPayload.idempotency_key === 'string' && appliedPayload.idempotency_key.trim(), 'mass balance must send a non-empty idempotency_key')
+      assert.equal(appliedPayload.idempotency_key, conflictPayload.idempotency_key, 'mass balance retry must reuse the same key')
+      assert.equal(appliedPayload.amount, 1000)
+      assert.equal(appliedPayload.notify, true)
+      assert.deepEqual(state.users.map((user) => user.balance), balancesBefore.map((balance) => balance + 1000), 'every targeted user must be credited once')
+      await snap(en, 'task-9-admin-mass-balance')
+    })
+
+    await step('user detail exempts the channel check', async () => {
+      await openAdminTab('Users')
+      const users = en.locator('[data-testid="admin-users"]')
+      await users.getByText('alice', { exact: true }).click()
+      const detail = en.locator('[data-testid="admin-user-detail"]')
+      await detail.waitFor()
+      // The action buttons live in the detail sheet, outside the identity block.
+      await topDialog(en).locator('[data-testid="admin-user-channel-exempt"]').click()
+      // The detail sheet stays mounted underneath its confirm sheet.
+      await waitDialogs(en, 2)
+      const exemptConfirm = topDialog(en).getByRole('button', { name: 'Confirm', exact: true })
+      await exemptConfirm.click()
+      await assertDisabledWhilePending(exemptConfirm, 'channel exempt confirm must be disabled while pending')
+      await successToast(en)
+      await waitDialogs(en, 1)
+      const exemptCall = await waitForPost('admin_user_channel_exempt', { target_user_id: 7001 })
+      assert.deepEqual(Object.keys(payloadOf(exemptCall)).sort(), ['idempotency_key', 'target_user_id'])
+      assert.ok(typeof payloadOf(exemptCall).idempotency_key === 'string' && payloadOf(exemptCall).idempotency_key.trim(), 'channel exempt must send a non-empty idempotency_key')
+      assert.deepEqual(state.channelExemptRequests, ['7001'])
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
+    })
+
+    await step('receipt delete removes the waiting row with a keyed payload', async () => {
+      await openAdminTab('Payments')
+      const receipts = en.locator('[data-testid="admin-receipts"]')
+      await receipts.waitFor()
+      const row = receipts.locator('li', { hasText: DELETE_RECEIPT.id_order })
+      await row.waitFor()
+      const rowId = DELETE_RECEIPT.id_order
+      const rowsBefore = await receipts.locator('li').count()
+      await row.locator('[data-testid="admin-receipt-delete"]').click()
+      await waitDialogs(en, 1)
+      const deleteConfirm = topDialog(en).getByRole('button', { name: 'Delete receipt', exact: true })
+      await deleteConfirm.click()
+      await assertDisabledWhilePending(deleteConfirm, 'receipt delete confirm must be disabled while pending')
+      await successToast(en)
+      await waitDialogs(en, 0)
+      const deleteCall = await waitForPost('admin_receipt_delete', { receipt_id: rowId })
+      assert.deepEqual(Object.keys(payloadOf(deleteCall)).sort(), ['idempotency_key', 'receipt_id'])
+      assert.ok(typeof payloadOf(deleteCall).idempotency_key === 'string' && payloadOf(deleteCall).idempotency_key.trim(), 'receipt delete must send a non-empty idempotency_key')
+      await receipts.locator('li', { hasText: rowId }).waitFor({ state: 'detached' })
+      assert.equal(await receipts.locator('li').count(), rowsBefore - 1, 'deleted receipt must leave the list')
+      await snap(en, 'task-9-admin-receipt-delete')
     })
 
     await enContext.close()

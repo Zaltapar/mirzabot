@@ -26,6 +26,7 @@ import { AdminDepositSettings } from '../components/admin/admin-deposit-settings
 import { AdminDiscounts } from '../components/admin/admin-discounts'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
+import { AdminMassBalance } from '../components/admin/admin-mass-balance'
 import { AdminOverview } from '../components/admin/admin-overview'
 import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
@@ -129,7 +130,10 @@ export function AdminScreen() {
             {tab === 'overview' ? (
               <AdminOverview onOpenPayments={() => setTab('payments')} />
             ) : tab === 'users' ? (
-              <AdminUsers />
+              <div className="space-y-6">
+                <AdminMassBalance />
+                <AdminUsers />
+              </div>
             ) : tab === 'orders' ? (
               <AdminServices />
             ) : tab === 'payments' ? (

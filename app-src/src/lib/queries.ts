@@ -21,6 +21,7 @@ import type {
   AdminDiscountPage,
   AdminGiftCode,
   AdminGiftCodePage,
+  AdminMassBalanceMeta,
   AdminPage,
   AdminProductDetail,
   AdminProductsPage,
@@ -143,6 +144,7 @@ export const queryKeys = {
   adminDepartments: () => ['admin', 'departments'] as const,
   adminBroadcastMeta: () => ['admin', 'broadcast-meta'] as const,
   adminBroadcastStatus: () => ['admin', 'broadcast-status'] as const,
+  adminMassBalanceMeta: () => ['admin', 'mass-balance-meta'] as const,
 }
 
 export interface InvoicesData {
@@ -1289,5 +1291,17 @@ export function useAdminBroadcastStatus(enabled: boolean) {
     retry: false,
     staleTime: 30_000,
     refetchInterval: 15_000,
+  })
+}
+
+/** Mass-balance option allow-lists and per-group target counts. */
+export function useAdminMassBalanceMeta(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminMassBalanceMeta(),
+    queryFn: async () =>
+      (await action<AdminMassBalanceMeta>('admin_users_mass_balance_meta', {}, { method: 'GET' })).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
   })
 }

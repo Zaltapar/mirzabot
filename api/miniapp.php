@@ -14492,6 +14492,520 @@ function mini_admin_smart_cancel(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['cancelled' => $cancelled]]);
 }
 
+/**
+ * admin_user_channel_exempt clones confirmchannel- (admin.php:8884-8892):
+ * it exempts one user from the forced-join gate by setting
+ * user.joinchannel='active'. The bot answers alreadyVerified when the value
+ * is already active; the API reports changed=false instead of writing.
+ * Monotonic: there is no un-exempt branch (channel_check re-evaluates).
+ */
+function mini_admin_user_channel_exempt(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_user_channel_exempt', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $targetUserId;
+
+    $stmt = $pdo->prepare('SELECT id, joinchannel FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+    $stmt->execute();
+    $targetRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($targetRow)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $changed = false;
+    if ((string) ($targetRow['joinchannel'] ?? '') !== 'active') {
+        $stmt = $pdo->prepare("UPDATE user SET joinchannel = 'active' WHERE id = :target_user_id AND (joinchannel IS NULL OR joinchannel <> 'active')");
+        $stmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+        $stmt->execute();
+        $changed = $stmt->rowCount() === 1;
+        if (!$changed) {
+            // Race guard: a concurrent writer may have set it active, or the
+            // row may have vanished; only a vanished row is a 404.
+            $checkStmt = $pdo->prepare('SELECT id FROM user WHERE id = :target_user_id LIMIT 1');
+            $checkStmt->bindValue(':target_user_id', $targetId, PDO::PARAM_STR);
+            $checkStmt->execute();
+            if ($checkStmt->fetchColumn() === false) {
+                http_response_code(404);
+                echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+                return;
+            }
+        }
+        if ($changed) {
+            clearSelectCache('user');
+        }
+    }
+    logApiRequest($headers, ['target_user_id' => $targetId, 'actor_id' => $actorId], 'admin_user_channel_exempt');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['joinchannel' => 'active', 'changed' => $changed]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_user_channel_exempt', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * Grouped Active-user counts for the mass-balance read surface.
+ * Only Active users are counted (mass balance never touches blocked users);
+ * customer = the user has at least one invoice row, mirroring the bot's
+ * EXISTS/NOT EXISTS target split (admin.php:2772-2790).
+ */
+function mini_admin_mass_balance_counts(PDO $pdo): array
+{
+    $counts = [];
+    foreach (['all', 'f', 'n', 'n2'] as $agentKey) {
+        $counts[$agentKey] = ['all' => 0, 'customer' => 0, 'notcustomer' => 0];
+    }
+    $stmt = $pdo->prepare(
+        'SELECT t.agent, t.has_invoice, COUNT(*) AS c FROM ('
+        . "SELECT u.agent, EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id) AS has_invoice FROM user u WHERE u.User_Status = 'Active'"
+        . ') t GROUP BY t.agent, t.has_invoice'
+    );
+    $stmt->execute();
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $agent = (string) ($row['agent'] ?? '');
+        $c = (int) ($row['c'] ?? 0);
+        $bucket = ((int) ($row['has_invoice'] ?? 0) === 1) ? 'customer' : 'notcustomer';
+        $counts['all']['all'] += $c;
+        $counts['all'][$bucket] += $c;
+        if (array_key_exists($agent, $counts) && $agent !== 'all') {
+            $counts[$agent]['all'] += $c;
+            $counts[$agent][$bucket] += $c;
+        }
+    }
+    return $counts;
+}
+
+/**
+ * admin_users_mass_balance_meta exposes the option allow-lists and the
+ * previewed Active-user counts for the mass-balance composer. Read-only:
+ * no idempotency key, no cache, no writes.
+ */
+function mini_admin_users_mass_balance_meta(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => [
+        'agents' => ['all', 'f', 'n', 'n2'],
+        'customer_types' => ['all', 'customer', 'notcustomer'],
+        'counts' => mini_admin_mass_balance_counts($pdo),
+    ]]);
+}
+
+/**
+ * Validate the mass-balance composer payload; null maps to 422 invalid.
+ * amount is a positive int32 (user.Balance is INT), the selectors are closed
+ * allow-lists, and notify is an explicit optional boolean (default false).
+ */
+function mini_admin_mass_balance_normalize(array $data): ?array
+{
+    $amount = mini_scalar_int($data, 'amount', 0);
+    if ($amount <= 0 || $amount > 2147483647) {
+        return null;
+    }
+    $agent = trim(mini_scalar_str($data, 'agent'));
+    if (!in_array($agent, ['all', 'f', 'n', 'n2'], true)) {
+        return null;
+    }
+    $customerType = trim(mini_scalar_str($data, 'customer_type'));
+    if (!in_array($customerType, ['all', 'customer', 'notcustomer'], true)) {
+        return null;
+    }
+    $notify = false;
+    if (array_key_exists('notify', $data)) {
+        $notifyRaw = $data['notify'];
+        if (!is_scalar($notifyRaw) || (is_string($notifyRaw) && trim($notifyRaw) === '')) {
+            return null;
+        }
+        $notifyParsed = filter_var($notifyRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($notifyParsed === null) {
+            return null;
+        }
+        $notify = $notifyParsed;
+    }
+    return ['amount' => $amount, 'agent' => $agent, 'customer_type' => $customerType, 'notify' => $notify];
+}
+
+/**
+ * One target-condition builder shared by the id select, the overflow count
+ * and the balance update: only Active users, optional agent, optional invoice split.
+ */
+function mini_admin_mass_balance_conditions(string $agent, string $customerType): array
+{
+    $conditions = ["u.User_Status = 'Active'"];
+    $params = [];
+    if ($agent !== 'all') {
+        $conditions[] = 'u.agent = :agent';
+        $params[':agent'] = $agent;
+    }
+    if ($customerType === 'customer') {
+        $conditions[] = 'EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)';
+    } elseif ($customerType === 'notcustomer') {
+        $conditions[] = 'NOT EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)';
+    }
+    return ['sql' => implode(' AND ', $conditions), 'params' => $params];
+}
+
+/**
+ * Hand the credited ids to the manual sender (bot parity: gift text in the
+ * admin's language). The caller holds the manual-queue lock. Commits
+ * queue-then-info via tmp files and returns false on any failure: it must
+ * never throw after money moved, so a surprise here is only notified=false.
+ */
+function mini_admin_mass_balance_queue(array $ids, int $amount, string $actorId): bool
+{
+    global $textbotlang;
+    try {
+        $paths = mini_admin_broadcast_paths();
+        $message = sprintf((string) ($textbotlang['users']['Balance']['giftFromManagement'] ?? ''), $amount);
+        if ($message === '') {
+            return false;
+        }
+        $rows = [];
+        foreach ($ids as $id) {
+            $rows[] = ['id' => (string) $id];
+        }
+        $queuePayload = json_encode($rows);
+        $info = [
+            'id_admin' => (int) $actorId,
+            'type' => 'sendmessage',
+            'id_message' => 0,
+            'message' => $message,
+            'pingmessage' => 'no',
+            'btnmessage' => 'start',
+        ];
+        $infoJson = json_encode($info);
+        if (!is_string($queuePayload) || $queuePayload === '' || !is_string($infoJson) || $infoJson === '') {
+            return false;
+        }
+        $queueTmp = $paths['manual_queue'] . '.tmp';
+        $infoTmp = $paths['manual_info'] . '.tmp';
+        $queueWritten = @file_put_contents($queueTmp, $queuePayload);
+        $infoWritten = @file_put_contents($infoTmp, $infoJson);
+        if ($queueWritten !== strlen($queuePayload) || $infoWritten !== strlen($infoJson)) {
+            @unlink($queueTmp);
+            @unlink($infoTmp);
+            return false;
+        }
+        // Commit the queue first: a tick that sees rows without info aborts
+        // without dequeuing, whereas info without rows sends "done".
+        if (!@rename($queueTmp, $paths['manual_queue'])) {
+            @unlink($queueTmp);
+            @unlink($infoTmp);
+            return false;
+        }
+        if (!@rename($infoTmp, $paths['manual_info'])) {
+            @unlink($infoTmp);
+            @unlink($paths['manual_queue']);
+            return false;
+        }
+        return true;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+/**
+ * admin_users_mass_balance credits every Active target in one transaction:
+ * id select FOR UPDATE, overflow pre-check, bulk update, row-count guard.
+ * The optional manual-queue handoff runs after commit and never fails the
+ * request once money moved (a 500 there would invite a double-credit retry).
+ */
+function mini_admin_users_mass_balance(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_users_mass_balance', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $filters = mini_admin_mass_balance_normalize($data);
+    if ($filters === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $amount = $filters['amount'];
+    $agent = $filters['agent'];
+    $customerType = $filters['customer_type'];
+    $notify = $filters['notify'];
+    $target = mini_admin_mass_balance_conditions($agent, $customerType);
+
+    $lockHandle = null;
+    $notified = false;
+    try {
+        if ($notify) {
+            $paths = mini_admin_broadcast_paths();
+            // Serialize producers on the shared lock file (2D2 discipline) so
+            // the busy check and the handoff cannot interleave with a send.
+            $lockHandle = @fopen($paths['manual_queue'] . '.lock', 'c');
+            if ($lockHandle === false || !@flock($lockHandle, LOCK_EX)) {
+                http_response_code(500);
+                echo json_encode(['status' => false, 'msg' => 'queue_failed', 'obj' => []]);
+                return;
+            }
+            if (is_file($paths['manual_queue']) || is_file($paths['manual_info'])) {
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'queue_busy', 'obj' => []]);
+                return;
+            }
+        }
+
+        $pdo->beginTransaction();
+        // FOR UPDATE takes the row locks the later UPDATE needs: the plain
+        // SELECT/COUNT are snapshot reads, so without them a concurrent credit
+        // could overflow the column or swap target members while keeping
+        // count($idList) === $updated. Rows inserted after the lock are still
+        // caught by the row-count guard below.
+        $stmt = $pdo->prepare('SELECT id FROM user u WHERE ' . $target['sql'] . ' ORDER BY u.id ASC FOR UPDATE');
+        foreach ($target['params'] as $paramKey => $paramValue) {
+            $stmt->bindValue($paramKey, $paramValue, PDO::PARAM_STR);
+        }
+        $stmt->execute();
+        $ids = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $idList = array_map(static fn ($row) => (string) $row['id'], $ids);
+        if ($idList === []) {
+            $pdo->rollBack();
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'no_recipients', 'obj' => []]);
+            return;
+        }
+
+        $maxAfter = 2147483647 - $amount;
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM user u WHERE ' . $target['sql'] . ' AND u.Balance > :max_after');
+        foreach ($target['params'] as $paramKey => $paramValue) {
+            $stmt->bindValue($paramKey, $paramValue, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(':max_after', $maxAfter, PDO::PARAM_INT);
+        $stmt->execute();
+        if ((int) $stmt->fetchColumn() > 0) {
+            $pdo->rollBack();
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'overflow', 'obj' => []]);
+            return;
+        }
+
+        $stmt = $pdo->prepare('UPDATE user u SET Balance = Balance + :amount WHERE ' . $target['sql']);
+        $stmt->bindValue(':amount', $amount, PDO::PARAM_INT);
+        foreach ($target['params'] as $paramKey => $paramValue) {
+            $stmt->bindValue($paramKey, $paramValue, PDO::PARAM_STR);
+        }
+        $stmt->execute();
+        $updated = $stmt->rowCount();
+        if ($updated !== count($idList)) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'conflict', 'obj' => []]);
+            return;
+        }
+        $pdo->commit();
+        clearSelectCache('user');
+
+        if ($notify) {
+            $notified = mini_admin_mass_balance_queue($idList, $amount, $actorId);
+        }
+        // Post-commit: a logging surprise must never become a 500 after money
+        // moved; the generic message never carries the exception or SQL.
+        try {
+            logApiRequest($headers, ['amount' => $amount, 'agent' => $agent, 'customer_type' => $customerType, 'affected' => $updated, 'notified' => $notified, 'actor_id' => $actorId], 'admin_users_mass_balance');
+        } catch (Throwable $e) {
+            error_log('admin_users_mass_balance: audit failed');
+        }
+        $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['affected' => $updated, 'amount' => $amount, 'agent' => $agent, 'customer_type' => $customerType, 'notified' => $notified]]);
+        mini_idempotency_store($pdo, $actorId, 'admin_users_mass_balance', $idemKey, $responseJson);
+        echo $responseJson;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_users_mass_balance: transaction failed');
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+    } finally {
+        if (is_resource($lockHandle)) {
+            @flock($lockHandle, LOCK_UN);
+            @fclose($lockHandle);
+        }
+    }
+}
+
+/**
+ * admin_receipt_delete hard-deletes one pending main-bot receipt
+ * (Payment_report row) behind the admin gate. The bot UI offers delete only
+ * on waiting rows, so paid rows are refused with 409 settled and every other
+ * non-waiting status with 409 conflict (terminal/held rows keep their review
+ * history and go through reject/refund). The conditional DELETE re-checks
+ * bottype and status so a concurrent settle can never remove a paid receipt;
+ * a lost race re-reads and answers 404/409. The Telegram receipt file is not
+ * touched: deleting the row only drops the local reference.
+ */
+function mini_admin_receipt_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_receipt_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $receiptId = trim(mini_scalar_str($data, 'receipt_id'));
+    if ($receiptId === '' || preg_match('/^[A-Za-z0-9_]{1,80}$/', $receiptId) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id_order, id_user, price, payment_Status, bottype FROM Payment_report WHERE id_order = :receipt_id LIMIT 1');
+    $stmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
+    $stmt->execute();
+    $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($payment)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!admin_payment_is_main_bot($payment)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $statusLower = strtolower(trim((string) ($payment['payment_Status'] ?? '')));
+    if ($statusLower === 'paid') {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'settled', 'obj' => []]);
+        return;
+    }
+    if ($statusLower !== 'waiting') {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'conflict', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare("DELETE FROM Payment_report WHERE id_order = :receipt_id AND (bottype IS NULL OR bottype = '') AND payment_Status = 'waiting'");
+    $stmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() !== 1) {
+        // Race guard: the row was settled, handed to an agent bot or removed
+        // between the read and the conditional delete.
+        $checkStmt = $pdo->prepare('SELECT payment_Status FROM Payment_report WHERE id_order = :receipt_id LIMIT 1');
+        $checkStmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
+        $checkStmt->execute();
+        $current = $checkStmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($current)) {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $currentLower = strtolower(trim((string) ($current['payment_Status'] ?? '')));
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => $currentLower === 'paid' ? 'settled' : 'conflict', 'obj' => []]);
+        return;
+    }
+    clearSelectCache('Payment_report');
+    logApiRequest($headers, ['receipt_id' => $receiptId, 'amount' => (int) ($payment['price'] ?? 0), 'target_user_id' => (string) ($payment['id_user'] ?? ''), 'status' => $statusLower, 'actor_id' => $actorId, 'result' => 'deleted'], 'admin_receipt_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['receipt_id' => $receiptId, 'deleted' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_receipt_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -14640,6 +15154,10 @@ match ($action) {
     'admin_broadcast_send' => mini_admin_broadcast_send($data, $method),
     'admin_broadcast_cancel' => mini_admin_broadcast_cancel($data, $method),
     'admin_smart_cancel' => mini_admin_smart_cancel($data, $method),
+    'admin_user_channel_exempt' => mini_admin_user_channel_exempt($data, $method),
+    'admin_users_mass_balance_meta' => mini_admin_users_mass_balance_meta($data, $method),
+    'admin_users_mass_balance' => mini_admin_users_mass_balance($data, $method),
+    'admin_receipt_delete' => mini_admin_receipt_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

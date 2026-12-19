@@ -3225,8 +3225,8 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
 check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 39
-    && substr_count($adminActions16, 'return response.obj') === 71
+    substr_count($adminActions16, 'idempotency_key:') === 42
+    && substr_count($adminActions16, 'return response.obj') === 74
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3603,14 +3603,16 @@ $t20Phase2c2Admin = ['admin_card_settings_get', 'admin_card_add', 'admin_card_de
 $t20Phase2c3Admin = ['admin_test_limits_get', 'admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_get', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_get', 'admin_rewards_settings_set'];
 $t20Phase2d1Admin = ['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rule_run', 'admin_smart_rule_delete', 'admin_departments_list', 'admin_department_create', 'admin_department_delete'];
 $t20Phase2d2Admin = ['admin_broadcast_meta', 'admin_broadcast_status', 'admin_broadcast_preview', 'admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'];
+$t20Phase2d3Admin = ['admin_user_channel_exempt', 'admin_users_mass_balance_meta', 'admin_users_mass_balance', 'admin_receipt_delete'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin));
-$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin));
+$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3627,6 +3629,8 @@ check('Task20 dispatch Phase 2D1 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d1) === $t20Sorted($t20Phase2d1Admin));
 check('Task20 dispatch Phase 2D2 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2d2) === $t20Sorted($t20Phase2d2Admin));
+check('Task20 dispatch Phase 2D3 delta matches allow-list exactly',
+    $t20Sorted($t20DispatchPhase2d3) === $t20Sorted($t20Phase2d3Admin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -3776,8 +3780,10 @@ $t20Phase2d1FrontendReads = ['admin_smart_rules_list', 'admin_smart_rule_detail'
 $t20Phase2d1FrontendMutations = ['admin_smart_rule_create', 'admin_smart_rule_toggle', 'admin_smart_rule_run', 'admin_smart_rule_delete', 'admin_department_create', 'admin_department_delete'];
 $t20Phase2d2FrontendReads = ['admin_broadcast_meta', 'admin_broadcast_status'];
 $t20Phase2d2FrontendMutations = ['admin_broadcast_preview', 'admin_broadcast_send', 'admin_broadcast_cancel', 'admin_smart_cancel'];
-$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads));
+$t20Phase2d3FrontendReads = ['admin_users_mass_balance_meta'];
+$t20Phase2d3FrontendMutations = ['admin_user_channel_exempt', 'admin_users_mass_balance', 'admin_receipt_delete'];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3804,6 +3810,10 @@ check('Task20 frontend parity: queries.ts Phase 2D1 literals match allow-list ex
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d1Admin))) === $t20Sorted($t20Phase2d1FrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D2 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d2Admin))) === $t20Sorted($t20Phase2d2FrontendReads));
+check('Task20 frontend parity: queries.ts Phase 2D3 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d3Admin))) === $t20Sorted($t20Phase2d3FrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 2D3 literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d3Admin))) === $t20Sorted($t20Phase2d3FrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D2 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d2Admin))) === $t20Sorted($t20Phase2d2FrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D1 literals match allow-list exactly',
@@ -4882,7 +4892,7 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 86 authed / 93 token-less', strpos($browserSrc2, 'all 86 authed actions') !== false && strpos($browserSrc2, 'all 93 actions') !== false);
+check('2A browser count labels refreshed to 90 authed / 97 token-less', strpos($browserSrc2, 'all 90 authed actions') !== false && strpos($browserSrc2, 'all 97 actions') !== false);
 
 // --- Phase 2B: settings & content ---
 $settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
@@ -5188,7 +5198,7 @@ foreach (['adminSettingsSet', 'adminBotTextSet', 'adminArticleCreate', 'adminArt
 foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'] as $actionLiteral2b) {
     check("2B admin-actions: literal {$actionLiteral2b} once", substr_count($adminActions2b, "'{$actionLiteral2b}'") === 1);
 }
-check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 39 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
+check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 42 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
 check('2B admin-actions: no raw crypto.randomUUID', strpos($adminActions2b, 'crypto.randomUUID') === false);
 check('2B admin-actions: channel id validation regex', strpos($adminActions2b, '/^-?\\d{1,20}$/') !== false);
 
@@ -5316,7 +5326,7 @@ $authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
 foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
     check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
 }
-check('2B browser count labels refreshed to 86 authed / 93 token-less', strpos($browserSrc2b, 'all 86 authed actions') !== false && strpos($browserSrc2b, 'all 93 actions') !== false);
+check('2B browser count labels refreshed to 90 authed / 97 token-less', strpos($browserSrc2b, 'all 90 authed actions') !== false && strpos($browserSrc2b, 'all 97 actions') !== false);
 
 // --- Auto-renew technical retry: manual clear paths + DTO allow-list pins ---
 $techRenewStatusPos = strpos($renewSrc, 'update("invoice", "Status", "active", "id_invoice", $invoice[\'id_invoice\']);');
@@ -5432,7 +5442,7 @@ foreach (['admin_account_create', 'admin_account_update', 'admin_account_delete'
     check("2C admin-actions: literal {$actionLiteral2c} once", substr_count($adminActions2c, "'{$actionLiteral2c}'") === 1);
 }
 check('2C admin-actions: account id regex and rule allow-list', strpos($adminActions2c, '/^[1-9]\\d{0,19}$/') !== false && strpos($adminActions2c, "['administrator', 'Seller', 'support']") !== false);
-check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 39 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
+check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 42 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
 check('2C admin-actions: shop/deposit guards and returns, no raw crypto.randomUUID', strpos($adminActions2c, 'crypto.randomUUID') === false && strpos($adminActions2c, 'return response.obj') !== false && strpos($adminActions2c, 'adminDepositSettingsSet') !== false);
 
 // --- Phase 2C Task 7: account/shop/deposit admin screens ---
@@ -5544,7 +5554,7 @@ $authedLine2c = between($browserSrc2c, '$authedActions = [', '];');
 foreach (['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'] as $phase2cReadAction) {
     check("2C browser authed: {$phase2cReadAction}", strpos($authedLine2c, "'{$phase2cReadAction}'") !== false);
 }
-check('2C browser count labels refreshed to 86 authed / 93 token-less', strpos($browserSrc2c, 'all 86 authed actions') !== false && strpos($browserSrc2c, 'all 93 actions') !== false);
+check('2C browser count labels refreshed to 90 authed / 97 token-less', strpos($browserSrc2c, 'all 90 authed actions') !== false && strpos($browserSrc2c, 'all 97 actions') !== false);
 
 // --- Phase 2C2: card settings and visibility ---
 $cardItem2c2 = fnSlice($miniapp, 'mini_admin_card_item');
@@ -5616,7 +5626,7 @@ foreach (['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'adm
     check("2C2 admin-actions: literal {$actionLiteral2c2} once", substr_count($adminActions2c2, "'{$actionLiteral2c2}'") === 1);
 }
 check('2C2 admin-actions: card number/ref/role/scope guards and no raw crypto.randomUUID', $adminActions2c2 !== '' && strpos($adminActions2c2, '/^\\d{6,32}$/') !== false && strpos($adminActions2c2, '/^[a-f0-9]{64}$/') !== false && strpos($adminActions2c2, "['all', 'non_agents', 'setting_only']") !== false && strpos($adminActions2c2, "['f', 'n', 'n2', 'allusers']") !== false && strpos($adminActions2c2, 'crypto.randomUUID') === false);
-check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 39 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
+check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 42 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
 
 // --- Phase 2C2 Task 9: card settings admin screen + i18n ---
 $cardComponentSrc2c2 = src($root . '/app-src/src/components/admin/admin-card-settings.tsx');
@@ -5715,7 +5725,7 @@ check('2C2 sweep: user.cardpayment column exists with default 1', strpos($phase2
 $browserSrc2c2 = src($root . '/tests/browser_mode_regression.php');
 $authedLine2c2 = between($browserSrc2c2, '$authedActions = [', '];');
 check('2C2 browser authed: admin_card_settings_get', strpos($authedLine2c2, "'admin_card_settings_get'") !== false);
-check('2C2 browser count labels refreshed to 86 authed / 93 token-less', strpos($browserSrc2c2, 'all 86 authed actions') !== false && strpos($browserSrc2c2, 'all 93 actions') !== false);
+check('2C2 browser count labels refreshed to 90 authed / 97 token-less', strpos($browserSrc2c2, 'all 90 authed actions') !== false && strpos($browserSrc2c2, 'all 97 actions') !== false);
 
 // --- Phase 2C3 Task 1: global test-account limits ---
 $testLimitsDto2c3 = fnSlice($miniapp, 'mini_admin_test_limits_dto');
@@ -5805,7 +5815,7 @@ foreach (['adminTestLimitsSet', 'adminUserTestLimit', 'adminChangeLocationLimits
 foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'] as $actionLiteral2c3) {
     check("2C3 admin-actions: literal {$actionLiteral2c3} once", substr_count($adminActions2c3, "'{$actionLiteral2c3}'") === 1);
 }
-check('2C3 admin-actions: keyed mutations resolve idempotency and limits/reward guards enforce bounds', $adminActions2c3 !== '' && substr_count($adminActions2c3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 39 && strpos($adminActions2c3, 'REWARD_SETTING_KEYS') !== false && strpos($adminActions2c3, "'lottery_enabled'") !== false && strpos($adminActions2c3, "'affiliate_banner_text'") !== false && strpos($adminActions2c3, 'requireSettingInt') !== false && strpos($adminActions2c3, 'MAX_SETTING_INT') !== false && strpos($adminActions2c3, 'clean.length >') !== false && strpos($adminActions2c3, '300') !== false && strpos($adminActions2c3, '1024') !== false && strpos($adminActions2c3, 'crypto.randomUUID') === false);
+check('2C3 admin-actions: keyed mutations resolve idempotency and limits/reward guards enforce bounds', $adminActions2c3 !== '' && substr_count($adminActions2c3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 42 && strpos($adminActions2c3, 'REWARD_SETTING_KEYS') !== false && strpos($adminActions2c3, "'lottery_enabled'") !== false && strpos($adminActions2c3, "'affiliate_banner_text'") !== false && strpos($adminActions2c3, 'requireSettingInt') !== false && strpos($adminActions2c3, 'MAX_SETTING_INT') !== false && strpos($adminActions2c3, 'clean.length >') !== false && strpos($adminActions2c3, '300') !== false && strpos($adminActions2c3, '1024') !== false && strpos($adminActions2c3, 'crypto.randomUUID') === false);
 
 // --- Phase 2C3 Task 8: limits settings admin screen + i18n ---
 $limitComponentSrc2c3 = src($root . '/app-src/src/components/admin/admin-limit-settings.tsx');
@@ -5909,7 +5919,7 @@ $authedLine2c3 = between($browserSrc2c3, '$authedActions = [', '];');
 foreach (['admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get'] as $phase2c3BrowserGet) {
     check("2C3 browser authed: {$phase2c3BrowserGet}", strpos($authedLine2c3, "'{$phase2c3BrowserGet}'") !== false);
 }
-check('2C3 browser count labels refreshed to 86 authed / 93 token-less', strpos($browserSrc2c3, 'all 86 authed actions') !== false && strpos($browserSrc2c3, 'all 93 actions') !== false);
+check('2C3 browser count labels refreshed to 90 authed / 97 token-less', strpos($browserSrc2c3, 'all 90 authed actions') !== false && strpos($browserSrc2c3, 'all 97 actions') !== false);
 
 // --- Phase 2D1 Task 1: smart-rule read surface ---
 $smartRuleSummary2d1 = fnSlice($miniapp, 'mini_admin_smart_rule_summary');
@@ -5977,7 +5987,7 @@ foreach (['adminSmartRuleCreate', 'adminSmartRuleToggle', 'adminSmartRuleRun', '
     check("2D1 admin-actions: {$mutation2d1} exported once", substr_count($actions2d1, "export async function {$mutation2d1}(") === 1);
 }
 check('2D1 admin-actions: smart allow-lists and guards, no raw uuid', $actions2d1 !== '' && strpos($actions2d1, 'SMART_SEGMENTS') !== false && strpos($actions2d1, 'SMART_BUTTONS') !== false && strpos($actions2d1, 'SMART_FREQUENCIES') !== false && strpos($actions2d1, 'crypto.randomUUID') === false);
-check('2D1 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d1, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 39 && substr_count($actions2d1, 'return response.obj') === 71);
+check('2D1 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d1, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 42 && substr_count($actions2d1, 'return response.obj') === 74);
 
 // --- Phase 2D1 Task 8: smart messaging settings UI ---
 $smartUi2d1 = src($root . '/app-src/src/components/admin/admin-smart-messaging.tsx');
@@ -6060,7 +6070,7 @@ $authedLine2d1 = between($browserSrc2d1, '$authedActions = [', '];');
 foreach (['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_departments_list'] as $phase2d1BrowserGet) {
     check("2D1 browser authed: {$phase2d1BrowserGet}", strpos($authedLine2d1, "'{$phase2d1BrowserGet}'") !== false);
 }
-check('2D1 browser count labels refreshed to 86 authed / 93 token-less', strpos($browserSrc2d1, 'all 86 authed actions') !== false && strpos($browserSrc2d1, 'all 93 actions') !== false);
+check('2D1 browser count labels refreshed to 90 authed / 97 token-less', strpos($browserSrc2d1, 'all 90 authed actions') !== false && strpos($browserSrc2d1, 'all 97 actions') !== false);
 
 // --- Phase 2D2 Task 1: broadcast meta + status ---
 $broadcastPaths2d2 = fnSlice($miniapp, 'mini_admin_broadcast_paths');
@@ -6115,7 +6125,7 @@ foreach (['adminBroadcastPreview', 'adminBroadcastSend', 'adminBroadcastCancel',
     check("2D2 admin-actions: {$mutation2d2} exported once", substr_count($actions2d2, "export async function {$mutation2d2}(") === 1);
 }
 check('2D2 admin-actions: broadcast allow-lists reuse smart guards, no raw uuid', $actions2d2 !== '' && strpos($actions2d2, 'BROADCAST_TYPES') !== false && strpos($actions2d2, 'BROADCAST_AUDIENCES') !== false && strpos($actions2d2, 'BROADCAST_AGENTS') !== false && strpos($actions2d2, 'requireSmartButton(') !== false && strpos($actions2d2, 'crypto.randomUUID') === false);
-check('2D2 admin-actions: one new keyed mutation resolves stored keys', substr_count($actions2d2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 39 && substr_count($actions2d2, 'return response.obj') === 71);
+check('2D2 admin-actions: one new keyed mutation resolves stored keys', substr_count($actions2d2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 42 && substr_count($actions2d2, 'return response.obj') === 74);
 
 // --- Phase 2D2 Task 7: broadcast composer UI ---
 $broadcastUi2d2 = src($root . '/app-src/src/components/admin/admin-broadcast.tsx');
@@ -6182,7 +6192,122 @@ $authedLine2d2 = between($browserSrc2d2, '$authedActions = [', '];');
 foreach (['admin_broadcast_meta', 'admin_broadcast_status'] as $phase2d2BrowserGet) {
     check("2D2 browser authed: {$phase2d2BrowserGet}", strpos($authedLine2d2, "'{$phase2d2BrowserGet}'") !== false);
 }
-check('2D2 browser count labels refreshed to 86 authed / 93 token-less', strpos($browserSrc2d2, 'all 86 authed actions') !== false && strpos($browserSrc2d2, 'all 93 actions') !== false);
+check('2D2 browser count labels refreshed to 90 authed / 97 token-less', strpos($browserSrc2d2, 'all 90 authed actions') !== false && strpos($browserSrc2d2, 'all 97 actions') !== false);
+
+// --- Phase 2D3 Task 1: user channel exemption ---
+$channelExempt2d3 = fnSlice($miniapp, 'mini_admin_user_channel_exempt');
+checkAdminGate($miniapp, 'mini_admin_user_channel_exempt', 'POST');
+check('2D3 channel exempt: keyed 422-before-claim, single store, store-before-echo', $channelExempt2d3 !== '' && strpos($channelExempt2d3, 'mini_idempotency_key($data)') !== false && strpos($channelExempt2d3, 'idempotency_key_required') !== false && strpos($channelExempt2d3, 'idempotency_key_required') < strpos($channelExempt2d3, 'mini_idempotency_claim($pdo,') && strpos($channelExempt2d3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_user_channel_exempt', \$idemKey)") !== false && substr_count($channelExempt2d3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($channelExempt2d3) && strpos($channelExempt2d3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+check('2D3 channel exempt: validated target, NULL-safe conditional active update, monotonic no-op', $channelExempt2d3 !== '' && strpos($channelExempt2d3, "mini_scalar_int(\$data, 'target_user_id', 0)") !== false && strpos($channelExempt2d3, "'SELECT id, joinchannel FROM user WHERE id = :target_user_id LIMIT 1'") !== false && strpos($channelExempt2d3, "UPDATE user SET joinchannel = 'active' WHERE id = :target_user_id AND (joinchannel IS NULL OR joinchannel <> 'active')") !== false && strpos($channelExempt2d3, "'changed' => \$changed") !== false && strpos($channelExempt2d3, "clearSelectCache('user')") !== false && strpos($channelExempt2d3, "'not_found'") !== false && strpos($channelExempt2d3, 'verify =') === false && strpos($channelExempt2d3, 'update("') === false);
+check('2D3 channel exempt: supplemental audit carries target id and actor before store', $channelExempt2d3 !== '' && strpos($channelExempt2d3, "logApiRequest(\$headers, ['target_user_id' => \$targetId, 'actor_id' => \$actorId], 'admin_user_channel_exempt')") !== false && strpos($channelExempt2d3, 'logApiRequest(') < strpos($channelExempt2d3, 'mini_idempotency_store($pdo,'));
+check('2D3 channel exempt: cache cleared only after a real write', $channelExempt2d3 !== '' && preg_match('/if \(\$changed\) \{\s*clearSelectCache\(\'user\'\);/', $channelExempt2d3) === 1);
+
+// --- Phase 2D3 Task 2: mass balance read surface ---
+$massBalanceMeta2d3 = fnSlice($miniapp, 'mini_admin_users_mass_balance_meta');
+$massBalanceCounts2d3 = fnSlice($miniapp, 'mini_admin_mass_balance_counts');
+checkAdminGate($miniapp, 'mini_admin_users_mass_balance_meta', 'GET');
+check('2D3 mass balance meta: code allow-lists and counts helper', $massBalanceMeta2d3 !== '' && strpos($massBalanceMeta2d3, "'agents' => ['all', 'f', 'n', 'n2']") !== false && strpos($massBalanceMeta2d3, "'customer_types' => ['all', 'customer', 'notcustomer']") !== false && strpos($massBalanceMeta2d3, "'counts' => mini_admin_mass_balance_counts(\$pdo)") !== false && strpos($massBalanceMeta2d3, 'SELECT *') === false);
+check('2D3 mass balance counts: active-only grouped query, explicit buckets', $massBalanceCounts2d3 !== '' && strpos($massBalanceCounts2d3, "FROM user u WHERE u.User_Status = 'Active'") !== false && strpos($massBalanceCounts2d3, 'EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)') !== false && strpos($massBalanceCounts2d3, 'GROUP BY t.agent, t.has_invoice') !== false && strpos($massBalanceCounts2d3, "foreach (['all', 'f', 'n', 'n2'] as \$agentKey)") !== false && strpos($massBalanceCounts2d3, "\$counts['all']['all'] += \$c;") !== false && strpos($massBalanceCounts2d3, 'SELECT *') === false);
+
+// --- Phase 2D3 Task 3: mass balance apply ---
+$massBalanceNormalize2d3 = fnSlice($miniapp, 'mini_admin_mass_balance_normalize');
+$massBalanceConditions2d3 = fnSlice($miniapp, 'mini_admin_mass_balance_conditions');
+$massBalanceQueue2d3 = fnSlice($miniapp, 'mini_admin_mass_balance_queue');
+$massBalance2d3 = fnSlice($miniapp, 'mini_admin_users_mass_balance');
+checkAdminGate($miniapp, 'mini_admin_users_mass_balance', 'POST');
+check('2D3 mass balance normalize: required allow-lists, positive bounded amount, explicit bool parse', $massBalanceNormalize2d3 !== '' && strpos($massBalanceNormalize2d3, "['all', 'f', 'n', 'n2']") !== false && strpos($massBalanceNormalize2d3, "['all', 'customer', 'notcustomer']") !== false && strpos($massBalanceNormalize2d3, 'if ($amount <= 0 || $amount > 2147483647)') !== false && strpos($massBalanceNormalize2d3, 'FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE') !== false && strpos($massBalanceNormalize2d3, 'array_key_exists') !== false);
+check('2D3 mass balance conditions: one active-only target builder shared by count/select/update', $massBalanceConditions2d3 !== '' && strpos($massBalanceConditions2d3, "\$conditions = [\"u.User_Status = 'Active'\"];") !== false && strpos($massBalanceConditions2d3, "\$conditions[] = 'u.agent = :agent';") !== false && strpos($massBalanceConditions2d3, "\$conditions[] = 'EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)';") !== false && strpos($massBalanceConditions2d3, "\$conditions[] = 'NOT EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)';") !== false && strpos($massBalanceConditions2d3, "return ['sql' => implode(' AND ', \$conditions), 'params' => \$params];") !== false);
+check('2D3 mass balance apply: keyed 422-before-claim, single store, store-before-echo, actor from context', $massBalance2d3 !== '' && strpos($massBalance2d3, 'mini_idempotency_key($data)') !== false && strpos($massBalance2d3, 'idempotency_key_required') !== false && strpos($massBalance2d3, 'idempotency_key_required') < strpos($massBalance2d3, 'mini_idempotency_claim($pdo,') && strpos($massBalance2d3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_users_mass_balance', \$idemKey)") !== false && substr_count($massBalance2d3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($massBalance2d3) && strpos($massBalance2d3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+check('2D3 mass balance apply: transactional overflow and row-count guards', $massBalance2d3 !== '' && strpos($massBalance2d3, '$pdo->beginTransaction();') !== false && strpos($massBalance2d3, '$pdo->commit();') !== false && strpos($massBalance2d3, '$pdo->rollBack();') !== false && strpos($massBalance2d3, '2147483647 - $amount') !== false && strpos($massBalance2d3, 'u.Balance > :max_after') !== false && strpos($massBalance2d3, 'if ($updated !== count($idList))') !== false && strpos($massBalance2d3, "'overflow'") !== false && strpos($massBalance2d3, "'no_recipients'") !== false && strpos($massBalance2d3, "'conflict'") !== false && strpos($massBalance2d3, "'UPDATE user u SET Balance = Balance + :amount WHERE ' . \$target['sql']") !== false);
+check('2D3 mass balance apply: queue lock and busy guard only when notifying, audited without message body', $massBalance2d3 !== '' && strpos($massBalance2d3, "if (is_file(\$paths['manual_queue']) || is_file(\$paths['manual_info']))") !== false && strpos($massBalance2d3, "'queue_busy'") !== false && strpos($massBalance2d3, 'flock($lockHandle, LOCK_EX)') !== false && strpos($massBalance2d3, 'flock($lockHandle, LOCK_UN)') !== false && strpos($massBalance2d3, 'catch (Throwable $e)') !== false && strpos($massBalance2d3, "mini_admin_mass_balance_queue(\$idList, \$amount, \$actorId)") !== false && ($massAudit2d3 = between($massBalance2d3, 'logApiRequest(', 'admin_users_mass_balance')) !== '' && strpos($massAudit2d3, 'message') === false && strpos($massAudit2d3, 'actor_id') !== false);
+check('2D3 mass balance queue: reuses 2D2 paths, atomic handoff, start button, no message DTO leak', $massBalanceQueue2d3 !== '' && strpos($massBalanceQueue2d3, 'mini_admin_broadcast_paths()') !== false && strpos($massBalanceQueue2d3, "@rename(\$queueTmp, \$paths['manual_queue'])") !== false && strpos($massBalanceQueue2d3, "@rename(\$infoTmp, \$paths['manual_info'])") !== false && strpos($massBalanceQueue2d3, "'btnmessage' => 'start'") !== false && strpos($massBalanceQueue2d3, "'pingmessage' => 'no'") !== false && strpos($massBalanceQueue2d3, "'id_message' => 0") !== false && strpos($massBalanceQueue2d3, 'giftFromManagement') !== false && strpos($massBalanceQueue2d3, 'SELECT *') === false);
+
+// --- Phase 2D3 Task 4: receipt hard delete ---
+$receiptDelete2d3 = fnSlice($miniapp, 'mini_admin_receipt_delete');
+checkAdminGate($miniapp, 'mini_admin_receipt_delete', 'POST');
+check('2D3 receipt delete: keyed 422-before-claim, single store, store-before-echo, actor from context', $receiptDelete2d3 !== '' && strpos($receiptDelete2d3, 'mini_idempotency_key($data)') !== false && strpos($receiptDelete2d3, 'idempotency_key_required') !== false && strpos($receiptDelete2d3, 'idempotency_key_required') < strpos($receiptDelete2d3, 'mini_idempotency_claim($pdo,') && strpos($receiptDelete2d3, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_receipt_delete', \$idemKey)") !== false && substr_count($receiptDelete2d3, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($receiptDelete2d3) && strpos($receiptDelete2d3, "\$actorId = (string) (\$ctx['user']['id'] ?? '')") !== false);
+check('2D3 receipt delete: token id shape, fresh explicit read, main-bot 422, settled 409', $receiptDelete2d3 !== '' && strpos($receiptDelete2d3, "mini_scalar_str(\$data, 'receipt_id')") !== false && strpos($receiptDelete2d3, "preg_match('/^[A-Za-z0-9_]{1,80}$/', \$receiptId)") !== false && strpos($receiptDelete2d3, "'SELECT id_order, id_user, price, payment_Status, bottype FROM Payment_report WHERE id_order = :receipt_id LIMIT 1'") !== false && strpos($receiptDelete2d3, 'admin_payment_is_main_bot($payment)') !== false && strpos($receiptDelete2d3, "'settled'") !== false && strpos($receiptDelete2d3, "'not_found'") !== false);
+check('2D3 receipt delete: conditional main-bot waiting DELETE, race re-read, audited, no receipt file ids', $receiptDelete2d3 !== '' && strpos($receiptDelete2d3, "DELETE FROM Payment_report WHERE id_order = :receipt_id AND (bottype IS NULL OR bottype = '') AND payment_Status = 'waiting'") !== false && strpos($receiptDelete2d3, "\$statusLower !== 'waiting'") !== false && strpos($receiptDelete2d3, "clearSelectCache('Payment_report')") !== false && strpos($receiptDelete2d3, "'deleted' => true") !== false && ($receiptDeleteAudit2d3 = between($receiptDelete2d3, 'logApiRequest(', 'admin_receipt_delete')) !== '' && strpos($receiptDeleteAudit2d3, 'receipt_file_id') === false && strpos($receiptDeleteAudit2d3, 'receipt_id') !== false && strpos($receiptDeleteAudit2d3, 'actor_id') !== false);
+
+// --- Phase 2D3 Task 5: frontend types + mass balance read hook ---
+$types2d3 = src($root . '/app-src/src/lib/types.ts');
+$queries2d3 = src($root . '/app-src/src/lib/queries.ts');
+check('2D3 types: mass balance, channel exempt and receipt delete DTOs', strpos($types2d3, 'export interface AdminMassBalanceCounts {') !== false && strpos($types2d3, 'export interface AdminMassBalanceMeta {') !== false && strpos($types2d3, 'export interface AdminMassBalanceResult {') !== false && strpos($types2d3, 'export interface AdminChannelExemptResult {') !== false && strpos($types2d3, 'export interface AdminReceiptDeleteResult {') !== false);
+check('2D3 queries: mass balance key and hook', strpos($queries2d3, "adminMassBalanceMeta: () => ['admin', 'mass-balance-meta'] as const") !== false && strpos($queries2d3, 'export function useAdminMassBalanceMeta(') !== false && strpos($queries2d3, "action<AdminMassBalanceMeta>('admin_users_mass_balance_meta'") !== false && strpos($queries2d3, 'crypto.randomUUID') === false);
+
+// --- Phase 2D3 Task 6: frontend user-ops mutations ---
+$actions2d3 = src($root . '/app-src/src/lib/admin-actions.ts');
+foreach (['adminUserChannelExempt', 'adminUsersMassBalance', 'adminReceiptDelete'] as $mutation2d3) {
+    check("2D3 admin-actions: {$mutation2d3} exported once", substr_count($actions2d3, "export async function {$mutation2d3}(") === 1);
+}
+check('2D3 admin-actions: mass-balance allow-list guards, receipt token passthrough, no raw uuid', $actions2d3 !== '' && strpos($actions2d3, 'MASS_BALANCE_AGENTS') !== false && strpos($actions2d3, 'MASS_BALANCE_CUSTOMER_TYPES') !== false && strpos($actions2d3, 'requireTokenId(receiptIdValue') !== false && strpos($actions2d3, 'crypto.randomUUID') === false);
+check('2D3 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 42 && substr_count($actions2d3, 'return response.obj') === 74);
+
+// --- Phase 2D3 Task 7: mass balance section ---
+$massBalanceUi2d3 = src($root . '/app-src/src/components/admin/admin-mass-balance.tsx');
+$adminScreen2d3 = src($root . '/app-src/src/screens/admin.tsx');
+$i18n2d3 = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D3 mass balance UI: controls, live target count, confirm and error mapping', $massBalanceUi2d3 !== '' && strpos($massBalanceUi2d3, 'data-testid="admin-mass-balance"') !== false && strpos($massBalanceUi2d3, 'id="admin-mass-balance-agent"') !== false && strpos($massBalanceUi2d3, 'id="admin-mass-balance-customer-type"') !== false && strpos($massBalanceUi2d3, 'id="admin-mass-balance-amount"') !== false && strpos($massBalanceUi2d3, 'id="admin-mass-balance-notify"') !== false && strpos($massBalanceUi2d3, 'data-testid="admin-mass-balance-targets"') !== false && strpos($massBalanceUi2d3, 'data-testid="admin-mass-balance-apply"') !== false && strpos($massBalanceUi2d3, 'ConfirmSheet') !== false && strpos($massBalanceUi2d3, "'queue_busy'") !== false && strpos($massBalanceUi2d3, "'overflow'") !== false && strpos($massBalanceUi2d3, "'no_recipients'") !== false);
+check('2D3 mass balance UI: options come from meta, persistent keyed attempt, no raw key minting', $massBalanceUi2d3 !== '' && strpos($massBalanceUi2d3, 'meta.data.agents') !== false && strpos($massBalanceUi2d3, 'meta.data.customer_types') !== false && strpos($massBalanceUi2d3, 'meta.data.counts') !== false && strpos($massBalanceUi2d3, 'persistentIdempotencyKey(') !== false && strpos($massBalanceUi2d3, 'clearIdempotencyKey(') !== false && strpos($massBalanceUi2d3, 'crypto.randomUUID') === false && strpos($massBalanceUi2d3, 'newIdempotencyKey(') === false);
+check('2D3 mass balance mounted under Users', strpos($adminScreen2d3, "import { AdminMassBalance } from '../components/admin/admin-mass-balance'") !== false && strpos($adminScreen2d3, '<AdminMassBalance />') !== false && strpos($adminScreen2d3, '<AdminMassBalance />') < strpos($adminScreen2d3, '<AdminUsers />'));
+$usedKeys2d3 = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $massBalanceUi2d3, $used2d3)) { $usedKeys2d3 = array_values(array_unique($used2d3[1])); }
+$missingKeys2d3 = [];
+foreach ($usedKeys2d3 as $usedKey2d3) { if (substr_count($i18n2d3, "'{$usedKey2d3}'") !== 2) { $missingKeys2d3[] = $usedKey2d3; } }
+check('2D3 mass balance i18n: every admin.* key exists in fa and en', $usedKeys2d3 !== [] && $missingKeys2d3 === []);
+
+// --- Phase 2D3 Task 8: user-detail exemption + receipt delete actions ---
+$userDetail2d3 = src($root . '/app-src/src/components/admin/admin-user-detail.tsx');
+$receipts2d3 = src($root . '/app-src/src/components/admin/admin-receipts.tsx');
+$i18n2d3b = src($root . '/app-src/src/lib/i18n.tsx');
+check('2D3 user detail: channel exempt confirm wired to keyed mutation', $userDetail2d3 !== '' && strpos($userDetail2d3, 'data-testid="admin-user-channel-exempt"') !== false && strpos($userDetail2d3, 'adminUserChannelExempt(') !== false && strpos($userDetail2d3, "kind: 'channelExempt'") !== false && ($exemptSheet2d3 = between($userDetail2d3, "confirm?.kind === 'channelExempt'", 'onClose={() => setConfirm(null)}')) !== '' && strpos($exemptSheet2d3, 'admin.channelExemptDesc') !== false && strpos($userDetail2d3, 'crypto.randomUUID') === false);
+check('2D3 receipts: delete confirm wired to keyed mutation', $receipts2d3 !== '' && strpos($receipts2d3, 'data-testid="admin-receipt-delete"') !== false && strpos($receipts2d3, 'adminReceiptDelete(') !== false && strpos($receipts2d3, "kind: 'deleteReceipt'") !== false && ($deleteSheet2d3 = between($receipts2d3, "confirm?.kind === 'deleteReceipt'", 'onClose={() => setConfirm(null)}')) !== '' && strpos($deleteSheet2d3, 'destructive') !== false && strpos($deleteSheet2d3, 'admin.receiptDeleteTitle') !== false && strpos($receipts2d3, 'crypto.randomUUID') === false);
+foreach (['admin.channelExempt', 'admin.channelExemptDesc', 'admin.channelAlreadyExempt', 'admin.receiptDelete', 'admin.receiptDeleteTitle', 'admin.receiptDeleteDesc', 'admin.receiptSettled'] as $newKey2d3) {
+    check("2D3 i18n key {$newKey2d3} exists once in fa and en", substr_count($i18n2d3b, "'{$newKey2d3}'") === 2);
+}
+
+// --- Phase 2D3 Task 10: cross-cutting regression sweep ---
+$phase2d3Handlers = [
+    'admin_user_channel_exempt' => ['mini_admin_user_channel_exempt', 'POST'],
+    'admin_users_mass_balance_meta' => ['mini_admin_users_mass_balance_meta', 'GET'],
+    'admin_users_mass_balance' => ['mini_admin_users_mass_balance', 'POST'],
+    'admin_receipt_delete' => ['mini_admin_receipt_delete', 'POST'],
+];
+$phase2d3Public = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase2d3Dispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase2d3Handlers as $phase2d3Action => [$phase2d3Fn, $phase2d3Method]) {
+    $phase2d3Slice = fnSlice($miniapp, $phase2d3Fn);
+    check("2D3 sweep: {$phase2d3Action} dispatched once", substr_count($phase2d3Dispatch, "'{$phase2d3Action}' =>") === 1);
+    check("2D3 sweep: {$phase2d3Action} not public", $phase2d3Public !== '' && strpos($phase2d3Public, $phase2d3Action) === false);
+    check("2D3 sweep: {$phase2d3Action} method-first {$phase2d3Method}", $phase2d3Slice !== '' && strpos($phase2d3Slice, "if (\$method !== '{$phase2d3Method}')") !== false && strpos($phase2d3Slice, "if (\$method !== '{$phase2d3Method}')") < strpos($phase2d3Slice, 'mini_admin_context()'));
+    check("2D3 sweep: {$phase2d3Action} 403 not_admin then 402 fresh blocked", $phase2d3Slice !== '' && strpos($phase2d3Slice, "'msg' => 'not_admin'") !== false && strpos($phase2d3Slice, "\$ctx['user']['User_Status']") !== false && strpos($phase2d3Slice, 'http_response_code(403)') !== false && strpos($phase2d3Slice, 'http_response_code(402)') !== false && strpos($phase2d3Slice, 'http_response_code(403)') < strpos($phase2d3Slice, 'http_response_code(402)'));
+    check("2D3 sweep: {$phase2d3Action} never reads client-supplied user_id", $phase2d3Slice !== '' && strpos($phase2d3Slice, "\$data['user_id']") === false);
+}
+foreach (['admin_user_channel_exempt', 'admin_users_mass_balance', 'admin_receipt_delete'] as $phase2d3KeyedAction) {
+    $phase2d3KeyedSlice = fnSlice($miniapp, $phase2d3Handlers[$phase2d3KeyedAction][0]);
+    $phase2d3KeyPos = strpos($phase2d3KeyedSlice, 'idempotency_key_required');
+    $phase2d3ClaimPos = strpos($phase2d3KeyedSlice, 'mini_idempotency_claim');
+    check("2D3 sweep: {$phase2d3KeyedAction} keyed 422-before-claim, single store, store-before-echo", $phase2d3KeyedSlice !== '' && strpos($phase2d3KeyedSlice, 'mini_idempotency_key($data)') !== false && $phase2d3KeyPos !== false && $phase2d3ClaimPos !== false && $phase2d3KeyPos < $phase2d3ClaimPos && strpos($phase2d3KeyedSlice, 'http_response_code(422)') !== false && strpos($phase2d3KeyedSlice, 'http_response_code(422)') < $phase2d3ClaimPos && substr_count($phase2d3KeyedSlice, 'mini_idempotency_store($pdo,') === 1 && stores_before_echo($phase2d3KeyedSlice) && strpos($phase2d3KeyedSlice, "mini_idempotency_claim(\$pdo, \$actorId, '{$phase2d3KeyedAction}', \$idemKey)") !== false);
+}
+$phase2d3MetaSlice = fnSlice($miniapp, 'mini_admin_users_mass_balance_meta');
+check('2D3 sweep: meta read unkeyed (no idempotency claim/store)', $phase2d3MetaSlice !== '' && strpos($phase2d3MetaSlice, 'mini_idempotency') === false);
+$phase2d3Region = between($miniapp, 'function mini_admin_user_channel_exempt', 'match ($action)');
+check('2D3 sweep: no legacy update() writer in Phase 2D3 handlers', $phase2d3Region !== '' && strpos($phase2d3Region, 'update("') === false && strpos($phase2d3Region, "update('") === false);
+check('2D3 sweep: no SELECT * in Phase 2D3 handlers', $phase2d3Region !== '' && strpos($phase2d3Region, 'SELECT *') === false);
+check('2D3 sweep: no generic settings/deposit writers or column discovery', $phase2d3Region !== '' && strpos($phase2d3Region, 'information_schema') === false && strpos($phase2d3Region, 'setShopSettingValue(') === false && strpos($phase2d3Region, 'admin_deposit_group_save(') === false);
+check('2D3 sweep: no credential columns referenced in Phase 2D3 handlers', $phase2d3Region !== '' && strpos($phase2d3Region, 'webhook_secret') === false && strpos($phase2d3Region, 'oidc_client_secret') === false && strpos($phase2d3Region, 'oidc_client_id') === false && strpos($phase2d3Region, 'password_panel') === false && strpos($phase2d3Region, 'url_panel') === false && strpos($phase2d3Region, 'bot_token') === false && strpos($phase2d3Region, 'walletaddress') === false);
+check('2D3 sweep: API never sends Telegram messages itself', $phase2d3Region !== '' && strpos($phase2d3Region, 'sendmessage(') === false && strpos($phase2d3Region, 'telegram(') === false);
+check('2D3 sweep: no raw $_GET in handlers', $phase2d3Region !== '' && strpos($phase2d3Region, '$_GET') === false);
+$phase2d3ReceiptAudit = between(fnSlice($miniapp, 'mini_admin_receipt_delete'), 'logApiRequest(', 'admin_receipt_delete');
+check('2D3 sweep: receipt delete audit has no receipt file ids or invoice secrets', $phase2d3ReceiptAudit !== '' && strpos($phase2d3ReceiptAudit, 'receipt_file_id') === false && strpos($phase2d3ReceiptAudit, 'receipt_fp_status') === false && strpos($phase2d3ReceiptAudit, 'id_invoice') === false);
+$phase2d3MassAudit = between(fnSlice($miniapp, 'mini_admin_users_mass_balance'), 'logApiRequest(', 'admin_users_mass_balance');
+check('2D3 sweep: mass balance audit has no message body or user ids', $phase2d3MassAudit !== '' && strpos($phase2d3MassAudit, 'message') === false && strpos($phase2d3MassAudit, 'id_user') === false && strpos($phase2d3MassAudit, 'actor_id') !== false);
+$browserSrc2d3 = src($root . '/tests/browser_mode_regression.php');
+$authedLine2d3 = between($browserSrc2d3, '$authedActions = [', '];');
+foreach (['admin_user_channel_exempt', 'admin_users_mass_balance_meta', 'admin_users_mass_balance', 'admin_receipt_delete'] as $phase2d3BrowserAction) {
+    check("2D3 browser authed: {$phase2d3BrowserAction}", strpos($authedLine2d3, "'{$phase2d3BrowserAction}'") !== false);
+}
+check('2D3 browser count labels refreshed to 90 authed / 97 token-less', strpos($browserSrc2d3, 'all 90 authed actions') !== false && strpos($browserSrc2d3, 'all 97 actions') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
