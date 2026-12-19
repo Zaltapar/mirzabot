@@ -808,3 +808,8 @@ export interface AdminManualConfigsData { panels: AdminManualConfigPanel[]; pane
 export interface AdminManualConfigAddResult { inserted: number }
 export interface AdminManualConfigDeleteResult { deleted: boolean }
 export interface AdminManualConfigUpdateResult { updated: boolean }
+export interface AdminManualOrderUser { id: string; username: string; balance: number }
+export interface AdminManualOrderPanel { name: string; code: string; status: string; type: string }
+export interface AdminManualOrderProduct { id: number; code: string; name: string; price: number; volume: number; service_time: number }
+export interface AdminManualOrderMeta { user: AdminManualOrderUser | null; panels: AdminManualOrderPanel[]; panel_name: string; products: AdminManualOrderProduct[]; price: number | null; can_pay: boolean | null }
+export interface AdminManualOrderResult { username: string; mode: 'pay' | 'free'; price: number; charged: number; balance_after: number }

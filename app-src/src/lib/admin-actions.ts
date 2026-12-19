@@ -19,6 +19,7 @@ import type {
   AdminManualConfigAddResult,
   AdminManualConfigDeleteResult,
   AdminManualConfigUpdateResult,
+  AdminManualOrderResult,
   AdminMassBalanceResult,
   AdminReceiptDeleteResult,
   AdminRemoveRequestDecideResult,
@@ -171,6 +172,28 @@ function requireConfigContent(value: unknown): string {
 function requireProductCode(value: unknown): string {
   const clean = guardText(value, MAX_PRODUCT_CODE)
   if (!clean) fail('Invalid product code.')
+  return clean
+}
+
+const MAX_ORDER_NOTE = 500
+
+/** Panel service username: lowercased ASCII word, 3-32 chars (bot regex). */
+function requireServiceUsername(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (!/^[a-z0-9_]{3,32}$/.test(clean)) fail('Invalid service username.')
+  return clean
+}
+
+/** Charge mode allow-list: pay from the wallet or create for free. */
+function requireOrderMode(value: unknown): 'pay' | 'free' {
+  if (value !== 'pay' && value !== 'free') fail('Invalid charge mode.')
+  return value
+}
+
+/** Optional invoice note, trimmed and bounded to the column. */
+function requireOrderNote(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim() : ''
+  if (clean.length > MAX_ORDER_NOTE) fail('Note is too long.')
   return clean
 }
 
@@ -2215,6 +2238,37 @@ export async function adminManualConfigUpdate(
     {
       config_id: requirePositiveInt(configId, 'Invalid config id.'),
       content: requireConfigContent(content),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminManualOrderPayload {
+  target_user_id: unknown
+  panel_name: unknown
+  product_id: unknown
+  username: unknown
+  mode: unknown
+  expected_price: unknown
+  note?: unknown
+}
+
+export async function adminManualOrderCreate(
+  payload: AdminManualOrderPayload,
+  idempotencyKey?: string,
+): Promise<AdminManualOrderResult> {
+  const response = await action<AdminManualOrderResult>(
+    'admin_manual_order_create',
+    {
+      target_user_id: requireTargetUserId(payload.target_user_id),
+      panel_name: requirePanelName(payload.panel_name),
+      product_id: requirePositiveInt(payload.product_id, 'Invalid product id.'),
+      username: requireServiceUsername(payload.username),
+      mode: requireOrderMode(payload.mode),
+      expected_price: requireNonNegativeInt(payload.expected_price, 'Invalid price.'),
+      note: requireOrderNote(payload.note),
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
     { method: 'POST' },
