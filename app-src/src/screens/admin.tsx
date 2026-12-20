@@ -5,6 +5,7 @@ import {
   Download,
   LayoutDashboard,
   LifeBuoy,
+  Network,
   Package,
   Server,
   Settings,
@@ -40,6 +41,7 @@ import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
 import { AdminManualConfigs } from '../components/admin/admin-manual-configs'
 import { AdminManualOrder } from '../components/admin/admin-manual-order'
 import { AdminMassBalance } from '../components/admin/admin-mass-balance'
+import { AdminNodes } from '../components/admin/admin-nodes'
 import { AdminOverview } from '../components/admin/admin-overview'
 import { AdminPanels } from '../components/admin/admin-panels'
 import { AdminProducts } from '../components/admin/admin-products'
@@ -61,7 +63,7 @@ import { useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'gateways' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'system' | 'agents'
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'gateways' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'nodes' | 'system' | 'agents'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
@@ -76,6 +78,7 @@ const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> 
   { id: 'content', labelKey: 'admin.tabContent', icon: BookOpen },
   { id: 'accounts', labelKey: 'admin.tabAccounts', icon: UserCog },
   { id: 'panels', labelKey: 'admin.tabPanels', icon: Server },
+  { id: 'nodes', labelKey: 'admin.tabNodes', icon: Network },
   { id: 'system', labelKey: 'admin.tabSystem', icon: Download },
 ]
 
@@ -200,6 +203,8 @@ export function AdminScreen() {
               <AdminAccounts />
             ) : tab === 'panels' ? (
               <AdminPanels />
+            ) : tab === 'nodes' ? (
+              <AdminNodes />
             ) : tab === 'system' ? (
               <div className="space-y-6">
                 <AdminCron />

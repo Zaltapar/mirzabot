@@ -106,6 +106,31 @@ const ADMIN_PANEL_MIGRATE = {
     { name: 'Beta', code: 'beta', type: 'marzneshin', status: 'active' },
   ],
 }
+// Phase 3H node administration: one Marzban panel's non-secret node rows.
+const ADMIN_NODES = {
+  'panel-a': {
+    panel_name: 'panel-a',
+    nodes: [
+      { id: 1, name: 'node-alpha', address: '10.0.0.10', status: 'connected', message: '', usage_coefficient: 1, xray_version: '0.8.1' },
+    ],
+  },
+}
+const ADMIN_NODE_DETAIL = {
+  id: 1,
+  name: 'node-alpha',
+  address: '10.0.0.10',
+  port: 62050,
+  api_port: 62051,
+  status: 'connected',
+  message: '',
+  usage_coefficient: 1,
+  xray_version: '0.8.1',
+  core_version: '',
+  uplink: 1024,
+  downlink: 2048,
+  usage_total: 3072,
+  usage_available: true,
+}
 // Masked gateway credential hints; the raw values never leave the server.
 const ADMIN_GATEWAY_CREDENTIALS = {
   variza: {
@@ -439,6 +464,12 @@ const state = {
   panelMigrate: structuredClone(ADMIN_PANEL_MIGRATE),
   panelMigrateRunFailOnce: true,
   panelMigrateBatches: [],
+  nodes: structuredClone(ADMIN_NODES),
+  nodeDetail: { ...ADMIN_NODE_DETAIL },
+  nodeDeleteFailOnce: true,
+  nodeUpdates: [],
+  nodeReconnects: [],
+  nodeDeleteAttempts: [],
   gatewayCredentials: structuredClone(ADMIN_GATEWAY_CREDENTIALS),
   gatewayCredentialFailOnce: true,
   gatewayCredentialSets: [],
@@ -530,6 +561,7 @@ const SLOW_ACTIONS = new Set([
   'admin_panel_migrate_bulk_dry_run',
   'admin_panel_migrate_bulk_run',
   'admin_panel_migrate_bulk_retry',
+  'admin_node_delete',
   'admin_gateway_credentials_set',
   'admin_agent_credentials_set',
   'admin_export_create',
@@ -2256,6 +2288,30 @@ function handleAction(action, params) {
       }
       return ok(structuredClone(state.agentCredentials))
     }
+
+    // --- admin nodes (Phase 3H) ---------------------------------------------
+    case 'admin_nodes_list':
+      return ok(structuredClone(state.nodes[String(params.panel_name)] ?? { panel_name: String(params.panel_name), nodes: [] }))
+    case 'admin_node_detail':
+      return ok(structuredClone(state.nodeDetail))
+    case 'admin_node_update': {
+      state.nodeUpdates.push({ ...params })
+      for (const key of ['name', 'address']) {
+        if (params[key] !== undefined) state.nodeDetail[key] = String(params[key])
+      }
+      if (params.usage_coefficient !== undefined) state.nodeDetail.usage_coefficient = Number(params.usage_coefficient)
+      return ok({ updated: true })
+    }
+    case 'admin_node_reconnect':
+      state.nodeReconnects.push({ ...params })
+      return ok({ reconnected: true })
+    case 'admin_node_delete':
+      state.nodeDeleteAttempts.push({ ...params })
+      if (state.nodeDeleteFailOnce) {
+        state.nodeDeleteFailOnce = false
+        return { __httpStatus: 502, body: { status: false, msg: 'panel_error', obj: [] } }
+      }
+      return ok({ deleted: true })
     case 'admin_export_create': {
       const kind = String(params.kind ?? '')
       if (!['payments', 'users', 'invoices', 'summary'].includes(kind)) {
@@ -6389,6 +6445,60 @@ async function run() {
       assertKey(payloadOf(singleCall).idempotency_key, 'single')
       assert.equal(state.panelMigrateRunFailOnce, false, 'the one-shot failure was consumed')
       await snap(en, 'task-7-admin-panel-migrate')
+    })
+
+    // ------------------------------------------------------------------
+    // Nodes (Phase 3H): list, edit, reconnect and a keyed delete whose
+    // 502 retry reuses the same idempotency key.
+    // ------------------------------------------------------------------
+    await step('admin nodes: list, edit, reconnect and keyed delete retry', async () => {
+      try {
+        await openAdminTab('Nodes')
+        const section = en.locator('[data-testid="admin-nodes"]')
+        await section.waitFor({ timeout: 15_000 })
+        await section.locator('[data-testid="admin-nodes-panel"]').selectOption('panel-a')
+        await waitForGet('admin_nodes_list', { panel_name: 'panel-a' })
+        const row = section.locator('[data-testid="admin-node-row"]').first()
+        await row.waitFor()
+        await row.locator('[data-testid="admin-node-open"]').click()
+        const detail = section.locator('[data-testid="admin-node-detail"]')
+        await detail.waitFor()
+        await waitForGet('admin_node_detail', { panel_name: 'panel-a', node_id: '1' })
+        await detail.locator('[data-testid="admin-node-name"]').fill('node-renamed')
+        await detail.locator('[data-testid="admin-node-coefficient"]').fill('1.5')
+        await detail.getByRole('button', { name: 'Save node' }).click()
+        await waitForPost('admin_node_update', { panel_name: 'panel-a', node_id: 1 })
+        await successToast(en)
+        assert.equal(state.nodeUpdates.at(-1).name, 'node-renamed')
+        assert.equal(state.nodeUpdates.at(-1).usage_coefficient, 1.5)
+
+        await detail.getByRole('button', { name: 'Reconnect' }).click()
+        await waitForPost('admin_node_reconnect', { panel_name: 'panel-a', node_id: 1 })
+        await successToast(en)
+        assert.equal(state.nodeReconnects.length, 1)
+
+        await detail.getByRole('button', { name: 'Delete node' }).click()
+        const confirm = en.getByRole('button', { name: 'Delete permanently' })
+        await confirm.click()
+        await detail.locator('[data-testid="admin-node-error"]').waitFor()
+        await confirm.click()
+        await detail.waitFor({ state: 'detached' })
+        await successToast(en)
+        assert.equal(state.nodeDeleteAttempts.length, 2)
+        assert.equal(state.nodeDeleteAttempts[1].idempotency_key, state.nodeDeleteAttempts[0].idempotency_key)
+        assert.ok(
+          typeof state.nodeDeleteAttempts[0].idempotency_key === 'string' &&
+            state.nodeDeleteAttempts[0].idempotency_key.trim() !== '',
+          'the delete must carry a minted idempotency key',
+        )
+      } finally {
+        state.nodes = structuredClone(ADMIN_NODES)
+        state.nodeDetail = { ...ADMIN_NODE_DETAIL }
+        state.nodeDeleteFailOnce = true
+        state.nodeUpdates = []
+        state.nodeReconnects = []
+        state.nodeDeleteAttempts = []
+      }
     })
 
     await enContext.close()

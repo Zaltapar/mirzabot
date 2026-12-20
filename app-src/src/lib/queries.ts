@@ -29,6 +29,8 @@ import type {
   AdminManualConfigsData,
   AdminManualOrderMeta,
   AdminMassBalanceMeta,
+  AdminNodeDetail,
+  AdminNodesData,
   AdminPage,
   AdminPanelCredentials,
   AdminPanelMigrateStatus,
@@ -167,6 +169,8 @@ export const queryKeys = {
   adminKeyboard: (lang: string) => ['admin', 'keyboard', lang] as const,
   adminCronStatus: () => ['admin', 'cron-status'] as const,
   adminPanelMigrateStatus: () => ['admin', 'panel-migrate', 'status'] as const,
+  adminNodes: (panelName: string) => ['admin', 'nodes', panelName] as const,
+  adminNodeDetail: (panelName: string, nodeId: number) => ['admin', 'node', panelName, nodeId] as const,
 }
 
 export interface InvoicesData {
@@ -1484,6 +1488,28 @@ export function useAdminPanelMigrateStatus() {
     queryKey: queryKeys.adminPanelMigrateStatus(),
     queryFn: async () =>
       (await action<AdminPanelMigrateStatus>('admin_panel_migrate_status', {}, { method: 'GET' })).obj,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useAdminNodes(panelName: string) {
+  return useQuery({
+    queryKey: queryKeys.adminNodes(panelName),
+    queryFn: async () =>
+      (await action<AdminNodesData>('admin_nodes_list', { panel_name: panelName }, { method: 'GET' })).obj,
+    enabled: panelName !== '',
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useAdminNodeDetail(panelName: string, nodeId: number) {
+  return useQuery({
+    queryKey: queryKeys.adminNodeDetail(panelName, nodeId),
+    queryFn: async () =>
+      (await action<AdminNodeDetail>('admin_node_detail', { panel_name: panelName, node_id: nodeId }, { method: 'GET' })).obj,
+    enabled: panelName !== '' && nodeId > 0,
     retry: false,
     staleTime: 30_000,
   })

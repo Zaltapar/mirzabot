@@ -2621,3 +2621,44 @@ export async function adminPanelMigrateBulkRetry(
   )
   return response.obj
 }
+
+export async function adminNodeUpdate(
+  panelName: unknown,
+  nodeId: unknown,
+  changes: { name?: string; address?: string; usageCoefficient?: number },
+): Promise<void> {
+  const panel = guardText(panelName, MAX_PANEL_NAME)
+  const id = requirePositiveInt(nodeId, 'Invalid node id.')
+  if (panel === '') fail('Invalid panel name.')
+  const payload: Record<string, string | number> = { panel_name: panel, node_id: id }
+  if (changes.name !== undefined) payload.name = guardText(changes.name, 200)
+  if (changes.address !== undefined) payload.address = guardText(changes.address, 255)
+  if (changes.usageCoefficient !== undefined) {
+    if (!Number.isFinite(changes.usageCoefficient) || changes.usageCoefficient < 0) fail('Invalid coefficient.')
+    payload.usage_coefficient = changes.usageCoefficient
+  }
+  if (Object.keys(payload).length === 2) fail('Nothing to update.')
+  await action<{ updated: boolean }>('admin_node_update', payload, { method: 'POST' })
+}
+
+export async function adminNodeReconnect(panelName: unknown, nodeId: unknown): Promise<void> {
+  const panel = guardText(panelName, MAX_PANEL_NAME)
+  const id = requirePositiveInt(nodeId, 'Invalid node id.')
+  if (panel === '') fail('Invalid panel name.')
+  await action<{ reconnected: boolean }>('admin_node_reconnect', { panel_name: panel, node_id: id }, { method: 'POST' })
+}
+
+export async function adminNodeDelete(
+  panelName: unknown,
+  nodeId: unknown,
+  idempotencyKey?: string,
+): Promise<void> {
+  const panel = guardText(panelName, MAX_PANEL_NAME)
+  const id = requirePositiveInt(nodeId, 'Invalid node id.')
+  if (panel === '') fail('Invalid panel name.')
+  await action<{ deleted: boolean }>('admin_node_delete', {
+    panel_name: panel,
+    node_id: id,
+    idempotency_key: resolveIdempotencyKey(idempotencyKey),
+  }, { method: 'POST' })
+}
