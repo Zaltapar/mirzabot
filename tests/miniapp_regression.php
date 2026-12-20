@@ -3617,7 +3617,7 @@ $t20Phase3cAdmin = ['admin_panel_credentials_get', 'admin_panel_credentials_set'
 $t20Phase3dAdmin = ['admin_gateway_credentials_get', 'admin_gateway_credentials_set'];
 $t20Phase3eAdmin = ['admin_agent_credentials_get', 'admin_agent_credentials_set'];
 $t20Phase3fAdmin = ['admin_keyboard_get', 'admin_keyboard_set'];
-$t20Phase3gAdmin = ['admin_panel_migrate_status', 'admin_panel_migrate_single'];
+$t20Phase3gAdmin = ['admin_panel_migrate_status', 'admin_panel_migrate_single', 'admin_panel_migrate_bulk_dry_run', 'admin_panel_migrate_bulk_run'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin));
@@ -8704,6 +8704,55 @@ check('3G PanelMigrator is required by the endpoint',
     strpos($miniapp, "require_once __DIR__ . '/../panels/PanelMigrator.php';") !== false);
 $pmDispatch3g = between($miniapp, 'match ($action) {', '};');
 check('3G dispatch: single registered once', substr_count($pmDispatch3g, "'admin_panel_migrate_single' =>") === 1);
+
+// --- Phase 3G Task 3: bulk dry run and 20-row bulk run ---
+$pmPair3g = fnTopSlice($miniapp, 'mini_admin_panel_migrate_pair_source');
+$pmDry3g = fnTopSlice($miniapp, 'admin_panel_migrate_bulk_dry_run');
+$pmRun3g = fnTopSlice($miniapp, 'admin_panel_migrate_bulk_run');
+checkAdminGate($miniapp, 'admin_panel_migrate_bulk_dry_run', 'POST');
+checkAdminGate($miniapp, 'admin_panel_migrate_bulk_run', 'POST');
+check('3G pair source: both panel codes validated with prepared selects',
+    $pmPair3g !== ''
+    && strpos($pmPair3g, 'SELECT name_panel FROM marzban_panel WHERE code_panel = :from_code LIMIT 1') !== false
+    && strpos($pmPair3g, 'SELECT 1 FROM marzban_panel WHERE code_panel = :to_code LIMIT 1') !== false
+    && strpos($pmPair3g, '$fromCode === $toCode') !== false
+    && strpos($pmPair3g, '$pdo->prepare(') !== false);
+check('3G dry run: read-only, no key, no migrate call, capped items',
+    $pmDry3g !== ''
+    && strpos($pmDry3g, 'mini_admin_panel_migrate_pair_source($pdo, $fromCode, $toCode)') !== false
+    && strpos($pmDry3g, '->bulkDryRun($fromCode, $toCode, $rebuild)') !== false
+    && strpos($pmDry3g, "'items_total' => count(\$items)") !== false
+    && strpos($pmDry3g, 'array_slice($items, 0, 200)') !== false
+    && strpos($pmDry3g, 'mini_idempotency') === false
+    && strpos($pmDry3g, '->migrate(') === false);
+check('3G bulk run: 20-row cursor batch, stable batch id, keyed replay',
+    $pmRun3g !== ''
+    && strpos($pmRun3g, 'SELECT id_invoice FROM invoice WHERE Service_location = :source ORDER BY time_sell ASC, id_invoice ASC') !== false
+    && strpos($pmRun3g, 'array_search($cursor, $ids, true)') !== false
+    && strpos($pmRun3g, '$start = $pos === false ? 0 : $pos + 1;') !== false
+    && strpos($pmRun3g, 'array_slice($ids, $start, mini_admin_panel_migrate_batch_size())') !== false
+    && strpos($pmRun3g, '$batchId = bin2hex(random_bytes(16));') !== false
+    && strpos($pmRun3g, "preg_match('/^[a-f0-9]{32}$/', \$batchId)") !== false
+    && strpos($pmRun3g, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_panel_migrate_bulk_run', \$idemKey)") !== false
+    && strpos($pmRun3g, "'next_cursor' => \$nextCursor") !== false
+    && strpos($pmRun3g, 'mini_idempotency_store($pdo, $actorId,') !== false
+    && stores_before_echo($pmRun3g));
+check('3G bulk run: per-item migrate carries batch id and both flags',
+    $pmRun3g !== ''
+    && strpos($pmRun3g, '->migrate($idInvoice, $toCode, $actorId, bin2hex(random_bytes(16)), [') !== false
+    && strpos($pmRun3g, "'rebuild_from_invoice' => \$rebuild") !== false
+    && strpos($pmRun3g, "'same_server_confirmed' => \$sameServer") !== false
+    && strpos($pmRun3g, "'batch_id' => \$batchId") !== false
+    && strpos($pmRun3g, 'mini_admin_panel_migrate_item_dto($idInvoice, $result)') !== false);
+check('3G bulk run: metadata-only audit',
+    $pmRun3g !== ''
+    && strpos($pmRun3g, "'batch_id' => \$batchId") !== false
+    && strpos($pmRun3g, "'actor_id' => \$actorId") !== false
+    && preg_match('~logApiRequest\([^;]*\$token~', $pmRun3g) === 0);
+$pmDispatch3g = between($miniapp, 'match ($action) {', '};');
+check('3G dispatch: bulk dry run and bulk run registered once',
+    substr_count($pmDispatch3g, "'admin_panel_migrate_bulk_dry_run' =>") === 1
+    && substr_count($pmDispatch3g, "'admin_panel_migrate_bulk_run' =>") === 1);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
