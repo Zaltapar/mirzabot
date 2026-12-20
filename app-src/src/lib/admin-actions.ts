@@ -2,6 +2,7 @@ import { ApiError, action } from './api'
 import { newIdempotencyKey } from './buying'
 import type {
   AdminAccount,
+  AdminAgentCredentials,
   AdminBotTextLang,
   AdminBroadcastCancelResult,
   AdminBroadcastPreview,
@@ -2412,6 +2413,40 @@ export async function adminGatewayCredentialsSet(
   if (Object.keys(payload).length === 1) fail('No credential to save.')
   const response = await action<AdminGatewayCredentials>(
     'admin_gateway_credentials_set',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/** Only the webhook secret is writable: bot_token replacement is a re-provision. */
+export const AGENT_CREDENTIAL_WRITE_FIELDS = ['webhook_secret'] as const
+export type AgentCredentialField = (typeof AGENT_CREDENTIAL_WRITE_FIELDS)[number]
+/** botsaz.webhook_secret is VARCHAR(200). */
+export const AGENT_CREDENTIAL_MAX = 200
+
+export async function adminAgentCredentialsSet(
+  agentId: unknown,
+  values: Partial<Record<AgentCredentialField, string>>,
+  clears: Partial<Record<AgentCredentialField, boolean>>,
+): Promise<AdminAgentCredentials> {
+  const cleanAgentId = guardText(agentId, 200)
+  if (!cleanAgentId) fail('Unknown agent.')
+  const payload: Record<string, string | boolean> = { agent_id: cleanAgentId }
+  for (const field of AGENT_CREDENTIAL_WRITE_FIELDS) {
+    if (clears[field]) {
+      payload[`clear_${field}`] = true
+      continue
+    }
+    const value = values[field]
+    if (value === undefined || value.trim() === '') continue
+    if (value.trim().startsWith('••••')) fail('Enter a new value, not the masked hint.')
+    if (value.length > AGENT_CREDENTIAL_MAX) fail('Credential is too long.')
+    payload[field] = value
+  }
+  if (Object.keys(payload).length === 1) fail('No credential to save.')
+  const response = await action<AdminAgentCredentials>(
+    'admin_agent_credentials_set',
     payload,
     { method: 'POST' },
   )

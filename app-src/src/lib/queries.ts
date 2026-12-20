@@ -4,6 +4,7 @@ import { action, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
 import type {
   AdminAccountsData,
+  AdminAgentCredentials,
   AdminAppButtonPage,
   AdminArticle,
   AdminArticlePage,
@@ -160,6 +161,7 @@ export const queryKeys = {
   adminPanels: () => ['admin', 'panels'] as const,
   adminPanelCredentials: (panelName: string) => ['admin', 'panel-credentials', panelName] as const,
   adminGatewayCredentials: (gateway: string) => ['admin', 'gateway-credentials', gateway] as const,
+  adminAgentCredentials: () => ['admin', 'agent-credentials'] as const,
   adminCronStatus: () => ['admin', 'cron-status'] as const,
 }
 
@@ -1431,6 +1433,16 @@ export function useAdminGatewayCredentials(gateway: string) {
         )
       ).obj,
     enabled: gateway !== '',
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useAdminAgentCredentials() {
+  return useQuery({
+    queryKey: queryKeys.adminAgentCredentials(),
+    queryFn: async () =>
+      (await action<AdminAgentCredentials>('admin_agent_credentials_get', {}, { method: 'GET' })).obj,
     retry: false,
     staleTime: 30_000,
   })
