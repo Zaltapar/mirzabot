@@ -9031,5 +9031,26 @@ check('3H actions: update, reconnect and keyed delete', strpos($actions3h, 'expo
 check('3H admin-actions counts: 92 object returns and 53 idempotency keys', substr_count($actions3h, 'return response.obj') === 92 && substr_count($actions3h, 'idempotency_key:') === 53);
 check('Task20 frontend parity: nodes literals match allow-list exactly', isset($t20Phase3hFrontendReads, $t20Phase3hFrontendMutations) && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase3hAdmin))) === $t20Sorted($t20Phase3hFrontendReads) && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase3hAdmin))) === $t20Sorted($t20Phase3hFrontendMutations));
 
+// --- Phase 3H Task 7: Nodes tab and copy ---
+$nodesUi3h = src($root . '/app-src/src/components/admin/admin-nodes.tsx');
+$adminScreen3h = src($root . '/app-src/src/screens/admin.tsx');
+$i18n3h = src($root . '/app-src/src/lib/i18n.tsx');
+check('3H UI: Nodes tab mounted after Panels', $nodesUi3h !== '' && strpos($nodesUi3h, 'export function AdminNodes()') !== false && strpos($adminScreen3h, 'import { AdminNodes }') !== false && strpos($adminScreen3h, "'nodes'") !== false && strpos(between($adminScreen3h, "tab === 'panels'", ") : tab === 'system'"), '<AdminNodes />') !== false);
+check('3H UI: panel picker, list and detail hooks', $nodesUi3h !== '' && strpos($nodesUi3h, 'useAdminPanels(true)') !== false && strpos($nodesUi3h, 'useAdminNodes(panelName)') !== false && strpos($nodesUi3h, 'useAdminNodeDetail(panelName, nodeId)') !== false && strpos($nodesUi3h, 'data-testid="admin-nodes-panel"') !== false && strpos($nodesUi3h, 'data-testid="admin-node-row"') !== false && strpos($nodesUi3h, 'data-testid="admin-node-detail"') !== false);
+check('3H UI: update, reconnect and confirm-sheet delete', $nodesUi3h !== '' && strpos($nodesUi3h, 'adminNodeUpdate(') !== false && strpos($nodesUi3h, 'adminNodeReconnect(') !== false && strpos($nodesUi3h, 'adminNodeDelete(') !== false && strpos($nodesUi3h, 'ConfirmSheet') !== false && strpos($nodesUi3h, 'destructive') !== false && strpos($nodesUi3h, "persistentIdempotencyKey('admin-node-delete'") !== false && strpos($nodesUi3h, 'clearIdempotencyKey(') !== false && strpos($nodesUi3h, 'crypto.randomUUID') === false);
+check('3H UI: no raw HTML and no credential fields', $nodesUi3h !== '' && strpos($nodesUi3h, 'dangerouslySetInnerHTML') === false && strpos($nodesUi3h, 'password') === false && strpos($nodesUi3h, 'url_panel') === false && strpos($nodesUi3h, 'secret') === false && strpos($nodesUi3h, 'token') === false);
+$nodeUsed3h = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $nodesUi3h, $nodeUsedMatches3h)) {
+    $nodeUsed3h = array_values(array_unique($nodeUsedMatches3h[1]));
+}
+$nodeMissing3h = [];
+foreach ($nodeUsed3h as $nodeUsedKey3h) {
+    if (substr_count($i18n3h, "'{$nodeUsedKey3h}'") !== 2) {
+        $nodeMissing3h[] = $nodeUsedKey3h;
+    }
+}
+check('3H i18n: every admin.* key used by the nodes UI exists in fa and en', $nodeUsed3h !== [] && $nodeMissing3h === []);
+check('3H i18n: the Nodes tab label exists in fa and en', substr_count($i18n3h, "'admin.tabNodes'") === 2);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
