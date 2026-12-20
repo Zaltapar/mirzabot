@@ -6303,6 +6303,16 @@ async function run() {
       const cron = en.locator('[data-testid="admin-cron"]')
       await cron.waitFor({ timeout: 15_000 })
       await cron.locator('[data-testid="admin-cron-job-lottery"]').waitFor()
+      const timeView = cron.locator('[data-testid="admin-cron-time-view"]')
+      const dispatcherAgo = cron.locator('[data-testid="admin-cron-dispatcher-ago"]')
+      const lotteryAgo = cron.locator('[data-testid="admin-cron-job-ago-lottery"]')
+      await timeView.getByRole('switch').click()
+      await cron.getByText('30s').first().waitFor()
+      assert.match(await dispatcherAgo.innerText(), /30s/)
+      assert.match(await lotteryAgo.innerText(), /30s/)
+      await timeView.getByRole('switch').click()
+      await cron.getByText('Just now').first().waitFor()
+      assert.match(await dispatcherAgo.innerText(), /Just now/)
       await cron.locator('[data-testid="admin-cron-fix"]').click()
       await assertDisabledWhilePending(
         cron.locator('[data-testid="admin-cron-fix"]'),

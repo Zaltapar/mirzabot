@@ -1563,6 +1563,7 @@ const fa = {
   'admin.nodeDeleteTitle': 'حذف نود',
   'admin.nodeDeleteDesc': 'این نود برای همیشه از پنل حذف می‌شود. این کار قابل بازگشت نیست.',
   'admin.nodeDeleteConfirm': 'حذف دائمی',
+  'admin.cronNormalTimeView': 'نمایش زمان عادی',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -3114,6 +3115,7 @@ const en: Record<TranslationKey, string> = {
   'admin.nodeDeleteTitle': 'Delete node',
   'admin.nodeDeleteDesc': 'The node is removed from the panel permanently. This cannot be undone.',
   'admin.nodeDeleteConfirm': 'Delete permanently',
+  'admin.cronNormalTimeView': 'Normal time view',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

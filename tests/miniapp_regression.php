@@ -9117,5 +9117,32 @@ check(
     && strpos($i18nP1a, "'admin.accountRole.Seller': 'Seller',") !== false
 );
 
+// --- P1 Task 2: cron duration view ---
+$formatP1b = src($root . '/app-src/src/lib/format.ts');
+$cronP1b = src($root . '/app-src/src/components/admin/admin-cron.tsx');
+$i18nP1b = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P1 duration helper: d/h/m/s decomposition, zero-part rules and clamp',
+    $formatP1b !== ''
+    && strpos($formatP1b, 'export function formatDuration(totalSeconds: number): string') !== false
+    && strpos($formatP1b, 'Number.isFinite(totalSeconds)') !== false
+    && strpos($formatP1b, 'Math.max(0, Math.floor(totalSeconds))') !== false
+    && strpos($formatP1b, '86400') !== false
+    && strpos($formatP1b, '3600') !== false
+    && strpos($formatP1b, 'parts.length === 0') !== false
+    && strpos($formatP1b, 'parts.join') !== false
+);
+check(
+    'P1 cron UI: switch toggles h/m/s for dispatcher and every job last-run',
+    $cronP1b !== ''
+    && strpos($cronP1b, 'data-testid="admin-cron-time-view"') !== false
+    && strpos($cronP1b, '<Switch') !== false
+    && strpos($cronP1b, 'formatDuration(') !== false
+    && strpos($cronP1b, 'data-testid="admin-cron-dispatcher-ago"') !== false
+    && strpos($cronP1b, 'data-testid={`admin-cron-job-ago-${job.job}`}') !== false
+    && strpos($cronP1b, "t('admin.cronNormalTimeView')") !== false
+);
+check('P1 cron i18n: normal time view in fa and en', substr_count($i18nP1b, "'admin.cronNormalTimeView'") === 2);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
