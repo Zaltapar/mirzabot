@@ -938,3 +938,35 @@ export interface AdminPanelMigrateDryRun {
   items_total: number
   items: { id_invoice: string; username: string; reason: string }[]
 }
+
+export interface AdminNodeSummary {
+  id: number
+  name: string
+  address: string
+  status: string
+  message: string
+  usage_coefficient: number
+  xray_version: string
+}
+
+export interface AdminNodesData {
+  panel_name: string
+  nodes: AdminNodeSummary[]
+}
+
+export interface AdminNodeDetail {
+  id: number
+  name: string
+  address: string
+  port: number
+  api_port: number
+  status: string
+  message: string
+  usage_coefficient: number
+  xray_version: string
+  core_version: string
+  uplink: number
+  downlink: number
+  usage_total: number
+  usage_available: boolean
+}
