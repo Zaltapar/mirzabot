@@ -17955,6 +17955,169 @@ function mini_admin_keyboard_read(PDO $pdo, string $lang): ?array
     return is_array($row) ? mini_admin_keyboard_dto($row, $lang) : null;
 }
 
+/**
+ * Validate a submitted keyboard layout: a non-empty list of non-empty rows of
+ * unique catalog keys within every structural cap. Returns the normalized
+ * list<list<string>> or null; arbitrary text is never accepted.
+ */
+function mini_admin_keyboard_validate($input): ?array
+{
+    $limits = mini_admin_keyboard_limits();
+    if (!is_array($input) || $input === [] || !array_is_list($input) || count($input) > $limits['max_rows']) {
+        return null;
+    }
+    $catalog = mini_admin_keyboard_catalog();
+    $seen = [];
+    $total = 0;
+    $rows = [];
+    foreach ($input as $row) {
+        if (!is_array($row) || $row === [] || !array_is_list($row) || count($row) > $limits['max_buttons_per_row']) {
+            return null;
+        }
+        $buttons = [];
+        foreach ($row as $button) {
+            if (!is_string($button) || !in_array($button, $catalog, true) || isset($seen[$button])) {
+                return null;
+            }
+            $seen[$button] = true;
+            $total++;
+            $buttons[] = $button;
+        }
+        $rows[] = $buttons;
+    }
+    return $total > $limits['max_buttons'] ? null : $rows;
+}
+
+/** Read the keyboard editor DTO in one bot language; reads are never audited. */
+function admin_keyboard_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $lang = trim(mini_scalar_str($data, 'lang'));
+    if ($lang === '') {
+        $lang = 'fa';
+    }
+    if (!in_array($lang, ['fa', 'en', 'ru', 'zh'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $keyboard = mini_admin_keyboard_read($pdo, $lang);
+    if ($keyboard === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $keyboard]);
+}
+
+/**
+ * Replace the main-menu keyboard with a validated layout. Only
+ * setting.keyboardmain is written, by one literal prepared statement; the
+ * persisted document keeps unknown top-level keys and the extra keys (style
+ * and so on) of retained buttons. The audit carries counts and the actor id,
+ * never the layout text or an encoded payload.
+ */
+function admin_keyboard_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $lang = trim(mini_scalar_str($data, 'lang'));
+    if ($lang === '') {
+        $lang = 'fa';
+    }
+    if (!in_array($lang, ['fa', 'en', 'ru', 'zh'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT keyboardmain FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $decoded = mini_admin_keyboard_decode((string) ($row['keyboardmain'] ?? ''));
+    $limits = mini_admin_keyboard_limits();
+    $rows = mini_admin_keyboard_validate($data['keyboard'] ?? null);
+    if ($rows === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $layout = [];
+    $total = 0;
+    foreach ($rows as $rowTexts) {
+        $rowLayout = [];
+        foreach ($rowTexts as $text) {
+            $button = ['text' => $text];
+            if (isset($decoded['button_extras'][$text]) && is_array($decoded['button_extras'][$text])) {
+                $button += $decoded['button_extras'][$text];
+            }
+            $rowLayout[] = $button;
+            $total++;
+        }
+        $layout[] = $rowLayout;
+    }
+    $layoutJson = json_encode($layout, JSON_UNESCAPED_UNICODE);
+    if ($layoutJson === false || strlen($layoutJson) > $limits['max_json_bytes']) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $payload = $decoded['extras'];
+    $payload['keyboard'] = $layout;
+    $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE);
+    if ($encoded === false || strlen($encoded) > $limits['max_json_bytes']) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('UPDATE setting SET keyboardmain = :keyboardmain');
+    $stmt->bindValue(':keyboardmain', $encoded, PDO::PARAM_STR);
+    $stmt->execute();
+    clearSelectCache('setting');
+    logApiRequest($headers, ['rows' => count($rows), 'buttons' => $total, 'actor_id' => $actorId], 'admin_keyboard_set');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_keyboard_read($pdo, $lang) ?? []]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -18129,6 +18292,8 @@ match ($action) {
     'admin_gateway_credentials_set' => mini_admin_gateway_credentials_set($data, $method),
     'admin_agent_credentials_get' => mini_admin_agent_credentials_get($data, $method),
     'admin_agent_credentials_set' => mini_admin_agent_credentials_set($data, $method),
+    'admin_keyboard_get' => admin_keyboard_get($data, $method),
+    'admin_keyboard_set' => admin_keyboard_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
