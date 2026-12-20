@@ -3617,7 +3617,7 @@ $t20Phase3cAdmin = ['admin_panel_credentials_get', 'admin_panel_credentials_set'
 $t20Phase3dAdmin = ['admin_gateway_credentials_get', 'admin_gateway_credentials_set'];
 $t20Phase3eAdmin = ['admin_agent_credentials_get', 'admin_agent_credentials_set'];
 $t20Phase3fAdmin = ['admin_keyboard_get', 'admin_keyboard_set'];
-$t20Phase3gAdmin = ['admin_panel_migrate_status'];
+$t20Phase3gAdmin = ['admin_panel_migrate_status', 'admin_panel_migrate_single'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin));
@@ -8638,6 +8638,72 @@ $pmDispatch3g = between($miniapp, 'match ($action) {', '};');
 check('3G dispatch: status registered once and not public',
     substr_count($pmDispatch3g, "'admin_panel_migrate_status' =>") === 1
     && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_panel_migrate') === false);
+
+// --- Phase 3G Task 2: migrator factory and single migrate ---
+$pmStr3g = fnTopSlice($miniapp, 'mini_admin_panel_migrate_str');
+$pmFlag3g = fnTopSlice($miniapp, 'mini_admin_panel_migrate_flag');
+$pmItem3g = fnTopSlice($miniapp, 'mini_admin_panel_migrate_item_dto');
+$pmFailure3g = fnTopSlice($miniapp, 'mini_admin_panel_migrate_failure');
+$pmFactory3g = fnTopSlice($miniapp, 'mini_admin_panel_migrate_migrator');
+$pmSingle3g = fnTopSlice($miniapp, 'admin_panel_migrate_single');
+checkAdminGate($miniapp, 'admin_panel_migrate_single', 'POST');
+check('3G inputs: HTML-decoded strings and strict boolean flags',
+    $pmStr3g !== ''
+    && strpos($pmStr3g, 'htmlspecialchars_decode(mini_scalar_str($data, $key), ENT_QUOTES)') !== false
+    && $pmFlag3g !== ''
+    && strpos($pmFlag3g, 'FILTER_VALIDATE_BOOLEAN') !== false
+    && strpos($pmFlag3g, 'is_scalar(') !== false);
+check('3G item DTO: five fields, no token, subscription URL, configs or msg',
+    $pmItem3g !== ''
+    && strpos($pmItem3g, "'id_invoice' => \$idInvoice") !== false
+    && strpos($pmItem3g, "'phase' =>") !== false
+    && strpos($pmItem3g, "'reason' =>") !== false
+    && strpos($pmItem3g, "'ok' =>") !== false
+    && strpos($pmItem3g, "'source_removed' =>") !== false
+    && strpos($pmItem3g, 'token') === false
+    && strpos($pmItem3g, 'subscription_url') === false
+    && strpos($pmItem3g, 'configs') === false
+    && strpos($pmItem3g, "'msg'") === false);
+check('3G failure map: not found, conflict, invalid, migrate failed',
+    $pmFailure3g !== ''
+    && strpos($pmFailure3g, "return [404, 'not_found'];") !== false
+    && strpos($pmFailure3g, "return [409, 'conflict'];") !== false
+    && strpos($pmFailure3g, "return [422, 'invalid'];") !== false
+    && strpos($pmFailure3g, "return [502, 'migrate_failed'];") !== false
+    && strpos($pmFailure3g, "'invoice_not_found'") !== false
+    && strpos($pmFailure3g, "'in_progress'") !== false
+    && strpos($pmFailure3g, "'same_server_requires_confirm'") !== false);
+check('3G factory: reuses ManagePanel, keeps the customer notice and reports to the acting admin',
+    $pmFactory3g !== ''
+    && strpos($pmFactory3g, 'global $ManagePanel;') !== false
+    && strpos($pmFactory3g, 'new PanelMigrator($ManagePanel, $pdo, $logger, $notifier)') !== false
+    && strpos($pmFactory3g, "languagechange(dirname(__DIR__), \$lang)") !== false
+    && strpos($pmFactory3g, "\$texts['users']['panelMigrated']['notice']") !== false
+    && strpos($pmFactory3g, "\$adminTexts['panel']['panelMigrateReportLine']") !== false
+    && strpos($pmFactory3g, 'sendmessage($actorId,') !== false
+    && strpos($pmFactory3g, 'Channel_Report') === false
+    && strpos($pmFactory3g, 'catch (Throwable $e)') !== false
+    && strpos($pmFactory3g, 'token') === false);
+check('3G single: gate before key, claim by action name, exact options',
+    $pmSingle3g !== ''
+    && strpos($pmSingle3g, 'mini_admin_panel_migrate_enabled($pdo)') !== false
+    && strpos($pmSingle3g, 'mini_idempotency_key($data)') !== false
+    && strpos($pmSingle3g, 'mini_admin_panel_migrate_enabled($pdo)') < strpos($pmSingle3g, 'mini_idempotency_key($data)')
+    && strpos($pmSingle3g, "'idempotency_key_required'") < strpos($pmSingle3g, 'mini_idempotency_claim(')
+    && strpos($pmSingle3g, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_panel_migrate_single', \$idemKey)") !== false
+    && strpos($pmSingle3g, "->migrate(\$idInvoice, \$targetCode, \$actorId, \$token, ['same_server_confirmed' => \$sameServer])") !== false
+    && strpos($pmSingle3g, 'mini_idempotency_store($pdo, $actorId,') !== false
+    && stores_before_echo($pmSingle3g));
+check('3G single: metadata-only audit',
+    $pmSingle3g !== ''
+    && strpos($pmSingle3g, "'actor_id' => \$actorId") !== false
+    && strpos($pmSingle3g, "'id_invoice' => \$idInvoice") !== false
+    && strpos($pmSingle3g, "'target_code' => \$targetCode") !== false
+    && preg_match('~logApiRequest\([^;]*\$token~', $pmSingle3g) === 0);
+check('3G PanelMigrator is required by the endpoint',
+    strpos($miniapp, "require_once __DIR__ . '/../panels/PanelMigrator.php';") !== false);
+$pmDispatch3g = between($miniapp, 'match ($action) {', '};');
+check('3G dispatch: single registered once', substr_count($pmDispatch3g, "'admin_panel_migrate_single' =>") === 1);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

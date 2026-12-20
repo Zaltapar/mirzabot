@@ -5,6 +5,7 @@ require_once __DIR__ . '/utils.php';
 require_once __DIR__ . '/../lib/rate_limit.php';
 require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../panels.php';
+require_once __DIR__ . '/../panels/PanelMigrator.php';
 require_once __DIR__ . '/../jdf.php';
 
 // Standalone website (browser mode): the server-enforced read-only public
@@ -18189,6 +18190,160 @@ function admin_panel_migrate_status(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_migrate_status_dto(mini_admin_panel_migrate_enabled($pdo), mini_admin_panel_migrate_panels($pdo))]);
 }
 
+/** Migrate POST fields were HTML-escaped by sanitize_recursive: decode and trim. */
+function mini_admin_panel_migrate_str(array $data, string $key): string
+{
+    return trim(htmlspecialchars_decode(mini_scalar_str($data, $key), ENT_QUOTES));
+}
+
+function mini_admin_panel_migrate_flag(array $data, string $key): bool
+{
+    $value = $data[$key] ?? null;
+    return is_scalar($value) && filter_var($value, FILTER_VALIDATE_BOOLEAN);
+}
+
+/** One migrated invoice, reduced to the frozen non-secret field set. */
+function mini_admin_panel_migrate_item_dto(string $idInvoice, array $result): array
+{
+    return [
+        'id_invoice' => $idInvoice,
+        'phase' => (string) ($result['phase'] ?? ''),
+        'reason' => (string) ($result['reason'] ?? ''),
+        'ok' => !empty($result['ok']),
+        'source_removed' => !empty($result['source_removed']),
+    ];
+}
+
+/** Engine reason -> [HTTP status, stable envelope message]. */
+function mini_admin_panel_migrate_failure(string $reason): array
+{
+    if ($reason === 'invoice_not_found') {
+        return [404, 'not_found'];
+    }
+    if ($reason === 'in_progress') {
+        return [409, 'conflict'];
+    }
+    if (in_array($reason, [
+        'incompatible_pair',
+        'manualsale_blocked',
+        'unsupported_type',
+        'target_no_inbounds',
+        'target_disabled',
+        'on_hold_blocked',
+        'status_blocked',
+        'same_server_requires_confirm',
+    ], true)) {
+        return [422, 'invalid'];
+    }
+    return [502, 'migrate_failed'];
+}
+
+/** Build the shipped engine with the panel-style notifier, reporting to the acting admin. */
+function mini_admin_panel_migrate_migrator(PDO $pdo, string $actorId): PanelMigrator
+{
+    global $ManagePanel;
+
+    $logger = static function ($message): void {
+        error_log('miniapp panel_migrate: ' . (is_string($message) ? $message : 'operation failed'));
+    };
+    $notifier = static function (array $payload) use ($actorId): void {
+        try {
+            $lang = 'fa';
+            if (!empty($payload['id_user'])) {
+                $userRow = select("user", "lang", "id", $payload['id_user'], "select");
+                if (is_array($userRow) && !empty($userRow['lang']) && is_file(dirname(__DIR__) . '/lang/' . $userRow['lang'] . '.php')) {
+                    $lang = (string) $userRow['lang'];
+                }
+            }
+            $texts = languagechange(dirname(__DIR__), $lang);
+            $template = (string) ($texts['users']['panelMigrated']['notice'] ?? '');
+            if ($template !== '' && !empty($payload['id_user'])) {
+                $remaining = !empty($payload['remaining_bytes'])
+                    ? formatBytes((int) $payload['remaining_bytes'])
+                    : (string) ($texts['common']['labels']['unlimitedShort'] ?? '—');
+                $expiry = !empty($payload['expire']) ? locale_date((int) $payload['expire']) : (string) ($texts['users']['status']['unlimited'] ?? '—');
+                $message = sprintf($template, (string) ($payload['to_panel'] ?? ''), $remaining, $expiry, (string) ($payload['subscription_url'] ?? ''));
+                sendmessage($payload['id_user'], $message, null, 'HTML');
+            }
+            $adminTexts = languagechange(dirname(__DIR__), 'fa');
+            $reportTemplate = (string) ($adminTexts['panel']['panelMigrateReportLine'] ?? '');
+            if ($reportTemplate !== '') {
+                $remaining = !empty($payload['remaining_bytes']) ? formatBytes((int) $payload['remaining_bytes']) : '—';
+                $expiry = !empty($payload['expire']) ? date('Y/m/d', (int) $payload['expire']) : '—';
+                sendmessage($actorId, sprintf($reportTemplate, (string) ($payload['username'] ?? ''), (string) ($payload['to_panel'] ?? ''), $remaining, $expiry), null, 'HTML');
+            }
+        } catch (Throwable $e) {
+            error_log('miniapp panel_migrate notify failed: ' . $e->getMessage());
+        }
+    };
+
+    return new PanelMigrator($ManagePanel, $pdo, $logger, $notifier);
+}
+
+/** Migrate one invoice: gated, keyed, metadata-only audit, store-then-echo. */
+function admin_panel_migrate_single(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    if (!mini_admin_panel_migrate_enabled($pdo)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'migrate_disabled', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_migrate_single', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful migrations are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $idInvoice = mini_admin_panel_migrate_str($data, 'id_invoice');
+    $targetCode = mini_admin_panel_migrate_str($data, 'target_code');
+    if ($idInvoice === '' || strlen($idInvoice) > 200 || $targetCode === '' || strlen($targetCode) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $sameServer = mini_admin_panel_migrate_flag($data, 'same_server_confirmed');
+    $token = bin2hex(random_bytes(16));
+    $result = mini_admin_panel_migrate_migrator($pdo, $actorId)->migrate($idInvoice, $targetCode, $actorId, $token, ['same_server_confirmed' => $sameServer]);
+    $item = mini_admin_panel_migrate_item_dto($idInvoice, $result);
+    if (!$item['ok']) {
+        [$httpStatus, $code] = mini_admin_panel_migrate_failure($item['reason']);
+        http_response_code($httpStatus);
+        echo json_encode(['status' => false, 'msg' => $code, 'obj' => $item]);
+        return;
+    }
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $item]);
+    logApiRequest($headers, ['id_invoice' => $idInvoice, 'target_code' => $targetCode, 'phase' => $item['phase'], 'actor_id' => $actorId], 'admin_panel_migrate_single');
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_migrate_single', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -18366,6 +18521,7 @@ match ($action) {
     'admin_keyboard_get' => admin_keyboard_get($data, $method),
     'admin_keyboard_set' => admin_keyboard_set($data, $method),
     'admin_panel_migrate_status' => admin_panel_migrate_status($data, $method),
+    'admin_panel_migrate_single' => admin_panel_migrate_single($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
