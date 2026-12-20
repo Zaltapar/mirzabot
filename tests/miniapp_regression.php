@@ -8273,5 +8273,58 @@ $missingKeys3e = [];
 foreach ($usedKeys3e as $usedKey3e) { if (substr_count($i18n3e, "'{$usedKey3e}'") !== 2) { $missingKeys3e[] = $usedKey3e; } }
 check('3E i18n: every admin.* key used by the agent editor exists in fa and en', $usedKeys3e !== [] && $missingKeys3e === []);
 
+// --- Phase 3E Task 5: smoke coverage ---
+$smoke3e = src($root . '/app-src/tests/smoke-admin.mjs');
+check('3E smoke: fixture, state and slow action',
+    $smoke3e !== ''
+    && strpos($smoke3e, 'const ADMIN_AGENT_CREDENTIALS = {') !== false
+    && strpos($smoke3e, 'agentCredentials: structuredClone(ADMIN_AGENT_CREDENTIALS)') !== false
+    && strpos($smoke3e, 'agentCredentialFailOnce: true') !== false
+    && strpos($smoke3e, 'agentCredentialSets: []') !== false
+    && strpos($smoke3e, "'admin_agent_credentials_set',") !== false);
+check('3E smoke: masked read, clear wins, 422 retry and mask rejection',
+    $smoke3e !== ''
+    && strpos($smoke3e, "await step('admin agent credentials: masked read, clear wins, 422 retry'") !== false
+    && strpos($smoke3e, "case 'admin_agent_credentials_get':") !== false
+    && strpos($smoke3e, "case 'admin_agent_credentials_set':") !== false
+    && strpos($smoke3e, "assert.equal(await webhook.inputValue(), '', 'credential inputs never prefill the hint')") !== false
+    && strpos($smoke3e, "['agent_id', 'clear_webhook_secret']") !== false
+    && strpos($smoke3e, "'a mask must never reach the agent bot'") !== false);
+
+// --- Phase 3E Task 6: cross-cutting regression sweep ---
+$phase3eHandlers = [
+    'admin_agent_credentials_get' => ['mini_admin_agent_credentials_get', 'GET'],
+    'admin_agent_credentials_set' => ['mini_admin_agent_credentials_set', 'POST'],
+];
+$phase3ePublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase3eDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase3eHandlers as $phase3eAction => [$phase3eFn, $phase3eMethod]) {
+    $phase3eSlice = fnSlice($miniapp, $phase3eFn);
+    check("3E sweep: {$phase3eAction} dispatched once", substr_count($phase3eDispatch, "'{$phase3eAction}' =>") === 1);
+    check("3E sweep: {$phase3eAction} not public", $phase3ePublic !== '' && strpos($phase3ePublic, $phase3eAction) === false);
+    check("3E sweep: {$phase3eAction} method-first {$phase3eMethod}", $phase3eSlice !== '' && strpos($phase3eSlice, "if (\$method !== '{$phase3eMethod}')") !== false && strpos($phase3eSlice, "if (\$method !== '{$phase3eMethod}')") < strpos($phase3eSlice, 'mini_admin_context()'));
+    check("3E sweep: {$phase3eAction} 403 not_admin then 402 fresh blocked", $phase3eSlice !== '' && strpos($phase3eSlice, "'msg' => 'not_admin'") !== false && strpos($phase3eSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3eSlice, 'http_response_code(403)') !== false && strpos($phase3eSlice, 'http_response_code(402)') !== false && strpos($phase3eSlice, 'http_response_code(403)') < strpos($phase3eSlice, 'http_response_code(402)'));
+    check("3E sweep: {$phase3eAction} never reads client-supplied user or chat id", $phase3eSlice !== '' && strpos($phase3eSlice, "\$data['user_id']") === false && strpos($phase3eSlice, "\$data['chat_id']") === false);
+}
+$phase3eRegion = between($miniapp, 'function mini_admin_agent_credential_fields', 'match ($action)');
+check('3E sweep: no legacy update() writer', $phase3eRegion !== '' && strpos($phase3eRegion, 'update("') === false && strpos($phase3eRegion, "update('") === false);
+check('3E sweep: no SELECT * or column discovery', $phase3eRegion !== '' && strpos($phase3eRegion, 'SELECT *') === false && strpos($phase3eRegion, 'information_schema') === false && strpos($phase3eRegion, "\$data['table']") === false && strpos($phase3eRegion, "\$data['column']") === false);
+check('3E sweep: agent bot webhook only, no other credential group', $phase3eRegion !== '' && strpos($phase3eRegion, 'marzban_panel') === false && strpos($phase3eRegion, 'PaySetting') === false && strpos($phase3eRegion, 'variza') === false && strpos($phase3eRegion, 'oidc_client_secret') === false && strpos($phase3eRegion, 'admin.password') === false && strpos($phase3eRegion, 'CartDirect') === false && strpos($phase3eRegion, 'walletaddress') === false);
+check('3E sweep: no main bot key and no bot token variable', $phase3eRegion !== '' && strpos($phase3eRegion, 'config.php') === false && strpos($phase3eRegion, '$APIKEY') === false && strpos($phase3eRegion, '$bot_token') === false);
+check('3E sweep: exactly one Telegram side effect through setAgentWebhook', $phase3eRegion !== '' && substr_count($phase3eRegion, 'setAgentWebhook(') === 1 && strpos($phase3eRegion, 'telegram(') === false && strpos($phase3eRegion, 'sendmessage(') === false);
+check('3E sweep: no raw $_GET and no idempotency machinery', $phase3eRegion !== '' && strpos($phase3eRegion, '$_GET') === false && strpos($phase3eRegion, 'mini_idempotency') === false);
+check('3E sweep: no error_log of credential data', $phase3eRegion !== '' && strpos($phase3eRegion, 'error_log') === false && strpos($phase3eRegion, 'var_dump') === false && strpos($phase3eRegion, 'print_r') === false);
+check('3E sweep: allow-listed UPDATE by primary key with a conditional restore path', $phase3eRegion !== '' && substr_count($phase3eRegion, 'UPDATE botsaz SET webhook_secret = :secret WHERE id = :id') === 2 && substr_count($phase3eRegion, 'WHERE id = :id AND webhook_secret = :expected') === 1 && preg_match('~UPDATE botsaz[^;]*WHERE id_user~', $phase3eRegion) === 0 && strpos($phase3eRegion, 'PDO::PARAM_NULL') === false && strpos($phase3eRegion, 'PDO::PARAM_STR') !== false);
+check('3E sweep: clear precedes mask rejection and stores the empty string', $phase3eRegion !== '' && strpos($phase3eRegion, "filter_var(\$data['clear_' . \$field] ?? false, FILTER_VALIDATE_BOOLEAN)") < strpos($phase3eRegion, "str_starts_with(\$value, '••••')") && strpos($phase3eRegion, "\$writes[\$field] = '';") !== false);
+check('3E sweep: the audit slice never carries a value or hint', $phase3eRegion !== '' && preg_match('~logApiRequest\([^;]*\$(value|hint)~', $phase3eRegion) === 0 && strpos($phase3eRegion, "'actor_id' => \$actorId") !== false);
+check('3E sweep: the DTO carries configured and hint only', $agentCredDto3e !== '' && substr_count($agentCredDto3e, "'configured' =>") === 1 && substr_count($agentCredDto3e, "'hint' =>") === 1 && strpos($agentCredDto3e, "'value' =>") === false);
+$phase3eMissing = [];
+foreach (['bot_token', 'webhook_secret'] as $phase3eField) {
+    if (strpos($agentCredFields3e, "'{$phase3eField}'") === false) {
+        $phase3eMissing[] = $phase3eField;
+    }
+}
+check('3E sweep: every inventory field is read through the inventory map', $phase3eMissing === [] && strpos($agentCredRead3e, 'mini_admin_agent_credentials_dto($row)') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
