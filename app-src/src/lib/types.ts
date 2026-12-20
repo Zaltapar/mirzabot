@@ -836,6 +836,10 @@ export interface AdminPanelCredentials {
     secret_code: AdminCredentialField
   }
 }
+export interface AdminGatewayCredentials {
+  gateway: string
+  fields: Record<string, AdminCredentialField>
+}
 export interface AdminExportResult { sent: boolean; kind: string; rows: number }
 
 export interface AdminCronJob {

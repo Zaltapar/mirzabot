@@ -20,6 +20,7 @@ import type {
   AdminDepositSettings,
   AdminDiscount,
   AdminDiscountPage,
+  AdminGatewayCredentials,
   AdminGiftCode,
   AdminGiftCodePage,
   AdminImportRequestsData,
@@ -158,6 +159,7 @@ export const queryKeys = {
   adminUserTransferPreview: (fromUserId: string, toUserId: string) => ['admin', 'user-transfer-preview', fromUserId, toUserId] as const,
   adminPanels: () => ['admin', 'panels'] as const,
   adminPanelCredentials: (panelName: string) => ['admin', 'panel-credentials', panelName] as const,
+  adminGatewayCredentials: (gateway: string) => ['admin', 'gateway-credentials', gateway] as const,
   adminCronStatus: () => ['admin', 'cron-status'] as const,
 }
 
@@ -1412,6 +1414,23 @@ export function useAdminPanelCredentials(panelName: string) {
         )
       ).obj,
     enabled: panelName !== '',
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useAdminGatewayCredentials(gateway: string) {
+  return useQuery({
+    queryKey: queryKeys.adminGatewayCredentials(gateway),
+    queryFn: async () =>
+      (
+        await action<AdminGatewayCredentials>(
+          'admin_gateway_credentials_get',
+          { gateway_name: gateway },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: gateway !== '',
     retry: false,
     staleTime: 30_000,
   })

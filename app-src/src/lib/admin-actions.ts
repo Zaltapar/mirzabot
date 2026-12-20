@@ -17,6 +17,7 @@ import type {
   AdminDepartmentDeleteResult,
   AdminDepositSettings,
   AdminExportResult,
+  AdminGatewayCredentials,
   AdminImportDecideResult,
   AdminLocationResetResult,
   AdminManualConfigAddResult,
@@ -2374,6 +2375,43 @@ export async function adminPanelCredentialsSet(
   if (Object.keys(payload).length === 1) fail('No credential to save.')
   const response = await action<AdminPanelCredentials>(
     'admin_panel_credentials_set',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export const GATEWAY_CREDENTIAL_FIELDS = {
+  variza: ['variza_api_token', 'variza_webhook_secret'],
+} as const
+export type GatewayName = keyof typeof GATEWAY_CREDENTIAL_FIELDS
+export type GatewayCredentialField = (typeof GATEWAY_CREDENTIAL_FIELDS)[GatewayName][number]
+/** PaySetting.ValuePay is TEXT; 4096 is the most the bot's Telegram entry can store. */
+export const GATEWAY_CREDENTIAL_MAX = 4096
+
+export async function adminGatewayCredentialsSet(
+  gateway: unknown,
+  values: Partial<Record<GatewayCredentialField, string>>,
+  clears: Partial<Record<GatewayCredentialField, boolean>>,
+): Promise<AdminGatewayCredentials> {
+  const cleanGateway = guardText(gateway, 50)
+  const fields = GATEWAY_CREDENTIAL_FIELDS[cleanGateway as GatewayName]
+  if (!cleanGateway || !fields) fail('Unknown gateway.')
+  const payload: Record<string, string | boolean> = { gateway_name: cleanGateway }
+  for (const field of fields) {
+    if (clears[field]) {
+      payload[`clear_${field}`] = true
+      continue
+    }
+    const value = values[field]
+    if (value === undefined || value.trim() === '') continue
+    if (value.trim().startsWith('••••')) fail('Enter a new value, not the masked hint.')
+    if (value.length > GATEWAY_CREDENTIAL_MAX) fail('Credential is too long.')
+    payload[field] = value
+  }
+  if (Object.keys(payload).length === 1) fail('No credential to save.')
+  const response = await action<AdminGatewayCredentials>(
+    'admin_gateway_credentials_set',
     payload,
     { method: 'POST' },
   )
