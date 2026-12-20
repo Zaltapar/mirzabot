@@ -19082,6 +19082,64 @@ function admin_node_delete(array $data, string $method): void
     echo $responseJson;
 }
 
+function admin_node_reconnect(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelName = mini_admin_node_str($data, 'panel_name');
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $panel = mini_admin_node_panel($pdo, $panelName);
+    if ($panel === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if ((string) ($panel['type'] ?? '') !== 'marzban') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $nodeId = mini_admin_node_id($data);
+    if ($nodeId === 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $call = mini_admin_node_call(reconnect_node($panelName, (string) $nodeId));
+    if ($call['gone']) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!$call['ok']) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_error', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['reconnected' => true]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -19267,6 +19325,7 @@ match ($action) {
     'admin_node_detail' => admin_node_detail($data, $method),
     'admin_node_update' => admin_node_update($data, $method),
     'admin_node_delete' => admin_node_delete($data, $method),
+    'admin_node_reconnect' => admin_node_reconnect($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

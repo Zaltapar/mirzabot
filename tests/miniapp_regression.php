@@ -3618,7 +3618,7 @@ $t20Phase3dAdmin = ['admin_gateway_credentials_get', 'admin_gateway_credentials_
 $t20Phase3eAdmin = ['admin_agent_credentials_get', 'admin_agent_credentials_set'];
 $t20Phase3fAdmin = ['admin_keyboard_get', 'admin_keyboard_set'];
 $t20Phase3gAdmin = ['admin_panel_migrate_status', 'admin_panel_migrate_single', 'admin_panel_migrate_bulk_dry_run', 'admin_panel_migrate_bulk_run', 'admin_panel_migrate_bulk_retry'];
-$t20Phase3hAdmin = ['admin_nodes_list', 'admin_node_detail', 'admin_node_update', 'admin_node_delete'];
+$t20Phase3hAdmin = ['admin_nodes_list', 'admin_node_detail', 'admin_node_update', 'admin_node_delete', 'admin_node_reconnect'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin, $t20Phase3hAdmin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin, $t20Phase3hAdmin));
@@ -9010,6 +9010,12 @@ check('3H delete: replay returns the stored response', $nodeDelete3h !== '' && s
 check('3H delete: panel 404 is success, other failure 502', $nodeDelete3h !== '' && strpos($nodeDelete3h, 'removenode($panelName, (string) $nodeId)') !== false && strpos($nodeDelete3h, "if (!\$call['ok'] && !\$call['gone'])") !== false && strpos($nodeDelete3h, "'msg' => 'panel_error'") !== false);
 check('3H delete: metadata audit and store-before-echo', $nodeDelete3h !== '' && strpos($nodeDelete3h, 'logApiRequest($headers,') !== false && strpos($nodeDelete3h, "'admin_node_delete'") !== false && strpos($nodeDelete3h, "'node_id' => \$nodeId") !== false && $nodeDeleteStore3h !== false && $nodeDeleteEcho3h !== false && $nodeDeleteStore3h < $nodeDeleteEcho3h);
 check('3H delete dispatch: registered once and not public', substr_count($nodeDispatch3h, "'admin_node_delete' => admin_node_delete(\$data, \$method),") === 1 && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_node_delete') === false);
+
+// --- Phase 3H Task 5: node reconnect ---
+$nodeReconnect3h = fnTopSlice($miniapp, 'admin_node_reconnect');
+checkNodeGate($miniapp, 'admin_node_reconnect', 'POST');
+check('3H reconnect: panel call, 404 gone, 502 failure, no idempotency', $nodeReconnect3h !== '' && strpos($nodeReconnect3h, 'reconnect_node($panelName, (string) $nodeId)') !== false && strpos($nodeReconnect3h, "if (\$call['gone'])") !== false && strpos($nodeReconnect3h, "'msg' => 'not_found'") !== false && strpos($nodeReconnect3h, "'msg' => 'panel_error'") !== false && strpos($nodeReconnect3h, "'reconnected' => true") !== false && strpos($nodeReconnect3h, 'mini_idempotency') === false && strpos($nodeReconnect3h, 'logApiRequest') === false);
+check('3H reconnect dispatch: registered once and not public', substr_count($nodeDispatch3h, "'admin_node_reconnect' => admin_node_reconnect(\$data, \$method),") === 1 && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_node_reconnect') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
