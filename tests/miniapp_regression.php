@@ -7990,5 +7990,45 @@ check('3D admin-actions: clear wins, mask rejected, untouched fields omitted',
     && strpos($gwPayload3d, 'Object.keys(payload).length === 1') !== false
     && strpos($gwPayload3d, 'crypto.randomUUID') === false);
 
+// --- Phase 3D Task 4: Gateways tab credential editor ---
+$gwUi3d = src($root . '/app-src/src/components/admin/admin-gateway-credentials.tsx');
+$adminScreen3d = src($root . '/app-src/src/screens/admin.tsx');
+$i18n3d = src($root . '/app-src/src/lib/i18n.tsx');
+check('3D gateways tab mounts the credential editor',
+    $adminScreen3d !== ''
+    && strpos($adminScreen3d, "import { AdminGatewayCredentials } from '../components/admin/admin-gateway-credentials'") !== false
+    && strpos($adminScreen3d, "id: 'gateways'") !== false
+    && strpos($adminScreen3d, "'admin.tabGateways'") !== false
+    && strpos($adminScreen3d, '<AdminGatewayCredentials />') !== false);
+check('3D gateway UI: per-field testids and controls',
+    $gwUi3d !== ''
+    && strpos($gwUi3d, 'data-testid="admin-gateway-credentials"') !== false
+    && strpos($gwUi3d, 'data-testid={`admin-gateway-credential-hint-${field}`}') !== false
+    && strpos($gwUi3d, 'data-testid={`admin-gateway-credential-input-${field}`}') !== false
+    && strpos($gwUi3d, 'data-testid={`admin-gateway-credential-clear-${field}`}') !== false
+    && strpos($gwUi3d, 'data-testid="admin-gateway-credentials-save"') !== false
+    && strpos($gwUi3d, 'data-testid="admin-gateway-credentials-error"') !== false);
+check('3D gateway UI: inputs start empty, clear disables, save refreshes the masked DTO',
+    $gwUi3d !== ''
+    && strpos($gwUi3d, 'defaultValue') === false
+    && strpos($gwUi3d, 'placeholder={hint}') === false
+    && strpos($gwUi3d, 'credentials.data?.fields[field]?.configured') !== false
+    && strpos($gwUi3d, "value={values[field] ?? ''}") !== false
+    && strpos($gwUi3d, 'disabled={clears[field]}') !== false
+    && strpos($gwUi3d, 'adminGatewayCredentialsSet(gateway, values, clears)') !== false
+    && strpos($gwUi3d, 'queryClient.setQueryData(queryKeys.adminGatewayCredentials(gateway), result)') !== false
+    && strpos($gwUi3d, 'disabled={save.isPending || !hasChanges}') !== false
+    && strpos($gwUi3d, 'crypto.randomUUID') === false);
+check('3D i18n: gateway copy exists in fa and en',
+    substr_count($i18n3d, "'admin.tabGateways'") === 2
+    && substr_count($i18n3d, "'admin.gatewayCredentialsSaved'") === 2
+    && substr_count($i18n3d, "'admin.gateway.variza'") === 2
+    && substr_count($i18n3d, "'admin.gatewayField.") === 4);
+$usedKeys3d = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $gwUi3d, $used3d)) { $usedKeys3d = array_values(array_unique($used3d[1])); }
+$missingKeys3d = [];
+foreach ($usedKeys3d as $usedKey3d) { if (substr_count($i18n3d, "'{$usedKey3d}'") !== 2) { $missingKeys3d[] = $usedKey3d; } }
+check('3D i18n: every admin.* key used by the gateway editor exists in fa and en', $usedKeys3d !== [] && $missingKeys3d === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

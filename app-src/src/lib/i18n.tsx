@@ -1476,6 +1476,13 @@ const fa = {
   'admin.cronTime.removedayc': 'حذف سرویس منقضی (روز)',
   'admin.cronTime.volumewarn': 'هشدار حجم',
   'admin.cronTime.balance_value_alert': 'هشدار موجودی کم',
+  'admin.tabGateways': 'درگاه‌ها',
+  'admin.gatewayCredentialsTitle': 'اطلاعات ورود درگاه‌ها',
+  'admin.gatewayCredentialsDesc': 'مقدارهای ذخیره‌شده هرگز نمایش داده نمی‌شوند. برای جایگزینی مقدار جدید وارد کنید، برای حفظ مقدار فعلی خالی بگذارید یا «پاک کردن» را بزنید.',
+  'admin.gateway.variza': 'واریزا',
+  'admin.gatewayField.variza_api_token': 'توکن API',
+  'admin.gatewayField.variza_webhook_secret': 'کلید مخفی وب‌هوک',
+  'admin.gatewayCredentialsSaved': 'اطلاعات ورود درگاه ذخیره شد',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -2940,6 +2947,13 @@ const en: Record<TranslationKey, string> = {
   'admin.cronTime.removedayc': 'Expired service removal (days)',
   'admin.cronTime.volumewarn': 'Volume warning',
   'admin.cronTime.balance_value_alert': 'Low balance alert',
+  'admin.tabGateways': 'Gateways',
+  'admin.gatewayCredentialsTitle': 'Gateway credentials',
+  'admin.gatewayCredentialsDesc': 'Stored values are never shown. Enter a new value to replace one, leave it empty to keep the current value, or tick clear.',
+  'admin.gateway.variza': 'Variza',
+  'admin.gatewayField.variza_api_token': 'API token',
+  'admin.gatewayField.variza_webhook_secret': 'Webhook secret',
+  'admin.gatewayCredentialsSaved': 'Gateway credentials saved',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

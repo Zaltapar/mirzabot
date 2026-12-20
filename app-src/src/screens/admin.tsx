@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  CreditCard,
   Download,
   LayoutDashboard,
   LifeBuoy,
@@ -28,6 +29,7 @@ import { AdminDepartments } from '../components/admin/admin-departments'
 import { AdminDepositSettings } from '../components/admin/admin-deposit-settings'
 import { AdminDiscounts } from '../components/admin/admin-discounts'
 import { AdminExports } from '../components/admin/admin-exports'
+import { AdminGatewayCredentials } from '../components/admin/admin-gateway-credentials'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminImports } from '../components/admin/admin-imports'
 import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
@@ -55,7 +57,7 @@ import { useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'system'
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'gateways' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'system'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
@@ -63,6 +65,7 @@ const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> 
   { id: 'orders', labelKey: 'admin.tabOrders', icon: Package },
   { id: 'payments', labelKey: 'admin.tabPayments', icon: Wallet },
   { id: 'catalog', labelKey: 'admin.tabCatalog', icon: Store },
+  { id: 'gateways', labelKey: 'admin.tabGateways', icon: CreditCard },
   { id: 'support', labelKey: 'admin.tabSupport', icon: LifeBuoy },
   { id: 'settings', labelKey: 'admin.tabSettings', icon: Settings },
   { id: 'content', labelKey: 'admin.tabContent', icon: BookOpen },
@@ -160,6 +163,8 @@ export function AdminScreen() {
                 <AdminGiftCodes />
                 <AdminDiscounts />
               </div>
+            ) : tab === 'gateways' ? (
+              <AdminGatewayCredentials />
             ) : tab === 'support' ? (
               <div className="space-y-6">
                 <AdminTickets />
