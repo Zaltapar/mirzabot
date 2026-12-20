@@ -1483,6 +1483,14 @@ const fa = {
   'admin.gatewayField.variza_api_token': 'توکن API',
   'admin.gatewayField.variza_webhook_secret': 'کلید مخفی وب‌هوک',
   'admin.gatewayCredentialsSaved': 'اطلاعات ورود درگاه ذخیره شد',
+  'admin.tabAgents': 'نمایندگان',
+  'admin.agentCredentialsTitle': 'اطلاعات ورود ربات نمایندگان',
+  'admin.agentCredentialsDesc': 'مقدارهای ذخیره‌شده هرگز نمایش داده نمی‌شوند؛ فقط چهار کاراکتر آخر برای بررسی نشان داده می‌شود. برای جایگزینی مقدار جدید وارد کنید، برای حفظ مقدار فعلی خالی بگذارید یا «پاک کردن» را بزنید.',
+  'admin.agentBotsEmpty': 'ربات نماینده‌ای ثبت نشده است.',
+  'admin.agentBotTokenManaged': 'توکن ربات هنگام راه‌اندازی ربات تنظیم می‌شود و اینجا قابل ویرایش نیست.',
+  'admin.agentField.bot_token': 'توکن ربات',
+  'admin.agentField.webhook_secret': 'کلید مخفی وب‌هوک',
+  'admin.agentCredentialsSaved': 'اطلاعات ورود ربات نماینده ذخیره شد',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -2954,6 +2962,14 @@ const en: Record<TranslationKey, string> = {
   'admin.gatewayField.variza_api_token': 'API token',
   'admin.gatewayField.variza_webhook_secret': 'Webhook secret',
   'admin.gatewayCredentialsSaved': 'Gateway credentials saved',
+  'admin.tabAgents': 'Agents',
+  'admin.agentCredentialsTitle': 'Agent bot credentials',
+  'admin.agentCredentialsDesc': 'Stored values are never shown; only the last four characters are displayed for verification. Enter a new value to replace one, leave it empty to keep the current value, or tick clear.',
+  'admin.agentBotsEmpty': 'No agent bots yet.',
+  'admin.agentBotTokenManaged': 'The bot token is set when the bot is provisioned and cannot be edited here.',
+  'admin.agentField.bot_token': 'Bot token',
+  'admin.agentField.webhook_secret': 'Webhook secret',
+  'admin.agentCredentialsSaved': 'Agent bot credentials saved',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

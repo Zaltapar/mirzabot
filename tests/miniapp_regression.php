@@ -8232,5 +8232,46 @@ check('3E admin-actions: clear wins, mask rejected, untouched fields omitted',
     && strpos($agentPayload3e, 'Object.keys(payload).length === 1') !== false
     && strpos($agentPayload3e, 'crypto.randomUUID') === false);
 
+// --- Phase 3E Task 4: Agents tab credential editor ---
+$agentUi3e = src($root . '/app-src/src/components/admin/admin-agent-credentials.tsx');
+$adminScreen3e = src($root . '/app-src/src/screens/admin.tsx');
+$i18n3e = src($root . '/app-src/src/lib/i18n.tsx');
+check('3E agents tab mounts the credential editor',
+    $adminScreen3e !== ''
+    && strpos($adminScreen3e, "import { AdminAgentCredentials } from '../components/admin/admin-agent-credentials'") !== false
+    && strpos($adminScreen3e, "id: 'agents'") !== false
+    && strpos($adminScreen3e, "'admin.tabAgents'") !== false
+    && strpos($adminScreen3e, '<AdminAgentCredentials />') !== false);
+check('3E agent UI: per-card testids and controls',
+    $agentUi3e !== ''
+    && strpos($agentUi3e, 'data-testid="admin-agent-credentials"') !== false
+    && strpos($agentUi3e, 'data-testid={`admin-agent-credential-card-${agentId}`}') !== false
+    && strpos($agentUi3e, 'data-testid="admin-agent-credential-hint-bot_token"') !== false
+    && strpos($agentUi3e, 'data-testid={`admin-agent-credential-hint-${field}`}') !== false
+    && strpos($agentUi3e, 'data-testid={`admin-agent-credential-input-${field}`}') !== false
+    && strpos($agentUi3e, 'data-testid={`admin-agent-credential-clear-${field}`}') !== false
+    && strpos($agentUi3e, 'data-testid="admin-agent-credential-save"') !== false
+    && strpos($agentUi3e, 'data-testid="admin-agent-credential-error"') !== false);
+check('3E agent UI: inputs start empty, clear disables, save refreshes the masked inventory',
+    $agentUi3e !== ''
+    && strpos($agentUi3e, 'defaultValue') === false
+    && strpos($agentUi3e, 'placeholder={hint}') === false
+    && strpos($agentUi3e, 'fields[field]?.configured') !== false
+    && strpos($agentUi3e, "value={values[field] ?? ''}") !== false
+    && strpos($agentUi3e, 'disabled={clears[field]}') !== false
+    && strpos($agentUi3e, 'adminAgentCredentialsSet(agentId, values, clears)') !== false
+    && strpos($agentUi3e, 'queryClient.setQueryData(queryKeys.adminAgentCredentials(), result)') !== false
+    && strpos($agentUi3e, 'disabled={save.isPending || !hasChanges}') !== false
+    && strpos($agentUi3e, 'crypto.randomUUID') === false);
+check('3E i18n: agent copy exists in fa and en',
+    substr_count($i18n3e, "'admin.tabAgents'") === 2
+    && substr_count($i18n3e, "'admin.agentCredentialsSaved'") === 2
+    && substr_count($i18n3e, "'admin.agentField.") === 4);
+$usedKeys3e = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $agentUi3e, $used3e)) { $usedKeys3e = array_values(array_unique($used3e[1])); }
+$missingKeys3e = [];
+foreach ($usedKeys3e as $usedKey3e) { if (substr_count($i18n3e, "'{$usedKey3e}'") !== 2) { $missingKeys3e[] = $usedKey3e; } }
+check('3E i18n: every admin.* key used by the agent editor exists in fa and en', $usedKeys3e !== [] && $missingKeys3e === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
