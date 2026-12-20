@@ -8528,5 +8528,46 @@ foreach ($kbUsed3f as $kbUsedKey3f) {
 }
 check('3F i18n: every admin.* key used by the keyboard editor exists in fa and en', $kbUsed3f !== [] && $kbMissing3f === []);
 
+// --- Phase 3F Task 5: smoke coverage ---
+$smoke3f = src($root . '/app-src/tests/smoke-admin.mjs');
+check('3F smoke: fixture, state and mock cases',
+    $smoke3f !== ''
+    && strpos($smoke3f, 'const ADMIN_KEYBOARD = {') !== false
+    && strpos($smoke3f, 'keyboard: structuredClone(ADMIN_KEYBOARD)') !== false
+    && strpos($smoke3f, 'keyboardFailOnce: true') !== false
+    && strpos($smoke3f, "case 'admin_keyboard_get':") !== false
+    && strpos($smoke3f, "case 'admin_keyboard_set':") !== false);
+check('3F smoke: edit, 422 retry, save payload and reset flow',
+    $smoke3f !== ''
+    && strpos($smoke3f, "await step('admin keyboard: edit, 422 retry, save and reset'") !== false
+    && strpos($smoke3f, "assert.deepEqual(payloadOf(calls[0]), {") !== false
+    && strpos($smoke3f, "getByRole('button', { name: 'Save keyboard' })") !== false
+    && strpos($smoke3f, "getByRole('button', { name: 'Reset to default' })") !== false
+    && strpos($smoke3f, "assert.equal(await preview.locator('[data-testid=\"admin-keyboard-button\"]').count(), ADMIN_KEYBOARD.defaults.flat().length, 'reset restores the seed rows')") !== false);
+
+// --- Phase 3F Task 6: cross-cutting regression sweep ---
+$phase3fHandlers = [
+    'admin_keyboard_get' => ['admin_keyboard_get', 'GET'],
+    'admin_keyboard_set' => ['admin_keyboard_set', 'POST'],
+];
+$phase3fPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase3fDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase3fHandlers as $phase3fAction => [$phase3fFn, $phase3fMethod]) {
+    $phase3fSlice = fnSlice($miniapp, $phase3fFn);
+    check("3F sweep: {$phase3fAction} dispatched once", substr_count($phase3fDispatch, "'{$phase3fAction}' =>") === 1);
+    check("3F sweep: {$phase3fAction} not public", $phase3fPublic !== '' && strpos($phase3fPublic, $phase3fAction) === false);
+    check("3F sweep: {$phase3fAction} method-first {$phase3fMethod}", $phase3fSlice !== '' && strpos($phase3fSlice, "if (\$method !== '{$phase3fMethod}')") !== false && strpos($phase3fSlice, "if (\$method !== '{$phase3fMethod}')") < strpos($phase3fSlice, 'mini_admin_context()'));
+    check("3F sweep: {$phase3fAction} 403 not_admin then 402 fresh blocked", $phase3fSlice !== '' && strpos($phase3fSlice, "'msg' => 'not_admin'") !== false && strpos($phase3fSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3fSlice, 'http_response_code(403)') !== false && strpos($phase3fSlice, 'http_response_code(402)') !== false && strpos($phase3fSlice, 'http_response_code(403)') < strpos($phase3fSlice, 'http_response_code(402)'));
+    check("3F sweep: {$phase3fAction} never reads client-supplied user or chat id", $phase3fSlice !== '' && strpos($phase3fSlice, "\$data['user_id']") === false && strpos($phase3fSlice, "\$data['chat_id']") === false);
+}
+$phase3fRegion = between($miniapp, 'function mini_admin_keyboard_catalog', 'match ($action)');
+check('3F sweep: no legacy update() writer', $phase3fRegion !== '' && strpos($phase3fRegion, 'update("') === false && strpos($phase3fRegion, "update('") === false);
+check('3F sweep: no SELECT * or column discovery', $phase3fRegion !== '' && strpos($phase3fRegion, 'SELECT *') === false && strpos($phase3fRegion, 'information_schema') === false && strpos($phase3fRegion, "\$data['table']") === false && strpos($phase3fRegion, "\$data['column']") === false);
+check('3F sweep: keyboardmain is the only setting column written', $phase3fRegion !== '' && substr_count($phase3fRegion, 'UPDATE setting SET keyboardmain = :keyboardmain') === 1 && strpos($phase3fRegion, 'UPDATE setting SET {$') === false && strpos($phase3fRegion, 'PaySetting') === false && strpos($phase3fRegion, 'shopSetting') === false);
+check('3F sweep: no credentials, bot tokens or admin secrets', $phase3fRegion !== '' && strpos($phase3fRegion, 'bot_token') === false && strpos($phase3fRegion, 'webhook_secret') === false && strpos($phase3fRegion, 'admin.password') === false && strpos($phase3fRegion, 'url_panel') === false && strpos($phase3fRegion, 'password_panel') === false && strpos($phase3fRegion, 'secret_code') === false && strpos($phase3fRegion, 'oidc_client_secret') === false && strpos($phase3fRegion, '$APIKEY') === false && strpos($phase3fRegion, 'config.php') === false);
+check('3F sweep: no Telegram send and no idempotency machinery', $phase3fRegion !== '' && strpos($phase3fRegion, 'telegram(') === false && strpos($phase3fRegion, 'sendmessage(') === false && strpos($phase3fRegion, 'mini_idempotency') === false);
+check('3F sweep: no raw $_GET, no error_log, no debug dump', $phase3fRegion !== '' && strpos($phase3fRegion, '$_GET') === false && strpos($phase3fRegion, 'error_log') === false && strpos($phase3fRegion, 'var_dump') === false && strpos($phase3fRegion, 'print_r') === false);
+check('3F sweep: the 2B settings group allow-list stays keyboard-free', $settingsSet !== '' && strpos($settingsSet, 'keyboardmain') === false && strpos($switchMap, 'keyboardmain') === false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
