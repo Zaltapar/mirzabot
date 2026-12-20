@@ -8493,5 +8493,40 @@ check('Task20 frontend parity: keyboard get/set literals match allow-list exactl
     && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase3fAdmin))) === $t20Sorted($t20Phase3fFrontendReads)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase3fAdmin))) === $t20Sorted($t20Phase3fFrontendMutations));
 
+// --- Phase 3F Task 4: Content-tab keyboard editor and fa/en copy ---
+$kbUi3f = src($root . '/app-src/src/components/admin/admin-keyboard.tsx');
+$adminScreen3f = src($root . '/app-src/src/screens/admin.tsx');
+$i18n3f = src($root . '/app-src/src/lib/i18n.tsx');
+$kbContentBranch3f = between($adminScreen3f, "tab === 'content'", "tab === 'accounts'");
+check('3F UI: editor mounted in the Content tab after app buttons',
+    $kbUi3f !== ''
+    && strpos($kbUi3f, 'export function AdminKeyboard()') !== false
+    && strpos($adminScreen3f, 'import { AdminKeyboard }') !== false
+    && $kbContentBranch3f !== ''
+    && strpos($kbContentBranch3f, '<AdminKeyboard />') !== false
+    && strpos($kbContentBranch3f, '<AdminAppButtons />') < strpos($kbContentBranch3f, '<AdminKeyboard />'));
+check('3F UI: hook, mutation, preview, reset, row/button controls, no raw HTML',
+    $kbUi3f !== ''
+    && strpos($kbUi3f, 'useAdminKeyboard(') !== false
+    && strpos($kbUi3f, 'adminKeyboardSet(') !== false
+    && strpos($kbUi3f, 'data-testid="admin-keyboard-preview"') !== false
+    && strpos($kbUi3f, 'data-testid="admin-keyboard-row"') !== false
+    && strpos($kbUi3f, 'data-testid="admin-keyboard-button"') !== false
+    && strpos($kbUi3f, "t('admin.keyboardReset')") !== false
+    && strpos($kbUi3f, "t('admin.keyboardSave')") !== false
+    && strpos($kbUi3f, 'dangerouslySetInnerHTML') === false
+    && strpos($kbUi3f, "'text_sell'") === false);
+$kbUsed3f = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $kbUi3f, $kbUsedMatches3f)) {
+    $kbUsed3f = array_values(array_unique($kbUsedMatches3f[1]));
+}
+$kbMissing3f = [];
+foreach ($kbUsed3f as $kbUsedKey3f) {
+    if (substr_count($i18n3f, "'{$kbUsedKey3f}'") !== 2) {
+        $kbMissing3f[] = $kbUsedKey3f;
+    }
+}
+check('3F i18n: every admin.* key used by the keyboard editor exists in fa and en', $kbUsed3f !== [] && $kbMissing3f === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
