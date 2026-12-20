@@ -17785,6 +17785,176 @@ function mini_admin_agent_credentials_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_agent_credentials_read($pdo)]);
 }
 
+/**
+ * The 13 semantic button keys of the main menu, in menu order. This is the
+ * only source of accepted button texts for the keyboard editor.
+ */
+function mini_admin_keyboard_catalog(): array
+{
+    return [
+        'text_sell', 'text_extend', 'text_usertest', 'text_wheel_luck',
+        'text_Purchased_services', 'accountwallet', 'text_affiliates',
+        'text_Tariff_list', 'text_support', 'text_help',
+        'text_agentpanel', 'text_requestagent', 'text_importsub',
+    ];
+}
+
+/** Catalog key to lang textbot key, mirroring keyboard.php and api/keyboard.php. */
+function mini_admin_keyboard_label_keys(): array
+{
+    return [
+        'text_sell' => 'sell',
+        'text_extend' => 'extend',
+        'text_usertest' => 'userTest',
+        'text_wheel_luck' => 'wheelLuck',
+        'text_Purchased_services' => 'purchasedServices',
+        'accountwallet' => 'accountWallet',
+        'text_affiliates' => 'affiliates',
+        'text_Tariff_list' => 'tariffList',
+        'text_support' => 'support',
+        'text_help' => 'help',
+        'text_agentpanel' => 'agentPanel',
+        'text_requestagent' => 'requestAgent',
+        'text_importsub' => 'importSub',
+    ];
+}
+
+/**
+ * Display labels for the catalog in one of the four bot languages, resolved
+ * exactly as the rendered menu resolves them (lang file + overrides). An
+ * unknown lang falls back to fa here; the GET handler rejects it with 422.
+ */
+function mini_admin_keyboard_labels(string $lang): array
+{
+    if (!in_array($lang, ['fa', 'en', 'ru', 'zh'], true)) {
+        $lang = 'fa';
+    }
+    $langData = require __DIR__ . '/../lang/' . $lang . '.php';
+    if (is_array($langData)) {
+        bottext_apply_overrides($langData, $lang);
+    } else {
+        $langData = [];
+    }
+    $labels = [];
+    foreach (mini_admin_keyboard_label_keys() as $key => $textKey) {
+        $label = $langData['textbot'][$textKey] ?? '';
+        $labels[$key] = is_string($label) && $label !== '' ? $label : $key;
+    }
+    return $labels;
+}
+
+/** Structural caps of the keyboard layout; far above the 13-button reality. */
+function mini_admin_keyboard_limits(): array
+{
+    return ['max_rows' => 13, 'max_buttons_per_row' => 8, 'max_buttons' => 32, 'max_json_bytes' => 4096];
+}
+
+/**
+ * Defensive decode of a stored keyboard document. Invalid JSON never throws:
+ * it yields an empty layout with valid=false so the editor can overwrite it.
+ * Top-level keys other than keyboard and extra keys of retained buttons (for
+ * example style) are preserved.
+ */
+function mini_admin_keyboard_decode(string $raw): array
+{
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded)) {
+        return ['rows' => [], 'extras' => [], 'button_extras' => [], 'valid' => false];
+    }
+    $layout = $decoded['keyboard'] ?? null;
+    $rows = [];
+    $buttonExtras = [];
+    $seen = [];
+    foreach (is_array($layout) ? $layout : [] as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $texts = [];
+        foreach ($row as $button) {
+            if (!is_array($button) || !isset($button['text']) || !is_string($button['text']) || $button['text'] === '') {
+                continue;
+            }
+            $text = $button['text'];
+            $texts[] = $text;
+            if (!isset($seen[$text])) {
+                $seen[$text] = true;
+                $extra = $button;
+                unset($extra['text']);
+                if ($extra !== []) {
+                    $buttonExtras[$text] = $extra;
+                }
+            }
+        }
+        if ($texts !== []) {
+            $rows[] = $texts;
+        }
+    }
+    $extras = $decoded;
+    unset($extras['keyboard']);
+    return [
+        'rows' => $rows,
+        'extras' => $extras,
+        'button_extras' => $buttonExtras,
+        'valid' => is_array($layout),
+    ];
+}
+
+/** Canonical default layout: the setting seed, not api/settings.php's drifted constant. */
+function mini_admin_keyboard_default_rows(): array
+{
+    $definition = require __DIR__ . '/../db/tables/setting.php';
+    return mini_admin_keyboard_decode((string) ($definition['seedOnCreate'][0]['keyboardmain'] ?? ''))['rows'];
+}
+
+/**
+ * Read DTO for the keyboard editor: the stored structure only. No other
+ * setting column and no credential ever enters it.
+ */
+function mini_admin_keyboard_dto(array $row, string $lang): array
+{
+    $decoded = mini_admin_keyboard_decode((string) ($row['keyboardmain'] ?? ''));
+    $labels = mini_admin_keyboard_labels($lang);
+    $known = [];
+    $catalog = [];
+    foreach (mini_admin_keyboard_catalog() as $key) {
+        $known[$key] = true;
+        $catalog[] = ['key' => $key, 'label' => (string) ($labels[$key] ?? $key)];
+    }
+    $rows = [];
+    $legacy = [];
+    foreach ($decoded['rows'] as $rowTexts) {
+        $kept = [];
+        foreach ($rowTexts as $text) {
+            if (isset($known[$text])) {
+                $kept[] = $text;
+            } else {
+                $legacy[$text] = $text;
+            }
+        }
+        if ($kept !== []) {
+            $rows[] = $kept;
+        }
+    }
+    return [
+        'rows' => $rows,
+        'legacy' => array_values($legacy),
+        'catalog' => $catalog,
+        'defaults' => mini_admin_keyboard_default_rows(),
+        'limits' => mini_admin_keyboard_limits(),
+        'valid' => $decoded['valid'],
+        'inline_mode' => (string) ($row['inlinebtnmain'] ?? '') === 'oninline',
+    ];
+}
+
+/** Read the keyboard-relevant setting columns; null when the single row is absent. */
+function mini_admin_keyboard_read(PDO $pdo, string $lang): ?array
+{
+    $stmt = $pdo->prepare('SELECT keyboardmain, inlinebtnmain FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? mini_admin_keyboard_dto($row, $lang) : null;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),

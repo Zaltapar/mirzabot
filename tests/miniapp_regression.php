@@ -8306,7 +8306,7 @@ foreach ($phase3eHandlers as $phase3eAction => [$phase3eFn, $phase3eMethod]) {
     check("3E sweep: {$phase3eAction} 403 not_admin then 402 fresh blocked", $phase3eSlice !== '' && strpos($phase3eSlice, "'msg' => 'not_admin'") !== false && strpos($phase3eSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3eSlice, 'http_response_code(403)') !== false && strpos($phase3eSlice, 'http_response_code(402)') !== false && strpos($phase3eSlice, 'http_response_code(403)') < strpos($phase3eSlice, 'http_response_code(402)'));
     check("3E sweep: {$phase3eAction} never reads client-supplied user or chat id", $phase3eSlice !== '' && strpos($phase3eSlice, "\$data['user_id']") === false && strpos($phase3eSlice, "\$data['chat_id']") === false);
 }
-$phase3eRegion = between($miniapp, 'function mini_admin_agent_credential_fields', 'match ($action)');
+$phase3eRegion = between($miniapp, 'function mini_admin_agent_credential_fields', 'function mini_admin_keyboard_catalog');
 check('3E sweep: no legacy update() writer', $phase3eRegion !== '' && strpos($phase3eRegion, 'update("') === false && strpos($phase3eRegion, "update('") === false);
 check('3E sweep: no SELECT * or column discovery', $phase3eRegion !== '' && strpos($phase3eRegion, 'SELECT *') === false && strpos($phase3eRegion, 'information_schema') === false && strpos($phase3eRegion, "\$data['table']") === false && strpos($phase3eRegion, "\$data['column']") === false);
 check('3E sweep: agent bot webhook only, no other credential group', $phase3eRegion !== '' && strpos($phase3eRegion, 'marzban_panel') === false && strpos($phase3eRegion, 'PaySetting') === false && strpos($phase3eRegion, 'variza') === false && strpos($phase3eRegion, 'oidc_client_secret') === false && strpos($phase3eRegion, 'admin.password') === false && strpos($phase3eRegion, 'CartDirect') === false && strpos($phase3eRegion, 'walletaddress') === false);
@@ -8331,6 +8331,69 @@ $browserSrc3e = src($root . '/tests/browser_mode_regression.php');
 $authedLine3e = between($browserSrc3e, '$authedActions = [', '];');
 check('3E browser authed: two agent credential actions', strpos($authedLine3e, "'admin_agent_credentials_get'") !== false && strpos($authedLine3e, "'admin_agent_credentials_set'") !== false);
 check('3E browser count labels refreshed to 112 authed / 119 token-less', strpos($browserSrc3e, '7 public -> 200, 112 authed -> 403') !== false && strpos($browserSrc3e, 'all 112 authed actions') !== false && strpos($browserSrc3e, 'all 119 token-less -> 403') !== false && strpos($browserSrc3e, 'all 119 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3e) === 112);
+
+// --- Phase 3F Task 1: keyboard catalog, labels, limits, decode and read DTO ---
+$kbCatalog3f = fnSlice($miniapp, 'mini_admin_keyboard_catalog');
+$kbLabelKeys3f = fnSlice($miniapp, 'mini_admin_keyboard_label_keys');
+$kbLimits3f = fnSlice($miniapp, 'mini_admin_keyboard_limits');
+$kbLabels3f = fnSlice($miniapp, 'mini_admin_keyboard_labels');
+$kbDecode3f = fnSlice($miniapp, 'mini_admin_keyboard_decode');
+$kbDefaults3f = fnSlice($miniapp, 'mini_admin_keyboard_default_rows');
+$kbDto3f = fnSlice($miniapp, 'mini_admin_keyboard_dto');
+$kbRead3f = fnSlice($miniapp, 'mini_admin_keyboard_read');
+check('3F catalog: plain 13-key list with one label key each',
+    $kbCatalog3f !== ''
+    && strpos($kbCatalog3f, '=>') === false
+    && $kbLabelKeys3f !== ''
+    && substr_count($kbLabelKeys3f, '=>') === 13);
+foreach (['text_sell', 'text_extend', 'text_usertest', 'text_wheel_luck', 'text_Purchased_services', 'accountwallet', 'text_affiliates', 'text_Tariff_list', 'text_support', 'text_help', 'text_agentpanel', 'text_requestagent', 'text_importsub'] as $kbKey3f) {
+    check("3F catalog lists {$kbKey3f}", strpos($kbCatalog3f, "'{$kbKey3f}'") !== false && strpos($kbLabelKeys3f, "'{$kbKey3f}' =>") !== false);
+}
+check('3F limits: 13 rows, 8 per row, 32 buttons, 4096 bytes',
+    $kbLimits3f !== ''
+    && strpos($kbLimits3f, "'max_rows' => 13") !== false
+    && strpos($kbLimits3f, "'max_buttons_per_row' => 8") !== false
+    && strpos($kbLimits3f, "'max_buttons' => 32") !== false
+    && strpos($kbLimits3f, "'max_json_bytes' => 4096") !== false);
+check('3F labels: four bot languages, effective textbot labels with a key fallback',
+    $kbLabels3f !== ''
+    && strpos($kbLabels3f, "['fa', 'en', 'ru', 'zh']") !== false
+    && strpos($kbLabels3f, 'bottext_apply_overrides($langData, $lang)') !== false
+    && strpos($kbLabels3f, "\$langData['textbot'][\$textKey]") !== false
+    && strpos($kbLabels3f, ': $key;') !== false);
+check('3F decode: exact rows, preserved document/button extras and a validity flag',
+    $kbDecode3f !== ''
+    && strpos($kbDecode3f, 'json_decode($raw, true)') !== false
+    && strpos($kbDecode3f, "unset(\$extras['keyboard'])") !== false
+    && strpos($kbDecode3f, "unset(\$extra['text'])") !== false
+    && strpos($kbDecode3f, "'button_extras' => \$buttonExtras") !== false
+    && strpos($kbDecode3f, "'valid' => is_array(\$layout)") !== false);
+check('3F defaults come from the setting seed, not the drifted api constant',
+    $kbDefaults3f !== ''
+    && strpos($kbDefaults3f, 'db/tables/setting.php') !== false
+    && strpos($kbDefaults3f, "['seedOnCreate'][0]['keyboardmain']") !== false
+    && strpos($kbDefaults3f, 'DEFAULT_MAIN_KEYBOARD') === false);
+check('3F DTO: seven explicit fields, no other setting column or secret',
+    $kbDto3f !== ''
+    && strpos($kbDto3f, "'rows' =>") !== false
+    && strpos($kbDto3f, "'legacy' =>") !== false
+    && strpos($kbDto3f, "'catalog' =>") !== false
+    && strpos($kbDto3f, "'defaults' =>") !== false
+    && strpos($kbDto3f, "'limits' =>") !== false
+    && strpos($kbDto3f, "'valid' =>") !== false
+    && strpos($kbDto3f, "'inline_mode' =>") !== false
+    && strpos($kbDto3f, 'password') === false
+    && strpos($kbDto3f, 'token') === false
+    && strpos($kbDto3f, 'secret') === false
+    && strpos($kbDto3f, 'SELECT') === false);
+check('3F read: explicit columns, prepared, no SELECT *',
+    $kbRead3f !== ''
+    && strpos($kbRead3f, 'SELECT keyboardmain, inlinebtnmain FROM setting LIMIT 1') !== false
+    && strpos($kbRead3f, '$pdo->prepare(') !== false
+    && strpos($kbRead3f, 'SELECT *') === false);
+check('3F schema: keyboardmain is TEXT NOT NULL and inlinebtnmain is a setting column',
+    strpos(src($root . '/db/tables/setting.php'), 'keyboardmain TEXT NOT NULL') !== false
+    && strpos(src($root . '/db/tables/setting.php'), 'inlinebtnmain') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
