@@ -519,17 +519,17 @@ check('public path sends short guest cache header only on the public path', strp
 $miniappMatrixPdo = $widgetMatrixPdo; // reuse the connection if available
 if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') {
     // Serve both /api/widget_verify and /api/miniapp through php -S and run
-    // the 7x200 / 110x403 (toggle on) and 117x403 (toggle off) allow-list
+    // the 7x200 / 112x403 (toggle on) and 119x403 (toggle off) allow-list
     // matrix, the credential-key absence assertions, and the blocked-user 402.
     // Task 20: $authedActions now partitions the whole dispatch with
-    // $publicActions (110 + 7 = 117): Phase 1 admin_* actions plus Phase 2A/2B/2C/2C2/2C3/2D1/2D2/2D3/2D4/2D4b/2D4c/2D5/2E1 admin_* GET reads
+    // $publicActions (112 + 7 = 119): Phase 1 admin_* actions plus Phase 2A/2B/2C/2C2/2C3/2D1/2D2/2D3/2D4/2D4b/2D4c/2D5/2E1 admin_* GET reads
     // (including delete_service). The harness drives GET only ($callMiniapp), so for
     // POST mutations this proves only the pre-dispatch guest gate
     // (403 before any handler runs) / not-public status — handler-level
     // method -> 403 not_admin -> 402 is pinned statically in
     // tests/miniapp_regression.php (Task20 sweep), not claimed here.
     $publicActions = ['countries', 'categories', 'time_ranges', 'services', 'custom_price', 'feature_status', 'terms'];
-    $authedActions = ['invoices', 'service', 'user_info', 'purchase', 'renew', 'extra_options', 'extra_purchase', 'service_toggle', 'edit_note', 'report_issue', 'delete_expired', 'delete_service', 'change_link', 'ticket_status', 'channel_check', 'terms_accept', 'usertest', 'wallet_topup', 'order_status', 'order_history', 'payment_history', 'agent_overview', 'agent_stats', 'agent_deposits', 'agent_customers', 'agent_customer', 'agent_naming_get', 'agent_naming_set', 'agent_prices_get', 'agent_prices_set', 'admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_services_list', 'admin_service_detail', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_requests', 'admin_remove_request_decide', 'admin_receipts_list', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held', 'admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail', 'admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list', 'admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get', 'admin_card_settings_get', 'admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get', 'admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_departments_list', 'admin_broadcast_meta', 'admin_broadcast_status', 'admin_user_channel_exempt', 'admin_users_mass_balance_meta', 'admin_users_mass_balance', 'admin_receipt_delete', 'admin_import_requests', 'admin_import_decide', 'admin_manual_configs_list', 'admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update', 'admin_manual_order_meta', 'admin_manual_order_create', 'admin_user_transfer_preview', 'admin_user_transfer', 'admin_panels_list', 'admin_panel_username_method_set', 'admin_export_create', 'admin_cron_status', 'admin_cron_fix', 'admin_cron_times_set', 'admin_panel_credentials_get', 'admin_panel_credentials_set', 'admin_gateway_credentials_get', 'admin_gateway_credentials_set', 'logout'];
+    $authedActions = ['invoices', 'service', 'user_info', 'purchase', 'renew', 'extra_options', 'extra_purchase', 'service_toggle', 'edit_note', 'report_issue', 'delete_expired', 'delete_service', 'change_link', 'ticket_status', 'channel_check', 'terms_accept', 'usertest', 'wallet_topup', 'order_status', 'order_history', 'payment_history', 'agent_overview', 'agent_stats', 'agent_deposits', 'agent_customers', 'agent_customer', 'agent_naming_get', 'agent_naming_set', 'agent_prices_get', 'agent_prices_set', 'admin_stats_overview', 'admin_users_list', 'admin_user_detail', 'admin_user_payments', 'admin_user_balance_log', 'admin_user_balance_adjust', 'admin_balance_manual_credit', 'admin_user_block', 'admin_user_verify', 'admin_user_confirm_phone', 'admin_user_affiliates_remove', 'admin_user_location_limit', 'admin_user_hide_panel', 'admin_user_send_message', 'admin_services_list', 'admin_service_detail', 'admin_service_extend', 'admin_service_disable', 'admin_service_remove', 'admin_service_remove_refund', 'admin_service_hard_delete', 'admin_remove_requests', 'admin_remove_request_decide', 'admin_receipts_list', 'admin_receipt_confirm', 'admin_receipt_reject', 'admin_receipt_override', 'admin_receipt_refund_held', 'admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail', 'admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list', 'admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get', 'admin_card_settings_get', 'admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get', 'admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_departments_list', 'admin_broadcast_meta', 'admin_broadcast_status', 'admin_user_channel_exempt', 'admin_users_mass_balance_meta', 'admin_users_mass_balance', 'admin_receipt_delete', 'admin_import_requests', 'admin_import_decide', 'admin_manual_configs_list', 'admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update', 'admin_manual_order_meta', 'admin_manual_order_create', 'admin_user_transfer_preview', 'admin_user_transfer', 'admin_panels_list', 'admin_panel_username_method_set', 'admin_export_create', 'admin_cron_status', 'admin_cron_fix', 'admin_cron_times_set', 'admin_panel_credentials_get', 'admin_panel_credentials_set', 'admin_gateway_credentials_get', 'admin_gateway_credentials_set', 'admin_agent_credentials_get', 'admin_agent_credentials_set', 'logout'];
 
     $routerDir2 = sys_get_temp_dir() . '/mirza_miniapp_router_' . getmypid();
     @mkdir($routerDir2);
@@ -585,7 +585,7 @@ if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') 
         } else {
             $savedToggle2 = (string) ($miniappMatrixPdo->query("SELECT browser_login_enabled FROM setting LIMIT 1")->fetchColumn() ?: '0');
 
-            // Toggle ON: 7 public -> 200, 110 authed -> 403, no credential keys.
+            // Toggle ON: 7 public -> 200, 112 authed -> 403, no credential keys.
             $miniappMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '1'");
             // The feature_status assertion and the blocked-user POST need the
             // OIDC state Task 4's cleanup restored: re-seed both.
@@ -614,7 +614,7 @@ if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') 
                     $authedOk = false;
                 }
             }
-            check('allow-list matrix: toggle on, all 110 authed actions -> 403', $authedOk);
+            check('allow-list matrix: toggle on, all 112 authed actions -> 403', $authedOk);
             $fs = $callMiniapp('feature_status', '')['json']['obj'] ?? null;
             check('allow-list matrix: guest feature_status flags', is_array($fs) && ($fs['terms_accepted'] ?? null) === false && ($fs['test_account_available'] ?? null) === false && ($fs['browser_login_enabled'] ?? null) === true && !empty($fs['bot_username']) && ($fs['browser_oidc_client_id'] ?? '') === $oidcAud);
             $svc = $callMiniapp('services', '');
@@ -651,7 +651,7 @@ if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') 
             $rb = $callMiniapp('countries', $blockedToken);
             check('allow-list matrix: blocked user -> 402', $rb['status'] === 402);
 
-            // Toggle OFF: all 117 token-less -> 403.
+            // Toggle OFF: all 119 token-less -> 403.
             $miniappMatrixPdo->exec("UPDATE setting SET browser_login_enabled = '0'");
             $offOk = true;
             foreach (array_merge($publicActions, $authedActions) as $a) {
@@ -659,7 +659,7 @@ if ($miniappMatrixPdo && ($testDomainHost ?? '') !== '' && $oidcPrivPem !== '') 
                     $offOk = false;
                 }
             }
-            check('allow-list matrix: toggle off, all 117 actions -> 403', $offOk);
+            check('allow-list matrix: toggle off, all 119 actions -> 403', $offOk);
 
             // No PHP notices/warnings for the guest path (actor audit).
             // The server's stderr was written to a file (a pipe would risk the

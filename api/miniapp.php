@@ -17585,6 +17585,206 @@ function mini_admin_gateway_credentials_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_gateway_credentials_read($pdo, $gateway)]);
 }
 
+/**
+ * Agent-bot credential inventory (spec §B.3; inventory §I.17). A list, not a
+ * field => column map, because the column names are the field names. Only
+ * mini_admin_agent_credential_write_fields() accepts a write in this slice.
+ */
+function mini_admin_agent_credential_fields(): array
+{
+    return ['bot_token', 'webhook_secret'];
+}
+
+/**
+ * Fields this slice accepts on write. bot_token is inventory-only: replacing
+ * it re-provisions the bot (getme, vpnbot config, invoice.bottype), owned by
+ * 2E4 agent-bot management.
+ */
+function mini_admin_agent_credential_write_fields(): array
+{
+    return ['webhook_secret'];
+}
+
+/**
+ * One agent bot's masked credential inventory: every field is
+ * {configured, hint}. Raw bot_token/webhook_secret values never leave this
+ * builder. botsaz has no '0' sentinel; '' is unset (as in mini_agent_overview).
+ */
+function mini_admin_agent_credentials_dto(array $row): array
+{
+    $fields = [];
+    foreach (mini_admin_agent_credential_fields() as $column) {
+        $value = (string) ($row[$column] ?? '');
+        $configured = trim($value) !== '';
+        $fields[$column] = [
+            'configured' => $configured,
+            'hint' => $configured ? mini_admin_secret_hint($value) : '',
+        ];
+    }
+    return [
+        'agent_id' => (string) ($row['id_user'] ?? ''),
+        'bot_username' => (string) ($row['username'] ?? ''),
+        'fields' => $fields,
+    ];
+}
+
+/**
+ * Every agent bot's write-only credentials as {configured, hint}. Columns come
+ * from the inventory map; the 500 cap is defensive (no pagination yet).
+ */
+function mini_admin_agent_credentials_read(PDO $pdo): array
+{
+    $stmt = $pdo->prepare('SELECT id_user, username, bot_token, webhook_secret FROM botsaz ORDER BY id ASC LIMIT 500');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_agent_credentials_dto($row);
+    }
+    return ['items' => $items];
+}
+
+/** Read every agent bot's write-only credentials as {configured, hint}. */
+function mini_admin_agent_credentials_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_agent_credentials_read($pdo)]);
+}
+
+/**
+ * Write one agent bot's credentials (spec §B.3): clear_<field> wins and
+ * ignores the submitted value; empty/absent keeps; a mask-prefixed value is
+ * rejected. bot_token is inventory-only (a token replacement re-provisions the
+ * bot), so it is refused rather than silently ignored. A new webhook secret is
+ * pushed to Telegram; on failure the previous secret is restored so the
+ * still-registered webhook keeps verifying. A clear stores '' and self-heals
+ * on the next request through ensureAgentWebhookSecret().
+ */
+function mini_admin_agent_credentials_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $agentId = trim(mini_scalar_str($data, 'agent_id'));
+    if ($agentId === '' || strlen($agentId) > 200 || !ctype_digit($agentId)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, id_user, username, bot_token, webhook_secret FROM botsaz WHERE id_user = :agent_id ORDER BY id ASC LIMIT 1');
+    $stmt->bindValue(':agent_id', $agentId, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    if (array_key_exists('bot_token', $data) || array_key_exists('clear_bot_token', $data)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $writes = [];
+    $cleared = [];
+    foreach (mini_admin_agent_credential_write_fields() as $field) {
+        if (filter_var($data['clear_' . $field] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $writes[$field] = '';
+            $cleared[] = $field;
+            continue;
+        }
+        if (!array_key_exists($field, $data)) {
+            continue;
+        }
+        $raw = $data[$field];
+        if (!is_string($raw) && !is_int($raw) && !is_float($raw)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $value = trim((string) $raw);
+        if ($value === '') {
+            continue;
+        }
+        if (str_starts_with($value, '••••')) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if (strlen($value) > 200) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $writes[$field] = $value;
+    }
+
+    if ($writes !== []) {
+        $oldSecret = (string) ($row['webhook_secret'] ?? '');
+        $newSecret = (string) $writes['webhook_secret'];
+        // Address the row by primary key: botsaz.id_user is not unique.
+        $stmt = $pdo->prepare('UPDATE botsaz SET webhook_secret = :secret WHERE id = :id');
+        $stmt->bindValue(':secret', $newSecret, PDO::PARAM_STR);
+        $stmt->bindValue(':id', (int) $row['id'], PDO::PARAM_INT);
+        $stmt->execute();
+        clearSelectCache('botsaz');
+        if ($newSecret !== '') {
+            $hook = setAgentWebhook((string) $row['bot_token'], (string) $row['id_user'], (string) $row['username'], $newSecret);
+            if (!is_array($hook) || empty($hook['ok'])) {
+                // Telegram still holds the old URL, so restore the old secret -
+                // unless a concurrent save already replaced it (the condition).
+                $restore = $pdo->prepare('UPDATE botsaz SET webhook_secret = :secret WHERE id = :id AND webhook_secret = :expected');
+                $restore->bindValue(':secret', $oldSecret, PDO::PARAM_STR);
+                $restore->bindValue(':id', (int) $row['id'], PDO::PARAM_INT);
+                $restore->bindValue(':expected', $newSecret, PDO::PARAM_STR);
+                $restore->execute();
+                clearSelectCache('botsaz');
+                http_response_code(502);
+                echo json_encode(['status' => false, 'msg' => 'webhook_failed', 'obj' => []]);
+                return;
+            }
+        }
+        logApiRequest($headers, ['agent_id' => (string) $row['id_user'], 'fields' => array_keys($writes), 'cleared' => $cleared, 'actor_id' => $actorId], 'admin_agent_credentials_set');
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_agent_credentials_read($pdo)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -17757,6 +17957,8 @@ match ($action) {
     'admin_panel_credentials_set' => mini_admin_panel_credentials_set($data, $method),
     'admin_gateway_credentials_get' => mini_admin_gateway_credentials_get($data, $method),
     'admin_gateway_credentials_set' => mini_admin_gateway_credentials_set($data, $method),
+    'admin_agent_credentials_get' => mini_admin_agent_credentials_get($data, $method),
+    'admin_agent_credentials_set' => mini_admin_agent_credentials_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

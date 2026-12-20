@@ -840,6 +840,14 @@ export interface AdminGatewayCredentials {
   gateway: string
   fields: Record<string, AdminCredentialField>
 }
+export interface AdminAgentCredentialItem {
+  agent_id: string
+  bot_username: string
+  fields: Record<string, AdminCredentialField>
+}
+export interface AdminAgentCredentials {
+  items: AdminAgentCredentialItem[]
+}
 export interface AdminExportResult { sent: boolean; kind: string; rows: number }
 
 export interface AdminCronJob {

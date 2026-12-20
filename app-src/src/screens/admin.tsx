@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Bot,
   CreditCard,
   Download,
   LayoutDashboard,
@@ -17,6 +18,7 @@ import {
 import { useState } from 'react'
 
 import { AdminAccounts } from '../components/admin/admin-accounts'
+import { AdminAgentCredentials } from '../components/admin/admin-agent-credentials'
 import { AdminAppButtons } from '../components/admin/admin-app-buttons'
 import { AdminArticles } from '../components/admin/admin-articles'
 import { AdminBotTexts } from '../components/admin/admin-bot-texts'
@@ -57,11 +59,12 @@ import { useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'gateways' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'system'
+type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'gateways' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'system' | 'agents'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
   { id: 'users', labelKey: 'admin.tabUsers', icon: Users },
+  { id: 'agents', labelKey: 'admin.tabAgents', icon: Bot },
   { id: 'orders', labelKey: 'admin.tabOrders', icon: Package },
   { id: 'payments', labelKey: 'admin.tabPayments', icon: Wallet },
   { id: 'catalog', labelKey: 'admin.tabCatalog', icon: Store },
@@ -148,6 +151,8 @@ export function AdminScreen() {
                 <AdminImports />
                 <AdminUsers />
               </div>
+            ) : tab === 'agents' ? (
+              <AdminAgentCredentials />
             ) : tab === 'orders' ? (
               <div className="space-y-6">
                 <AdminManualOrder />
