@@ -224,6 +224,34 @@ const ADMIN_APP_BUTTONS = [
 const ADMIN_CHANNELS = [
   { remark: 'Main', link: '@main', linkjoin: 'https://t.me/main' },
 ]
+// Phase 3F keyboard editor fixture. `defaults` is deliberately shorter than the
+// stored rows so the smoke's reset assertion is exact.
+const ADMIN_KEYBOARD = {
+  rows: [['text_sell', 'text_extend'], ['text_support']],
+  legacy: [],
+  catalog: [
+    { key: 'text_sell', label: 'Sell' },
+    { key: 'text_extend', label: 'Extend' },
+    { key: 'text_usertest', label: 'Test account' },
+    { key: 'text_wheel_luck', label: 'Wheel' },
+    { key: 'text_Purchased_services', label: 'My services' },
+    { key: 'accountwallet', label: 'Wallet' },
+    { key: 'text_affiliates', label: 'Affiliates' },
+    { key: 'text_Tariff_list', label: 'Tariffs' },
+    { key: 'text_support', label: 'Support' },
+    { key: 'text_help', label: 'Help' },
+    { key: 'text_agentpanel', label: 'Agent panel' },
+    { key: 'text_requestagent', label: 'Request agent' },
+    { key: 'text_importsub', label: 'Import sub' },
+  ],
+  defaults: [
+    ['text_sell', 'text_extend'],
+    ['text_usertest'],
+  ],
+  limits: { max_rows: 13, max_buttons_per_row: 8, max_buttons: 32, max_json_bytes: 4096 },
+  valid: true,
+  inline_mode: false,
+}
 // Phase 2C settings + accounts fixtures (seeded PHP state values).
 const ADMIN_SHOP_SETTINGS = {
   globalsale: false,
@@ -418,6 +446,8 @@ const state = {
     cron_features: { ...ADMIN_SETTINGS.cron_features },
   },
   botTextOverrides: {},
+  keyboard: structuredClone(ADMIN_KEYBOARD),
+  keyboardFailOnce: true,
   articles: ADMIN_ARTICLES.map((row) => ({ ...row })),
   appButtons: ADMIN_APP_BUTTONS.map((row) => ({ ...row })),
   channels: ADMIN_CHANNELS.map((row) => ({ ...row })),
@@ -1742,6 +1772,40 @@ function handleAction(action, params) {
         overridden: !reset,
         value: reset ? fallback : text,
       })
+    }
+    case 'admin_keyboard_get':
+      return ok(structuredClone(state.keyboard))
+    case 'admin_keyboard_set': {
+      const rows = params.keyboard
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      const lang = String(params.lang ?? '')
+      const limits = state.keyboard.limits
+      const catalog = new Set(state.keyboard.catalog.map((item) => item.key))
+      const flat = rows.flat()
+      if (
+        lang === '' ||
+        rows.length > limits.max_rows ||
+        rows.some(
+          (row) =>
+            !Array.isArray(row) ||
+            row.length === 0 ||
+            row.length > limits.max_buttons_per_row ||
+            row.some((key) => typeof key !== 'string' || !catalog.has(key)),
+        ) ||
+        flat.length > limits.max_buttons ||
+        new Set(flat).size !== flat.length ||
+        Buffer.byteLength(JSON.stringify(rows), 'utf8') > limits.max_json_bytes
+      ) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.keyboardFailOnce) {
+        state.keyboardFailOnce = false
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      state.keyboard.rows = rows.map((row) => [...row])
+      return ok(structuredClone(state.keyboard))
     }
     case 'admin_articles_list': {
       const q = String(params.q ?? '').trim().toLowerCase()
@@ -4166,6 +4230,61 @@ async function run() {
         text: '0',
       })
       assert.deepEqual(state.botTextOverrides, {}, 'reset must prune the override leaf')
+    })
+
+    // ------------------------------------------------------------------
+    // Content: keyboard edit, 422 retry, save + reset
+    // ------------------------------------------------------------------
+    await step('admin keyboard: edit, 422 retry, save and reset', async () => {
+      await openAdminTab('Content')
+      const section = en.locator('[data-testid="admin-keyboard"]')
+      const preview = section.locator('[data-testid="admin-keyboard-preview"]')
+      await section.waitFor({ timeout: 15_000 })
+      const readCall = await waitForGet('admin_keyboard_get', { lang: 'en' })
+      assert.deepEqual(Object.keys(payloadOf(readCall)).sort(), ['lang'], 'read sends lang only')
+      assert.equal(await section.locator('[data-testid="admin-keyboard-row"]').count(), 2, 'stored rows render')
+      assert.equal(await preview.locator('[data-testid="admin-keyboard-button"]').count(), 3, 'stored buttons preview')
+
+      const firstRow = section.locator('[data-testid="admin-keyboard-row"]').first()
+      await firstRow.getByRole('combobox').selectOption('text_help')
+      await firstRow.locator('[data-testid="admin-keyboard-button"]', { hasText: 'Help' }).waitFor()
+      await firstRow.locator('[data-testid="admin-keyboard-button"]', { hasText: 'Help' }).getByRole('button', { name: 'Move left' }).click()
+      await firstRow.locator('[data-testid="admin-keyboard-button"]', { hasText: 'Extend' }).getByRole('button', { name: 'Remove button' }).click()
+
+      await section.getByRole('button', { name: 'Add row' }).click()
+      const newRow = section.locator('[data-testid="admin-keyboard-row"]').last()
+      await newRow.getByRole('combobox').selectOption('text_usertest')
+
+      const save = section.getByRole('button', { name: 'Save keyboard' })
+      await save.click()
+      await preview.getByRole('alert').waitFor()
+      assert.ok(state.requests.some((request) => request.action === 'admin_keyboard_set'), 'first save attempted')
+      await save.click()
+      await successToast(en)
+      let calls = state.requests.filter((request) => request.action === 'admin_keyboard_set')
+      assert.equal(calls.length, 2, 'failed save is retried')
+      assert.equal(calls[0].method, 'POST')
+      assert.deepEqual(payloadOf(calls[0]), {
+        keyboard: [['text_sell', 'text_help'], ['text_support'], ['text_usertest']],
+        lang: 'en',
+      })
+      assert.deepEqual(payloadOf(calls[1]), payloadOf(calls[0]), 'retry sends the same layout')
+
+      await section.getByRole('button', { name: 'Reset to default' }).click()
+      assert.equal(await preview.locator('[data-testid="admin-keyboard-button"]').count(), ADMIN_KEYBOARD.defaults.flat().length, 'reset restores the seed rows')
+      await save.click()
+      // A stale success toast can satisfy successToast early; wait for the
+      // third POST itself before reading calls[2].
+      for (let attempt = 0; attempt < 100 && state.requests.filter((request) => request.action === 'admin_keyboard_set').length < 3; attempt += 1) {
+        await delay(50)
+      }
+      calls = state.requests.filter((request) => request.action === 'admin_keyboard_set')
+      assert.equal(calls.length, 3, 'reset save attempted')
+      await successToast(en)
+      assert.deepEqual(payloadOf(calls[2]), { keyboard: ADMIN_KEYBOARD.defaults, lang: 'en' })
+      for (const call of calls) {
+        assert.deepEqual(Object.keys(payloadOf(call)).sort(), ['keyboard', 'lang'], 'labels never round-trip')
+      }
     })
 
     // ------------------------------------------------------------------

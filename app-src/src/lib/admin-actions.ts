@@ -20,6 +20,7 @@ import type {
   AdminExportResult,
   AdminGatewayCredentials,
   AdminImportDecideResult,
+  AdminKeyboardData,
   AdminLocationResetResult,
   AdminManualConfigAddResult,
   AdminManualConfigDeleteResult,
@@ -2448,6 +2449,40 @@ export async function adminAgentCredentialsSet(
   const response = await action<AdminAgentCredentials>(
     'admin_agent_credentials_set',
     payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export const KEYBOARD_MAX_ROWS = 13
+export const KEYBOARD_MAX_BUTTONS_PER_ROW = 8
+export const KEYBOARD_MAX_BUTTONS = 32
+
+export async function adminKeyboardSet(
+  rows: unknown,
+  lang: string,
+): Promise<AdminKeyboardData> {
+  if (!Array.isArray(rows) || rows.length === 0 || rows.length > KEYBOARD_MAX_ROWS) {
+    fail('Invalid keyboard.')
+  }
+  const seen = new Set<string>()
+  let total = 0
+  const clean: string[][] = rows.map((row) => {
+    if (!Array.isArray(row) || row.length === 0 || row.length > KEYBOARD_MAX_BUTTONS_PER_ROW) {
+      fail('Invalid keyboard row.')
+    }
+    return row.map((key) => {
+      if (typeof key !== 'string' || key === '') fail('Invalid keyboard button.')
+      if (seen.has(key)) fail('Duplicate keyboard button.')
+      seen.add(key)
+      total += 1
+      return key
+    })
+  })
+  if (total > KEYBOARD_MAX_BUTTONS) fail('Keyboard is too large.')
+  const response = await action<AdminKeyboardData>(
+    'admin_keyboard_set',
+    { keyboard: clean, lang },
     { method: 'POST' },
   )
   return response.obj

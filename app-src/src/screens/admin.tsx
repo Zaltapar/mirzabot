@@ -20,6 +20,7 @@ import { useState } from 'react'
 import { AdminAccounts } from '../components/admin/admin-accounts'
 import { AdminAgentCredentials } from '../components/admin/admin-agent-credentials'
 import { AdminAppButtons } from '../components/admin/admin-app-buttons'
+import { AdminKeyboard } from '../components/admin/admin-keyboard'
 import { AdminArticles } from '../components/admin/admin-articles'
 import { AdminBotTexts } from '../components/admin/admin-bot-texts'
 import { AdminBroadcast } from '../components/admin/admin-broadcast'
@@ -191,6 +192,7 @@ export function AdminScreen() {
                 <AdminBotTexts />
                 <AdminArticles />
                 <AdminAppButtons />
+                <AdminKeyboard />
                 <AdminChannels />
               </div>
             ) : tab === 'accounts' ? (

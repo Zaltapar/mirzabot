@@ -850,6 +850,28 @@ export interface AdminAgentCredentials {
 }
 export interface AdminExportResult { sent: boolean; kind: string; rows: number }
 
+export interface AdminKeyboardCatalogItem {
+  key: string
+  label: string
+}
+
+export interface AdminKeyboardLimits {
+  max_rows: number
+  max_buttons_per_row: number
+  max_buttons: number
+  max_json_bytes: number
+}
+
+export interface AdminKeyboardData {
+  rows: string[][]
+  legacy: string[]
+  catalog: AdminKeyboardCatalogItem[]
+  defaults: string[][]
+  limits: AdminKeyboardLimits
+  valid: boolean
+  inline_mode: boolean
+}
+
 export interface AdminCronJob {
   job: string
   title: string

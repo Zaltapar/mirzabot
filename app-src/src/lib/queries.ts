@@ -25,6 +25,7 @@ import type {
   AdminGiftCode,
   AdminGiftCodePage,
   AdminImportRequestsData,
+  AdminKeyboardData,
   AdminManualConfigsData,
   AdminManualOrderMeta,
   AdminMassBalanceMeta,
@@ -162,6 +163,7 @@ export const queryKeys = {
   adminPanelCredentials: (panelName: string) => ['admin', 'panel-credentials', panelName] as const,
   adminGatewayCredentials: (gateway: string) => ['admin', 'gateway-credentials', gateway] as const,
   adminAgentCredentials: () => ['admin', 'agent-credentials'] as const,
+  adminKeyboard: (lang: string) => ['admin', 'keyboard', lang] as const,
   adminCronStatus: () => ['admin', 'cron-status'] as const,
 }
 
@@ -1443,6 +1445,16 @@ export function useAdminAgentCredentials() {
     queryKey: queryKeys.adminAgentCredentials(),
     queryFn: async () =>
       (await action<AdminAgentCredentials>('admin_agent_credentials_get', {}, { method: 'GET' })).obj,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useAdminKeyboard(lang: string) {
+  return useQuery({
+    queryKey: queryKeys.adminKeyboard(lang),
+    queryFn: async () =>
+      (await action<AdminKeyboardData>('admin_keyboard_get', { lang }, { method: 'GET' })).obj,
     retry: false,
     staleTime: 30_000,
   })
