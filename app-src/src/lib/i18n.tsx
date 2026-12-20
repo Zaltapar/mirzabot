@@ -1576,6 +1576,7 @@ const fa = {
   'admin.customerFilter.notcustomer': 'بدون سفارش',
   'admin.minBalance': 'حداقل موجودی',
   'admin.maxBalance': 'حداکثر موجودی',
+  'admin.uuidLabel': 'شناسه UUID',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -3140,6 +3141,7 @@ const en: Record<TranslationKey, string> = {
   'admin.customerFilter.notcustomer': 'No invoice',
   'admin.minBalance': 'Min balance',
   'admin.maxBalance': 'Max balance',
+  'admin.uuidLabel': 'UUID',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

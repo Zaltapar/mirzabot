@@ -115,7 +115,7 @@ export function AdminUsers() {
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="admin-user-uuid">UUID</Label>
+            <Label htmlFor="admin-user-uuid">{t('admin.uuidLabel')}</Label>
             <Input
               id="admin-user-uuid"
               dir="ltr"
@@ -252,7 +252,11 @@ export function AdminUsers() {
                       <Amount value={item.balance} showUnit={false} className="text-sm font-bold" />
                       <span className="mt-0.5 block">
                         <Badge variant={blocked ? 'destructive' : 'muted'}>
-                          {item.user_status || '—'}
+                          {item.user_status === 'Active'
+                            ? t('admin.userStatus.active')
+                            : item.user_status === 'block'
+                              ? t('admin.userStatus.blocked')
+                              : item.user_status || '—'}
                         </Badge>
                       </span>
                     </span>

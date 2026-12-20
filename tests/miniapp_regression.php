@@ -9213,5 +9213,24 @@ foreach ($p1NewKeys as $p1Key) {
     check("P1 i18n {$p1Key} fa+en", substr_count($i18nP1d, "'{$p1Key}'") === 2);
 }
 
+// --- P1 Task 5: admin translation pass ---
+$usersUiP1e = src($root . '/app-src/src/components/admin/admin-users.tsx');
+$discountsP1e = src($root . '/app-src/src/components/admin/admin-discounts.tsx');
+$i18nP1e = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P1 translation pass: UUID label, discount agent options and product placeholder use t()',
+    $usersUiP1e !== ''
+    && $discountsP1e !== ''
+    && strpos($usersUiP1e, '>UUID</Label>') === false
+    && strpos($usersUiP1e, "t('admin.uuidLabel')") !== false
+    && strpos($usersUiP1e, "admin.userStatus.active") !== false
+    && strpos($usersUiP1e, "admin.userStatus.blocked") !== false
+    && strpos($discountsP1e, '<option value="">allusers</option>') === false
+    && strpos($discountsP1e, "t('admin.depositRole.allusers')") !== false
+    && strpos($discountsP1e, 'placeholder="all"') === false
+    && strpos($discountsP1e, "placeholder={t('admin.typeAll')}") !== false
+    && substr_count($i18nP1e, "'admin.uuidLabel'") === 2
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
