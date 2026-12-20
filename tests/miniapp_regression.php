@@ -8826,5 +8826,57 @@ check('Task20 frontend parity: migrate literals match allow-list exactly',
     && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase3gAdmin))) === $t20Sorted($t20Phase3gFrontendReads)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase3gAdmin))) === $t20Sorted($t20Phase3gFrontendMutations));
 
+// --- Phase 3G Task 6: System-tab panel migrate card and copy ---
+$pmUi3g = src($root . '/app-src/src/components/admin/admin-panel-migrate.tsx');
+$adminScreen3g = src($root . '/app-src/src/screens/admin.tsx');
+$i18n3g = src($root . '/app-src/src/lib/i18n.tsx');
+$pmSystemBranch3g = between($adminScreen3g, "tab === 'system'", ') : null}');
+check('3G UI: mounted in the System tab after exports',
+    $pmUi3g !== ''
+    && strpos($pmUi3g, 'export function AdminPanelMigrate()') !== false
+    && strpos($adminScreen3g, 'import { AdminPanelMigrate }') !== false
+    && $pmSystemBranch3g !== ''
+    && strpos($pmSystemBranch3g, '<AdminPanelMigrate />') !== false
+    && strpos($pmSystemBranch3g, '<AdminExports />') < strpos($pmSystemBranch3g, '<AdminPanelMigrate />'));
+check('3G UI: status, pickers, single, dry run, batch and retry controls',
+    $pmUi3g !== ''
+    && strpos($pmUi3g, 'useAdminPanelMigrateStatus()') !== false
+    && strpos($pmUi3g, 'adminPanelMigrateSingle(') !== false
+    && strpos($pmUi3g, 'adminPanelMigrateBulkDryRun(') !== false
+    && strpos($pmUi3g, 'adminPanelMigrateBulkRun(') !== false
+    && strpos($pmUi3g, 'adminPanelMigrateBulkRetry(') !== false
+    && strpos($pmUi3g, 'data-testid="admin-panel-migrate-disabled"') !== false
+    && strpos($pmUi3g, 'data-testid="admin-panel-migrate-next"') !== false
+    && strpos($pmUi3g, 'data-testid="admin-panel-migrate-retry"') !== false
+    && strpos($pmUi3g, 'data-testid="admin-panel-migrate-results"') !== false);
+check('3G UI: destructive calls go through ConfirmSheet',
+    $pmUi3g !== ''
+    && strpos($pmUi3g, 'ConfirmSheet') !== false
+    && strpos($pmUi3g, 'destructive') !== false
+    && strpos($pmUi3g, 'persistentIdempotencyKey(') !== false
+    && strpos($pmUi3g, 'clearIdempotencyKey(') !== false
+    && strpos($pmUi3g, 'crypto.randomUUID') === false);
+check('3G UI: no raw HTML and no credential fields',
+    $pmUi3g !== ''
+    && strpos($pmUi3g, 'dangerouslySetInnerHTML') === false
+    && strpos($pmUi3g, 'password') === false
+    && strpos($pmUi3g, 'url_panel') === false
+    && strpos($pmUi3g, 'secret') === false
+    && strpos($pmUi3g, 'token') === false);
+$pmUsed3g = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $pmUi3g, $pmUsedMatches3g)) {
+    $pmUsed3g = array_values(array_unique($pmUsedMatches3g[1]));
+}
+$pmMissing3g = [];
+foreach ($pmUsed3g as $pmUsedKey3g) {
+    if (substr_count($i18n3g, "'{$pmUsedKey3g}'") !== 2) {
+        $pmMissing3g[] = $pmUsedKey3g;
+    }
+}
+check('3G i18n: every admin.* key used by the migrate UI exists in fa and en', $pmUsed3g !== [] && $pmMissing3g === []);
+foreach (['incompatible_pair', 'manualsale_blocked', 'unsupported_type', 'target_no_inbounds', 'target_disabled', 'source_unreadable', 'duplicate_on_target', 'on_hold_blocked', 'status_blocked', 'same_server_requires_confirm', 'in_progress'] as $pmReason3g) {
+    check("3G i18n: reason {$pmReason3g} in fa and en", substr_count($i18n3g, "'admin.panelMigrateReason.{$pmReason3g}'") === 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
