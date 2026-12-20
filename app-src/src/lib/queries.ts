@@ -31,6 +31,7 @@ import type {
   AdminMassBalanceMeta,
   AdminPage,
   AdminPanelCredentials,
+  AdminPanelMigrateStatus,
   AdminPanelsData,
   AdminProductDetail,
   AdminProductsPage,
@@ -165,6 +166,7 @@ export const queryKeys = {
   adminAgentCredentials: () => ['admin', 'agent-credentials'] as const,
   adminKeyboard: (lang: string) => ['admin', 'keyboard', lang] as const,
   adminCronStatus: () => ['admin', 'cron-status'] as const,
+  adminPanelMigrateStatus: () => ['admin', 'panel-migrate', 'status'] as const,
 }
 
 export interface InvoicesData {
@@ -1472,6 +1474,16 @@ export function useAdminCronStatus(enabled: boolean) {
         )
       ).obj,
     enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useAdminPanelMigrateStatus() {
+  return useQuery({
+    queryKey: queryKeys.adminPanelMigrateStatus(),
+    queryFn: async () =>
+      (await action<AdminPanelMigrateStatus>('admin_panel_migrate_status', {}, { method: 'GET' })).obj,
     retry: false,
     staleTime: 30_000,
   })

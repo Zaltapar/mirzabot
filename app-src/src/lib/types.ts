@@ -896,3 +896,45 @@ export interface AdminCronStatus {
   command: string | null
   times: AdminCronTimes
 }
+
+export interface AdminPanelMigratePanel {
+  name: string
+  code: string
+  type: string
+  status: string
+}
+
+export interface AdminPanelMigrateStatus {
+  enabled: boolean
+  batch_size: number
+  panels: AdminPanelMigratePanel[]
+}
+
+export interface AdminPanelMigrateItem {
+  id_invoice: string
+  phase: string
+  reason: string
+  ok: boolean
+  source_removed: boolean
+}
+
+export interface AdminPanelMigrateBatch {
+  batch_id: string
+  next_cursor: string
+  batch_size: number
+  processed: number
+  done: number
+  failed: number
+  auto_rebuild: number
+  results: AdminPanelMigrateItem[]
+}
+
+export interface AdminPanelMigrateDryRun {
+  eligible: number
+  blocked_incompatible: number
+  blocked_status: number
+  source_unreachable: number
+  duplicate_on_target: number
+  items_total: number
+  items: { id_invoice: string; username: string; reason: string }[]
+}
