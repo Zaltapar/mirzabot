@@ -85,6 +85,18 @@ const ADMIN_PANELS = [
   { name: 'panel-a', code: 'PNA', status: 'active', type: 'marzban', agent: 'all', method_username: 'numericIdRandom', namecustom: 'vpn' },
   { name: 'panel-b', code: 'PNB', status: 'disabled', type: 'marzban', agent: 'all', method_username: 'numericIdRandom', namecustom: 'vpn' },
 ]
+// Masked credential hints per panel; raw values never leave the server.
+const ADMIN_PANEL_CREDENTIALS = {
+  'panel-a': {
+    panel_name: 'panel-a',
+    fields: {
+      url_panel: { configured: true, hint: '••••@panel-a.example' },
+      username_panel: { configured: true, hint: '••••user' },
+      password_panel: { configured: true, hint: '••••pass' },
+      secret_code: { configured: false, hint: '' },
+    },
+  },
+}
 const ADMIN_PRODUCTS = [
   { id: 101, code: 'prd101', name: 'Starter 30GB', price: 120000, volume: 30, service_time: 30, location: 'panel-a', agent: 'f', note: '', data_limit_reset: 'no_reset', category: 'General', status: 'active', one_buy: false, limit_ip: 0, display_order: 101 },
   { id: 102, code: 'prd102', name: 'Pro 80GB', price: 250000, volume: 80, service_time: 30, location: 'panel-b', agent: 'n', note: 'Best seller', data_limit_reset: 'no_reset', category: null, status: 'active', one_buy: true, limit_ip: 1, display_order: 102 },
@@ -361,6 +373,9 @@ const state = {
   panels: ADMIN_PANELS.map((row) => ({ ...row })),
   panelMethodFailOnce: true,
   panelMethodSets: [],
+  panelCredentials: structuredClone(ADMIN_PANEL_CREDENTIALS),
+  panelCredentialFailOnce: true,
+  panelCredentialSets: [],
   exportFailOnce: true,
   exportRequests: [],
   products: ADMIN_PRODUCTS.map((row) => ({ ...row })),
@@ -439,6 +454,7 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_config_update',
   'admin_manual_order_create',
   'admin_panel_username_method_set',
+  'admin_panel_credentials_set',
   'admin_export_create',
   'admin_cron_fix',
   'admin_cron_times_set',
@@ -2019,6 +2035,35 @@ function handleAction(action, params) {
       if (namecustom !== '') panel.namecustom = namecustom
       state.panelMethodSets.push({ ...params })
       return ok({ ...panel })
+    }
+    case 'admin_panel_credentials_get': {
+      const creds = state.panelCredentials[String(params.panel_name)]
+      if (!creds) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      return ok(structuredClone(creds))
+    }
+    case 'admin_panel_credentials_set': {
+      const name = String(params.panel_name)
+      const creds = state.panelCredentials[name]
+      if (!creds) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const allowed = ['url_panel', 'username_panel', 'password_panel', 'secret_code']
+      const submitted = Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'actions'))
+      const values = Object.keys(submitted).filter((key) => key !== 'panel_name' && !key.startsWith('clear_'))
+      if (values.some((key) => !allowed.includes(key) || typeof submitted[key] !== 'string' || submitted[key].startsWith('••••'))) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.panelCredentialFailOnce) {
+        state.panelCredentialFailOnce = false
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      state.panelCredentialSets.push(submitted)
+      for (const field of allowed) {
+        if (submitted[`clear_${field}`]) { creds.fields[field] = { configured: false, hint: '' }; continue }
+        const value = submitted[field]
+        if (typeof value === 'string' && value !== '') {
+          creds.fields[field] = { configured: true, hint: field === 'url_panel' ? `••••@${new URL(value).host}` : `••••${value.slice(-4)}` }
+        }
+      }
+      return ok(structuredClone(creds))
     }
     case 'admin_export_create': {
       const kind = String(params.kind ?? '')
@@ -5792,6 +5837,43 @@ async function run() {
         state.panelMethodFailOnce = true
         state.panelMethodSets = []
       }
+    })
+
+    // ------------------------------------------------------------------
+    // Panel credentials (Phase 3C): the editor reads masked hints only,
+    // inputs never prefill, a clear wins over a typed value, and the first
+    // save fails once (422) before the retry succeeds.
+    // ------------------------------------------------------------------
+    await step('admin panel credentials: masked read, clear wins, 422 retry', async () => {
+      await openAdminTab('Panels')
+      const panels = en.locator('[data-testid="admin-panels"]')
+      await panels.waitFor()
+      const row = en.locator('[data-testid="admin-panel-row"]').filter({ hasText: 'panel-a' })
+      await row.locator('[data-testid="admin-panel-credentials-open"]').click()
+      const editor = row.locator('[data-testid="admin-panel-credentials"]')
+      await editor.waitFor()
+      await editor.locator('[data-testid="admin-panel-credential-hint-password_panel"]').getByText('••••pass').waitFor()
+      const password = editor.locator('[data-testid="admin-panel-credential-input-password_panel"]')
+      assert.equal(await password.inputValue(), '', 'credential inputs never prefill the hint')
+      await password.fill('new-pass-1234')
+      await editor.locator('[data-testid="admin-panel-credential-clear-secret_code"]').check()
+      await editor.locator('[data-testid="admin-panel-credentials-save"]').click()
+      await assertDisabledWhilePending(
+        editor.locator('[data-testid="admin-panel-credentials-save"]'),
+        'credential save must be disabled while pending',
+      )
+      await editor.locator('[data-testid="admin-panel-credentials-error"]').waitFor()
+      await editor.locator('[data-testid="admin-panel-credentials-save"]').click()
+      await en.getByText('Panel credentials saved', { exact: true }).first().waitFor()
+      assert.equal(state.panelCredentialSets.length, 1, 'only the successful set is recorded')
+      assert.deepEqual(Object.keys(state.panelCredentialSets[0]).sort(), ['clear_secret_code', 'panel_name', 'password_panel'])
+      assert.equal(state.panelCredentialSets[0].password_panel, 'new-pass-1234')
+      await editor.locator('[data-testid="admin-panel-credential-hint-password_panel"]').getByText('••••1234').waitFor()
+      await editor.locator('[data-testid="admin-panel-credential-hint-secret_code"]').getByText('Not set').waitFor()
+      await snap(en, 'task-5-admin-panel-credentials')
+      state.panelCredentialFailOnce = true
+      state.panelCredentialSets = []
+      state.panelCredentials = structuredClone(ADMIN_PANEL_CREDENTIALS)
     })
 
     await step('admin exports: failed send retries with the stored idempotency key', async () => {
