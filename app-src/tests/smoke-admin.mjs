@@ -107,6 +107,19 @@ const ADMIN_GATEWAY_CREDENTIALS = {
     },
   },
 }
+// Masked agent-bot credential hints; the raw values never leave the server.
+const ADMIN_AGENT_CREDENTIALS = {
+  items: [
+    {
+      agent_id: '7001',
+      bot_username: 'agent_seven_bot',
+      fields: {
+        bot_token: { configured: true, hint: '••••tk01' },
+        webhook_secret: { configured: true, hint: '••••wh01' },
+      },
+    },
+  ],
+}
 const ADMIN_PRODUCTS = [
   { id: 101, code: 'prd101', name: 'Starter 30GB', price: 120000, volume: 30, service_time: 30, location: 'panel-a', agent: 'f', note: '', data_limit_reset: 'no_reset', category: 'General', status: 'active', one_buy: false, limit_ip: 0, display_order: 101 },
   { id: 102, code: 'prd102', name: 'Pro 80GB', price: 250000, volume: 80, service_time: 30, location: 'panel-b', agent: 'n', note: 'Best seller', data_limit_reset: 'no_reset', category: null, status: 'active', one_buy: true, limit_ip: 1, display_order: 102 },
@@ -389,6 +402,9 @@ const state = {
   gatewayCredentials: structuredClone(ADMIN_GATEWAY_CREDENTIALS),
   gatewayCredentialFailOnce: true,
   gatewayCredentialSets: [],
+  agentCredentials: structuredClone(ADMIN_AGENT_CREDENTIALS),
+  agentCredentialFailOnce: true,
+  agentCredentialSets: [],
   exportFailOnce: true,
   exportRequests: [],
   products: ADMIN_PRODUCTS.map((row) => ({ ...row })),
@@ -469,6 +485,7 @@ const SLOW_ACTIONS = new Set([
   'admin_panel_username_method_set',
   'admin_panel_credentials_set',
   'admin_gateway_credentials_set',
+  'admin_agent_credentials_set',
   'admin_export_create',
   'admin_cron_fix',
   'admin_cron_times_set',
@@ -2107,6 +2124,29 @@ function handleAction(action, params) {
         }
       }
       return ok(structuredClone(creds))
+    }
+    case 'admin_agent_credentials_get':
+      return ok(structuredClone(state.agentCredentials))
+    case 'admin_agent_credentials_set': {
+      const agentId = String(params.agent_id)
+      const item = state.agentCredentials.items.find((row) => row.agent_id === agentId)
+      if (!item) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const submitted = Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'actions'))
+      const values = Object.keys(submitted).filter((key) => key !== 'agent_id' && !key.startsWith('clear_'))
+      if (values.some((key) => key !== 'webhook_secret' || typeof submitted[key] !== 'string' || submitted[key].startsWith('••••'))) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.agentCredentialFailOnce) {
+        state.agentCredentialFailOnce = false
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      state.agentCredentialSets.push(submitted)
+      if (submitted.clear_webhook_secret) {
+        item.fields.webhook_secret = { configured: false, hint: '' }
+      } else if (typeof submitted.webhook_secret === 'string' && submitted.webhook_secret !== '') {
+        item.fields.webhook_secret = { configured: true, hint: `••••${submitted.webhook_secret.slice(-4)}` }
+      }
+      return ok(structuredClone(state.agentCredentials))
     }
     case 'admin_export_create': {
       const kind = String(params.kind ?? '')
@@ -5962,6 +6002,47 @@ async function run() {
       state.gatewayCredentialFailOnce = true
       state.gatewayCredentialSets = []
       state.gatewayCredentials = structuredClone(ADMIN_GATEWAY_CREDENTIALS)
+    })
+
+    // ------------------------------------------------------------------
+    // Agent bot credentials (Phase 3E): masked hints, a clear that wins
+    // over a typed value, one 422 retry and a mask that never posts.
+    // ------------------------------------------------------------------
+    await step('admin agent credentials: masked read, clear wins, 422 retry', async () => {
+      await openAdminTab('Agents')
+      const card = en.locator('[data-testid="admin-agent-credential-card-7001"]')
+      await card.waitFor()
+      await card.locator('[data-testid="admin-agent-credential-hint-bot_token"]').getByText('••••tk01').waitFor()
+      await card.locator('[data-testid="admin-agent-credential-hint-webhook_secret"]').getByText('••••wh01').waitFor()
+      const webhook = card.locator('[data-testid="admin-agent-credential-input-webhook_secret"]')
+      assert.equal(await webhook.inputValue(), '', 'credential inputs never prefill the hint')
+      await webhook.fill('old-webhook-9999')
+      await card.locator('[data-testid="admin-agent-credential-clear-webhook_secret"]').check()
+      await card.locator('[data-testid="admin-agent-credential-save"]').click()
+      await assertDisabledWhilePending(
+        card.locator('[data-testid="admin-agent-credential-save"]'),
+        'agent credential save must be disabled while pending',
+      )
+      await card.locator('[data-testid="admin-agent-credential-error"]').waitFor()
+      await card.locator('[data-testid="admin-agent-credential-save"]').click()
+      await en.getByText('Agent bot credentials saved', { exact: true }).first().waitFor()
+      assert.equal(state.agentCredentialSets.length, 1, 'only the successful set is recorded')
+      assert.deepEqual(Object.keys(state.agentCredentialSets[0]).sort(), ['agent_id', 'clear_webhook_secret'])
+      await card.locator('[data-testid="admin-agent-credential-hint-webhook_secret"]').getByText('Not set').waitFor()
+      await snap(en, 'task-5-admin-agent-credentials')
+      // Echoing the hint back is refused by the mask guard: no POST, no change.
+      await webhook.fill('••••wh01')
+      await card.locator('[data-testid="admin-agent-credential-save"]').click()
+      await en.getByText('Enter a new value, not the masked hint.', { exact: true }).first().waitFor()
+      assert.equal(state.agentCredentialSets.length, 1, 'a mask must never reach the agent bot')
+      assert.equal(
+        state.requests.filter((request) => request.action === 'admin_agent_credentials_set').length,
+        2,
+        'a mask must not add a set POST',
+      )
+      state.agentCredentialFailOnce = true
+      state.agentCredentialSets = []
+      state.agentCredentials = structuredClone(ADMIN_AGENT_CREDENTIALS)
     })
 
     await step('admin exports: failed send retries with the stored idempotency key', async () => {
