@@ -18668,6 +18668,133 @@ function admin_panel_migrate_bulk_retry(array $data, string $method): void
     echo $responseJson;
 }
 
+/** Trimmed, HTML-decoded scalar string (the POST body was sanitized by sanitize_recursive). */
+function mini_admin_node_str(array $data, string $key): string
+{
+    return trim(htmlspecialchars_decode(mini_scalar_str($data, $key), ENT_QUOTES));
+}
+
+/** The selected panel row, explicit non-secret columns only. */
+function mini_admin_node_panel(PDO $pdo, string $panelName): ?array
+{
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, type, status FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : null;
+}
+
+/** Positive node id from a decimal scalar; 0 means invalid. */
+function mini_admin_node_id(array $data): int
+{
+    $raw = $data['node_id'] ?? null;
+    if (!is_scalar($raw)) {
+        return 0;
+    }
+    $clean = trim((string) $raw);
+    if (preg_match('/^\d{1,18}$/', $clean) !== 1) {
+        return 0;
+    }
+    $id = (int) $clean;
+    return $id > 0 ? $id : 0;
+}
+
+/**
+ * Normalize a raw panel response (CurlRequest shape: status/body[/error]).
+ * ok = 2xx without a transport error; gone = HTTP 404; data = decoded array.
+ */
+function mini_admin_node_call(array $response): array
+{
+    $status = isset($response['status']) && is_numeric($response['status']) ? (int) $response['status'] : 0;
+    $error = is_scalar($response['error'] ?? null) ? trim((string) $response['error']) : '';
+    $decoded = json_decode(is_string($response['body'] ?? null) ? $response['body'] : '', true);
+    return [
+        'ok' => $error === '' && $status >= 200 && $status < 300,
+        'gone' => $status === 404,
+        'status' => $status,
+        'data' => is_array($decoded) ? $decoded : [],
+    ];
+}
+
+/** Node rows from either {"nodes": [...]} or a bare list; rows without an id are skipped. */
+function mini_admin_node_rows(array $payload): array
+{
+    $rows = isset($payload['nodes']) && is_array($payload['nodes']) ? $payload['nodes'] : $payload;
+    $items = [];
+    foreach ($rows as $row) {
+        if (is_array($row) && isset($row['id'])) {
+            $items[] = $row;
+        }
+    }
+    return $items;
+}
+
+/** Non-secret list row allow-list. */
+function mini_admin_node_summary_dto(array $row): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'name' => (string) ($row['name'] ?? ''),
+        'address' => (string) ($row['address'] ?? ''),
+        'status' => (string) ($row['status'] ?? ''),
+        'message' => (string) ($row['message'] ?? ''),
+        'usage_coefficient' => (float) ($row['usage_coefficient'] ?? 0),
+        'xray_version' => (string) ($row['xray_version'] ?? ($row['core_version'] ?? '')),
+    ];
+}
+
+/** Admin node list: the selected Marzban panel's nodes, summary fields only. */
+function admin_nodes_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelName = mini_admin_node_str($data, 'panel_name');
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $panel = mini_admin_node_panel($pdo, $panelName);
+    if ($panel === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if ((string) ($panel['type'] ?? '') !== 'marzban') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $call = mini_admin_node_call(Get_Nodes($panelName));
+    if (!$call['ok']) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_error', 'obj' => []]);
+        return;
+    }
+    $nodes = [];
+    foreach (mini_admin_node_rows($call['data']) as $row) {
+        $nodes[] = mini_admin_node_summary_dto($row);
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['panel_name' => $panelName, 'nodes' => $nodes]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -18849,6 +18976,7 @@ match ($action) {
     'admin_panel_migrate_bulk_dry_run' => admin_panel_migrate_bulk_dry_run($data, $method),
     'admin_panel_migrate_bulk_run' => admin_panel_migrate_bulk_run($data, $method),
     'admin_panel_migrate_bulk_retry' => admin_panel_migrate_bulk_retry($data, $method),
+    'admin_nodes_list' => admin_nodes_list($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
