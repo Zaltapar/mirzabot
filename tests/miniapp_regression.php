@@ -3618,7 +3618,7 @@ $t20Phase3dAdmin = ['admin_gateway_credentials_get', 'admin_gateway_credentials_
 $t20Phase3eAdmin = ['admin_agent_credentials_get', 'admin_agent_credentials_set'];
 $t20Phase3fAdmin = ['admin_keyboard_get', 'admin_keyboard_set'];
 $t20Phase3gAdmin = ['admin_panel_migrate_status', 'admin_panel_migrate_single', 'admin_panel_migrate_bulk_dry_run', 'admin_panel_migrate_bulk_run', 'admin_panel_migrate_bulk_retry'];
-$t20Phase3hAdmin = ['admin_nodes_list', 'admin_node_detail', 'admin_node_update'];
+$t20Phase3hAdmin = ['admin_nodes_list', 'admin_node_detail', 'admin_node_update', 'admin_node_delete'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin, $t20Phase3hAdmin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin, $t20Phase3hAdmin));
@@ -8999,6 +8999,17 @@ check('3H changes: explicit allow-list, null invalid, no mass assignment', $node
 checkNodeGate($miniapp, 'admin_node_update', 'POST');
 check('3H update: existence precheck then Modifyuser_node, 502 on non-node result', $nodeUpdate3h !== '' && strpos($nodeUpdate3h, 'Get_Node($panelName, (string) $nodeId)') !== false && strpos($nodeUpdate3h, '$changes === null || $changes === []') !== false && strpos($nodeUpdate3h, 'Modifyuser_node($panelName, (string) $nodeId, $changes)') !== false && strpos($nodeUpdate3h, "!is_array(\$result) || !isset(\$result['id'])") !== false && strpos($nodeUpdate3h, "'updated' => true") !== false && strpos($nodeUpdate3h, 'mini_idempotency') === false && strpos($nodeUpdate3h, 'logApiRequest') === false && strpos($nodeUpdate3h, 'update("') === false && strpos($nodeUpdate3h, 'SELECT ') === false);
 check('3H update dispatch: registered once and not public', substr_count($nodeDispatch3h, "'admin_node_update' => admin_node_update(\$data, \$method),") === 1 && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_node_update') === false);
+
+// --- Phase 3H Task 4: keyed node delete ---
+$nodeDelete3h = fnTopSlice($miniapp, 'admin_node_delete');
+$nodeDeleteStore3h = strpos($nodeDelete3h, "mini_idempotency_store(\$pdo, \$actorId, 'admin_node_delete', \$idemKey, \$responseJson);");
+$nodeDeleteEcho3h = strpos($nodeDelete3h, 'echo $responseJson;');
+checkNodeGate($miniapp, 'admin_node_delete', 'POST');
+check('3H delete: key required before claim', $nodeDelete3h !== '' && strpos($nodeDelete3h, "'idempotency_key_required'") !== false && strpos($nodeDelete3h, "'idempotency_key_required'") < strpos($nodeDelete3h, 'mini_idempotency_claim('));
+check('3H delete: replay returns the stored response', $nodeDelete3h !== '' && strpos($nodeDelete3h, "if (\$claim['state'] === 'replay')") !== false && strpos($nodeDelete3h, "echo \$claim['response'];") !== false);
+check('3H delete: panel 404 is success, other failure 502', $nodeDelete3h !== '' && strpos($nodeDelete3h, 'removenode($panelName, (string) $nodeId)') !== false && strpos($nodeDelete3h, "if (!\$call['ok'] && !\$call['gone'])") !== false && strpos($nodeDelete3h, "'msg' => 'panel_error'") !== false);
+check('3H delete: metadata audit and store-before-echo', $nodeDelete3h !== '' && strpos($nodeDelete3h, 'logApiRequest($headers,') !== false && strpos($nodeDelete3h, "'admin_node_delete'") !== false && strpos($nodeDelete3h, "'node_id' => \$nodeId") !== false && $nodeDeleteStore3h !== false && $nodeDeleteEcho3h !== false && $nodeDeleteStore3h < $nodeDeleteEcho3h);
+check('3H delete dispatch: registered once and not public', substr_count($nodeDispatch3h, "'admin_node_delete' => admin_node_delete(\$data, \$method),") === 1 && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_node_delete') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -19013,6 +19013,75 @@ function admin_node_update(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['updated' => true]]);
 }
 
+function admin_node_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelName = mini_admin_node_str($data, 'panel_name');
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $panel = mini_admin_node_panel($pdo, $panelName);
+    if ($panel === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if ((string) ($panel['type'] ?? '') !== 'marzban') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $nodeId = mini_admin_node_id($data);
+    if ($nodeId === 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $claim = mini_idempotency_claim($pdo, $actorId, 'admin_node_delete', $idemKey);
+    if ($claim['state'] === 'replay') {
+        echo $claim['response'];
+        return;
+    }
+
+    $call = mini_admin_node_call(removenode($panelName, (string) $nodeId));
+    if (!$call['ok'] && !$call['gone']) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_error', 'obj' => []]);
+        return;
+    }
+
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true]]);
+    logApiRequest($headers, ['panel_name' => $panelName, 'node_id' => $nodeId, 'panel_status' => $call['status'], 'actor_id' => $actorId], 'admin_node_delete');
+    mini_idempotency_store($pdo, $actorId, 'admin_node_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -19197,6 +19266,7 @@ match ($action) {
     'admin_nodes_list' => admin_nodes_list($data, $method),
     'admin_node_detail' => admin_node_detail($data, $method),
     'admin_node_update' => admin_node_update($data, $method),
+    'admin_node_delete' => admin_node_delete($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
