@@ -10,12 +10,13 @@ import {
   type CronTimeField,
 } from '../../lib/admin-actions'
 import { apiErrorMessage } from '../../lib/error-message'
-import { parseIntegerInput } from '../../lib/format'
+import { formatDuration, parseIntegerInput } from '../../lib/format'
 import { useI18n, type TranslationKey } from '../../lib/i18n'
 import { queryKeys, useAdminCronStatus } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import { Button } from '../ui/button'
 import { Input, Label } from '../ui/input'
+import { Switch } from '../ui/switch'
 import { ErrorState, ListSkeleton } from '../ui/state'
 
 const EMPTY_TIMES: Record<CronTimeField, string> = {
@@ -40,6 +41,7 @@ export function AdminCron() {
   const status = useAdminCronStatus(true)
   const [times, setTimes] = useState<Record<CronTimeField, string>>({ ...EMPTY_TIMES })
   const [timesError, setTimesError] = useState('')
+  const [normalTime, setNormalTime] = useState(false)
 
   const serverTimes = status.data?.times
   useEffect(() => {
@@ -95,13 +97,13 @@ export function AdminCron() {
     save.mutate(payload)
   }
 
-  const agoSeconds = status.data?.dispatcher.ago_seconds
-  const lastRunText =
-    agoSeconds === null || agoSeconds === undefined
-      ? t('admin.cronNever')
-      : agoSeconds < 60
-        ? t('admin.cronJustNow')
-        : `${Math.floor(agoSeconds / 60)} ${t('admin.cronMinutesAgo')}`
+  const agoText = (agoSeconds: number | null | undefined): string => {
+    if (agoSeconds === null || agoSeconds === undefined) return t('admin.cronNever')
+    if (normalTime) return formatDuration(agoSeconds)
+    return agoSeconds < 60
+      ? t('admin.cronJustNow')
+      : `${Math.floor(agoSeconds / 60)} ${t('admin.cronMinutesAgo')}`
+  }
 
   return (
     <section className="space-y-3" data-testid="admin-cron">
@@ -131,9 +133,19 @@ export function AdminCron() {
                 ? t('admin.cronDispatcherRunning')
                 : t('admin.cronDispatcherStopped')}
             </p>
-            <p className="text-xs text-muted-foreground">
-              {t('admin.cronLastRun')} {lastRunText}
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p data-testid="admin-cron-dispatcher-ago" className="text-xs text-muted-foreground">
+                {t('admin.cronLastRun')} {agoText(status.data.dispatcher.ago_seconds)}
+              </p>
+              <div data-testid="admin-cron-time-view" className="flex items-center gap-2">
+                <span className="text-[11px] text-muted-foreground">{t('admin.cronNormalTimeView')}</span>
+                <Switch
+                  checked={normalTime}
+                  onCheckedChange={setNormalTime}
+                  label={t('admin.cronNormalTimeView')}
+                />
+              </div>
+            </div>
             {status.data.runtime.pdo_mysql === false ? (
               <p className="text-xs text-amber-600">
                 {t('admin.cronPdoMissing')}
@@ -179,6 +191,12 @@ export function AdminCron() {
                   </div>
                   <p dir="ltr" className="truncate font-mono text-[11px] text-muted-foreground">
                     {job.schedule}
+                  </p>
+                  <p
+                    data-testid={`admin-cron-job-ago-${job.job}`}
+                    className="text-xs text-muted-foreground"
+                  >
+                    {t('admin.cronLastRun')} {agoText(job.ago_seconds)}
                   </p>
                 </li>
               ))}

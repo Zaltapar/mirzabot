@@ -71,6 +71,26 @@ export function formatTraffic(gb: number, lang: Lang): string {
 }
 
 /**
+ * Compact duration from seconds using the largest units: `2d 3h 4m 5s`.
+ * Zero parts are omitted; a fully zero duration renders `0s`. Non-finite
+ * and negative inputs are treated as 0 so a bad API value never crashes
+ * the cron card.
+ */
+export function formatDuration(totalSeconds: number): string {
+  const safe = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0
+  const days = Math.floor(safe / 86400)
+  const hours = Math.floor((safe % 86400) / 3600)
+  const minutes = Math.floor((safe % 3600) / 60)
+  const seconds = safe % 60
+  const parts: string[] = []
+  if (days > 0) parts.push(`${days}d`)
+  if (hours > 0) parts.push(`${hours}h`)
+  if (minutes > 0) parts.push(`${minutes}m`)
+  if (seconds > 0 || parts.length === 0) parts.push(`${seconds}s`)
+  return parts.join(' ')
+}
+
+/**
  * Localizes ASCII digits inside API-provided strings (dates, counts) for fa.
  * Never use this on usernames or URLs - those stay Latin and LTR.
  */

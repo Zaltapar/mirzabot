@@ -29,8 +29,6 @@ import type {
   AdminManualConfigsData,
   AdminManualOrderMeta,
   AdminMassBalanceMeta,
-  AdminNodeDetail,
-  AdminNodesData,
   AdminPage,
   AdminPanelCredentials,
   AdminPanelMigrateStatus,
@@ -112,8 +110,7 @@ export const queryKeys = {
   agentNaming: ['agent', 'naming'] as const,
   agentPrices: ['agent', 'prices'] as const,
   adminStats: ['admin', 'stats'] as const,
-  adminUsers: (q: string, page: number, limit: number, phone: string, uuid: string, targetUserId: string) =>
-    ['admin', 'users', q, page, limit, phone, uuid, targetUserId] as const,
+  adminUsers: (params: AdminUsersParams) => ['admin', 'users', params] as const,
   adminUserDetail: (targetUserId: string) => ['admin', 'user', targetUserId] as const,
   adminUserPayments: (targetUserId: string, page: number, limit: number) =>
     ['admin', 'user-payments', targetUserId, page, limit] as const,
@@ -169,8 +166,6 @@ export const queryKeys = {
   adminKeyboard: (lang: string) => ['admin', 'keyboard', lang] as const,
   adminCronStatus: () => ['admin', 'cron-status'] as const,
   adminPanelMigrateStatus: () => ['admin', 'panel-migrate', 'status'] as const,
-  adminNodes: (panelName: string) => ['admin', 'nodes', panelName] as const,
-  adminNodeDetail: (panelName: string, nodeId: number) => ['admin', 'node', panelName, nodeId] as const,
 }
 
 export interface InvoicesData {
@@ -579,6 +574,11 @@ export interface AdminUsersParams {
   phone?: string
   uuid?: string
   targetUserId?: string
+  status?: string
+  agent?: string
+  customer?: string
+  minBalance?: string
+  maxBalance?: string
 }
 
 export interface AdminServicesParams {
@@ -607,8 +607,14 @@ export function useAdminUsers(enabled: boolean, params: AdminUsersParams = {}) {
   const phone = params.phone ?? ''
   const uuid = params.uuid ?? ''
   const targetUserId = params.targetUserId ?? ''
+  const status = params.status ?? ''
+  const agent = params.agent ?? ''
+  const customer = params.customer ?? ''
+  const minBalance = params.minBalance ?? ''
+  const maxBalance = params.maxBalance ?? ''
+  const filters = { q, page, limit, phone, uuid, targetUserId, status, agent, customer, minBalance, maxBalance }
   return useQuery({
-    queryKey: queryKeys.adminUsers(q, page, limit, phone, uuid, targetUserId),
+    queryKey: queryKeys.adminUsers(filters),
     queryFn: async () =>
       (
         await action<AdminPage<AdminUserSummary>>(
@@ -620,6 +626,11 @@ export function useAdminUsers(enabled: boolean, params: AdminUsersParams = {}) {
             phone: phone || undefined,
             uuid: uuid || undefined,
             target_user_id: targetUserId || undefined,
+            status: status || undefined,
+            agent: agent || undefined,
+            customer: customer || undefined,
+            min_balance: minBalance || undefined,
+            max_balance: maxBalance || undefined,
           },
           { method: 'GET' },
         )
@@ -1493,24 +1504,3 @@ export function useAdminPanelMigrateStatus() {
   })
 }
 
-export function useAdminNodes(panelName: string) {
-  return useQuery({
-    queryKey: queryKeys.adminNodes(panelName),
-    queryFn: async () =>
-      (await action<AdminNodesData>('admin_nodes_list', { panel_name: panelName }, { method: 'GET' })).obj,
-    enabled: panelName !== '',
-    retry: false,
-    staleTime: 30_000,
-  })
-}
-
-export function useAdminNodeDetail(panelName: string, nodeId: number) {
-  return useQuery({
-    queryKey: queryKeys.adminNodeDetail(panelName, nodeId),
-    queryFn: async () =>
-      (await action<AdminNodeDetail>('admin_node_detail', { panel_name: panelName, node_id: nodeId }, { method: 'GET' })).obj,
-    enabled: panelName !== '' && nodeId > 0,
-    retry: false,
-    staleTime: 30_000,
-  })
-}

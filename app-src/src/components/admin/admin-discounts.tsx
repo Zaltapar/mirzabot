@@ -90,7 +90,7 @@ function emptyDiscountForm(): DiscountForm {
     code: '',
     percent: '',
     limit_use: '',
-    agent: '',
+    agent: 'allusers',
     use_first: '0',
     use_user: '',
     product_code: '',
@@ -533,11 +533,10 @@ export function AdminDiscounts() {
                     setForm((current) => ({ ...current, agent: event.target.value }))
                   }
                 >
-                  <option value="">allusers</option>
-                  <option value="f">f</option>
-                  <option value="n">n</option>
-                  <option value="n2">n2</option>
-                  <option value="allusers">allusers</option>
+                  <option value="allusers">{t('admin.depositRole.allusers')}</option>
+                  <option value="f">{t('admin.depositRole.f')}</option>
+                  <option value="n">{t('admin.depositRole.n')}</option>
+                  <option value="n2">{t('admin.depositRole.n2')}</option>
                 </select>
               </div>
             </div>
@@ -580,7 +579,7 @@ export function AdminDiscounts() {
                   id="admin-discount-product"
                   dir="ltr"
                   autoComplete="off"
-                  placeholder="all"
+                  placeholder={t('admin.typeAll')}
                   value={form.product_code}
                   onChange={(event) =>
                     setForm((current) => ({ ...current, product_code: event.target.value }))
