@@ -3617,7 +3617,7 @@ $t20Phase3cAdmin = ['admin_panel_credentials_get', 'admin_panel_credentials_set'
 $t20Phase3dAdmin = ['admin_gateway_credentials_get', 'admin_gateway_credentials_set'];
 $t20Phase3eAdmin = ['admin_agent_credentials_get', 'admin_agent_credentials_set'];
 $t20Phase3fAdmin = ['admin_keyboard_get', 'admin_keyboard_set'];
-$t20Phase3gAdmin = ['admin_panel_migrate_status', 'admin_panel_migrate_single', 'admin_panel_migrate_bulk_dry_run', 'admin_panel_migrate_bulk_run'];
+$t20Phase3gAdmin = ['admin_panel_migrate_status', 'admin_panel_migrate_single', 'admin_panel_migrate_bulk_dry_run', 'admin_panel_migrate_bulk_run', 'admin_panel_migrate_bulk_retry'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin));
@@ -3674,6 +3674,8 @@ $t20DispatchPhase3e = array_values(array_diff($t20DispatchAdmin, $t20AdminAction
 check('Task20 dispatch Phase 3E delta matches allow-list exactly', $t20Sorted($t20DispatchPhase3e) === $t20Sorted($t20Phase3eAdmin));
 $t20DispatchPhase3f = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3gAdmin));
 check('Task20 dispatch Phase 3F delta matches allow-list exactly', isset($t20DispatchPhase3f, $t20Phase3fAdmin) && $t20Sorted($t20DispatchPhase3f) === $t20Sorted($t20Phase3fAdmin));
+$t20DispatchPhase3g = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin));
+check('Task20 dispatch Phase 3G delta matches allow-list exactly', isset($t20DispatchPhase3g, $t20Phase3gAdmin) && $t20Sorted($t20DispatchPhase3g) === $t20Sorted($t20Phase3gAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -8753,6 +8755,34 @@ $pmDispatch3g = between($miniapp, 'match ($action) {', '};');
 check('3G dispatch: bulk dry run and bulk run registered once',
     substr_count($pmDispatch3g, "'admin_panel_migrate_bulk_dry_run' =>") === 1
     && substr_count($pmDispatch3g, "'admin_panel_migrate_bulk_run' =>") === 1);
+
+// --- Phase 3G Task 4: bulk retry ---
+$pmExists3g = fnTopSlice($miniapp, 'mini_admin_panel_migrate_panel_exists');
+$pmRetryItems3g = fnTopSlice($miniapp, 'mini_admin_panel_migrate_retry_items');
+$pmRetry3g = fnTopSlice($miniapp, 'admin_panel_migrate_bulk_retry');
+checkAdminGate($miniapp, 'admin_panel_migrate_bulk_retry', 'POST');
+check('3G panel exists: prepared code probe', $pmExists3g !== '' && strpos($pmExists3g, 'SELECT 1 FROM marzban_panel WHERE code_panel = :code LIMIT 1') !== false && strpos($pmExists3g, '$pdo->prepare(') !== false);
+check('3G retry scan: latest audit per invoice in the batch, skips migrated rows',
+    $pmRetryItems3g !== ''
+    && strpos($pmRetryItems3g, "SELECT value FROM service_other WHERE type = 'panel_migrate' ORDER BY id ASC") !== false
+    && strpos($pmRetryItems3g, '$pdo->prepare(') !== false
+    && strpos($pmRetryItems3g, "\$lastByInvoice[(string) (\$decoded['id_invoice'] ?? '')] = \$decoded;") !== false
+    && strpos($pmRetryItems3g, "(string) (\$decoded['batch'] ?? '') !== \$batchId") !== false
+    && strpos($pmRetryItems3g, "\$phase === 'done' || \$phase === 'done_source_orphan'") !== false
+    && strpos($pmRetryItems3g, "'token' => (string) (\$entry['token'] ?? '')") !== false
+    && strpos($pmRetryItems3g, "'rebuild' => !empty(\$entry['source_removed'])") !== false);
+check('3G retry: keyed, token reuse, auto rebuild count, batch id preserved',
+    $pmRetry3g !== ''
+    && strpos($pmRetry3g, "preg_match('/^[a-f0-9]{32}$/', \$batchId)") !== false
+    && strpos($pmRetry3g, 'mini_admin_panel_migrate_panel_exists($pdo, $toCode)') !== false
+    && strpos($pmRetry3g, "mini_idempotency_claim(\$pdo, \$actorId, 'admin_panel_migrate_bulk_retry', \$idemKey)") !== false
+    && strpos($pmRetry3g, "\$token = \$item['token'] !== '' ? \$item['token'] : bin2hex(random_bytes(16));") !== false
+    && strpos($pmRetry3g, "'auto_rebuild' => \$autoRebuild") !== false
+    && strpos($pmRetry3g, "'next_cursor' => ''") !== false
+    && strpos($pmRetry3g, "'batch_id' => \$batchId") !== false
+    && stores_before_echo($pmRetry3g));
+$pmDispatch3g = between($miniapp, 'match ($action) {', '};');
+check('3G dispatch: retry registered once', substr_count($pmDispatch3g, "'admin_panel_migrate_bulk_retry' =>") === 1);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -18529,6 +18529,145 @@ function admin_panel_migrate_bulk_run(array $data, string $method): void
     echo $responseJson;
 }
 
+/** Whether a panel code exists; the retry target must be a real panel. */
+function mini_admin_panel_migrate_panel_exists(PDO $pdo, string $code): bool
+{
+    $stmt = $pdo->prepare('SELECT 1 FROM marzban_panel WHERE code_panel = :code LIMIT 1');
+    $stmt->bindValue(':code', $code, PDO::PARAM_STR);
+    $stmt->execute();
+    return $stmt->fetchColumn() !== false;
+}
+
+/**
+ * The frozen retry scan: the latest panel_migrate audit row per invoice of one
+ * batch, skipping the terminal phases, with the original token reused and the
+ * rebuild flag derived from source_removed. A batch id filter is mandatory -
+ * without it the latest row of every invoice ever migrated would be retried.
+ */
+function mini_admin_panel_migrate_retry_items(PDO $pdo, string $batchId): array
+{
+    $stmt = $pdo->prepare("SELECT value FROM service_other WHERE type = 'panel_migrate' ORDER BY id ASC");
+    $stmt->execute();
+    $lastByInvoice = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $decoded = json_decode((string) ($row['value'] ?? ''), true);
+        if (!is_array($decoded) || $batchId === '' || (string) ($decoded['batch'] ?? '') !== $batchId) {
+            continue;
+        }
+        // Latest attempt per invoice wins, so a crashed 'started' row is
+        // retried just like a terminal failure.
+        $lastByInvoice[(string) ($decoded['id_invoice'] ?? '')] = $decoded;
+    }
+    $items = [];
+    foreach ($lastByInvoice as $id => $entry) {
+        $phase = (string) ($entry['phase'] ?? '');
+        if ($phase === 'done' || $phase === 'done_source_orphan') {
+            continue;
+        }
+        if ($id === '') {
+            continue;
+        }
+        $items[] = [
+            'id_invoice' => $id,
+            'token' => (string) ($entry['token'] ?? ''),
+            'rebuild' => !empty($entry['source_removed']),
+        ];
+    }
+    return $items;
+}
+
+/** Retry the failed rows of one prior batch: keyed, per-item engine calls, store-then-echo. */
+function admin_panel_migrate_bulk_retry(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    if (!mini_admin_panel_migrate_enabled($pdo)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'migrate_disabled', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_migrate_bulk_retry', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $batchId = mini_admin_panel_migrate_str($data, 'batch_id');
+    $toCode = mini_admin_panel_migrate_str($data, 'to_code');
+    if (!preg_match('/^[a-f0-9]{32}$/', $batchId) || !mini_admin_panel_migrate_panel_exists($pdo, $toCode)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $rebuild = mini_admin_panel_migrate_flag($data, 'rebuild_from_invoice');
+    $sameServer = mini_admin_panel_migrate_flag($data, 'same_server_confirmed');
+
+    $items = mini_admin_panel_migrate_retry_items($pdo, $batchId);
+    $migrator = mini_admin_panel_migrate_migrator($pdo, $actorId);
+    $results = [];
+    $done = 0;
+    $failed = 0;
+    $autoRebuild = 0;
+    foreach ($items as $item) {
+        $itemRebuild = $rebuild || !empty($item['rebuild']);
+        if ($itemRebuild && !$rebuild) {
+            $autoRebuild++;
+        }
+        $token = $item['token'] !== '' ? $item['token'] : bin2hex(random_bytes(16));
+        $result = $migrator->migrate($item['id_invoice'], $toCode, $actorId, $token, [
+            'rebuild_from_invoice' => $itemRebuild,
+            'same_server_confirmed' => $sameServer,
+            'batch_id' => $batchId,
+        ]);
+        $dto = mini_admin_panel_migrate_item_dto($item['id_invoice'], $result);
+        if ($dto['ok']) {
+            $done++;
+        } else {
+            $failed++;
+        }
+        $results[] = $dto;
+    }
+
+    $batchResponse = [
+        'batch_id' => $batchId,
+        'next_cursor' => '',
+        'batch_size' => mini_admin_panel_migrate_batch_size(),
+        'processed' => count($results),
+        'done' => $done,
+        'failed' => $failed,
+        'auto_rebuild' => $autoRebuild,
+        'results' => $results,
+    ];
+    logApiRequest($headers, ['batch_id' => $batchId, 'to_code' => $toCode, 'processed' => count($results), 'done' => $done, 'failed' => $failed, 'auto_rebuild' => $autoRebuild, 'actor_id' => $actorId], 'admin_panel_migrate_bulk_retry');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $batchResponse]);
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_migrate_bulk_retry', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -18709,6 +18848,7 @@ match ($action) {
     'admin_panel_migrate_single' => admin_panel_migrate_single($data, $method),
     'admin_panel_migrate_bulk_dry_run' => admin_panel_migrate_bulk_dry_run($data, $method),
     'admin_panel_migrate_bulk_run' => admin_panel_migrate_bulk_run($data, $method),
+    'admin_panel_migrate_bulk_retry' => admin_panel_migrate_bulk_retry($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
