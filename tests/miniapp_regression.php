@@ -7755,5 +7755,42 @@ check('3C admin-actions: clear wins, mask rejected, partial payload',
     && strpos($credPayload3c, 'Object.keys(payload).length === 1') !== false
     && strpos($credPayload3c, 'crypto.randomUUID') === false);
 
+// --- Phase 3C Task 4: Panels tab credential editor ---
+$panelsUi3c = src($root . '/app-src/src/components/admin/admin-panels.tsx');
+$i18n3c = src($root . '/app-src/src/lib/i18n.tsx');
+check('3C panels UI: credential editor testids and per-field controls',
+    $panelsUi3c !== ''
+    && strpos($panelsUi3c, 'data-testid="admin-panel-credentials-open"') !== false
+    && strpos($panelsUi3c, 'data-testid="admin-panel-credentials"') !== false
+    && strpos($panelsUi3c, 'data-testid={`admin-panel-credential-hint-${field}`}') !== false
+    && strpos($panelsUi3c, 'data-testid={`admin-panel-credential-input-${field}`}') !== false
+    && strpos($panelsUi3c, 'data-testid={`admin-panel-credential-clear-${field}`}') !== false
+    && strpos($panelsUi3c, 'data-testid="admin-panel-credentials-save"') !== false
+    && strpos($panelsUi3c, 'data-testid="admin-panel-credentials-error"') !== false);
+check('3C panels UI: inputs start empty, never prefilled from a hint',
+    $panelsUi3c !== ''
+    && strpos($panelsUi3c, 'defaultValue') === false
+    && strpos($panelsUi3c, 'placeholder={hint}') === false
+    && strpos($panelsUi3c, 'value={values[field]}') !== false
+    && strpos($panelsUi3c, 'disabled={clears[field]}') !== false);
+check('3C panels UI: saves the whole editor state and refreshes the masked DTO',
+    $panelsUi3c !== ''
+    && strpos($panelsUi3c, 'adminPanelCredentialsSet(panelName, values, clears)') !== false
+    && strpos($panelsUi3c, 'queryClient.setQueryData(queryKeys.adminPanelCredentials(panelName), result)') !== false
+    && strpos($panelsUi3c, 'disabled={save.isPending || !hasChanges}') !== false
+    && strpos($panelsUi3c, 'crypto.randomUUID') === false);
+check('3C i18n: credential copy exists in fa and en',
+    substr_count($i18n3c, "'admin.credentialsTitle'") === 2
+    && substr_count($i18n3c, "'admin.credentialsSave'") === 2
+    && substr_count($i18n3c, "'admin.credentialsSaved'") === 2
+    && substr_count($i18n3c, "'admin.credentialsKeepHint'") === 2
+    && substr_count($i18n3c, "'admin.credentialsClear'") === 2
+    && substr_count($i18n3c, "'admin.credentialField.") === 8);
+$usedKeys3c = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $panelsUi3c, $used3c)) { $usedKeys3c = array_values(array_unique($used3c[1])); }
+$missingKeys3c = [];
+foreach ($usedKeys3c as $usedKey3c) { if (substr_count($i18n3c, "'{$usedKey3c}'") !== 2) { $missingKeys3c[] = $usedKey3c; } }
+check('3C i18n: every admin.* key used by the credential editor exists in fa and en', $usedKeys3c !== [] && $missingKeys3c === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
