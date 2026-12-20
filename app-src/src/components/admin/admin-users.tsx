@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { formatUnixDate } from '../../lib/dates'
 import { apiErrorMessage } from '../../lib/error-message'
 import { formatNumber, toLatinDigits } from '../../lib/format'
-import { useI18n } from '../../lib/i18n'
+import { useI18n, type TranslationKey } from '../../lib/i18n'
 import { useAdminUsers } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import { useDebouncedValue } from '../../lib/use-debounced-value'
@@ -17,26 +17,54 @@ import { AdminUserDetailSheet } from './admin-user-detail'
 
 const PAGE_LIMIT = 10
 
+const SELECT_CLASS =
+  'min-h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
+
+const USER_STATUS_OPTIONS: Array<{ value: string; labelKey: TranslationKey }> = [
+  { value: 'all', labelKey: 'admin.userStatus.all' },
+  { value: 'Active', labelKey: 'admin.userStatus.active' },
+  { value: 'block', labelKey: 'admin.userStatus.blocked' },
+]
+const USER_AGENT_OPTIONS: Array<{ value: string; labelKey: TranslationKey }> = [
+  { value: 'all', labelKey: 'admin.agentFilter.all' },
+  { value: 'f', labelKey: 'admin.depositRole.f' },
+  { value: 'n', labelKey: 'admin.depositRole.n' },
+  { value: 'n2', labelKey: 'admin.depositRole.n2' },
+]
+const USER_CUSTOMER_OPTIONS: Array<{ value: string; labelKey: TranslationKey }> = [
+  { value: 'all', labelKey: 'admin.customerFilter.all' },
+  { value: 'customer', labelKey: 'admin.customerFilter.customer' },
+  { value: 'notcustomer', labelKey: 'admin.customerFilter.notcustomer' },
+]
+
 /**
- * Administrator user list: q/phone/uuid lookups with prev/next paging over
- * `admin_users_list`. The backend reports `pages: 0` for an empty result
- * set, so the pager treats 0 as "no next page" instead of page 1 of 0.
+ * Administrator user list: q/phone/uuid lookups plus status/agent/customer and
+ * balance-range filters with prev/next paging over `admin_users_list`. The
+ * backend reports `pages: 0` for an empty result set, so the pager treats 0 as
+ * "no next page" instead of page 1 of 0.
  */
 export function AdminUsers() {
   const { t, lang } = useI18n()
   const [query, setQuery] = useState('')
   const [phone, setPhone] = useState('')
   const [uuid, setUuid] = useState('')
+  const [status, setStatus] = useState('all')
+  const [agent, setAgent] = useState('all')
+  const [customer, setCustomer] = useState('all')
+  const [minBalance, setMinBalance] = useState('')
+  const [maxBalance, setMaxBalance] = useState('')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<string | null>(null)
 
   const search = useDebouncedValue(toLatinDigits(query).trim(), 300)
   const phoneSearch = useDebouncedValue(toLatinDigits(phone).trim(), 300)
   const uuidSearch = useDebouncedValue(toLatinDigits(uuid).trim(), 300)
+  const minBalanceSearch = useDebouncedValue(toLatinDigits(minBalance).trim(), 300)
+  const maxBalanceSearch = useDebouncedValue(toLatinDigits(maxBalance).trim(), 300)
 
   useEffect(() => {
     setPage(1)
-  }, [search, phoneSearch, uuidSearch])
+  }, [search, phoneSearch, uuidSearch, status, agent, customer, minBalanceSearch, maxBalanceSearch])
 
   const users = useAdminUsers(true, {
     q: search,
@@ -44,6 +72,11 @@ export function AdminUsers() {
     uuid: uuidSearch,
     page,
     limit: PAGE_LIMIT,
+    status: status === 'all' ? undefined : status,
+    agent: agent === 'all' ? undefined : agent,
+    customer: customer === 'all' ? undefined : customer,
+    minBalance: minBalanceSearch,
+    maxBalance: maxBalanceSearch,
   })
   const rows = users.data?.items ?? []
   const total = users.data?.total ?? rows.length
@@ -90,6 +123,75 @@ export function AdminUsers() {
               value={uuid}
               onChange={(event) => setUuid(event.target.value)}
               placeholder={t('admin.searchUuid')}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="space-y-1">
+            <Label htmlFor="admin-user-status-filter">{t('admin.userStatusFilter')}</Label>
+            <select
+              id="admin-user-status-filter"
+              className={SELECT_CLASS}
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+            >
+              {USER_STATUS_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {t(option.labelKey)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="admin-user-agent-filter">{t('admin.agentFilter')}</Label>
+            <select
+              id="admin-user-agent-filter"
+              className={SELECT_CLASS}
+              value={agent}
+              onChange={(event) => setAgent(event.target.value)}
+            >
+              {USER_AGENT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {t(option.labelKey)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="admin-user-customer-filter">{t('admin.customerFilter')}</Label>
+            <select
+              id="admin-user-customer-filter"
+              className={SELECT_CLASS}
+              value={customer}
+              onChange={(event) => setCustomer(event.target.value)}
+            >
+              {USER_CUSTOMER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {t(option.labelKey)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <Label htmlFor="admin-user-min-balance">{t('admin.minBalance')}</Label>
+            <Input
+              id="admin-user-min-balance"
+              dir="ltr"
+              autoComplete="off"
+              value={minBalance}
+              onChange={(event) => setMinBalance(event.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="admin-user-max-balance">{t('admin.maxBalance')}</Label>
+            <Input
+              id="admin-user-max-balance"
+              dir="ltr"
+              autoComplete="off"
+              value={maxBalance}
+              onChange={(event) => setMaxBalance(event.target.value)}
             />
           </div>
         </div>

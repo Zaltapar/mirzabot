@@ -1564,6 +1564,18 @@ const fa = {
   'admin.nodeDeleteDesc': 'این نود برای همیشه از پنل حذف می‌شود. این کار قابل بازگشت نیست.',
   'admin.nodeDeleteConfirm': 'حذف دائمی',
   'admin.cronNormalTimeView': 'نمایش زمان عادی',
+  'admin.userStatusFilter': 'وضعیت حساب',
+  'admin.userStatus.all': 'همه',
+  'admin.userStatus.active': 'فعال',
+  'admin.userStatus.blocked': 'مسدود',
+  'admin.agentFilter': 'نقش کاربر',
+  'admin.agentFilter.all': 'همه نقش‌ها',
+  'admin.customerFilter': 'مشتری',
+  'admin.customerFilter.all': 'همه',
+  'admin.customerFilter.customer': 'دارای سفارش',
+  'admin.customerFilter.notcustomer': 'بدون سفارش',
+  'admin.minBalance': 'حداقل موجودی',
+  'admin.maxBalance': 'حداکثر موجودی',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -3116,6 +3128,18 @@ const en: Record<TranslationKey, string> = {
   'admin.nodeDeleteDesc': 'The node is removed from the panel permanently. This cannot be undone.',
   'admin.nodeDeleteConfirm': 'Delete permanently',
   'admin.cronNormalTimeView': 'Normal time view',
+  'admin.userStatusFilter': 'Account status',
+  'admin.userStatus.all': 'All',
+  'admin.userStatus.active': 'Active',
+  'admin.userStatus.blocked': 'Blocked',
+  'admin.agentFilter': 'Agent role',
+  'admin.agentFilter.all': 'All roles',
+  'admin.customerFilter': 'Customer',
+  'admin.customerFilter.all': 'All',
+  'admin.customerFilter.customer': 'Has invoice',
+  'admin.customerFilter.notcustomer': 'No invoice',
+  'admin.minBalance': 'Min balance',
+  'admin.maxBalance': 'Max balance',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

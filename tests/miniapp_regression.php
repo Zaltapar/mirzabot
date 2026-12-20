@@ -9180,5 +9180,38 @@ check(
     && strpos($getParserP1c, "'agent' =>") !== false
 );
 
+// --- P1 Task 4: admin user filters (frontend) ---
+$usersUiP1d = src($root . '/app-src/src/components/admin/admin-users.tsx');
+$queriesP1d = src($root . '/app-src/src/lib/queries.ts');
+$i18nP1d = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P1 users UI: five filter controls feed the list hook',
+    $usersUiP1d !== ''
+    && strpos($usersUiP1d, 'id="admin-user-status-filter"') !== false
+    && strpos($usersUiP1d, 'id="admin-user-agent-filter"') !== false
+    && strpos($usersUiP1d, 'id="admin-user-customer-filter"') !== false
+    && strpos($usersUiP1d, 'id="admin-user-min-balance"') !== false
+    && strpos($usersUiP1d, 'id="admin-user-max-balance"') !== false
+    && strpos($usersUiP1d, "status: status === 'all' ? undefined : status") !== false
+    && strpos($usersUiP1d, "customer: customer === 'all' ? undefined : customer") !== false
+    && strpos($usersUiP1d, 'minBalance: minBalanceSearch') !== false
+    && strpos($usersUiP1d, 'maxBalance: maxBalanceSearch') !== false
+);
+check(
+    'P1 users query: params object key and GET payload carry every filter',
+    $queriesP1d !== ''
+    && strpos($queriesP1d, "adminUsers: (params: AdminUsersParams) => ['admin', 'users', params] as const") !== false
+    && strpos($queriesP1d, 'queryKeys.adminUsers(filters)') !== false
+    && strpos($queriesP1d, 'status: status || undefined') !== false
+    && strpos($queriesP1d, 'agent: agent || undefined') !== false
+    && strpos($queriesP1d, 'customer: customer || undefined') !== false
+    && strpos($queriesP1d, 'min_balance: minBalance || undefined') !== false
+    && strpos($queriesP1d, 'max_balance: maxBalance || undefined') !== false
+);
+$p1NewKeys = ['admin.userStatusFilter', 'admin.userStatus.all', 'admin.userStatus.active', 'admin.userStatus.blocked', 'admin.agentFilter', 'admin.agentFilter.all', 'admin.customerFilter', 'admin.customerFilter.all', 'admin.customerFilter.customer', 'admin.customerFilter.notcustomer', 'admin.minBalance', 'admin.maxBalance'];
+foreach ($p1NewKeys as $p1Key) {
+    check("P1 i18n {$p1Key} fa+en", substr_count($i18nP1d, "'{$p1Key}'") === 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

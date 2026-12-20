@@ -112,8 +112,7 @@ export const queryKeys = {
   agentNaming: ['agent', 'naming'] as const,
   agentPrices: ['agent', 'prices'] as const,
   adminStats: ['admin', 'stats'] as const,
-  adminUsers: (q: string, page: number, limit: number, phone: string, uuid: string, targetUserId: string) =>
-    ['admin', 'users', q, page, limit, phone, uuid, targetUserId] as const,
+  adminUsers: (params: AdminUsersParams) => ['admin', 'users', params] as const,
   adminUserDetail: (targetUserId: string) => ['admin', 'user', targetUserId] as const,
   adminUserPayments: (targetUserId: string, page: number, limit: number) =>
     ['admin', 'user-payments', targetUserId, page, limit] as const,
@@ -579,6 +578,11 @@ export interface AdminUsersParams {
   phone?: string
   uuid?: string
   targetUserId?: string
+  status?: string
+  agent?: string
+  customer?: string
+  minBalance?: string
+  maxBalance?: string
 }
 
 export interface AdminServicesParams {
@@ -607,8 +611,14 @@ export function useAdminUsers(enabled: boolean, params: AdminUsersParams = {}) {
   const phone = params.phone ?? ''
   const uuid = params.uuid ?? ''
   const targetUserId = params.targetUserId ?? ''
+  const status = params.status ?? ''
+  const agent = params.agent ?? ''
+  const customer = params.customer ?? ''
+  const minBalance = params.minBalance ?? ''
+  const maxBalance = params.maxBalance ?? ''
+  const filters = { q, page, limit, phone, uuid, targetUserId, status, agent, customer, minBalance, maxBalance }
   return useQuery({
-    queryKey: queryKeys.adminUsers(q, page, limit, phone, uuid, targetUserId),
+    queryKey: queryKeys.adminUsers(filters),
     queryFn: async () =>
       (
         await action<AdminPage<AdminUserSummary>>(
@@ -620,6 +630,11 @@ export function useAdminUsers(enabled: boolean, params: AdminUsersParams = {}) {
             phone: phone || undefined,
             uuid: uuid || undefined,
             target_user_id: targetUserId || undefined,
+            status: status || undefined,
+            agent: agent || undefined,
+            customer: customer || undefined,
+            min_balance: minBalance || undefined,
+            max_balance: maxBalance || undefined,
           },
           { method: 'GET' },
         )

@@ -782,11 +782,22 @@ function handleAction(action, params) {
       return ok({ users: 4201, orders: 913, revenue: 765432, pending_receipts: 7, services_active: 555 })
     case 'admin_users_list': {
       const q = String(params.q ?? '').toLowerCase()
+      const status = String(params.status ?? '')
+      const agent = String(params.agent ?? '')
+      const customer = String(params.customer ?? '')
+      const minBalance = params.min_balance === undefined ? null : Number(params.min_balance)
+      const maxBalance = params.max_balance === undefined ? null : Number(params.max_balance)
+      const hasInvoice = (id) => state.services.some((svc) => svc.id_user === id)
       const rows = state.users.filter(
         (user) =>
           (!q || user.username.toLowerCase().includes(q) || user.id.includes(q)) &&
           (!params.phone || user.phone === String(params.phone)) &&
-          (!params.uuid || user.id === String(params.uuid)),
+          (!params.uuid || user.id === String(params.uuid)) &&
+          (!status || user.user_status === status) &&
+          (!agent || user.agent === agent) &&
+          (!customer || (customer === 'customer' ? hasInvoice(user.id) : !hasInvoice(user.id))) &&
+          (minBalance === null || user.balance >= minBalance) &&
+          (maxBalance === null || user.balance <= maxBalance),
       )
       return pageOf(rows.map(({ affiliatescount, limitchangeloc, limit_usertest, hide_panel, cardpayment, ...summary }) => summary), params)
     }
@@ -3366,6 +3377,27 @@ async function run() {
       await list.getByText('alice', { exact: true }).waitFor()
       await list.getByText('bob', { exact: true }).waitFor()
       await snap(en, 'task-21-admin-users')
+
+      await en.locator('#admin-user-status-filter').selectOption('Active')
+      await waitForGet('admin_users_list', { status: 'Active' })
+      await en.locator('#admin-user-agent-filter').selectOption('n2')
+      await waitForGet('admin_users_list', { status: 'Active', agent: 'n2' })
+      await en.locator('#admin-user-customer-filter').selectOption('customer')
+      await waitForGet('admin_users_list', { status: 'Active', agent: 'n2', customer: 'customer' })
+      await en.locator('#admin-user-min-balance').fill('100000')
+      await waitForGet('admin_users_list', { min_balance: '100000' })
+      await en.locator('#admin-user-max-balance').fill('200000')
+      await waitForGet('admin_users_list', { max_balance: '200000' })
+      for (const id of ['#admin-user-status-filter', '#admin-user-agent-filter', '#admin-user-customer-filter']) {
+        await en.locator(id).selectOption('all')
+      }
+      await en.locator('#admin-user-min-balance').fill('')
+      await en.locator('#admin-user-max-balance').fill('')
+      await list.getByText('alice', { exact: true }).waitFor()
+      // The balance clears are debounced; waiting for bob (hidden by the
+      // min-balance filter) proves the cleared query is the settled one
+      // before the q search below starts its own debounce.
+      await list.getByText('bob', { exact: true }).waitFor()
 
       await en.locator('#admin-user-search').fill('alice')
       await list.getByText('bob', { exact: true }).waitFor({ state: 'detached' })
