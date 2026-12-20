@@ -8925,18 +8925,26 @@ foreach (['admin_panel_migrate_single', 'admin_panel_migrate_bulk_run', 'admin_p
     check("3G sweep: {$phase3gKeyed} gate precedes the key", $phase3gSlice !== '' && strpos($phase3gSlice, 'mini_admin_panel_migrate_enabled($pdo)') !== false && strpos($phase3gSlice, 'mini_admin_panel_migrate_enabled($pdo)') < strpos($phase3gSlice, 'mini_idempotency_key($data)'));
 }
 foreach (['admin_panel_migrate_status', 'admin_panel_migrate_bulk_dry_run'] as $phase3gUnkeyed) {
-    check("3G sweep: {$phase3gUnkeyed} stays unkeyed", strpos(fnTopSlice($miniapp, $phase3gUnkeyed), 'mini_idempotency') === false);
+    $phase3gUnkeyedSlice = fnTopSlice($miniapp, $phase3gUnkeyed);
+    check("3G sweep: {$phase3gUnkeyed} stays unkeyed", $phase3gUnkeyedSlice !== '' && strpos($phase3gUnkeyedSlice, 'mini_idempotency') === false);
 }
 $phase3gRegion = between($miniapp, 'function mini_admin_panel_migrate_enabled', 'match ($action)');
 $phase3gFactory = fnTopSlice($miniapp, 'mini_admin_panel_migrate_migrator');
+$phase3gItemDto = fnTopSlice($miniapp, 'mini_admin_panel_migrate_item_dto');
 check('3G sweep: no legacy update() writer', $phase3gRegion !== '' && strpos($phase3gRegion, 'update("') === false && strpos($phase3gRegion, "update('") === false);
 check('3G sweep: no SELECT * or column discovery', $phase3gRegion !== '' && strpos($phase3gRegion, 'SELECT *') === false && strpos($phase3gRegion, 'information_schema') === false && strpos($phase3gRegion, "\$data['table']") === false && strpos($phase3gRegion, "\$data['column']") === false);
 check('3G sweep: no panel or admin credentials in the region', $phase3gRegion !== '' && strpos($phase3gRegion, 'url_panel') === false && strpos($phase3gRegion, 'password_panel') === false && strpos($phase3gRegion, 'secret_code') === false && strpos($phase3gRegion, 'username_panel') === false && strpos($phase3gRegion, 'bot_token') === false && strpos($phase3gRegion, 'webhook_secret') === false && strpos($phase3gRegion, 'admin.password') === false && strpos($phase3gRegion, 'oidc_client_secret') === false && strpos($phase3gRegion, '$APIKEY') === false);
-check('3G sweep: the migration token never reaches a DTO, audit or log', $phase3gRegion !== '' && preg_match('~logApiRequest\([^;]*\$token~', $phase3gRegion) === 0 && strpos(fnTopSlice($miniapp, 'mini_admin_panel_migrate_item_dto'), 'token') === false && strpos($phase3gRegion, "'configs'") === false);
+check('3G sweep: the migration token never reaches a DTO, audit or log', $phase3gRegion !== '' && preg_match('~logApiRequest\([^;]*\$token~', $phase3gRegion) === 0 && $phase3gItemDto !== '' && strpos($phase3gItemDto, 'token') === false && strpos($phase3gRegion, "'configs'") === false);
 check('3G sweep: no raw $_GET, no var_dump or print_r', $phase3gRegion !== '' && strpos($phase3gRegion, '$_GET') === false && strpos($phase3gRegion, 'var_dump') === false && strpos($phase3gRegion, 'print_r') === false);
 check('3G sweep: Telegram sends and error_log are confined to the migrator factory', $phase3gFactory !== '' && substr_count($phase3gFactory, 'sendmessage(') === 2 && substr_count($phase3gRegion, 'sendmessage(') === 2 && substr_count($phase3gRegion, 'telegram(') === 0 && substr_count($phase3gRegion, 'error_log(') === substr_count($phase3gFactory, 'error_log('));
 check('3G sweep: batch size and batch id literals stay in one place', substr_count($phase3gRegion, 'return 20;') === 1 && strpos($phase3gRegion, 'mini_admin_panel_migrate_batch_size()') !== false && substr_count($phase3gRegion, "preg_match('/^[a-f0-9]{32}$/', \$batchId)") === 2);
-check('3G sweep: the 2B settings allow-list stays migrate-free', $settingsSet !== '' && strpos($settingsSet, 'panel_migrate_status') === false && strpos($switchMap, 'panel_migrate_status') === false);
+check('3G sweep: the 2B settings allow-list stays migrate-free', $settingsSet !== '' && $switchMap !== '' && strpos($settingsSet, 'panel_migrate_status') === false && strpos($switchMap, 'panel_migrate_status') === false);
+foreach (['admin_panel_migrate_single', 'admin_panel_migrate_bulk_dry_run', 'admin_panel_migrate_bulk_run', 'admin_panel_migrate_bulk_retry'] as $phase3gGated) {
+    $phase3gGatedSlice = fnTopSlice($miniapp, $phase3gGated);
+    $phase3gGate = $phase3gGatedSlice === '' ? '' : between($phase3gGatedSlice, 'if (!mini_admin_panel_migrate_enabled($pdo))', 'return;');
+    check("3G sweep: {$phase3gGated} refuses a disabled gate with 403 migrate_disabled", $phase3gGate !== '' && strpos($phase3gGate, 'http_response_code(403)') !== false && strpos($phase3gGate, "'msg' => 'migrate_disabled'") !== false);
+}
+check('3G sweep: exactly four migrate POSTs enforce the enabled gate', $phase3gRegion !== '' && substr_count($phase3gRegion, 'if (!mini_admin_panel_migrate_enabled($pdo))') === 4 && substr_count($phase3gRegion, "'msg' => 'migrate_disabled'") === 4);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
