@@ -17585,6 +17585,64 @@ function mini_admin_gateway_credentials_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_gateway_credentials_read($pdo, $gateway)]);
 }
 
+/**
+ * Agent-bot credential inventory (spec §B.3; inventory §I.17). A list, not a
+ * field => column map, because the column names are the field names. Only
+ * mini_admin_agent_credential_write_fields() accepts a write in this slice.
+ */
+function mini_admin_agent_credential_fields(): array
+{
+    return ['bot_token', 'webhook_secret'];
+}
+
+/**
+ * Fields this slice accepts on write. bot_token is inventory-only: replacing
+ * it re-provisions the bot (getme, vpnbot config, invoice.bottype), owned by
+ * 2E4 agent-bot management.
+ */
+function mini_admin_agent_credential_write_fields(): array
+{
+    return ['webhook_secret'];
+}
+
+/**
+ * One agent bot's masked credential inventory: every field is
+ * {configured, hint}. Raw bot_token/webhook_secret values never leave this
+ * builder. botsaz has no '0' sentinel; '' is unset (as in mini_agent_overview).
+ */
+function mini_admin_agent_credentials_dto(array $row): array
+{
+    $fields = [];
+    foreach (mini_admin_agent_credential_fields() as $column) {
+        $value = (string) ($row[$column] ?? '');
+        $configured = trim($value) !== '';
+        $fields[$column] = [
+            'configured' => $configured,
+            'hint' => $configured ? mini_admin_secret_hint($value) : '',
+        ];
+    }
+    return [
+        'agent_id' => (string) ($row['id_user'] ?? ''),
+        'bot_username' => (string) ($row['username'] ?? ''),
+        'fields' => $fields,
+    ];
+}
+
+/**
+ * Every agent bot's write-only credentials as {configured, hint}. Columns come
+ * from the inventory map; the 500 cap is defensive (no pagination yet).
+ */
+function mini_admin_agent_credentials_read(PDO $pdo): array
+{
+    $stmt = $pdo->prepare('SELECT id_user, username, bot_token, webhook_secret FROM botsaz ORDER BY id ASC LIMIT 500');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_agent_credentials_dto($row);
+    }
+    return ['items' => $items];
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),

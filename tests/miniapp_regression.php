@@ -8056,7 +8056,7 @@ foreach ($phase3dHandlers as $phase3dAction => [$phase3dFn, $phase3dMethod]) {
     check("3D sweep: {$phase3dAction} 403 not_admin then 402 fresh blocked", $phase3dSlice !== '' && strpos($phase3dSlice, "'msg' => 'not_admin'") !== false && strpos($phase3dSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3dSlice, 'http_response_code(403)') !== false && strpos($phase3dSlice, 'http_response_code(402)') !== false && strpos($phase3dSlice, 'http_response_code(403)') < strpos($phase3dSlice, 'http_response_code(402)'));
     check("3D sweep: {$phase3dAction} never reads client-supplied user or chat id", $phase3dSlice !== '' && strpos($phase3dSlice, "\$data['user_id']") === false && strpos($phase3dSlice, "\$data['chat_id']") === false);
 }
-$phase3dRegion = between($miniapp, 'function mini_admin_gateway_credential_fields', 'match ($action)');
+$phase3dRegion = between($miniapp, 'function mini_admin_gateway_credential_fields', 'function mini_admin_agent_credential_fields');
 check('3D sweep: no legacy update() writer', $phase3dRegion !== '' && strpos($phase3dRegion, 'update("') === false && strpos($phase3dRegion, "update('") === false);
 check('3D sweep: no SELECT * or column discovery', $phase3dRegion !== '' && strpos($phase3dRegion, 'SELECT *') === false && strpos($phase3dRegion, 'information_schema') === false && strpos($phase3dRegion, "\$data['table']") === false && strpos($phase3dRegion, "\$data['column']") === false);
 check('3D sweep: variza gateway only, no other credential group', $phase3dRegion !== '' && strpos($phase3dRegion, 'marzban_panel') === false && strpos($phase3dRegion, 'botsaz') === false && strpos($phase3dRegion, 'apinowpayment') === false && strpos($phase3dRegion, 'marchent_tronseller') === false && strpos($phase3dRegion, 'merchant_zarinpal') === false && strpos($phase3dRegion, 'merchant_id_aqayepardakht') === false && strpos($phase3dRegion, 'apiiranpay4') === false && strpos($phase3dRegion, 'apiternado') === false && strpos($phase3dRegion, 'marchent_floypay') === false && strpos($phase3dRegion, 'walletaddress') === false && strpos($phase3dRegion, 'CartDirect') === false && strpos($phase3dRegion, 'oidc_client_secret') === false && strpos($phase3dRegion, 'admin.password') === false);
@@ -8081,6 +8081,42 @@ $browserSrc3d = src($root . '/tests/browser_mode_regression.php');
 $authedLine3d = between($browserSrc3d, '$authedActions = [', '];');
 check('3D browser authed: two gateway credential actions', strpos($authedLine3d, "'admin_gateway_credentials_get'") !== false && strpos($authedLine3d, "'admin_gateway_credentials_set'") !== false);
 check('3D browser count labels refreshed to 110 authed / 117 token-less', strpos($browserSrc3d, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc3d, 'all 110 authed actions') !== false && strpos($browserSrc3d, 'all 117 token-less -> 403') !== false && strpos($browserSrc3d, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3d) === 110);
+
+// --- Phase 3E Task 1: agent credential inventory, masked DTO and read helper ---
+$agentCredFields3e = fnSlice($miniapp, 'mini_admin_agent_credential_fields');
+$agentCredWriteFields3e = fnSlice($miniapp, 'mini_admin_agent_credential_write_fields');
+$agentCredDto3e = fnSlice($miniapp, 'mini_admin_agent_credentials_dto');
+$agentCredRead3e = fnSlice($miniapp, 'mini_admin_agent_credentials_read');
+$botSazSchema3e = src($root . '/db/tables/botsaz.php');
+check('3E credential inventory: both bot secrets listed, only webhook_secret writable',
+    $agentCredFields3e !== ''
+    && strpos($agentCredFields3e, "'bot_token'") !== false
+    && strpos($agentCredFields3e, "'webhook_secret'") !== false
+    && $agentCredWriteFields3e !== ''
+    && strpos($agentCredWriteFields3e, "'webhook_secret'") !== false
+    && strpos($agentCredWriteFields3e, "'bot_token'") === false);
+check('3E credential columns exist in the botsaz schema and webhook_secret is NOT NULL',
+    $botSazSchema3e !== ''
+    && strpos($botSazSchema3e, 'bot_token varchar(200)') !== false
+    && strpos($botSazSchema3e, "webhook_secret varchar(200) NOT NULL DEFAULT ''") !== false);
+check('3E credentials DTO: configured/hint only, reusing the 3C hint',
+    $agentCredDto3e !== ''
+    && strpos($agentCredDto3e, 'foreach (mini_admin_agent_credential_fields() as $column)') !== false
+    && substr_count($agentCredDto3e, "'configured' =>") === 1
+    && substr_count($agentCredDto3e, "'hint' =>") === 1
+    && strpos($agentCredDto3e, 'mini_admin_secret_hint($value)') !== false
+    && strpos($agentCredDto3e, "'value' =>") === false
+    && strpos($agentCredDto3e, "'bot_token' =>") === false
+    && strpos($agentCredDto3e, 'admin_ids') === false
+    && strpos($agentCredDto3e, 'SELECT') === false);
+check('3E credential read: explicit columns, bounded, prepared, no SELECT *',
+    $agentCredRead3e !== ''
+    && strpos($agentCredRead3e, 'SELECT id_user, username, bot_token, webhook_secret FROM botsaz ORDER BY id ASC LIMIT 500') !== false
+    && strpos($agentCredRead3e, '$pdo->prepare(') !== false
+    && strpos($agentCredRead3e, 'mini_admin_agent_credentials_dto($row)') !== false
+    && strpos($agentCredRead3e, 'SELECT *') === false
+    && strpos($agentCredRead3e, 'admin_ids') === false
+    && strpos($agentCredRead3e, 'setting') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
