@@ -61,7 +61,10 @@ if ($method == "GET") {
         'tracking' => isset($_GET['tracking']) && is_string($_GET['tracking']) ? $_GET['tracking'] : '',
         'article_id' => isset($_GET['article_id']) && is_numeric($_GET['article_id']) ? (int) $_GET['article_id'] : 0,
         'rule_id' => isset($_GET['rule_id']) && is_numeric($_GET['rule_id']) ? (int) $_GET['rule_id'] : 0,
-        'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : ''
+        'uuid' => isset($_GET['uuid']) && is_string($_GET['uuid']) ? $_GET['uuid'] : '',
+        'customer' => isset($_GET['customer']) && is_string($_GET['customer']) ? $_GET['customer'] : '',
+        'min_balance' => isset($_GET['min_balance']) && is_string($_GET['min_balance']) ? $_GET['min_balance'] : '',
+        'max_balance' => isset($_GET['max_balance']) && is_string($_GET['max_balance']) ? $_GET['max_balance'] : ''
     );
 } elseif ($method == "POST") {
     $data = json_decode(file_get_contents("php://input"), true);
@@ -4027,6 +4030,35 @@ function mini_admin_users_list(array $data, string $method): void
     $q = trim(mini_scalar_str($data, 'q'));
     $phone = trim(mini_scalar_str($data, 'phone'));
     $uuid = trim(mini_scalar_str($data, 'uuid'));
+    $status = trim(mini_scalar_str($data, 'status'));
+    $agent = trim(mini_scalar_str($data, 'agent'));
+    $customer = trim(mini_scalar_str($data, 'customer'));
+    if (
+        !in_array($status, ['', 'all', 'Active', 'block'], true)
+        || !in_array($agent, ['', 'all', 'f', 'n', 'n2'], true)
+        || !in_array($customer, ['', 'all', 'customer', 'notcustomer'], true)
+    ) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $minBalanceRaw = trim(mini_scalar_str($data, 'min_balance'));
+    $maxBalanceRaw = trim(mini_scalar_str($data, 'max_balance'));
+    if (
+        ($minBalanceRaw !== '' && preg_match('/^-?\d{1,18}$/', $minBalanceRaw) !== 1)
+        || ($maxBalanceRaw !== '' && preg_match('/^-?\d{1,18}$/', $maxBalanceRaw) !== 1)
+    ) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $minBalance = $minBalanceRaw === '' ? null : (int) $minBalanceRaw;
+    $maxBalance = $maxBalanceRaw === '' ? null : (int) $maxBalanceRaw;
+    if ($minBalance !== null && $maxBalance !== null && $minBalance > $maxBalance) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
 
     $clauses = [];
     $params = [];
@@ -4048,16 +4080,37 @@ function mini_admin_users_list(array $data, string $method): void
         $clauses[] = 'id IN (SELECT DISTINCT id_user FROM invoice WHERE uuid = :uuid)';
         $params[':uuid'] = $uuid;
     }
+    if ($status !== '' && $status !== 'all') {
+        $clauses[] = 'User_Status = :status';
+        $params[':status'] = $status;
+    }
+    if ($agent !== '' && $agent !== 'all') {
+        $clauses[] = 'agent = :agent';
+        $params[':agent'] = $agent;
+    }
+    if ($customer === 'customer') {
+        $clauses[] = 'EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)';
+    } elseif ($customer === 'notcustomer') {
+        $clauses[] = 'NOT EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)';
+    }
+    if ($minBalance !== null) {
+        $clauses[] = 'Balance >= :min_balance';
+        $params[':min_balance'] = (string) $minBalance;
+    }
+    if ($maxBalance !== null) {
+        $clauses[] = 'Balance <= :max_balance';
+        $params[':max_balance'] = (string) $maxBalance;
+    }
     $whereSql = $clauses === [] ? '' : ' WHERE ' . implode(' AND ', $clauses);
 
-    $stmt = $pdo->prepare("SELECT COUNT(*) FROM user{$whereSql}");
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM user u{$whereSql}");
     foreach ($params as $name => $value) {
         $stmt->bindValue($name, $value, PDO::PARAM_STR);
     }
     $stmt->execute();
     $total = (int) $stmt->fetchColumn();
 
-    $stmt = $pdo->prepare("SELECT id, username, Balance, agent, User_Status, number, register FROM user{$whereSql} ORDER BY register DESC, id ASC LIMIT :limit OFFSET :offset");
+    $stmt = $pdo->prepare("SELECT id, username, Balance, agent, User_Status, number, register FROM user u{$whereSql} ORDER BY register DESC, id ASC LIMIT :limit OFFSET :offset");
     foreach ($params as $name => $value) {
         $stmt->bindValue($name, $value, PDO::PARAM_STR);
     }

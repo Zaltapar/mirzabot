@@ -9144,5 +9144,41 @@ check(
 );
 check('P1 cron i18n: normal time view in fa and en', substr_count($i18nP1b, "'admin.cronNormalTimeView'") === 2);
 
+// --- P1 Task 3: admin user list filters (backend) ---
+$usersListP1c = between($miniapp, 'function mini_admin_users_list', 'function mini_admin_user_detail');
+$getParserP1c = between($miniapp, 'if ($method == "GET")', '} elseif ($method == "POST")');
+check(
+    'P1 users list: filter allow-lists and balance validation fail closed',
+    $usersListP1c !== ''
+    && strpos($usersListP1c, "['', 'all', 'Active', 'block']") !== false
+    && strpos($usersListP1c, "['', 'all', 'f', 'n', 'n2']") !== false
+    && strpos($usersListP1c, "['', 'all', 'customer', 'notcustomer']") !== false
+    && strpos($usersListP1c, 'minBalanceRaw') !== false
+    && strpos($usersListP1c, 'maxBalanceRaw') !== false
+    && strpos($usersListP1c, '$minBalance > $maxBalance') !== false
+    && strpos($usersListP1c, 'http_response_code(422)') !== false
+);
+check(
+    'P1 users list: bound SQL clauses for status, agent, invoice split and balance range',
+    $usersListP1c !== ''
+    && strpos($usersListP1c, 'User_Status = :status') !== false
+    && strpos($usersListP1c, 'agent = :agent') !== false
+    && strpos($usersListP1c, 'EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)') !== false
+    && strpos($usersListP1c, 'NOT EXISTS (SELECT 1 FROM invoice i WHERE i.id_user = u.id)') !== false
+    && strpos($usersListP1c, 'Balance >= :min_balance') !== false
+    && strpos($usersListP1c, 'Balance <= :max_balance') !== false
+    && strpos($usersListP1c, 'FROM user u{$whereSql}') !== false
+    && strpos($usersListP1c, 'SELECT *') === false
+);
+check(
+    'P1 GET parser: customer/min/max balance are sanitized strings, status and agent already exist',
+    $getParserP1c !== ''
+    && strpos($getParserP1c, "'customer' => isset(\$_GET['customer']) && is_string(\$_GET['customer']) ? \$_GET['customer'] : ''") !== false
+    && strpos($getParserP1c, "'min_balance' => isset(\$_GET['min_balance']) && is_string(\$_GET['min_balance']) ? \$_GET['min_balance'] : ''") !== false
+    && strpos($getParserP1c, "'max_balance' => isset(\$_GET['max_balance']) && is_string(\$_GET['max_balance']) ? \$_GET['max_balance'] : ''") !== false
+    && strpos($getParserP1c, "'status' =>") !== false
+    && strpos($getParserP1c, "'agent' =>") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
