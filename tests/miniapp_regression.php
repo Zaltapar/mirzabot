@@ -7792,5 +7792,51 @@ $missingKeys3c = [];
 foreach ($usedKeys3c as $usedKey3c) { if (substr_count($i18n3c, "'{$usedKey3c}'") !== 2) { $missingKeys3c[] = $usedKey3c; } }
 check('3C i18n: every admin.* key used by the credential editor exists in fa and en', $usedKeys3c !== [] && $missingKeys3c === []);
 
+// --- Phase 3C Task 5: smoke coverage (deferred to Task 6 by file ownership) ---
+$smoke3c = src($root . '/app-src/tests/smoke-admin.mjs');
+check('3C smoke: credential mocks, slow action and clear/422 flow',
+    $smoke3c !== ''
+    && strpos($smoke3c, "case 'admin_panel_credentials_get':") !== false
+    && strpos($smoke3c, "case 'admin_panel_credentials_set':") !== false
+    && strpos($smoke3c, 'panelCredentialFailOnce') !== false
+    && strpos($smoke3c, 'panelCredentialSets') !== false
+    && strpos($smoke3c, "'admin_panel_credentials_set',") !== false
+    && strpos($smoke3c, 'task-5-admin-panel-credentials') !== false);
+
+// --- Phase 3C Task 6: cross-cutting regression sweep ---
+$phase3cHandlers = [
+    'admin_panel_credentials_get' => ['mini_admin_panel_credentials_get', 'GET'],
+    'admin_panel_credentials_set' => ['mini_admin_panel_credentials_set', 'POST'],
+];
+$phase3cPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase3cDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase3cHandlers as $phase3cAction => [$phase3cFn, $phase3cMethod]) {
+    $phase3cSlice = fnSlice($miniapp, $phase3cFn);
+    check("3C sweep: {$phase3cAction} dispatched once", substr_count($phase3cDispatch, "'{$phase3cAction}' =>") === 1);
+    check("3C sweep: {$phase3cAction} not public", $phase3cPublic !== '' && strpos($phase3cPublic, $phase3cAction) === false);
+    check("3C sweep: {$phase3cAction} method-first {$phase3cMethod}", $phase3cSlice !== '' && strpos($phase3cSlice, "if (\$method !== '{$phase3cMethod}')") !== false && strpos($phase3cSlice, "if (\$method !== '{$phase3cMethod}')") < strpos($phase3cSlice, 'mini_admin_context()'));
+    check("3C sweep: {$phase3cAction} 403 not_admin then 402 fresh blocked", $phase3cSlice !== '' && strpos($phase3cSlice, "'msg' => 'not_admin'") !== false && strpos($phase3cSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3cSlice, 'http_response_code(403)') !== false && strpos($phase3cSlice, 'http_response_code(402)') !== false && strpos($phase3cSlice, 'http_response_code(403)') < strpos($phase3cSlice, 'http_response_code(402)'));
+    check("3C sweep: {$phase3cAction} never reads client-supplied user or chat id", $phase3cSlice !== '' && strpos($phase3cSlice, "\$data['user_id']") === false && strpos($phase3cSlice, "\$data['chat_id']") === false);
+}
+$phase3cRegion = between($miniapp, 'function mini_admin_panel_credential_fields', 'match ($action)');
+check('3C sweep: no legacy update() writer', $phase3cRegion !== '' && strpos($phase3cRegion, 'update("') === false && strpos($phase3cRegion, "update('") === false);
+check('3C sweep: no SELECT * or column discovery', $phase3cRegion !== '' && strpos($phase3cRegion, 'SELECT *') === false && strpos($phase3cRegion, 'information_schema') === false && strpos($phase3cRegion, "\$data['table']") === false && strpos($phase3cRegion, "\$data['column']") === false);
+check('3C sweep: panel credentials only, no other credential group', $phase3cRegion !== '' && strpos($phase3cRegion, 'webhook_secret') === false && strpos($phase3cRegion, 'oidc_client_secret') === false && strpos($phase3cRegion, 'bot_token') === false && strpos($phase3cRegion, 'walletaddress') === false && strpos($phase3cRegion, 'admin.password') === false && strpos($phase3cRegion, 'PaySetting') === false && strpos($phase3cRegion, 'botsaz') === false);
+check('3C sweep: no main bot config key', $phase3cRegion !== '' && strpos($phase3cRegion, 'config.php') === false && strpos($phase3cRegion, '$bot_token') === false && strpos($phase3cRegion, '$APIKEY') === false);
+check('3C sweep: no Telegram or panel-driver side channel', $phase3cRegion !== '' && strpos($phase3cRegion, 'DataUser(') === false && strpos($phase3cRegion, 'createUser(') === false && strpos($phase3cRegion, 'RemoveUser(') === false && strpos($phase3cRegion, 'sendmessage(') === false && strpos($phase3cRegion, 'telegram(') === false);
+check('3C sweep: no raw $_GET and no idempotency machinery', $phase3cRegion !== '' && strpos($phase3cRegion, '$_GET') === false && strpos($phase3cRegion, 'mini_idempotency') === false);
+check('3C sweep: no error_log of credential data', $phase3cRegion !== '' && strpos($phase3cRegion, 'error_log') === false && strpos($phase3cRegion, 'var_dump') === false && strpos($phase3cRegion, 'print_r') === false);
+check('3C sweep: one prepared per-field UPDATE and a NULL clear path', $phase3cRegion !== '' && substr_count($phase3cRegion, 'UPDATE marzban_panel SET {$column} = :value WHERE name_panel = :panel_name') === 1 && strpos($phase3cRegion, 'PDO::PARAM_NULL') !== false && strpos($phase3cRegion, 'PDO::PARAM_STR') !== false);
+check('3C sweep: clear precedes mask rejection in the loop', $phase3cRegion !== '' && strpos($phase3cRegion, "filter_var(\$data['clear_' . \$key] ?? false, FILTER_VALIDATE_BOOLEAN)") < strpos($phase3cRegion, "str_starts_with(trim(\$value), '••••')"));
+check('3C sweep: the audit slice never carries a value or hint', $phase3cRegion !== '' && preg_match('~logApiRequest\([^;]*\$(value|hint)~', $phase3cRegion) === 0 && strpos($phase3cRegion, "'actor_id' => \$actorId") !== false);
+check('3C sweep: the DTO carries configured and hint only', $panelCredDto3c !== '' && substr_count($panelCredDto3c, "'configured' =>") === 1 && substr_count($panelCredDto3c, "'hint' =>") === 1 && strpos($panelCredDto3c, "'value' =>") === false);
+$phase3cMissing = [];
+foreach (['url_panel', 'username_panel', 'password_panel', 'secret_code'] as $phase3cColumn) {
+    if (strpos($panelCredFields3c, "'{$phase3cColumn}' => '{$phase3cColumn}'") === false || strpos($panelCredGet3c, $phase3cColumn) === false) {
+        $phase3cMissing[] = $phase3cColumn;
+    }
+}
+check('3C sweep: every credential field is allow-listed and read-reported', $phase3cMissing === []);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
