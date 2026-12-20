@@ -7818,7 +7818,7 @@ foreach ($phase3cHandlers as $phase3cAction => [$phase3cFn, $phase3cMethod]) {
     check("3C sweep: {$phase3cAction} 403 not_admin then 402 fresh blocked", $phase3cSlice !== '' && strpos($phase3cSlice, "'msg' => 'not_admin'") !== false && strpos($phase3cSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3cSlice, 'http_response_code(403)') !== false && strpos($phase3cSlice, 'http_response_code(402)') !== false && strpos($phase3cSlice, 'http_response_code(403)') < strpos($phase3cSlice, 'http_response_code(402)'));
     check("3C sweep: {$phase3cAction} never reads client-supplied user or chat id", $phase3cSlice !== '' && strpos($phase3cSlice, "\$data['user_id']") === false && strpos($phase3cSlice, "\$data['chat_id']") === false);
 }
-$phase3cRegion = between($miniapp, 'function mini_admin_panel_credential_fields', 'match ($action)');
+$phase3cRegion = between($miniapp, 'function mini_admin_panel_credential_fields', 'function mini_admin_gateway_credential_fields');
 check('3C sweep: no legacy update() writer', $phase3cRegion !== '' && strpos($phase3cRegion, 'update("') === false && strpos($phase3cRegion, "update('") === false);
 check('3C sweep: no SELECT * or column discovery', $phase3cRegion !== '' && strpos($phase3cRegion, 'SELECT *') === false && strpos($phase3cRegion, 'information_schema') === false && strpos($phase3cRegion, "\$data['table']") === false && strpos($phase3cRegion, "\$data['column']") === false);
 check('3C sweep: panel credentials only, no other credential group', $phase3cRegion !== '' && strpos($phase3cRegion, 'webhook_secret') === false && strpos($phase3cRegion, 'oidc_client_secret') === false && strpos($phase3cRegion, 'bot_token') === false && strpos($phase3cRegion, 'walletaddress') === false && strpos($phase3cRegion, 'admin.password') === false && strpos($phase3cRegion, 'PaySetting') === false && strpos($phase3cRegion, 'botsaz') === false);
@@ -7843,6 +7843,48 @@ $browserSrc3c = src($root . '/tests/browser_mode_regression.php');
 $authedLine3c = between($browserSrc3c, '$authedActions = [', '];');
 check('3C browser authed: two panel credential actions', strpos($authedLine3c, "'admin_panel_credentials_get'") !== false && strpos($authedLine3c, "'admin_panel_credentials_set'") !== false);
 check('3C browser count labels refreshed to 108 authed / 115 token-less', strpos($browserSrc3c, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc3c, 'all 108 authed actions') !== false && strpos($browserSrc3c, 'all 115 token-less -> 403') !== false && strpos($browserSrc3c, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3c) === 108);
+
+// --- Phase 3D Task 1: gateway credential catalog, masked DTO and read helper ---
+$gwCredFields3d = fnSlice($miniapp, 'mini_admin_gateway_credential_fields');
+$gwCredDto3d = fnSlice($miniapp, 'mini_admin_gateway_credentials_dto');
+$gwCredRead3d = fnSlice($miniapp, 'mini_admin_gateway_credentials_read');
+$gwPaySchema3d = src($root . '/db/tables/PaySetting.php');
+check('3D credential catalog: exactly the variza token and webhook secret',
+    $gwCredFields3d !== ''
+    && strpos($gwCredFields3d, "'variza' => [") !== false
+    && strpos($gwCredFields3d, "'variza_api_token' => 'variza_api_token'") !== false
+    && strpos($gwCredFields3d, "'variza_webhook_secret' => 'variza_webhook_secret'") !== false
+    && substr_count($gwCredFields3d, "=> '") === 2
+    && strpos($gwCredFields3d, "'bot_token'") === false
+    && strpos($gwCredFields3d, "'password'") === false
+    && strpos($gwCredFields3d, "'merchant") === false
+    && strpos($gwCredFields3d, "'walletaddress'") === false
+    && strpos($gwCredFields3d, "'CartDirect'") === false);
+check('3D credential catalog: every NamePay is a seeded PaySetting key with a NOT NULL value',
+    $gwPaySchema3d !== ''
+    && strpos($gwPaySchema3d, "'variza_api_token' => '0'") !== false
+    && strpos($gwPaySchema3d, "'variza_webhook_secret' => '0'") !== false
+    && strpos($gwPaySchema3d, 'ValuePay TEXT') !== false
+    && strpos($gwPaySchema3d, 'NOT NULL') !== false);
+check('3D credentials DTO: configured/hint only, reuses the 3C hint, 0 sentinel unset',
+    $gwCredDto3d !== ''
+    && strpos($gwCredDto3d, 'foreach (mini_admin_gateway_credential_fields()[$gateway] as $field => $namePay)') !== false
+    && substr_count($gwCredDto3d, "'configured' =>") === 1
+    && substr_count($gwCredDto3d, "'hint' =>") === 1
+    && strpos($gwCredDto3d, 'mini_admin_secret_hint($value)') !== false
+    && strpos($gwCredDto3d, "\$trimmed !== '0'") !== false
+    && strpos($gwCredDto3d, "'value' =>") === false
+    && strpos($gwCredDto3d, 'ValuePay') === false
+    && strpos($gwCredDto3d, 'SELECT') === false);
+check('3D credential read: allow-listed PaySetting keys, placeholders from the map',
+    $gwCredRead3d !== ''
+    && strpos($gwCredRead3d, 'SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay IN ({$placeholders})') !== false
+    && strpos($gwCredRead3d, 'array_values(mini_admin_gateway_credential_fields()[$gateway])') !== false
+    && strpos($gwCredRead3d, "array_fill(0, count(\$names), '?')") !== false
+    && strpos($gwCredRead3d, '$stmt->execute($names)') !== false
+    && strpos($gwCredRead3d, 'mini_admin_gateway_credentials_dto($gateway, $values)') !== false
+    && strpos($gwCredRead3d, 'SELECT *') === false
+    && strpos($gwCredRead3d, 'information_schema') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
