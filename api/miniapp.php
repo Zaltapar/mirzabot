@@ -18118,6 +18118,77 @@ function admin_keyboard_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_keyboard_read($pdo, $lang) ?? []]);
 }
 
+/** Panel-migrate gate: read-only setting probe; any failure keeps the tool off. */
+function mini_admin_panel_migrate_enabled(PDO $pdo): bool
+{
+    try {
+        $stmt = $pdo->prepare('SELECT panel_migrate_status FROM setting LIMIT 1');
+        $stmt->execute();
+        return ((string) ($stmt->fetchColumn() ?? '0')) === '1';
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+function mini_admin_panel_migrate_batch_size(): int
+{
+    return 20;
+}
+
+function mini_admin_panel_migrate_panel_dto(array $row): array
+{
+    return [
+        'name' => (string) ($row['name_panel'] ?? ''),
+        'code' => (string) ($row['code_panel'] ?? ''),
+        'type' => (string) ($row['type'] ?? ''),
+        'status' => (string) ($row['status'] ?? ''),
+    ];
+}
+
+function mini_admin_panel_migrate_panels(PDO $pdo): array
+{
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, type, status FROM marzban_panel ORDER BY display_order, id');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_panel_migrate_panel_dto($row);
+    }
+    return $items;
+}
+
+function mini_admin_panel_migrate_status_dto(bool $enabled, array $panels): array
+{
+    return [
+        'enabled' => $enabled,
+        'batch_size' => mini_admin_panel_migrate_batch_size(),
+        'panels' => $panels,
+    ];
+}
+
+/** Read-only migrate status: gate state, batch size and the non-secret panel picker. */
+function admin_panel_migrate_status(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_migrate_status_dto(mini_admin_panel_migrate_enabled($pdo), mini_admin_panel_migrate_panels($pdo))]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -18294,6 +18365,7 @@ match ($action) {
     'admin_agent_credentials_set' => mini_admin_agent_credentials_set($data, $method),
     'admin_keyboard_get' => admin_keyboard_get($data, $method),
     'admin_keyboard_set' => admin_keyboard_set($data, $method),
+    'admin_panel_migrate_status' => admin_panel_migrate_status($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
