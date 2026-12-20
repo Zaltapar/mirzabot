@@ -17392,6 +17392,199 @@ function mini_admin_panel_credentials_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_credentials_dto($row)]);
 }
 
+/**
+ * Write-only gateway credential fields (spec §B.3; inventory §I.17). The
+ * outer key is the gateway id accepted by the actions; the inner key and the
+ * stored NamePay are identical by design, so this map is the only source
+ * of field names for the masked read and the set action.
+ */
+function mini_admin_gateway_credential_fields(): array
+{
+    return [
+        'variza' => [
+            'variza_api_token' => 'variza_api_token',
+            'variza_webhook_secret' => 'variza_webhook_secret',
+        ],
+    ];
+}
+
+/**
+ * Masked credential DTO for one gateway: every field is {configured, hint}.
+ * The seeded '0' sentinel means "not configured" - both runtime consumers
+ * treat '' and '0' alike - so a fresh install never claims a secret is set.
+ * Raw values never leave this builder.
+ */
+function mini_admin_gateway_credentials_dto(string $gateway, array $values): array
+{
+    $fields = [];
+    foreach (mini_admin_gateway_credential_fields()[$gateway] as $field => $namePay) {
+        $value = (string) ($values[$namePay] ?? '');
+        $trimmed = trim($value);
+        $configured = $trimmed !== '' && $trimmed !== '0';
+        $fields[$field] = [
+            'configured' => $configured,
+            'hint' => $configured ? mini_admin_secret_hint($value) : '',
+        ];
+    }
+    return ['gateway' => $gateway, 'fields' => $fields];
+}
+
+/**
+ * Read one gateway family's write-only credentials from PaySetting. Only the
+ * catalog's allow-listed NamePay rows are selected; the placeholders are
+ * built from that map, never from request input.
+ */
+function mini_admin_gateway_credentials_read(PDO $pdo, string $gateway): array
+{
+    $names = array_values(mini_admin_gateway_credential_fields()[$gateway]);
+    $placeholders = implode(', ', array_fill(0, count($names), '?'));
+    $stmt = $pdo->prepare("SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay IN ({$placeholders})");
+    $stmt->execute($names);
+    $values = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $values[(string) ($row['NamePay'] ?? '')] = (string) ($row['ValuePay'] ?? '');
+    }
+    return mini_admin_gateway_credentials_dto($gateway, $values);
+}
+
+/**
+ * Write one allow-listed PaySetting credential. The bot's own save is a plain
+ * UPDATE; on installations that predate this gateway the row can be missing
+ * (db/tables seeds only on create), so insert it defensively - the same
+ * pattern as panel/settings.php. The NamePay always comes from the catalog,
+ * never from request input.
+ */
+function mini_admin_gateway_credential_write(PDO $pdo, string $namePay, string $value): void
+{
+    $stmt = $pdo->prepare('UPDATE PaySetting SET ValuePay = :value WHERE NamePay = :namepay');
+    $stmt->bindValue(':value', $value, PDO::PARAM_STR);
+    $stmt->bindValue(':namepay', $namePay, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->rowCount() > 0) {
+        return;
+    }
+    $check = $pdo->prepare('SELECT COUNT(*) FROM PaySetting WHERE NamePay = :namepay');
+    $check->bindValue(':namepay', $namePay, PDO::PARAM_STR);
+    $check->execute();
+    if ((int) $check->fetchColumn() > 0) {
+        return;
+    }
+    $insert = $pdo->prepare('INSERT IGNORE INTO PaySetting (NamePay, ValuePay) VALUES (:namepay, :value)');
+    $insert->bindValue(':namepay', $namePay, PDO::PARAM_STR);
+    $insert->bindValue(':value', $value, PDO::PARAM_STR);
+    $insert->execute();
+}
+
+/** Read one gateway family's write-only credentials as {configured, hint}. */
+function mini_admin_gateway_credentials_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $gateway = trim(mini_scalar_str($data, 'gateway_name'));
+    if ($gateway === '' || strlen($gateway) > 50 || !isset(mini_admin_gateway_credential_fields()[$gateway])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_gateway_credentials_read($pdo, $gateway)]);
+}
+
+/**
+ * Write one gateway family's credentials (spec §B.3): per allow-listed field,
+ * clear_<field> wins and ignores the submitted value; empty/absent keeps; a
+ * mask-prefixed value is rejected. PaySetting.ValuePay is NOT NULL, so a
+ * clear stores '' (the runtime "unset" value), never SQL NULL.
+ */
+function mini_admin_gateway_credentials_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $gateway = trim(mini_scalar_str($data, 'gateway_name'));
+    if ($gateway === '' || strlen($gateway) > 50 || !isset(mini_admin_gateway_credential_fields()[$gateway])) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $writes = [];
+    $cleared = [];
+    foreach (mini_admin_gateway_credential_fields()[$gateway] as $field => $namePay) {
+        if (filter_var($data['clear_' . $field] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $writes[$namePay] = '';
+            $cleared[] = $field;
+            continue;
+        }
+        if (!array_key_exists($field, $data)) {
+            continue;
+        }
+        $raw = $data[$field];
+        if (!is_string($raw) && !is_int($raw) && !is_float($raw)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $value = trim((string) $raw);
+        if ($value === '') {
+            continue;
+        }
+        if (str_starts_with($value, '••••')) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if (strlen($value) > 4096) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $writes[$namePay] = $value;
+    }
+
+    foreach ($writes as $namePay => $value) {
+        mini_admin_gateway_credential_write($pdo, $namePay, $value);
+    }
+    if ($writes !== []) {
+        clearSelectCache('PaySetting');
+        logApiRequest($headers, ['gateway' => $gateway, 'fields' => array_keys($writes), 'cleared' => $cleared, 'actor_id' => $actorId], 'admin_gateway_credentials_set');
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_gateway_credentials_read($pdo, $gateway)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -17562,6 +17755,8 @@ match ($action) {
     'admin_cron_times_set' => mini_admin_cron_times_set($data, $method),
     'admin_panel_credentials_get' => mini_admin_panel_credentials_get($data, $method),
     'admin_panel_credentials_set' => mini_admin_panel_credentials_set($data, $method),
+    'admin_gateway_credentials_get' => mini_admin_gateway_credentials_get($data, $method),
+    'admin_gateway_credentials_set' => mini_admin_gateway_credentials_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

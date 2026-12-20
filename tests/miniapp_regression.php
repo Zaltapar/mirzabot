@@ -3228,7 +3228,7 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
 );
 check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
     substr_count($adminActions16, 'idempotency_key:') === 49
-    && substr_count($adminActions16, 'return response.obj') === 85
+    && substr_count($adminActions16, 'return response.obj') === 86
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3614,21 +3614,22 @@ $t20Phase2e1Admin = ['admin_panels_list', 'admin_panel_username_method_set'];
 $t20Phase3aAdmin = ['admin_export_create'];
 $t20Phase3bAdmin = ['admin_cron_status', 'admin_cron_fix', 'admin_cron_times_set'];
 $t20Phase3cAdmin = ['admin_panel_credentials_get', 'admin_panel_credentials_set'];
+$t20Phase3dAdmin = ['admin_gateway_credentials_get', 'admin_gateway_credentials_set'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
-$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2d5 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase2e1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
-$t20DispatchPhase3a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2c2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2c3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2d1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2d2 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2d3 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2d4 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2d4b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2d4c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2d5 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase2e1 = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
+$t20DispatchPhase3a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
 check('Task20 dispatch admin set equals frozen Phase 1 admin list exactly (28, +FinalFix admin_receipt_refund_held)',
     $t20Sorted($t20DispatchPhase1) === $t20Sorted($t20AdminActions));
 check('Task20 dispatch Phase 2A delta matches allow-list exactly',
@@ -3659,11 +3660,13 @@ check('Task20 dispatch Phase 2E1 delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase2e1) === $t20Sorted($t20Phase2e1Admin));
 check('Task20 dispatch Phase 3A delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase3a) === $t20Sorted($t20Phase3aAdmin));
-$t20DispatchPhase3b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3cAdmin));
+$t20DispatchPhase3b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin));
 check('Task20 dispatch Phase 3B delta matches allow-list exactly',
     $t20Sorted($t20DispatchPhase3b) === $t20Sorted($t20Phase3bAdmin));
-$t20DispatchPhase3c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin));
+$t20DispatchPhase3c = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3dAdmin));
 check('Task20 dispatch Phase 3C delta matches allow-list exactly', $t20Sorted($t20DispatchPhase3c) === $t20Sorted($t20Phase3cAdmin));
+$t20DispatchPhase3d = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin));
+check('Task20 dispatch Phase 3D delta matches allow-list exactly', $t20Sorted($t20DispatchPhase3d) === $t20Sorted($t20Phase3dAdmin));
 check('Task20 MINIAPP_PUBLIC_ACTIONS contains no Phase 1 action',
     $t20PublicSrc !== '' && strpos($t20PublicSrc, 'admin_') === false && strpos($t20PublicSrc, 'delete_service') === false);
 foreach ($t20AllPhase1Actions as $t20Action) {
@@ -3830,8 +3833,10 @@ $t20Phase3bFrontendReads = ['admin_cron_status'];
 $t20Phase3bFrontendMutations = ['admin_cron_fix', 'admin_cron_times_set'];
 $t20Phase3cFrontendReads = ['admin_panel_credentials_get'];
 $t20Phase3cFrontendMutations = ['admin_panel_credentials_set'];
-$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations, $t20Phase2d4bFrontendMutations, $t20Phase2d4cFrontendMutations, $t20Phase2d5FrontendMutations, $t20Phase2e1FrontendMutations, $t20Phase3aFrontendMutations, $t20Phase3bFrontendMutations, $t20Phase3cFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads, $t20Phase2e1FrontendReads, $t20Phase3bFrontendReads, $t20Phase3cFrontendReads));
+$t20Phase3dFrontendReads = ['admin_gateway_credentials_get'];
+$t20Phase3dFrontendMutations = ['admin_gateway_credentials_set'];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations, $t20Phase2d4bFrontendMutations, $t20Phase2d4cFrontendMutations, $t20Phase2d5FrontendMutations, $t20Phase2e1FrontendMutations, $t20Phase3aFrontendMutations, $t20Phase3bFrontendMutations, $t20Phase3cFrontendMutations, $t20Phase3dFrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads, $t20Phase2e1FrontendReads, $t20Phase3bFrontendReads, $t20Phase3cFrontendReads, $t20Phase3dFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3882,6 +3887,10 @@ check('Task20 frontend parity: admin-actions.ts Phase 3C literals match allow-li
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase3cAdmin))) === $t20Sorted($t20Phase3cFrontendMutations));
 check('Task20 frontend parity: queries.ts Phase 3C literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase3cAdmin))) === $t20Sorted($t20Phase3cFrontendReads));
+check('Task20 frontend parity: admin-actions.ts Phase 3D literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase3dAdmin))) === $t20Sorted($t20Phase3dFrontendMutations));
+check('Task20 frontend parity: queries.ts Phase 3D literals match allow-list exactly',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase3dAdmin))) === $t20Sorted($t20Phase3dFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 2D5 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2d5Admin))) === $t20Sorted($t20Phase2d5FrontendMutations));
 check('Task20 frontend parity: admin-actions.ts Phase 2D4c literals match allow-list exactly',
@@ -4970,7 +4979,7 @@ $authedLine = between($browserSrc2, '$authedActions = [', '];');
 foreach (['admin_products_list', 'admin_product_detail', 'admin_categories_list', 'admin_giftcodes_list', 'admin_giftcodes_detail', 'admin_discounts_list', 'admin_discounts_detail', 'admin_tickets_list', 'admin_ticket_detail'] as $phase2aReadAction) {
     check("2A browser authed: {$phase2aReadAction}", strpos($authedLine, "'{$phase2aReadAction}'") !== false);
 }
-check('2A browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2, 'all 108 authed actions') !== false && strpos($browserSrc2, 'all 115 actions') !== false);
+check('2A browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2, 'all 110 authed actions') !== false && strpos($browserSrc2, 'all 117 actions') !== false);
 
 // --- Phase 2B: settings & content ---
 $settingsGet = fnSlice($miniapp, 'mini_admin_settings_get');
@@ -5404,7 +5413,7 @@ $authedLine2b = between($browserSrc2b, '$authedActions = [', '];');
 foreach (['admin_settings_get', 'admin_bot_texts_get', 'admin_articles_list', 'admin_article_detail', 'admin_app_buttons_list', 'admin_channels_list'] as $phase2bReadAction) {
     check("2B browser authed: {$phase2bReadAction}", strpos($authedLine2b, "'{$phase2bReadAction}'") !== false);
 }
-check('2B browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2b, 'all 108 authed actions') !== false && strpos($browserSrc2b, 'all 115 actions') !== false);
+check('2B browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2b, 'all 110 authed actions') !== false && strpos($browserSrc2b, 'all 117 actions') !== false);
 
 // --- Auto-renew technical retry: manual clear paths + DTO allow-list pins ---
 $techRenewStatusPos = strpos($renewSrc, 'update("invoice", "Status", "active", "id_invoice", $invoice[\'id_invoice\']);');
@@ -5632,7 +5641,7 @@ $authedLine2c = between($browserSrc2c, '$authedActions = [', '];');
 foreach (['admin_accounts_list', 'admin_shop_settings_get', 'admin_deposit_settings_get'] as $phase2cReadAction) {
     check("2C browser authed: {$phase2cReadAction}", strpos($authedLine2c, "'{$phase2cReadAction}'") !== false);
 }
-check('2C browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2c, 'all 108 authed actions') !== false && strpos($browserSrc2c, 'all 115 actions') !== false);
+check('2C browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2c, 'all 110 authed actions') !== false && strpos($browserSrc2c, 'all 117 actions') !== false);
 
 // --- Phase 2C2: card settings and visibility ---
 $cardItem2c2 = fnSlice($miniapp, 'mini_admin_card_item');
@@ -5803,7 +5812,7 @@ check('2C2 sweep: user.cardpayment column exists with default 1', strpos($phase2
 $browserSrc2c2 = src($root . '/tests/browser_mode_regression.php');
 $authedLine2c2 = between($browserSrc2c2, '$authedActions = [', '];');
 check('2C2 browser authed: admin_card_settings_get', strpos($authedLine2c2, "'admin_card_settings_get'") !== false);
-check('2C2 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2c2, 'all 108 authed actions') !== false && strpos($browserSrc2c2, 'all 115 actions') !== false);
+check('2C2 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2c2, 'all 110 authed actions') !== false && strpos($browserSrc2c2, 'all 117 actions') !== false);
 
 // --- Phase 2C3 Task 1: global test-account limits ---
 $testLimitsDto2c3 = fnSlice($miniapp, 'mini_admin_test_limits_dto');
@@ -5997,7 +6006,7 @@ $authedLine2c3 = between($browserSrc2c3, '$authedActions = [', '];');
 foreach (['admin_test_limits_get', 'admin_change_location_limits_get', 'admin_rewards_settings_get'] as $phase2c3BrowserGet) {
     check("2C3 browser authed: {$phase2c3BrowserGet}", strpos($authedLine2c3, "'{$phase2c3BrowserGet}'") !== false);
 }
-check('2C3 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2c3, 'all 108 authed actions') !== false && strpos($browserSrc2c3, 'all 115 actions') !== false);
+check('2C3 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2c3, 'all 110 authed actions') !== false && strpos($browserSrc2c3, 'all 117 actions') !== false);
 
 // --- Phase 2D1 Task 1: smart-rule read surface ---
 $smartRuleSummary2d1 = fnSlice($miniapp, 'mini_admin_smart_rule_summary');
@@ -6065,7 +6074,7 @@ foreach (['adminSmartRuleCreate', 'adminSmartRuleToggle', 'adminSmartRuleRun', '
     check("2D1 admin-actions: {$mutation2d1} exported once", substr_count($actions2d1, "export async function {$mutation2d1}(") === 1);
 }
 check('2D1 admin-actions: smart allow-lists and guards, no raw uuid', $actions2d1 !== '' && strpos($actions2d1, 'SMART_SEGMENTS') !== false && strpos($actions2d1, 'SMART_BUTTONS') !== false && strpos($actions2d1, 'SMART_FREQUENCIES') !== false && strpos($actions2d1, 'crypto.randomUUID') === false);
-check('2D1 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d1, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d1, 'return response.obj') === 85);
+check('2D1 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d1, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d1, 'return response.obj') === 86);
 
 // --- Phase 2D1 Task 8: smart messaging settings UI ---
 $smartUi2d1 = src($root . '/app-src/src/components/admin/admin-smart-messaging.tsx');
@@ -6148,7 +6157,7 @@ $authedLine2d1 = between($browserSrc2d1, '$authedActions = [', '];');
 foreach (['admin_smart_rules_list', 'admin_smart_rule_detail', 'admin_departments_list'] as $phase2d1BrowserGet) {
     check("2D1 browser authed: {$phase2d1BrowserGet}", strpos($authedLine2d1, "'{$phase2d1BrowserGet}'") !== false);
 }
-check('2D1 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d1, 'all 108 authed actions') !== false && strpos($browserSrc2d1, 'all 115 actions') !== false);
+check('2D1 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d1, 'all 110 authed actions') !== false && strpos($browserSrc2d1, 'all 117 actions') !== false);
 
 // --- Phase 2D2 Task 1: broadcast meta + status ---
 $broadcastPaths2d2 = fnSlice($miniapp, 'mini_admin_broadcast_paths');
@@ -6203,7 +6212,7 @@ foreach (['adminBroadcastPreview', 'adminBroadcastSend', 'adminBroadcastCancel',
     check("2D2 admin-actions: {$mutation2d2} exported once", substr_count($actions2d2, "export async function {$mutation2d2}(") === 1);
 }
 check('2D2 admin-actions: broadcast allow-lists reuse smart guards, no raw uuid', $actions2d2 !== '' && strpos($actions2d2, 'BROADCAST_TYPES') !== false && strpos($actions2d2, 'BROADCAST_AUDIENCES') !== false && strpos($actions2d2, 'BROADCAST_AGENTS') !== false && strpos($actions2d2, 'requireSmartButton(') !== false && strpos($actions2d2, 'crypto.randomUUID') === false);
-check('2D2 admin-actions: one new keyed mutation resolves stored keys', substr_count($actions2d2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d2, 'return response.obj') === 85);
+check('2D2 admin-actions: one new keyed mutation resolves stored keys', substr_count($actions2d2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d2, 'return response.obj') === 86);
 
 // --- Phase 2D2 Task 7: broadcast composer UI ---
 $broadcastUi2d2 = src($root . '/app-src/src/components/admin/admin-broadcast.tsx');
@@ -6270,7 +6279,7 @@ $authedLine2d2 = between($browserSrc2d2, '$authedActions = [', '];');
 foreach (['admin_broadcast_meta', 'admin_broadcast_status'] as $phase2d2BrowserGet) {
     check("2D2 browser authed: {$phase2d2BrowserGet}", strpos($authedLine2d2, "'{$phase2d2BrowserGet}'") !== false);
 }
-check('2D2 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d2, 'all 108 authed actions') !== false && strpos($browserSrc2d2, 'all 115 actions') !== false);
+check('2D2 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d2, 'all 110 authed actions') !== false && strpos($browserSrc2d2, 'all 117 actions') !== false);
 
 // --- Phase 2D3 Task 1: user channel exemption ---
 $channelExempt2d3 = fnSlice($miniapp, 'mini_admin_user_channel_exempt');
@@ -6319,7 +6328,7 @@ foreach (['adminUserChannelExempt', 'adminUsersMassBalance', 'adminReceiptDelete
     check("2D3 admin-actions: {$mutation2d3} exported once", substr_count($actions2d3, "export async function {$mutation2d3}(") === 1);
 }
 check('2D3 admin-actions: mass-balance allow-list guards, receipt token passthrough, no raw uuid', $actions2d3 !== '' && strpos($actions2d3, 'MASS_BALANCE_AGENTS') !== false && strpos($actions2d3, 'MASS_BALANCE_CUSTOMER_TYPES') !== false && strpos($actions2d3, 'requireTokenId(receiptIdValue') !== false && strpos($actions2d3, 'crypto.randomUUID') === false);
-check('2D3 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d3, 'return response.obj') === 85);
+check('2D3 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d3, 'return response.obj') === 86);
 
 // --- Phase 2D3 Task 7: mass balance section ---
 $massBalanceUi2d3 = src($root . '/app-src/src/components/admin/admin-mass-balance.tsx');
@@ -6385,7 +6394,7 @@ $authedLine2d3 = between($browserSrc2d3, '$authedActions = [', '];');
 foreach (['admin_user_channel_exempt', 'admin_users_mass_balance_meta', 'admin_users_mass_balance', 'admin_receipt_delete'] as $phase2d3BrowserAction) {
     check("2D3 browser authed: {$phase2d3BrowserAction}", strpos($authedLine2d3, "'{$phase2d3BrowserAction}'") !== false);
 }
-check('2D3 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d3, 'all 108 authed actions') !== false && strpos($browserSrc2d3, 'all 115 actions') !== false);
+check('2D3 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d3, 'all 110 authed actions') !== false && strpos($browserSrc2d3, 'all 117 actions') !== false);
 
 // --- Phase 2D4 Task 1: import requests read surface ---
 $importRequests2d4 = fnSlice($miniapp, 'mini_admin_import_requests');
@@ -6411,7 +6420,7 @@ check('2D4 queries: import requests key and hook', strpos($queries2d4, "adminImp
 // --- Phase 2D4 Task 4: import decision mutation ---
 $actions2d4 = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4 admin-actions: decision allow-list, positive id, stored key, no raw uuid', $actions2d4 !== '' && substr_count($actions2d4, 'export async function adminImportDecide(') === 1 && strpos($actions2d4, 'IMPORT_DECISIONS') !== false && strpos($actions2d4, 'requirePositiveInt(importId') !== false && strpos($actions2d4, "'admin_import_decide'") !== false && strpos($actions2d4, 'crypto.randomUUID') === false);
-check('2D4 admin-actions: keyed mutation resolves stored keys', substr_count($actions2d4, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d4, 'return response.obj') === 85);
+check('2D4 admin-actions: keyed mutation resolves stored keys', substr_count($actions2d4, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d4, 'return response.obj') === 86);
 
 // --- Phase 2D4 Task 5: import approvals section ---
 $importsUi2d4 = src($root . '/app-src/src/components/admin/admin-imports.tsx');
@@ -6459,7 +6468,7 @@ $authedLine2d4 = between($browserSrc2d4, '$authedActions = [', '];');
 foreach (['admin_import_requests', 'admin_import_decide'] as $phase2d4BrowserAction) {
     check("2D4 browser authed: {$phase2d4BrowserAction}", strpos($authedLine2d4, "'{$phase2d4BrowserAction}'") !== false);
 }
-check('2D4 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d4, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc2d4, 'all 108 authed actions') !== false && strpos($browserSrc2d4, 'all 115 token-less -> 403') !== false && strpos($browserSrc2d4, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4) === 108);
+check('2D4 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d4, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc2d4, 'all 110 authed actions') !== false && strpos($browserSrc2d4, 'all 117 token-less -> 403') !== false && strpos($browserSrc2d4, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4) === 110);
 
 // --- Phase 2D4b Task 1: manual configs read surface ---
 $manualConfigsList2d4b = fnSlice($miniapp, 'mini_admin_manual_configs_list');
@@ -6500,7 +6509,7 @@ check('2D4b queries: manual configs key and hook', strpos($queries2d4b, "adminMa
 // --- Phase 2D4b Task 6: manual configs mutations ---
 $actions2d4b = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4b admin-actions: three keyed manual-config mutations with guards', $actions2d4b !== '' && substr_count($actions2d4b, 'export async function adminManualConfigAdd(') === 1 && substr_count($actions2d4b, 'export async function adminManualConfigDelete(') === 1 && substr_count($actions2d4b, 'export async function adminManualConfigUpdate(') === 1 && strpos($actions2d4b, 'requirePanelName(panelName)') !== false && strpos($actions2d4b, 'requireProductCode(productCode)') !== false && strpos($actions2d4b, 'requireConfigsText(configs)') !== false && strpos($actions2d4b, 'requirePositiveInt(configId') !== false && strpos($actions2d4b, 'requireConfigContent(content)') !== false && strpos($actions2d4b, 'crypto.randomUUID') === false);
-check('2D4b admin-actions: keyed mutations resolve stored keys', substr_count($actions2d4b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d4b, 'return response.obj') === 85);
+check('2D4b admin-actions: keyed mutations resolve stored keys', substr_count($actions2d4b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d4b, 'return response.obj') === 86);
 
 // --- Phase 2D4b Task 7: manual configs catalog section ---
 $manualUi2d4b = src($root . '/app-src/src/components/admin/admin-manual-configs.tsx');
@@ -6567,7 +6576,7 @@ $authedLine2d4b = between($browserSrc2d4b, '$authedActions = [', '];');
 foreach (['admin_manual_configs_list', 'admin_manual_config_add', 'admin_manual_config_delete', 'admin_manual_config_update'] as $phase2d4bBrowserAction) {
     check("2D4b browser authed: {$phase2d4bBrowserAction}", strpos($authedLine2d4b, "'{$phase2d4bBrowserAction}'") !== false);
 }
-check('2D4b browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d4b, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc2d4b, 'all 108 authed actions') !== false && strpos($browserSrc2d4b, 'all 115 token-less -> 403') !== false && strpos($browserSrc2d4b, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4b) === 108);
+check('2D4b browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d4b, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc2d4b, 'all 110 authed actions') !== false && strpos($browserSrc2d4b, 'all 117 token-less -> 403') !== false && strpos($browserSrc2d4b, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4b) === 110);
 
 // --- Phase 2D4c Task 1: manual order meta read ---
 $manualOrderMeta2d4c = fnSlice($miniapp, 'mini_admin_manual_order_meta');
@@ -6598,7 +6607,7 @@ check('2D4c queries: manual order meta key and hook', strpos($queries2d4c, "admi
 // --- Phase 2D4c Task 4: manual order create mutation ---
 $actions2d4c = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4c admin-actions: one keyed manual-order create with guards', $actions2d4c !== '' && substr_count($actions2d4c, 'export async function adminManualOrderCreate(') === 1 && strpos($actions2d4c, 'requireTargetUserId(payload.target_user_id)') !== false && strpos($actions2d4c, 'requirePositiveInt(payload.product_id') !== false && strpos($actions2d4c, 'requireServiceUsername(payload.username)') !== false && strpos($actions2d4c, 'requireOrderMode(payload.mode)') !== false && strpos($actions2d4c, 'requireNonNegativeInt(payload.expected_price') !== false && strpos($actions2d4c, 'crypto.randomUUID') === false);
-check('2D4c admin-actions: counts and stored key', substr_count($actions2d4c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d4c, 'return response.obj') === 85);
+check('2D4c admin-actions: counts and stored key', substr_count($actions2d4c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 49 && substr_count($actions2d4c, 'return response.obj') === 86);
 
 // --- Phase 2D4c Task 5: manual order orders-tab section ---
 $manualOrderUi2d4c = src($root . '/app-src/src/components/admin/admin-manual-order.tsx');
@@ -6647,7 +6656,7 @@ $authedLine2d4c = between($browserSrc2d4c, '$authedActions = [', '];');
 foreach (['admin_manual_order_meta', 'admin_manual_order_create'] as $phase2d4cBrowserAction) {
     check("2D4c browser authed: {$phase2d4cBrowserAction}", strpos($authedLine2d4c, "'{$phase2d4cBrowserAction}'") !== false);
 }
-check('2D4c browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d4c, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc2d4c, 'all 108 authed actions') !== false && strpos($browserSrc2d4c, 'all 115 token-less -> 403') !== false && strpos($browserSrc2d4c, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4c) === 108);
+check('2D4c browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d4c, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc2d4c, 'all 110 authed actions') !== false && strpos($browserSrc2d4c, 'all 117 token-less -> 403') !== false && strpos($browserSrc2d4c, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d4c) === 110);
 
 // --- Phase 2D5 Task 1: account transfer preview read ---
 $transferPreview2d5 = fnSlice($miniapp, 'mini_admin_user_transfer_preview');
@@ -6920,7 +6929,7 @@ $authedLine2d5 = between($browserSrc2d5, '$authedActions = [', '];');
 foreach (['admin_user_transfer_preview', 'admin_user_transfer'] as $phase2d5BrowserAction) {
     check("2D5 browser authed: {$phase2d5BrowserAction}", strpos($authedLine2d5, "'{$phase2d5BrowserAction}'") !== false);
 }
-check('2D5 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d5, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc2d5, 'all 108 authed actions') !== false && strpos($browserSrc2d5, 'all 115 token-less -> 403') !== false && strpos($browserSrc2d5, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d5) === 108);
+check('2D5 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2d5, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc2d5, 'all 110 authed actions') !== false && strpos($browserSrc2d5, 'all 117 token-less -> 403') !== false && strpos($browserSrc2d5, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2d5) === 110);
 
 // --- Phase 2E1 Task 1: panels list read ---
 $panelsList2e1 = fnSlice($miniapp, 'mini_admin_panels_list');
@@ -7127,7 +7136,7 @@ $authedLine2e1 = between($browserSrc2e1, '$authedActions = [', '];');
 foreach (['admin_panels_list', 'admin_panel_username_method_set'] as $phase2e1BrowserAction) {
     check("2E1 browser authed: {$phase2e1BrowserAction}", strpos($authedLine2e1, "'{$phase2e1BrowserAction}'") !== false);
 }
-check('2E1 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2e1, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc2e1, 'all 108 authed actions') !== false && strpos($browserSrc2e1, 'all 115 token-less -> 403') !== false && strpos($browserSrc2e1, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2e1) === 108);
+check('2E1 browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc2e1, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc2e1, 'all 110 authed actions') !== false && strpos($browserSrc2e1, 'all 117 token-less -> 403') !== false && strpos($browserSrc2e1, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine2e1) === 110);
 
 // --- Phase 3A Task 1: export catalog, formatters and summary ---
 $exportKinds3a = fnSlice($miniapp, 'mini_admin_export_kinds');
@@ -7338,7 +7347,7 @@ check('3A sweep: kind list matches between backend and frontend',
 $browserSrc3a = src($root . '/tests/browser_mode_regression.php');
 $authedLine3a = between($browserSrc3a, '$authedActions = [', '];');
 check('3A browser authed: admin_export_create', strpos($authedLine3a, "'admin_export_create'") !== false);
-check('3A browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc3a, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc3a, 'all 108 authed actions') !== false && strpos($browserSrc3a, 'all 115 token-less -> 403') !== false && strpos($browserSrc3a, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3a) === 108);
+check('3A browser count labels refreshed to 103 authed / 110 token-less', strpos($browserSrc3a, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc3a, 'all 110 authed actions') !== false && strpos($browserSrc3a, 'all 117 token-less -> 403') !== false && strpos($browserSrc3a, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3a) === 110);
 
 // --- Phase 3B Task 1: cron time catalog and status DTO ---
 $cronTimesFields3b = fnSlice($miniapp, 'mini_admin_cron_times_fields');
@@ -7591,7 +7600,7 @@ check('3B sweep: every time field is allow-listed and status-reported', $phase3b
 $browserSrc3b = src($root . '/tests/browser_mode_regression.php');
 $authedLine3b = between($browserSrc3b, '$authedActions = [', '];');
 check('3B browser authed: three cron actions', strpos($authedLine3b, "'admin_cron_status'") !== false && strpos($authedLine3b, "'admin_cron_fix'") !== false && strpos($authedLine3b, "'admin_cron_times_set'") !== false);
-check('3B browser count labels refreshed to 106 authed / 113 token-less', strpos($browserSrc3b, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc3b, 'all 108 authed actions') !== false && strpos($browserSrc3b, 'all 115 token-less -> 403') !== false && strpos($browserSrc3b, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3b) === 108);
+check('3B browser count labels refreshed to 106 authed / 113 token-less', strpos($browserSrc3b, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc3b, 'all 110 authed actions') !== false && strpos($browserSrc3b, 'all 117 token-less -> 403') !== false && strpos($browserSrc3b, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3b) === 110);
 
 // --- Phase 3C Task 1: credential catalog, hints and masked DTO ---
 $panelCredFields3c = fnSlice($miniapp, 'mini_admin_panel_credential_fields');
@@ -7818,7 +7827,7 @@ foreach ($phase3cHandlers as $phase3cAction => [$phase3cFn, $phase3cMethod]) {
     check("3C sweep: {$phase3cAction} 403 not_admin then 402 fresh blocked", $phase3cSlice !== '' && strpos($phase3cSlice, "'msg' => 'not_admin'") !== false && strpos($phase3cSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3cSlice, 'http_response_code(403)') !== false && strpos($phase3cSlice, 'http_response_code(402)') !== false && strpos($phase3cSlice, 'http_response_code(403)') < strpos($phase3cSlice, 'http_response_code(402)'));
     check("3C sweep: {$phase3cAction} never reads client-supplied user or chat id", $phase3cSlice !== '' && strpos($phase3cSlice, "\$data['user_id']") === false && strpos($phase3cSlice, "\$data['chat_id']") === false);
 }
-$phase3cRegion = between($miniapp, 'function mini_admin_panel_credential_fields', 'match ($action)');
+$phase3cRegion = between($miniapp, 'function mini_admin_panel_credential_fields', 'function mini_admin_gateway_credential_fields');
 check('3C sweep: no legacy update() writer', $phase3cRegion !== '' && strpos($phase3cRegion, 'update("') === false && strpos($phase3cRegion, "update('") === false);
 check('3C sweep: no SELECT * or column discovery', $phase3cRegion !== '' && strpos($phase3cRegion, 'SELECT *') === false && strpos($phase3cRegion, 'information_schema') === false && strpos($phase3cRegion, "\$data['table']") === false && strpos($phase3cRegion, "\$data['column']") === false);
 check('3C sweep: panel credentials only, no other credential group', $phase3cRegion !== '' && strpos($phase3cRegion, 'webhook_secret') === false && strpos($phase3cRegion, 'oidc_client_secret') === false && strpos($phase3cRegion, 'bot_token') === false && strpos($phase3cRegion, 'walletaddress') === false && strpos($phase3cRegion, 'admin.password') === false && strpos($phase3cRegion, 'PaySetting') === false && strpos($phase3cRegion, 'botsaz') === false);
@@ -7842,7 +7851,236 @@ check('3C sweep: every credential field is allow-listed and read-reported', $pha
 $browserSrc3c = src($root . '/tests/browser_mode_regression.php');
 $authedLine3c = between($browserSrc3c, '$authedActions = [', '];');
 check('3C browser authed: two panel credential actions', strpos($authedLine3c, "'admin_panel_credentials_get'") !== false && strpos($authedLine3c, "'admin_panel_credentials_set'") !== false);
-check('3C browser count labels refreshed to 108 authed / 115 token-less', strpos($browserSrc3c, '7 public -> 200, 108 authed -> 403') !== false && strpos($browserSrc3c, 'all 108 authed actions') !== false && strpos($browserSrc3c, 'all 115 token-less -> 403') !== false && strpos($browserSrc3c, 'all 115 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3c) === 108);
+check('3C browser count labels refreshed to 108 authed / 115 token-less', strpos($browserSrc3c, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc3c, 'all 110 authed actions') !== false && strpos($browserSrc3c, 'all 117 token-less -> 403') !== false && strpos($browserSrc3c, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3c) === 110);
+
+// --- Phase 3D Task 1: gateway credential catalog, masked DTO and read helper ---
+$gwCredFields3d = fnSlice($miniapp, 'mini_admin_gateway_credential_fields');
+$gwCredDto3d = fnSlice($miniapp, 'mini_admin_gateway_credentials_dto');
+$gwCredRead3d = fnSlice($miniapp, 'mini_admin_gateway_credentials_read');
+$gwPaySchema3d = src($root . '/db/tables/PaySetting.php');
+check('3D credential catalog: exactly the variza token and webhook secret',
+    $gwCredFields3d !== ''
+    && strpos($gwCredFields3d, "'variza' => [") !== false
+    && strpos($gwCredFields3d, "'variza_api_token' => 'variza_api_token'") !== false
+    && strpos($gwCredFields3d, "'variza_webhook_secret' => 'variza_webhook_secret'") !== false
+    && substr_count($gwCredFields3d, "=> '") === 2
+    && strpos($gwCredFields3d, "'bot_token'") === false
+    && strpos($gwCredFields3d, "'password'") === false
+    && strpos($gwCredFields3d, "'merchant") === false
+    && strpos($gwCredFields3d, "'walletaddress'") === false
+    && strpos($gwCredFields3d, "'CartDirect'") === false);
+check('3D credential catalog: every NamePay is a seeded PaySetting key with a NOT NULL value',
+    $gwPaySchema3d !== ''
+    && strpos($gwPaySchema3d, "'variza_api_token' => '0'") !== false
+    && strpos($gwPaySchema3d, "'variza_webhook_secret' => '0'") !== false
+    && strpos($gwPaySchema3d, 'ValuePay TEXT') !== false
+    && strpos($gwPaySchema3d, 'NOT NULL') !== false);
+check('3D credentials DTO: configured/hint only, reuses the 3C hint, 0 sentinel unset',
+    $gwCredDto3d !== ''
+    && strpos($gwCredDto3d, 'foreach (mini_admin_gateway_credential_fields()[$gateway] as $field => $namePay)') !== false
+    && substr_count($gwCredDto3d, "'configured' =>") === 1
+    && substr_count($gwCredDto3d, "'hint' =>") === 1
+    && strpos($gwCredDto3d, 'mini_admin_secret_hint($value)') !== false
+    && strpos($gwCredDto3d, "\$trimmed !== '0'") !== false
+    && strpos($gwCredDto3d, "'value' =>") === false
+    && strpos($gwCredDto3d, 'ValuePay') === false
+    && strpos($gwCredDto3d, 'SELECT') === false);
+check('3D credential read: allow-listed PaySetting keys, placeholders from the map',
+    $gwCredRead3d !== ''
+    && strpos($gwCredRead3d, 'SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay IN ({$placeholders})') !== false
+    && strpos($gwCredRead3d, 'array_values(mini_admin_gateway_credential_fields()[$gateway])') !== false
+    && strpos($gwCredRead3d, "array_fill(0, count(\$names), '?')") !== false
+    && strpos($gwCredRead3d, '$stmt->execute($names)') !== false
+    && strpos($gwCredRead3d, 'mini_admin_gateway_credentials_dto($gateway, $values)') !== false
+    && strpos($gwCredRead3d, 'SELECT *') === false
+    && strpos($gwCredRead3d, 'information_schema') === false);
+
+// --- Phase 3D Task 2: gateway credential get/set handlers ---
+$gwGet3d = fnSlice($miniapp, 'mini_admin_gateway_credentials_get');
+$gwSet3d = fnSlice($miniapp, 'mini_admin_gateway_credentials_set');
+$gwWrite3d = fnSlice($miniapp, 'mini_admin_gateway_credential_write');
+checkAdminGate($miniapp, 'mini_admin_gateway_credentials_get', 'GET');
+checkAdminGate($miniapp, 'mini_admin_gateway_credentials_set', 'POST');
+$gwDispatch3d = between($miniapp, 'match ($action) {', '};');
+check('3D dispatch: two actions registered once and never public',
+    substr_count($gwDispatch3d, "'admin_gateway_credentials_get' => mini_admin_gateway_credentials_get(\$data, \$method)") === 1
+    && substr_count($gwDispatch3d, "'admin_gateway_credentials_set' => mini_admin_gateway_credentials_set(\$data, \$method)") === 1
+    && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_gateway_credentials') === false);
+check('3D get: catalog gateway only, masked read, no SELECT *',
+    $gwGet3d !== ''
+    && strpos($gwGet3d, "\$gateway = trim(mini_scalar_str(\$data, 'gateway_name'))") !== false
+    && strpos($gwGet3d, 'strlen($gateway) > 50') !== false
+    && strpos($gwGet3d, '!isset(mini_admin_gateway_credential_fields()[$gateway])') !== false
+    && strpos($gwGet3d, 'mini_admin_gateway_credentials_read($pdo, $gateway)') !== false
+    && strpos($gwGet3d, 'SELECT *') === false
+    && strpos($gwGet3d, "\$data['user_id']") === false
+    && strpos($gwGet3d, "\$data['chat_id']") === false);
+check('3D set: unknown gateway is 422 before any write',
+    $gwSet3d !== ''
+    && strpos($gwSet3d, '!isset(mini_admin_gateway_credential_fields()[$gateway])') !== false
+    && strpos($gwSet3d, '!isset(mini_admin_gateway_credential_fields()[$gateway])') < strpos($gwSet3d, 'foreach ($writes as $namePay => $value)')
+    && strpos($gwSet3d, 'http_response_code(422)') !== false);
+check('3D set: clear wins and skips mask/value validation',
+    $gwSet3d !== ''
+    && strpos($gwSet3d, "filter_var(\$data['clear_' . \$field] ?? false, FILTER_VALIDATE_BOOLEAN)") !== false
+    && strpos($gwSet3d, "\$writes[\$namePay] = '';") !== false
+    && strpos($gwSet3d, "\$writes[\$namePay] = '';") < strpos($gwSet3d, "str_starts_with(\$value, '••••')")
+    && strpos($gwSet3d, 'PDO::PARAM_NULL') === false);
+check('3D set: absent/empty keep, mask is 422, value trimmed and capped at 4096',
+    $gwSet3d !== ''
+    && strpos($gwSet3d, 'if (!array_key_exists($field, $data)) {') !== false
+    && strpos($gwSet3d, '$value = trim((string) $raw);') !== false
+    && strpos($gwSet3d, "if (\$value === '') {") !== false
+    && strpos($gwSet3d, "str_starts_with(\$value, '••••')") < strpos($gwSet3d, 'strlen($value) > 4096'));
+check('3D write: allow-listed UPDATE then defensive INSERT IGNORE, never update()',
+    $gwWrite3d !== ''
+    && strpos($gwWrite3d, 'UPDATE PaySetting SET ValuePay = :value WHERE NamePay = :namepay') !== false
+    && strpos($gwWrite3d, 'SELECT COUNT(*) FROM PaySetting WHERE NamePay = :namepay') !== false
+    && strpos($gwWrite3d, 'INSERT IGNORE INTO PaySetting (NamePay, ValuePay) VALUES (:namepay, :value)') !== false
+    && strpos($gwWrite3d, 'update("') === false
+    && strpos($gwWrite3d, 'information_schema') === false);
+check('3D set: cache cleared and non-secret audit only',
+    $gwSet3d !== ''
+    && strpos($gwSet3d, "clearSelectCache('PaySetting')") !== false
+    && strpos($gwSet3d, "'gateway' => \$gateway") !== false
+    && strpos($gwSet3d, "'fields' => array_keys(\$writes)") !== false
+    && strpos($gwSet3d, "'cleared' => \$cleared") !== false
+    && strpos($gwSet3d, "'actor_id' => \$actorId") !== false
+    && strpos($gwSet3d, "'admin_gateway_credentials_set'") !== false
+    && preg_match('~logApiRequest\([^;]*\$(value|hint)~', $gwSet3d) === 0
+    && strpos($gwSet3d, 'mini_admin_gateway_credentials_read($pdo, $gateway)') !== false);
+check('3D set: no response line echoes a submitted value',
+    $gwSet3d !== '' && preg_match('~echo[^;]*\$(value|writes|cleared)~', $gwSet3d) === 0);
+check('3D handlers: no idempotency machinery and no credential read in the write handler',
+    $gwGet3d . $gwSet3d !== ''
+    && strpos($gwGet3d . $gwSet3d, 'mini_idempotency') === false
+    && strpos($gwSet3d, 'SELECT NamePay, ValuePay') === false);
+
+// --- Phase 3D Task 3: gateway credential types, read hook and set mutation ---
+$types3d = src($root . '/app-src/src/lib/types.ts');
+$queries3d = src($root . '/app-src/src/lib/queries.ts');
+$actions3d = src($root . '/app-src/src/lib/admin-actions.ts');
+check('3D types: masked gateway DTO reuses AdminCredentialField',
+    strpos($types3d, 'export interface AdminGatewayCredentials {') !== false
+    && strpos($types3d, 'gateway: string') !== false
+    && strpos($types3d, 'fields: Record<string, AdminCredentialField>') !== false);
+check('3D queries: one gateway credential read hook',
+    strpos($queries3d, "adminGatewayCredentials: (gateway: string) => ['admin', 'gateway-credentials', gateway] as const") !== false
+    && strpos($queries3d, 'export function useAdminGatewayCredentials(gateway: string)') !== false
+    && strpos($queries3d, "'admin_gateway_credentials_get',") !== false
+    && strpos($queries3d, '{ gateway_name: gateway }') !== false
+    && strpos($queries3d, 'queryKey: queryKeys.adminGatewayCredentials(gateway)') !== false
+    && strpos($queries3d, "enabled: gateway !== '',") !== false);
+check('3D admin-actions: unkeyed gateway set with a shared catalog and bound',
+    strpos($actions3d, 'export const GATEWAY_CREDENTIAL_FIELDS = {') !== false
+    && strpos($actions3d, "variza: ['variza_api_token', 'variza_webhook_secret']") !== false
+    && strpos($actions3d, 'export const GATEWAY_CREDENTIAL_MAX = 4096') !== false
+    && strpos($actions3d, 'export async function adminGatewayCredentialsSet(') !== false
+    && strpos($actions3d, "'admin_gateway_credentials_set',") !== false
+    && strpos(between($actions3d, 'adminGatewayCredentialsSet', 'return response.obj'), 'idempotency_key') === false);
+$gwPayload3d = between($actions3d, 'adminGatewayCredentialsSet', "{ method: 'POST' }");
+check('3D admin-actions: clear wins, mask rejected, untouched fields omitted',
+    $gwPayload3d !== ''
+    && strpos($gwPayload3d, 'if (clears[field]) {') !== false
+    && strpos($gwPayload3d, 'payload[`clear_${field}`] = true') !== false
+    && strpos($gwPayload3d, 'continue') !== false
+    && strpos($gwPayload3d, "startsWith('••••')") !== false
+    && strpos($gwPayload3d, 'value.trim() ===') !== false
+    && strpos($gwPayload3d, 'value.length > GATEWAY_CREDENTIAL_MAX') !== false
+    && strpos($gwPayload3d, 'Object.keys(payload).length === 1') !== false
+    && strpos($gwPayload3d, 'crypto.randomUUID') === false);
+
+// --- Phase 3D Task 4: Gateways tab credential editor ---
+$gwUi3d = src($root . '/app-src/src/components/admin/admin-gateway-credentials.tsx');
+$adminScreen3d = src($root . '/app-src/src/screens/admin.tsx');
+$i18n3d = src($root . '/app-src/src/lib/i18n.tsx');
+check('3D gateways tab mounts the credential editor',
+    $adminScreen3d !== ''
+    && strpos($adminScreen3d, "import { AdminGatewayCredentials } from '../components/admin/admin-gateway-credentials'") !== false
+    && strpos($adminScreen3d, "id: 'gateways'") !== false
+    && strpos($adminScreen3d, "'admin.tabGateways'") !== false
+    && strpos($adminScreen3d, '<AdminGatewayCredentials />') !== false);
+check('3D gateway UI: per-field testids and controls',
+    $gwUi3d !== ''
+    && strpos($gwUi3d, 'data-testid="admin-gateway-credentials"') !== false
+    && strpos($gwUi3d, 'data-testid={`admin-gateway-credential-hint-${field}`}') !== false
+    && strpos($gwUi3d, 'data-testid={`admin-gateway-credential-input-${field}`}') !== false
+    && strpos($gwUi3d, 'data-testid={`admin-gateway-credential-clear-${field}`}') !== false
+    && strpos($gwUi3d, 'data-testid="admin-gateway-credentials-save"') !== false
+    && strpos($gwUi3d, 'data-testid="admin-gateway-credentials-error"') !== false);
+check('3D gateway UI: inputs start empty, clear disables, save refreshes the masked DTO',
+    $gwUi3d !== ''
+    && strpos($gwUi3d, 'defaultValue') === false
+    && strpos($gwUi3d, 'placeholder={hint}') === false
+    && strpos($gwUi3d, 'credentials.data?.fields[field]?.configured') !== false
+    && strpos($gwUi3d, "value={values[field] ?? ''}") !== false
+    && strpos($gwUi3d, 'disabled={clears[field]}') !== false
+    && strpos($gwUi3d, 'adminGatewayCredentialsSet(gateway, values, clears)') !== false
+    && strpos($gwUi3d, 'queryClient.setQueryData(queryKeys.adminGatewayCredentials(gateway), result)') !== false
+    && strpos($gwUi3d, 'disabled={save.isPending || !hasChanges}') !== false
+    && strpos($gwUi3d, 'crypto.randomUUID') === false);
+check('3D i18n: gateway copy exists in fa and en',
+    substr_count($i18n3d, "'admin.tabGateways'") === 2
+    && substr_count($i18n3d, "'admin.gatewayCredentialsSaved'") === 2
+    && substr_count($i18n3d, "'admin.gateway.variza'") === 2
+    && substr_count($i18n3d, "'admin.gatewayField.") === 4);
+$usedKeys3d = [];
+if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $gwUi3d, $used3d)) { $usedKeys3d = array_values(array_unique($used3d[1])); }
+$missingKeys3d = [];
+foreach ($usedKeys3d as $usedKey3d) { if (substr_count($i18n3d, "'{$usedKey3d}'") !== 2) { $missingKeys3d[] = $usedKey3d; } }
+check('3D i18n: every admin.* key used by the gateway editor exists in fa and en', $usedKeys3d !== [] && $missingKeys3d === []);
+
+// --- Phase 3D Task 5: smoke coverage ---
+$smoke3d = src($root . '/app-src/tests/smoke-admin.mjs');
+check('3D smoke: gateway credential mocks, slow action and clear/422 flow',
+    $smoke3d !== ''
+    && strpos($smoke3d, "case 'admin_gateway_credentials_get':") !== false
+    && strpos($smoke3d, "case 'admin_gateway_credentials_set':") !== false
+    && strpos($smoke3d, 'gatewayCredentialFailOnce') !== false
+    && strpos($smoke3d, 'gatewayCredentialSets') !== false
+    && strpos($smoke3d, "'admin_gateway_credentials_set',") !== false
+    && strpos($smoke3d, 'task-5-admin-gateway-credentials') !== false);
+
+// --- Phase 3D Task 6: cross-cutting regression sweep ---
+$phase3dHandlers = [
+    'admin_gateway_credentials_get' => ['mini_admin_gateway_credentials_get', 'GET'],
+    'admin_gateway_credentials_set' => ['mini_admin_gateway_credentials_set', 'POST'],
+];
+$phase3dPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase3dDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase3dHandlers as $phase3dAction => [$phase3dFn, $phase3dMethod]) {
+    $phase3dSlice = fnSlice($miniapp, $phase3dFn);
+    check("3D sweep: {$phase3dAction} dispatched once", substr_count($phase3dDispatch, "'{$phase3dAction}' =>") === 1);
+    check("3D sweep: {$phase3dAction} not public", $phase3dPublic !== '' && strpos($phase3dPublic, $phase3dAction) === false);
+    check("3D sweep: {$phase3dAction} method-first {$phase3dMethod}", $phase3dSlice !== '' && strpos($phase3dSlice, "if (\$method !== '{$phase3dMethod}')") !== false && strpos($phase3dSlice, "if (\$method !== '{$phase3dMethod}')") < strpos($phase3dSlice, 'mini_admin_context()'));
+    check("3D sweep: {$phase3dAction} 403 not_admin then 402 fresh blocked", $phase3dSlice !== '' && strpos($phase3dSlice, "'msg' => 'not_admin'") !== false && strpos($phase3dSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3dSlice, 'http_response_code(403)') !== false && strpos($phase3dSlice, 'http_response_code(402)') !== false && strpos($phase3dSlice, 'http_response_code(403)') < strpos($phase3dSlice, 'http_response_code(402)'));
+    check("3D sweep: {$phase3dAction} never reads client-supplied user or chat id", $phase3dSlice !== '' && strpos($phase3dSlice, "\$data['user_id']") === false && strpos($phase3dSlice, "\$data['chat_id']") === false);
+}
+$phase3dRegion = between($miniapp, 'function mini_admin_gateway_credential_fields', 'match ($action)');
+check('3D sweep: no legacy update() writer', $phase3dRegion !== '' && strpos($phase3dRegion, 'update("') === false && strpos($phase3dRegion, "update('") === false);
+check('3D sweep: no SELECT * or column discovery', $phase3dRegion !== '' && strpos($phase3dRegion, 'SELECT *') === false && strpos($phase3dRegion, 'information_schema') === false && strpos($phase3dRegion, "\$data['table']") === false && strpos($phase3dRegion, "\$data['column']") === false);
+check('3D sweep: variza gateway only, no other credential group', $phase3dRegion !== '' && strpos($phase3dRegion, 'marzban_panel') === false && strpos($phase3dRegion, 'botsaz') === false && strpos($phase3dRegion, 'apinowpayment') === false && strpos($phase3dRegion, 'marchent_tronseller') === false && strpos($phase3dRegion, 'merchant_zarinpal') === false && strpos($phase3dRegion, 'merchant_id_aqayepardakht') === false && strpos($phase3dRegion, 'apiiranpay4') === false && strpos($phase3dRegion, 'apiternado') === false && strpos($phase3dRegion, 'marchent_floypay') === false && strpos($phase3dRegion, 'walletaddress') === false && strpos($phase3dRegion, 'CartDirect') === false && strpos($phase3dRegion, 'oidc_client_secret') === false && strpos($phase3dRegion, 'admin.password') === false);
+check('3D sweep: no main bot config key', $phase3dRegion !== '' && strpos($phase3dRegion, 'config.php') === false && strpos($phase3dRegion, '$bot_token') === false && strpos($phase3dRegion, '$APIKEY') === false);
+check('3D sweep: no Telegram or panel-driver side channel', $phase3dRegion !== '' && strpos($phase3dRegion, 'DataUser(') === false && strpos($phase3dRegion, 'createUser(') === false && strpos($phase3dRegion, 'RemoveUser(') === false && strpos($phase3dRegion, 'sendmessage(') === false && strpos($phase3dRegion, 'telegram(') === false);
+check('3D sweep: no raw $_GET and no idempotency machinery', $phase3dRegion !== '' && strpos($phase3dRegion, '$_GET') === false && strpos($phase3dRegion, 'mini_idempotency') === false);
+check('3D sweep: no error_log of credential data', $phase3dRegion !== '' && strpos($phase3dRegion, 'error_log') === false && strpos($phase3dRegion, 'var_dump') === false && strpos($phase3dRegion, 'print_r') === false);
+check('3D sweep: allow-listed UPDATE with a defensive INSERT IGNORE fallback', $phase3dRegion !== '' && substr_count($phase3dRegion, 'UPDATE PaySetting SET ValuePay = :value WHERE NamePay = :namepay') === 1 && substr_count($phase3dRegion, 'INSERT IGNORE INTO PaySetting (NamePay, ValuePay) VALUES (:namepay, :value)') === 1 && strpos($phase3dRegion, 'PDO::PARAM_NULL') === false && strpos($phase3dRegion, 'PDO::PARAM_STR') !== false);
+check('3D sweep: clear precedes mask rejection and stores the empty string', $phase3dRegion !== '' && strpos($phase3dRegion, "filter_var(\$data['clear_' . \$field] ?? false, FILTER_VALIDATE_BOOLEAN)") < strpos($phase3dRegion, "str_starts_with(\$value, '••••')") && strpos($phase3dRegion, "\$writes[\$namePay] = '';") !== false);
+check('3D sweep: the audit slice never carries a value or hint', $phase3dRegion !== '' && preg_match('~logApiRequest\([^;]*\$(value|hint)~', $phase3dRegion) === 0 && strpos($phase3dRegion, "'actor_id' => \$actorId") !== false);
+check('3D sweep: the DTO carries configured and hint only', $gwCredDto3d !== '' && substr_count($gwCredDto3d, "'configured' =>") === 1 && substr_count($gwCredDto3d, "'hint' =>") === 1 && strpos($gwCredDto3d, "'value' =>") === false);
+$phase3dMissing = [];
+foreach (['variza_api_token', 'variza_webhook_secret'] as $phase3dField) {
+    if (strpos($gwCredFields3d, "'{$phase3dField}' => '{$phase3dField}'") === false) {
+        $phase3dMissing[] = $phase3dField;
+    }
+}
+check('3D sweep: every credential field is allow-listed and read through the catalog', $phase3dMissing === [] && strpos($gwCredRead3d, 'mini_admin_gateway_credential_fields()[$gateway]') !== false);
+
+// --- Phase 3D Task 7: browser matrix ---
+$browserSrc3d = src($root . '/tests/browser_mode_regression.php');
+$authedLine3d = between($browserSrc3d, '$authedActions = [', '];');
+check('3D browser authed: two gateway credential actions', strpos($authedLine3d, "'admin_gateway_credentials_get'") !== false && strpos($authedLine3d, "'admin_gateway_credentials_set'") !== false);
+check('3D browser count labels refreshed to 110 authed / 117 token-less', strpos($browserSrc3d, '7 public -> 200, 110 authed -> 403') !== false && strpos($browserSrc3d, 'all 110 authed actions') !== false && strpos($browserSrc3d, 'all 117 token-less -> 403') !== false && strpos($browserSrc3d, 'all 117 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3d) === 110);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

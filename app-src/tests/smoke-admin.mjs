@@ -97,6 +97,16 @@ const ADMIN_PANEL_CREDENTIALS = {
     },
   },
 }
+// Masked gateway credential hints; the raw values never leave the server.
+const ADMIN_GATEWAY_CREDENTIALS = {
+  variza: {
+    gateway: 'variza',
+    fields: {
+      variza_api_token: { configured: true, hint: '••••abcd' },
+      variza_webhook_secret: { configured: true, hint: '••••wxyz' },
+    },
+  },
+}
 const ADMIN_PRODUCTS = [
   { id: 101, code: 'prd101', name: 'Starter 30GB', price: 120000, volume: 30, service_time: 30, location: 'panel-a', agent: 'f', note: '', data_limit_reset: 'no_reset', category: 'General', status: 'active', one_buy: false, limit_ip: 0, display_order: 101 },
   { id: 102, code: 'prd102', name: 'Pro 80GB', price: 250000, volume: 80, service_time: 30, location: 'panel-b', agent: 'n', note: 'Best seller', data_limit_reset: 'no_reset', category: null, status: 'active', one_buy: true, limit_ip: 1, display_order: 102 },
@@ -376,6 +386,9 @@ const state = {
   panelCredentials: structuredClone(ADMIN_PANEL_CREDENTIALS),
   panelCredentialFailOnce: true,
   panelCredentialSets: [],
+  gatewayCredentials: structuredClone(ADMIN_GATEWAY_CREDENTIALS),
+  gatewayCredentialFailOnce: true,
+  gatewayCredentialSets: [],
   exportFailOnce: true,
   exportRequests: [],
   products: ADMIN_PRODUCTS.map((row) => ({ ...row })),
@@ -455,6 +468,7 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_order_create',
   'admin_panel_username_method_set',
   'admin_panel_credentials_set',
+  'admin_gateway_credentials_set',
   'admin_export_create',
   'admin_cron_fix',
   'admin_cron_times_set',
@@ -2061,6 +2075,35 @@ function handleAction(action, params) {
         const value = submitted[field]
         if (typeof value === 'string' && value !== '') {
           creds.fields[field] = { configured: true, hint: field === 'url_panel' ? `••••@${new URL(value).host}` : `••••${value.slice(-4)}` }
+        }
+      }
+      return ok(structuredClone(creds))
+    }
+    case 'admin_gateway_credentials_get': {
+      const creds = state.gatewayCredentials[String(params.gateway_name)]
+      if (!creds) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      return ok(structuredClone(creds))
+    }
+    case 'admin_gateway_credentials_set': {
+      const name = String(params.gateway_name)
+      const creds = state.gatewayCredentials[name]
+      if (!creds) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      const allowed = ['variza_api_token', 'variza_webhook_secret']
+      const submitted = Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'actions'))
+      const values = Object.keys(submitted).filter((key) => key !== 'gateway_name' && !key.startsWith('clear_'))
+      if (values.some((key) => !allowed.includes(key) || typeof submitted[key] !== 'string' || submitted[key].startsWith('••••'))) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (state.gatewayCredentialFailOnce) {
+        state.gatewayCredentialFailOnce = false
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      state.gatewayCredentialSets.push(submitted)
+      for (const field of allowed) {
+        if (submitted[`clear_${field}`]) { creds.fields[field] = { configured: false, hint: '' }; continue }
+        const value = submitted[field]
+        if (typeof value === 'string' && value !== '') {
+          creds.fields[field] = { configured: true, hint: `••••${value.slice(-4)}` }
         }
       }
       return ok(structuredClone(creds))
@@ -5874,6 +5917,51 @@ async function run() {
       state.panelCredentialFailOnce = true
       state.panelCredentialSets = []
       state.panelCredentials = structuredClone(ADMIN_PANEL_CREDENTIALS)
+    })
+
+    // ------------------------------------------------------------------
+    // Gateway credentials (Phase 3D): masked hint read, empty inputs, a
+    // clear that wins over a typed value, and one 422 retry.
+    // ------------------------------------------------------------------
+    await step('admin gateway credentials: masked read, clear wins, 422 retry', async () => {
+      await openAdminTab('Gateways')
+      const card = en.locator('[data-testid="admin-gateway-credentials"]')
+      await card.waitFor()
+      await card.locator('[data-testid="admin-gateway-credential-hint-variza_api_token"]').getByText('••••abcd').waitFor()
+      const token = card.locator('[data-testid="admin-gateway-credential-input-variza_api_token"]')
+      assert.equal(await token.inputValue(), '', 'credential inputs never prefill the hint')
+      const webhook = card.locator('[data-testid="admin-gateway-credential-input-variza_webhook_secret"]')
+      assert.equal(await webhook.inputValue(), '', 'credential inputs never prefill the hint')
+      await token.fill('new-token-1234')
+      await webhook.fill('old-webhook-9999')
+      await card.locator('[data-testid="admin-gateway-credential-clear-variza_webhook_secret"]').check()
+      await card.locator('[data-testid="admin-gateway-credentials-save"]').click()
+      await assertDisabledWhilePending(
+        card.locator('[data-testid="admin-gateway-credentials-save"]'),
+        'gateway credential save must be disabled while pending',
+      )
+      await card.locator('[data-testid="admin-gateway-credentials-error"]').waitFor()
+      await card.locator('[data-testid="admin-gateway-credentials-save"]').click()
+      await en.getByText('Gateway credentials saved', { exact: true }).first().waitFor()
+      assert.equal(state.gatewayCredentialSets.length, 1, 'only the successful set is recorded')
+      assert.deepEqual(Object.keys(state.gatewayCredentialSets[0]).sort(), ['clear_variza_webhook_secret', 'gateway_name', 'variza_api_token'])
+      assert.equal(state.gatewayCredentialSets[0].variza_api_token, 'new-token-1234')
+      await card.locator('[data-testid="admin-gateway-credential-hint-variza_api_token"]').getByText('••••1234').waitFor()
+      await card.locator('[data-testid="admin-gateway-credential-hint-variza_webhook_secret"]').getByText('Not set').waitFor()
+      await snap(en, 'task-5-admin-gateway-credentials')
+      // Echoing the hint back is refused by the mask guard: no POST, no change.
+      await token.fill('••••1234')
+      await card.locator('[data-testid="admin-gateway-credentials-save"]').click()
+      await en.getByText('Enter a new value, not the masked hint.', { exact: true }).first().waitFor()
+      assert.equal(state.gatewayCredentialSets.length, 1, 'a mask must never reach the gateway')
+      assert.equal(
+        state.requests.filter((request) => request.action === 'admin_gateway_credentials_set').length,
+        2,
+        'a mask must not add a set POST',
+      )
+      state.gatewayCredentialFailOnce = true
+      state.gatewayCredentialSets = []
+      state.gatewayCredentials = structuredClone(ADMIN_GATEWAY_CREDENTIALS)
     })
 
     await step('admin exports: failed send retries with the stored idempotency key', async () => {
