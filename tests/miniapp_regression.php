@@ -9101,5 +9101,21 @@ $authedLine3h = between($browserSrc3h, '$authedActions = [', '];');
 check('3H browser authed: five node actions', strpos($authedLine3h, "'admin_nodes_list'") !== false && strpos($authedLine3h, "'admin_node_detail'") !== false && strpos($authedLine3h, "'admin_node_update'") !== false && strpos($authedLine3h, "'admin_node_delete'") !== false && strpos($authedLine3h, "'admin_node_reconnect'") !== false);
 check('3H browser count labels refreshed to 124 authed / 131 token-less', strpos($browserSrc3h, '7 public -> 200, 124 authed -> 403') !== false && strpos($browserSrc3h, 'all 124 authed actions') !== false && strpos($browserSrc3h, 'all 131 token-less -> 403') !== false && strpos($browserSrc3h, 'all 131 actions') !== false && preg_match_all("/'[A-Za-z0-9_]+'/", $authedLine3h) === 124);
 
+// --- P1 Task 1: role labels ---
+$i18nP1a = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P1 role labels: f is a regular user in fa/en, admin Seller and n/n2 untouched',
+    strpos($i18nP1a, "'admin.depositRole.f': 'کاربر عادی',") !== false
+    && strpos($i18nP1a, "'admin.depositRole.f': 'Regular user',") !== false
+    && strpos($i18nP1a, "'admin.depositRole.n': 'نماینده',") !== false
+    && strpos($i18nP1a, "'admin.depositRole.n': 'Representative',") !== false
+    && strpos($i18nP1a, "'admin.depositRole.n2': 'نماینده ویژه',") !== false
+    && strpos($i18nP1a, "'admin.depositRole.n2': 'Senior representative',") !== false
+    && strpos($i18nP1a, "'admin.depositRole.allusers': 'همه کاربران',") !== false
+    && strpos($i18nP1a, "'admin.depositRole.allusers': 'All users',") !== false
+    && strpos($i18nP1a, "'admin.accountRole.Seller': 'فروشنده',") !== false
+    && strpos($i18nP1a, "'admin.accountRole.Seller': 'Seller',") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
