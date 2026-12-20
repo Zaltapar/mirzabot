@@ -45,6 +45,7 @@ if ($method == "GET") {
         'receipt_id' => isset($_GET['receipt_id']) && is_scalar($_GET['receipt_id']) ? (string) $_GET['receipt_id'] : '',
         'id_admin' => isset($_GET['id_admin']) && is_numeric($_GET['id_admin']) ? (int) $_GET['id_admin'] : 0,
         'panel_name' => isset($_GET['panel_name']) && is_string($_GET['panel_name']) ? $_GET['panel_name'] : '',
+        'node_id' => isset($_GET['node_id']) && is_numeric($_GET['node_id']) ? (int) $_GET['node_id'] : 0,
         'agent' => isset($_GET['agent']) && is_string($_GET['agent']) ? $_GET['agent'] : '',
         'category' => isset($_GET['category']) && is_string($_GET['category']) ? $_GET['category'] : '',
         'gateway_name' => isset($_GET['gateway_name']) && is_string($_GET['gateway_name']) ? $_GET['gateway_name'] : '',
@@ -18795,6 +18796,117 @@ function admin_nodes_list(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['panel_name' => $panelName, 'nodes' => $nodes]]);
 }
 
+/** Non-secret detail allow-list; usage values are passed in already normalized. */
+function mini_admin_node_detail_dto(array $row, int $uplink, int $downlink, bool $usageAvailable): array
+{
+    return [
+        'id' => (int) ($row['id'] ?? 0),
+        'name' => (string) ($row['name'] ?? ''),
+        'address' => (string) ($row['address'] ?? ''),
+        'port' => (int) ($row['port'] ?? 0),
+        'api_port' => (int) ($row['api_port'] ?? 0),
+        'status' => (string) ($row['status'] ?? ''),
+        'message' => (string) ($row['message'] ?? ''),
+        'usage_coefficient' => (float) ($row['usage_coefficient'] ?? 0),
+        'xray_version' => (string) ($row['xray_version'] ?? ''),
+        'core_version' => (string) ($row['core_version'] ?? ''),
+        'uplink' => $uplink,
+        'downlink' => $downlink,
+        'usage_total' => $uplink + $downlink,
+        'usage_available' => $usageAvailable,
+    ];
+}
+
+/**
+ * Uplink/downlink for one node: the node row's lifetime counters when present,
+ * otherwise the panel usage endpoint (bot behaviour). A usage failure yields
+ * zeroes with usage_available=false instead of failing the whole detail read.
+ * @return array{0:int,1:int,2:bool}
+ */
+function mini_admin_node_usage(string $panelName, int $nodeId, array $node): array
+{
+    if (isset($node['uplink'])) {
+        return [(int) ($node['lifetime_uplink'] ?? $node['uplink']), (int) ($node['lifetime_downlink'] ?? $node['downlink']), true];
+    }
+    $call = mini_admin_node_call(Get_usage_Nodes($panelName));
+    if (!$call['ok']) {
+        return [0, 0, false];
+    }
+    $rows = isset($call['data']['usages']) && is_array($call['data']['usages']) ? $call['data']['usages'] : $call['data'];
+    foreach ($rows as $row) {
+        if (is_array($row) && (int) ($row['node_id'] ?? 0) === $nodeId) {
+            return [(int) ($row['uplink'] ?? 0), (int) ($row['downlink'] ?? 0), true];
+        }
+    }
+    return [0, 0, false];
+}
+
+/** Admin node detail: one Marzban node's non-secret fields plus usage. */
+function admin_node_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelName = mini_admin_node_str($data, 'panel_name');
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $panel = mini_admin_node_panel($pdo, $panelName);
+    if ($panel === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if ((string) ($panel['type'] ?? '') !== 'marzban') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $nodeId = mini_admin_node_id($data);
+    if ($nodeId === 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $call = mini_admin_node_call(Get_Node($panelName, (string) $nodeId));
+    if ($call['gone']) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!$call['ok']) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_error', 'obj' => []]);
+        return;
+    }
+    $node = $call['data'];
+    if (!isset($node['id'])) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_error', 'obj' => []]);
+        return;
+    }
+    [$uplink, $downlink, $usageAvailable] = mini_admin_node_usage($panelName, $nodeId, $node);
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_node_detail_dto($node, $uplink, $downlink, $usageAvailable)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -18977,6 +19089,7 @@ match ($action) {
     'admin_panel_migrate_bulk_run' => admin_panel_migrate_bulk_run($data, $method),
     'admin_panel_migrate_bulk_retry' => admin_panel_migrate_bulk_retry($data, $method),
     'admin_nodes_list' => admin_nodes_list($data, $method),
+    'admin_node_detail' => admin_node_detail($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

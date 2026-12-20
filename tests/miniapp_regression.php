@@ -3618,7 +3618,7 @@ $t20Phase3dAdmin = ['admin_gateway_credentials_get', 'admin_gateway_credentials_
 $t20Phase3eAdmin = ['admin_agent_credentials_get', 'admin_agent_credentials_set'];
 $t20Phase3fAdmin = ['admin_keyboard_get', 'admin_keyboard_set'];
 $t20Phase3gAdmin = ['admin_panel_migrate_status', 'admin_panel_migrate_single', 'admin_panel_migrate_bulk_dry_run', 'admin_panel_migrate_bulk_run', 'admin_panel_migrate_bulk_retry'];
-$t20Phase3hAdmin = ['admin_nodes_list'];
+$t20Phase3hAdmin = ['admin_nodes_list', 'admin_node_detail'];
 $t20DispatchPhase1 = array_values(array_intersect($t20DispatchAdmin, $t20AdminActions));
 $t20DispatchPhase2a = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin, $t20Phase3hAdmin));
 $t20DispatchPhase2b = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin, $t20Phase3hAdmin));
@@ -8979,6 +8979,18 @@ $nodeDispatch3h = between($miniapp, 'match ($action) {', '};');
 check('3H dispatch: nodes list registered once and not public', substr_count($nodeDispatch3h, "'admin_nodes_list' => admin_nodes_list(\$data, \$method),") === 1 && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_nodes_list') === false);
 $t20DispatchPhase3h = array_values(array_diff($t20DispatchAdmin, $t20AdminActions, $t20Phase2aAdmin, $t20Phase2bAdmin, $t20Phase2cAdmin, $t20Phase2c2Admin, $t20Phase2c3Admin, $t20Phase2d1Admin, $t20Phase2d2Admin, $t20Phase2d3Admin, $t20Phase2d4Admin, $t20Phase2d4bAdmin, $t20Phase2d4cAdmin, $t20Phase2d5Admin, $t20Phase2e1Admin, $t20Phase3aAdmin, $t20Phase3bAdmin, $t20Phase3cAdmin, $t20Phase3dAdmin, $t20Phase3eAdmin, $t20Phase3fAdmin, $t20Phase3gAdmin));
 check('Task20 dispatch Phase 3H delta matches allow-list exactly', isset($t20DispatchPhase3h, $t20Phase3hAdmin) && $t20Sorted($t20DispatchPhase3h) === $t20Sorted($t20Phase3hAdmin));
+
+// --- Phase 3H Task 2: node detail and parser key ---
+$getParser3h = between($miniapp, '$data = array(', '} elseif ($method == "POST")');
+check('3H GET parser: node_id int key next to panel_name', strpos($getParser3h, "'node_id' => isset(\$_GET['node_id']) && is_numeric(\$_GET['node_id']) ? (int) \$_GET['node_id'] : 0,") !== false);
+$nodeDetailDto3h = fnTopSlice($miniapp, 'mini_admin_node_detail_dto');
+$nodeUsage3h = fnTopSlice($miniapp, 'mini_admin_node_usage');
+$nodeDetail3h = fnTopSlice($miniapp, 'admin_node_detail');
+check('3H detail DTO: explicit allow-list with usage, no secrets', $nodeDetailDto3h !== '' && strpos($nodeDetailDto3h, "'port' => (int)") !== false && strpos($nodeDetailDto3h, "'api_port' => (int)") !== false && strpos($nodeDetailDto3h, "'usage_total' => \$uplink + \$downlink") !== false && strpos($nodeDetailDto3h, "'usage_available' => \$usageAvailable") !== false && strpos($nodeDetailDto3h, 'url_panel') === false && strpos($nodeDetailDto3h, 'password_panel') === false && strpos($nodeDetailDto3h, 'token') === false && strpos($nodeDetailDto3h, 'certificate') === false && strpos($nodeDetailDto3h, 'api_key') === false);
+check('3H usage: lifetime counters first, panel fallback, failure non-fatal', $nodeUsage3h !== '' && strpos($nodeUsage3h, "isset(\$node['uplink'])") !== false && strpos($nodeUsage3h, "\$node['lifetime_uplink'] ?? \$node['uplink']") !== false && strpos($nodeUsage3h, 'Get_usage_Nodes($panelName)') !== false && strpos($nodeUsage3h, "(int) (\$row['node_id'] ?? 0) === \$nodeId") !== false && strpos($nodeUsage3h, 'return [0, 0, false];') !== false);
+checkNodeGate($miniapp, 'admin_node_detail', 'GET');
+check('3H detail: 404 gone, 502 panel error, DTO echoed', $nodeDetail3h !== '' && strpos($nodeDetail3h, "if (\$call['gone'])") !== false && strpos($nodeDetail3h, "'msg' => 'not_found'") !== false && strpos($nodeDetail3h, "'msg' => 'panel_error'") !== false && strpos($nodeDetail3h, 'mini_admin_node_usage($panelName, $nodeId, $node)') !== false && strpos($nodeDetail3h, 'mini_admin_node_detail_dto($node, $uplink, $downlink, $usageAvailable)') !== false && strpos($nodeDetail3h, 'mini_idempotency') === false && strpos($nodeDetail3h, 'logApiRequest') === false);
+check('3H detail dispatch: registered once and not public', substr_count($nodeDispatch3h, "'admin_node_detail' => admin_node_detail(\$data, \$method),") === 1 && strpos(between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];'), 'admin_node_detail') === false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
