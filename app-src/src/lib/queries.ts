@@ -27,6 +27,7 @@ import type {
   AdminManualOrderMeta,
   AdminMassBalanceMeta,
   AdminPage,
+  AdminPanelCredentials,
   AdminPanelsData,
   AdminProductDetail,
   AdminProductsPage,
@@ -156,6 +157,7 @@ export const queryKeys = {
   adminManualOrderMeta: (targetUserId: number, panelName: string, productId: number) => ['admin', 'manual-order-meta', targetUserId, panelName, productId] as const,
   adminUserTransferPreview: (fromUserId: string, toUserId: string) => ['admin', 'user-transfer-preview', fromUserId, toUserId] as const,
   adminPanels: () => ['admin', 'panels'] as const,
+  adminPanelCredentials: (panelName: string) => ['admin', 'panel-credentials', panelName] as const,
   adminCronStatus: () => ['admin', 'cron-status'] as const,
 }
 
@@ -1393,6 +1395,23 @@ export function useAdminPanels(enabled: boolean) {
         )
       ).obj,
     enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useAdminPanelCredentials(panelName: string) {
+  return useQuery({
+    queryKey: queryKeys.adminPanelCredentials(panelName),
+    queryFn: async () =>
+      (
+        await action<AdminPanelCredentials>(
+          'admin_panel_credentials_get',
+          { panel_name: panelName },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: panelName !== '',
     retry: false,
     staleTime: 30_000,
   })

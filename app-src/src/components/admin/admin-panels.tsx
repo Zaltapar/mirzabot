@@ -3,10 +3,15 @@ import { Server } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
-import { adminPanelUsernameMethodSet } from '../../lib/admin-actions'
+import {
+  adminPanelCredentialsSet,
+  adminPanelUsernameMethodSet,
+  PANEL_CREDENTIAL_FIELDS,
+  type PanelCredentialField,
+} from '../../lib/admin-actions'
 import { apiErrorMessage } from '../../lib/error-message'
 import { useI18n, type TranslationKey } from '../../lib/i18n'
-import { useAdminPanels } from '../../lib/queries'
+import { queryKeys, useAdminPanelCredentials, useAdminPanels } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -17,10 +22,12 @@ const SELECT_CLASS =
   'min-h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
 
 /**
- * Panels tab: non-secret panel rows with a per-row username method editor.
- * Mirrors the bot's panel keyboard: the method catalog and the subset that
- * needs a namecustom prefix both come from the server, and mirza_agent panels
- * never show the editor. Credentials are never part of the DTO or the UI.
+ * Panels tab: panel rows with a per-row username method editor and a
+ * write-only credential editor. Mirrors the bot's panel keyboard: the method
+ * catalog and the subset that needs a namecustom prefix both come from the
+ * server, and mirza_agent panels never show the method editor. Credential
+ * values never reach the UI - the editor only shows masked hints and every
+ * input starts empty.
  */
 export function AdminPanels() {
   const { t } = useI18n()
@@ -30,6 +37,7 @@ export function AdminPanels() {
   const namecustomMethods = panels.data?.namecustom_methods ?? []
   const rows = panels.data?.items ?? []
   const [editing, setEditing] = useState<string | null>(null)
+  const [credentialsFor, setCredentialsFor] = useState<string | null>(null)
   const [methodKey, setMethodKey] = useState('')
   const [namecustom, setNamecustom] = useState('')
   const [error, setError] = useState('')
@@ -109,20 +117,33 @@ export function AdminPanels() {
                       ) : null}
                     </p>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    data-testid="admin-panel-edit"
-                    onClick={() => {
-                      haptic.selection()
-                      setEditing(panel.name)
-                      setMethodKey(panel.method_username)
-                      setNamecustom(panel.namecustom)
-                      setError('')
-                    }}
-                  >
-                    {t('common.change')}
-                  </Button>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="admin-panel-edit"
+                      onClick={() => {
+                        haptic.selection()
+                        setEditing(panel.name)
+                        setMethodKey(panel.method_username)
+                        setNamecustom(panel.namecustom)
+                        setError('')
+                      }}
+                    >
+                      {t('common.change')}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="admin-panel-credentials-open"
+                      onClick={() => {
+                        haptic.selection()
+                        setCredentialsFor(credentialsFor === panel.name ? null : panel.name)
+                      }}
+                    >
+                      {t('admin.credentialsManage')}
+                    </Button>
+                  </div>
                 </div>
 
                 {isEditing ? (
@@ -198,6 +219,10 @@ export function AdminPanels() {
                     </div>
                   </div>
                 ) : null}
+
+                {credentialsFor === panel.name ? (
+                  <PanelCredentialsEditor panelName={panel.name} />
+                ) : null}
               </li>
             )
           })}
@@ -210,5 +235,151 @@ export function AdminPanels() {
         </p>
       ) : null}
     </section>
+  )
+}
+
+const EMPTY_CREDENTIAL_VALUES: Record<PanelCredentialField, string> = {
+  url_panel: '',
+  username_panel: '',
+  password_panel: '',
+  secret_code: '',
+}
+
+const EMPTY_CREDENTIAL_CLEARS: Record<PanelCredentialField, boolean> = {
+  url_panel: false,
+  username_panel: false,
+  password_panel: false,
+  secret_code: false,
+}
+
+/**
+ * Write-only credential editor for one panel. The read returns masked hints
+ * only, so the inputs are never prefilled: a value typed here replaces the
+ * stored one, an empty value keeps it, and a ticked clear wins over any value.
+ */
+function PanelCredentialsEditor({ panelName }: { panelName: string }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const credentials = useAdminPanelCredentials(panelName)
+  const [values, setValues] = useState<Record<PanelCredentialField, string>>({
+    ...EMPTY_CREDENTIAL_VALUES,
+  })
+  const [clears, setClears] = useState<Record<PanelCredentialField, boolean>>({
+    ...EMPTY_CREDENTIAL_CLEARS,
+  })
+  const [error, setError] = useState('')
+
+  const hasChanges = PANEL_CREDENTIAL_FIELDS.some(
+    (field) => clears[field] || values[field].trim() !== '',
+  )
+
+  const save = useMutation({
+    mutationFn: () => adminPanelCredentialsSet(panelName, values, clears),
+    onSuccess: (result) => {
+      queryClient.setQueryData(queryKeys.adminPanelCredentials(panelName), result)
+      setValues({ ...EMPTY_CREDENTIAL_VALUES })
+      setClears({ ...EMPTY_CREDENTIAL_CLEARS })
+      setError('')
+      haptic.notification('success')
+      toast.success(t('admin.credentialsSaved'))
+    },
+    onError: (err) => {
+      const message = apiErrorMessage(err, t)
+      setError(message)
+      haptic.notification('error')
+      toast.error(message)
+    },
+  })
+
+  if (credentials.isPending) {
+    return <ListSkeleton rows={4} />
+  }
+  if (credentials.isError) {
+    return (
+      <ErrorState
+        title={t('errors.title')}
+        message={apiErrorMessage(credentials.error, t)}
+        retryLabel={t('common.retry')}
+        onRetry={() => void credentials.refetch()}
+      />
+    )
+  }
+
+  return (
+    <div data-testid="admin-panel-credentials" className="space-y-2 border-t border-border pt-2">
+      <div className="space-y-0.5">
+        <p className="text-xs font-semibold">{t('admin.credentialsTitle')}</p>
+        <p className="text-[11px] text-muted-foreground">{t('admin.credentialsDesc')}</p>
+      </div>
+      {PANEL_CREDENTIAL_FIELDS.map((field) => {
+        const info = credentials.data.fields[field]
+        return (
+          <div key={field} className="space-y-1">
+            <Label htmlFor={`admin-panel-credential-input-${field}`}>
+              {t(`admin.credentialField.${field}` as TranslationKey)}
+            </Label>
+            <p
+              data-testid={`admin-panel-credential-hint-${field}`}
+              className="text-[11px] text-muted-foreground"
+            >
+              {info.configured ? (
+                <>
+                  {t('admin.credentialsConfigured')}{' '}
+                  <span dir="ltr" className="font-mono">
+                    {info.hint}
+                  </span>
+                </>
+              ) : (
+                <span dir="ltr" className="font-mono">
+                  {t('admin.credentialsNotConfigured')}
+                </span>
+              )}
+            </p>
+            <Input
+              id={`admin-panel-credential-input-${field}`}
+              type="password"
+              autoComplete="new-password"
+              dir="ltr"
+              data-testid={`admin-panel-credential-input-${field}`}
+              value={values[field]}
+              disabled={clears[field]}
+              placeholder={t('admin.credentialsKeepHint')}
+              onChange={(event) => {
+                const value = event.target.value
+                setValues((current) => ({ ...current, [field]: value }))
+                setError('')
+              }}
+            />
+            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <input
+                type="checkbox"
+                className="size-3.5 rounded border-input"
+                data-testid={`admin-panel-credential-clear-${field}`}
+                checked={clears[field]}
+                onChange={(event) => {
+                  const checked = event.target.checked
+                  setClears((current) => ({ ...current, [field]: checked }))
+                  setError('')
+                }}
+              />
+              {t('admin.credentialsClear')}
+            </label>
+          </div>
+        )
+      })}
+      <Button
+        className="w-full"
+        data-testid="admin-panel-credentials-save"
+        disabled={save.isPending || !hasChanges}
+        onClick={() => save.mutate()}
+      >
+        {save.isPending ? t('admin.credentialsSaving') : t('admin.credentialsSave')}
+      </Button>
+      {error !== '' ? (
+        <p data-testid="admin-panel-credentials-error" className="text-sm text-red-600">
+          {error}
+        </p>
+      ) : null}
+    </div>
   )
 }

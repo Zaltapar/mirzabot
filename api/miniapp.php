@@ -17159,6 +17159,239 @@ function mini_admin_cron_times_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_cron_times_dto($row)]);
 }
 
+/**
+ * Write-only panel credential fields (spec §B.3; inventory §I.17). Key and
+ * marzban_panel column are identical by design, so this map is the only
+ * source of column names for the masked read and the set action.
+ */
+function mini_admin_panel_credential_fields(): array
+{
+    return [
+        'url_panel' => 'url_panel',
+        'username_panel' => 'username_panel',
+        'password_panel' => 'password_panel',
+        'secret_code' => 'secret_code',
+    ];
+}
+
+/** Last-4 mask for a stored secret, mirroring mini_admin_card_item(). */
+function mini_admin_secret_hint(string $value): string
+{
+    $trimmed = trim($value);
+    // Character-based so a multibyte secret can never be split mid-sequence
+    // (an invalid UTF-8 hint would make json_encode() return false).
+    $last4 = mb_strlen($trimmed) > 4 ? mb_substr($trimmed, -4) : '';
+    return '••••' . $last4;
+}
+
+/**
+ * Panel URL hint: host only, never userinfo, path or query (§B.3:
+ * "userinfo stripped to ••••@host"). A URL without a parsable host is fully
+ * masked.
+ */
+function mini_admin_panel_url_hint(string $url): string
+{
+    $host = parse_url(trim($url), PHP_URL_HOST);
+    return is_string($host) && $host !== '' ? '••••@' . $host : '••••';
+}
+
+/**
+ * Masked credential read DTO for one panel: every field is
+ * {configured, hint}; raw values never leave the builder.
+ */
+function mini_admin_panel_credentials_dto(array $row): array
+{
+    $fields = [];
+    foreach (mini_admin_panel_credential_fields() as $key => $column) {
+        $value = (string) ($row[$column] ?? '');
+        $configured = trim($value) !== '';
+        $fields[$key] = [
+            'configured' => $configured,
+            'hint' => !$configured ? '' : ($column === 'url_panel' ? mini_admin_panel_url_hint($value) : mini_admin_secret_hint($value)),
+        ];
+    }
+    return [
+        'panel_name' => (string) ($row['name_panel'] ?? ''),
+        'fields' => $fields,
+    ];
+}
+
+/** Read one panel's write-only credentials as {configured, hint} per field. */
+function mini_admin_panel_credentials_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, url_panel, username_panel, password_panel, secret_code FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_credentials_dto($row)]);
+}
+
+/**
+ * Write one panel's credentials (spec §B.3): per allow-listed field,
+ * clear_<field> wins and ignores the submitted value; empty/absent keeps;
+ * a mask-prefixed value is rejected. One prepared UPDATE per field, never a
+ * request-derived column.
+ */
+function mini_admin_panel_credentials_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $fields = mini_admin_panel_credential_fields();
+    $writes = [];
+    $cleared = [];
+    foreach ($fields as $key => $column) {
+        if (filter_var($data['clear_' . $key] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $writes[$column] = null;
+            $cleared[] = $key;
+            continue;
+        }
+        if (!array_key_exists($key, $data)) {
+            continue;
+        }
+        $raw = $data[$key];
+        if (!is_string($raw) && !is_int($raw) && !is_float($raw)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $value = (string) $raw;
+        if (trim($value) === '') {
+            continue;
+        }
+        if (str_starts_with(trim($value), '••••')) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if ($column === 'url_panel') {
+            $value = normalizePanelUrl($value);
+            if ($value === '' || strlen($value) > 2000 || filter_var($value, FILTER_VALIDATE_URL) === false) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        } elseif ($column === 'username_panel') {
+            $value = trim($value);
+            if (strlen($value) > 200) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        } elseif ($column === 'password_panel') {
+            if (strlen($value) > 65535) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        } else {
+            $value = trim($value);
+            if (strlen($value) > 200) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $writes[$column] = $value;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    foreach ($writes as $column => $value) {
+        $stmt = $pdo->prepare("UPDATE marzban_panel SET {$column} = :value WHERE name_panel = :panel_name");
+        if ($value === null) {
+            $stmt->bindValue(':value', null, PDO::PARAM_NULL);
+        } else {
+            $stmt->bindValue(':value', $value, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+    }
+    if (array_intersect(array_keys($writes), ['url_panel', 'username_panel', 'password_panel']) !== []) {
+        $stmt = $pdo->prepare('UPDATE marzban_panel SET datelogin = NULL WHERE name_panel = :panel_name');
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+    }
+    clearSelectCache('marzban_panel');
+
+    if ($writes !== []) {
+        logApiRequest($headers, ['panel_name' => $panelName, 'fields' => array_keys($writes), 'cleared' => $cleared, 'actor_id' => $actorId], 'admin_panel_credentials_set');
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, url_panel, username_panel, password_panel, secret_code FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_credentials_dto($row)]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -17327,6 +17560,8 @@ match ($action) {
     'admin_cron_status' => mini_admin_cron_status($data, $method),
     'admin_cron_fix' => mini_admin_cron_fix($data, $method),
     'admin_cron_times_set' => mini_admin_cron_times_set($data, $method),
+    'admin_panel_credentials_get' => mini_admin_panel_credentials_get($data, $method),
+    'admin_panel_credentials_set' => mini_admin_panel_credentials_set($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
