@@ -5,6 +5,7 @@ require_once __DIR__ . '/utils.php';
 require_once __DIR__ . '/../lib/rate_limit.php';
 require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../panels.php';
+require_once __DIR__ . '/../panels/PanelMigrator.php';
 require_once __DIR__ . '/../jdf.php';
 
 // Standalone website (browser mode): the server-enforced read-only public
@@ -18118,6 +18119,555 @@ function admin_keyboard_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_keyboard_read($pdo, $lang) ?? []]);
 }
 
+/** Panel-migrate gate: read-only setting probe; any failure keeps the tool off. */
+function mini_admin_panel_migrate_enabled(PDO $pdo): bool
+{
+    try {
+        $stmt = $pdo->prepare('SELECT panel_migrate_status FROM setting LIMIT 1');
+        $stmt->execute();
+        return ((string) ($stmt->fetchColumn() ?? '0')) === '1';
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+function mini_admin_panel_migrate_batch_size(): int
+{
+    return 20;
+}
+
+function mini_admin_panel_migrate_panel_dto(array $row): array
+{
+    return [
+        'name' => (string) ($row['name_panel'] ?? ''),
+        'code' => (string) ($row['code_panel'] ?? ''),
+        'type' => (string) ($row['type'] ?? ''),
+        'status' => (string) ($row['status'] ?? ''),
+    ];
+}
+
+function mini_admin_panel_migrate_panels(PDO $pdo): array
+{
+    $stmt = $pdo->prepare('SELECT name_panel, code_panel, type, status FROM marzban_panel ORDER BY display_order, id');
+    $stmt->execute();
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_panel_migrate_panel_dto($row);
+    }
+    return $items;
+}
+
+function mini_admin_panel_migrate_status_dto(bool $enabled, array $panels): array
+{
+    return [
+        'enabled' => $enabled,
+        'batch_size' => mini_admin_panel_migrate_batch_size(),
+        'panels' => $panels,
+    ];
+}
+
+/** Read-only migrate status: gate state, batch size and the non-secret panel picker. */
+function admin_panel_migrate_status(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_migrate_status_dto(mini_admin_panel_migrate_enabled($pdo), mini_admin_panel_migrate_panels($pdo))]);
+}
+
+/** Migrate POST fields were HTML-escaped by sanitize_recursive: decode and trim. */
+function mini_admin_panel_migrate_str(array $data, string $key): string
+{
+    return trim(htmlspecialchars_decode(mini_scalar_str($data, $key), ENT_QUOTES));
+}
+
+function mini_admin_panel_migrate_flag(array $data, string $key): bool
+{
+    $value = $data[$key] ?? null;
+    return is_scalar($value) && filter_var($value, FILTER_VALIDATE_BOOLEAN);
+}
+
+/** One migrated invoice, reduced to the frozen non-secret field set. */
+function mini_admin_panel_migrate_item_dto(string $idInvoice, array $result): array
+{
+    return [
+        'id_invoice' => $idInvoice,
+        'phase' => (string) ($result['phase'] ?? ''),
+        'reason' => (string) ($result['reason'] ?? ''),
+        'ok' => !empty($result['ok']),
+        'source_removed' => !empty($result['source_removed']),
+    ];
+}
+
+/** Engine reason -> [HTTP status, stable envelope message]. */
+function mini_admin_panel_migrate_failure(string $reason): array
+{
+    if ($reason === 'invoice_not_found') {
+        return [404, 'not_found'];
+    }
+    if ($reason === 'in_progress') {
+        return [409, 'conflict'];
+    }
+    if (in_array($reason, [
+        'incompatible_pair',
+        'manualsale_blocked',
+        'unsupported_type',
+        'target_no_inbounds',
+        'target_disabled',
+        'on_hold_blocked',
+        'status_blocked',
+        'same_server_requires_confirm',
+    ], true)) {
+        return [422, 'invalid'];
+    }
+    return [502, 'migrate_failed'];
+}
+
+/** Build the shipped engine with the panel-style notifier, reporting to the acting admin. */
+function mini_admin_panel_migrate_migrator(PDO $pdo, string $actorId): PanelMigrator
+{
+    global $ManagePanel;
+
+    $logger = static function ($message): void {
+        error_log('miniapp panel_migrate: ' . (is_string($message) ? $message : 'operation failed'));
+    };
+    $notifier = static function (array $payload) use ($actorId): void {
+        try {
+            $lang = 'fa';
+            if (!empty($payload['id_user'])) {
+                $userRow = select("user", "lang", "id", $payload['id_user'], "select");
+                if (is_array($userRow) && !empty($userRow['lang']) && is_file(dirname(__DIR__) . '/lang/' . $userRow['lang'] . '.php')) {
+                    $lang = (string) $userRow['lang'];
+                }
+            }
+            $texts = languagechange(dirname(__DIR__), $lang);
+            $template = (string) ($texts['users']['panelMigrated']['notice'] ?? '');
+            if ($template !== '' && !empty($payload['id_user'])) {
+                $remaining = !empty($payload['remaining_bytes'])
+                    ? formatBytes((int) $payload['remaining_bytes'])
+                    : (string) ($texts['common']['labels']['unlimitedShort'] ?? '—');
+                $expiry = !empty($payload['expire']) ? locale_date((int) $payload['expire']) : (string) ($texts['users']['status']['unlimited'] ?? '—');
+                $message = sprintf($template, (string) ($payload['to_panel'] ?? ''), $remaining, $expiry, (string) ($payload['subscription_url'] ?? ''));
+                sendmessage($payload['id_user'], $message, null, 'HTML');
+            }
+            $adminTexts = languagechange(dirname(__DIR__), 'fa');
+            $reportTemplate = (string) ($adminTexts['panel']['panelMigrateReportLine'] ?? '');
+            if ($reportTemplate !== '') {
+                $remaining = !empty($payload['remaining_bytes']) ? formatBytes((int) $payload['remaining_bytes']) : '—';
+                $expiry = !empty($payload['expire']) ? date('Y/m/d', (int) $payload['expire']) : '—';
+                sendmessage($actorId, sprintf($reportTemplate, (string) ($payload['username'] ?? ''), (string) ($payload['to_panel'] ?? ''), $remaining, $expiry), null, 'HTML');
+            }
+        } catch (Throwable $e) {
+            error_log('miniapp panel_migrate notify failed: ' . $e->getMessage());
+        }
+    };
+
+    return new PanelMigrator($ManagePanel, $pdo, $logger, $notifier);
+}
+
+/** Migrate one invoice: gated, keyed, metadata-only audit, store-then-echo. */
+function admin_panel_migrate_single(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    if (!mini_admin_panel_migrate_enabled($pdo)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'migrate_disabled', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_migrate_single', $idemKey);
+    if ($idem['state'] === 'replay') {
+        // Only successful migrations are stored, so a replay is always a 200.
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $idInvoice = mini_admin_panel_migrate_str($data, 'id_invoice');
+    $targetCode = mini_admin_panel_migrate_str($data, 'target_code');
+    if ($idInvoice === '' || strlen($idInvoice) > 200 || $targetCode === '' || strlen($targetCode) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $sameServer = mini_admin_panel_migrate_flag($data, 'same_server_confirmed');
+    $token = bin2hex(random_bytes(16));
+    $result = mini_admin_panel_migrate_migrator($pdo, $actorId)->migrate($idInvoice, $targetCode, $actorId, $token, ['same_server_confirmed' => $sameServer]);
+    $item = mini_admin_panel_migrate_item_dto($idInvoice, $result);
+    if (!$item['ok']) {
+        [$httpStatus, $code] = mini_admin_panel_migrate_failure($item['reason']);
+        http_response_code($httpStatus);
+        echo json_encode(['status' => false, 'msg' => $code, 'obj' => $item]);
+        return;
+    }
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $item]);
+    logApiRequest($headers, ['id_invoice' => $idInvoice, 'target_code' => $targetCode, 'phase' => $item['phase'], 'actor_id' => $actorId], 'admin_panel_migrate_single');
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_migrate_single', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/** Resolve a migrate pair: distinct, existing codes; returns the source panel name or null. */
+function mini_admin_panel_migrate_pair_source(PDO $pdo, string $fromCode, string $toCode): ?string
+{
+    if ($fromCode === '' || $toCode === '' || $fromCode === $toCode) {
+        return null;
+    }
+    $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE code_panel = :from_code LIMIT 1');
+    $stmt->bindValue(':from_code', $fromCode, PDO::PARAM_STR);
+    $stmt->execute();
+    $sourceName = $stmt->fetchColumn();
+    if (!is_string($sourceName) || $sourceName === '') {
+        return null;
+    }
+    $stmt = $pdo->prepare('SELECT 1 FROM marzban_panel WHERE code_panel = :to_code LIMIT 1');
+    $stmt->bindValue(':to_code', $toCode, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        return null;
+    }
+    return $sourceName;
+}
+
+/** Read-only bulk preview: counts plus the first 200 planned rows; no key, no writes. */
+function admin_panel_migrate_bulk_dry_run(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    if (!mini_admin_panel_migrate_enabled($pdo)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'migrate_disabled', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $fromCode = mini_admin_panel_migrate_str($data, 'from_code');
+    $toCode = mini_admin_panel_migrate_str($data, 'to_code');
+    $rebuild = mini_admin_panel_migrate_flag($data, 'rebuild_from_invoice');
+    if (mini_admin_panel_migrate_pair_source($pdo, $fromCode, $toCode) === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $dry = mini_admin_panel_migrate_migrator($pdo, $actorId)->bulkDryRun($fromCode, $toCode, $rebuild);
+    $items = is_array($dry['items'] ?? null) ? $dry['items'] : [];
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'eligible' => (int) ($dry['eligible'] ?? 0),
+            'blocked_incompatible' => (int) ($dry['blocked_incompatible'] ?? 0),
+            'blocked_status' => (int) ($dry['blocked_status'] ?? 0),
+            'source_unreachable' => (int) ($dry['source_unreachable'] ?? 0),
+            'duplicate_on_target' => (int) ($dry['duplicate_on_target'] ?? 0),
+            'items_total' => count($items),
+            'items' => array_slice($items, 0, 200),
+        ],
+    ]);
+}
+
+/** One keyed 20-row migration batch: cursor continuation, stable batch id, store-then-echo. */
+function admin_panel_migrate_bulk_run(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    if (!mini_admin_panel_migrate_enabled($pdo)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'migrate_disabled', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_migrate_bulk_run', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $fromCode = mini_admin_panel_migrate_str($data, 'from_code');
+    $toCode = mini_admin_panel_migrate_str($data, 'to_code');
+    $sourceName = mini_admin_panel_migrate_pair_source($pdo, $fromCode, $toCode);
+    if ($sourceName === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $cursor = mini_admin_panel_migrate_str($data, 'next_cursor');
+    $batchId = mini_admin_panel_migrate_str($data, 'batch_id');
+    if (strlen($cursor) > 200 || ($batchId !== '' && !preg_match('/^[a-f0-9]{32}$/', $batchId))) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $rebuild = mini_admin_panel_migrate_flag($data, 'rebuild_from_invoice');
+    $sameServer = mini_admin_panel_migrate_flag($data, 'same_server_confirmed');
+
+    $stmt = $pdo->prepare('SELECT id_invoice FROM invoice WHERE Service_location = :source ORDER BY time_sell ASC, id_invoice ASC');
+    $stmt->bindValue(':source', $sourceName, PDO::PARAM_STR);
+    $stmt->execute();
+    $ids = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN, 0) as $id) {
+        $ids[] = (string) $id;
+    }
+    $start = 0;
+    if ($cursor !== '') {
+        $pos = array_search($cursor, $ids, true);
+        $start = $pos === false ? 0 : $pos + 1;
+    }
+    $batch = array_slice($ids, $start, mini_admin_panel_migrate_batch_size());
+    $nextCursor = count($ids) > $start + mini_admin_panel_migrate_batch_size() ? (string) end($batch) : '';
+    if ($batchId === '') {
+        $batchId = bin2hex(random_bytes(16));
+    }
+
+    $migrator = mini_admin_panel_migrate_migrator($pdo, $actorId);
+    $results = [];
+    $done = 0;
+    $failed = 0;
+    foreach ($batch as $idInvoice) {
+        $result = $migrator->migrate($idInvoice, $toCode, $actorId, bin2hex(random_bytes(16)), [
+            'rebuild_from_invoice' => $rebuild,
+            'same_server_confirmed' => $sameServer,
+            'batch_id' => $batchId,
+        ]);
+        $item = mini_admin_panel_migrate_item_dto($idInvoice, $result);
+        if ($item['ok']) {
+            $done++;
+        } else {
+            $failed++;
+        }
+        $results[] = $item;
+    }
+
+    $batchResponse = [
+        'batch_id' => $batchId,
+        'next_cursor' => $nextCursor,
+        'batch_size' => mini_admin_panel_migrate_batch_size(),
+        'processed' => count($results),
+        'done' => $done,
+        'failed' => $failed,
+        'auto_rebuild' => 0,
+        'results' => $results,
+    ];
+    logApiRequest($headers, ['batch_id' => $batchId, 'from_code' => $fromCode, 'to_code' => $toCode, 'processed' => count($results), 'done' => $done, 'failed' => $failed, 'actor_id' => $actorId], 'admin_panel_migrate_bulk_run');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $batchResponse]);
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_migrate_bulk_run', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/** Whether a panel code exists; the retry target must be a real panel. */
+function mini_admin_panel_migrate_panel_exists(PDO $pdo, string $code): bool
+{
+    $stmt = $pdo->prepare('SELECT 1 FROM marzban_panel WHERE code_panel = :code LIMIT 1');
+    $stmt->bindValue(':code', $code, PDO::PARAM_STR);
+    $stmt->execute();
+    return $stmt->fetchColumn() !== false;
+}
+
+/**
+ * The frozen retry scan: the latest panel_migrate audit row per invoice of one
+ * batch, skipping the terminal phases, with the original token reused and the
+ * rebuild flag derived from source_removed. A batch id filter is mandatory -
+ * without it the latest row of every invoice ever migrated would be retried.
+ */
+function mini_admin_panel_migrate_retry_items(PDO $pdo, string $batchId): array
+{
+    $stmt = $pdo->prepare("SELECT value FROM service_other WHERE type = 'panel_migrate' ORDER BY id ASC");
+    $stmt->execute();
+    $lastByInvoice = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $decoded = json_decode((string) ($row['value'] ?? ''), true);
+        if (!is_array($decoded) || $batchId === '' || (string) ($decoded['batch'] ?? '') !== $batchId) {
+            continue;
+        }
+        // Latest attempt per invoice wins, so a crashed 'started' row is
+        // retried just like a terminal failure.
+        $lastByInvoice[(string) ($decoded['id_invoice'] ?? '')] = $decoded;
+    }
+    $items = [];
+    foreach ($lastByInvoice as $id => $entry) {
+        $phase = (string) ($entry['phase'] ?? '');
+        if ($phase === 'done' || $phase === 'done_source_orphan') {
+            continue;
+        }
+        if ($id === '') {
+            continue;
+        }
+        $items[] = [
+            'id_invoice' => $id,
+            'token' => (string) ($entry['token'] ?? ''),
+            'rebuild' => !empty($entry['source_removed']),
+        ];
+    }
+    return $items;
+}
+
+/** Retry the failed rows of one prior batch: keyed, per-item engine calls, store-then-echo. */
+function admin_panel_migrate_bulk_retry(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    if (!mini_admin_panel_migrate_enabled($pdo)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'migrate_disabled', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_migrate_bulk_retry', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $batchId = mini_admin_panel_migrate_str($data, 'batch_id');
+    $toCode = mini_admin_panel_migrate_str($data, 'to_code');
+    if (!preg_match('/^[a-f0-9]{32}$/', $batchId) || !mini_admin_panel_migrate_panel_exists($pdo, $toCode)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $rebuild = mini_admin_panel_migrate_flag($data, 'rebuild_from_invoice');
+    $sameServer = mini_admin_panel_migrate_flag($data, 'same_server_confirmed');
+
+    $items = mini_admin_panel_migrate_retry_items($pdo, $batchId);
+    $migrator = mini_admin_panel_migrate_migrator($pdo, $actorId);
+    $results = [];
+    $done = 0;
+    $failed = 0;
+    $autoRebuild = 0;
+    foreach ($items as $item) {
+        $itemRebuild = $rebuild || !empty($item['rebuild']);
+        if ($itemRebuild && !$rebuild) {
+            $autoRebuild++;
+        }
+        $token = $item['token'] !== '' ? $item['token'] : bin2hex(random_bytes(16));
+        $result = $migrator->migrate($item['id_invoice'], $toCode, $actorId, $token, [
+            'rebuild_from_invoice' => $itemRebuild,
+            'same_server_confirmed' => $sameServer,
+            'batch_id' => $batchId,
+        ]);
+        $dto = mini_admin_panel_migrate_item_dto($item['id_invoice'], $result);
+        if ($dto['ok']) {
+            $done++;
+        } else {
+            $failed++;
+        }
+        $results[] = $dto;
+    }
+
+    $batchResponse = [
+        'batch_id' => $batchId,
+        'next_cursor' => '',
+        'batch_size' => mini_admin_panel_migrate_batch_size(),
+        'processed' => count($results),
+        'done' => $done,
+        'failed' => $failed,
+        'auto_rebuild' => $autoRebuild,
+        'results' => $results,
+    ];
+    logApiRequest($headers, ['batch_id' => $batchId, 'to_code' => $toCode, 'processed' => count($results), 'done' => $done, 'failed' => $failed, 'auto_rebuild' => $autoRebuild, 'actor_id' => $actorId], 'admin_panel_migrate_bulk_retry');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $batchResponse]);
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_migrate_bulk_retry', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -18294,6 +18844,11 @@ match ($action) {
     'admin_agent_credentials_set' => mini_admin_agent_credentials_set($data, $method),
     'admin_keyboard_get' => admin_keyboard_get($data, $method),
     'admin_keyboard_set' => admin_keyboard_set($data, $method),
+    'admin_panel_migrate_status' => admin_panel_migrate_status($data, $method),
+    'admin_panel_migrate_single' => admin_panel_migrate_single($data, $method),
+    'admin_panel_migrate_bulk_dry_run' => admin_panel_migrate_bulk_dry_run($data, $method),
+    'admin_panel_migrate_bulk_run' => admin_panel_migrate_bulk_run($data, $method),
+    'admin_panel_migrate_bulk_retry' => admin_panel_migrate_bulk_retry($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };

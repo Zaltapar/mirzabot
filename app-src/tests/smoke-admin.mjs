@@ -97,6 +97,15 @@ const ADMIN_PANEL_CREDENTIALS = {
     },
   },
 }
+// Phase 3G panel migration status (gate, batch size, non-secret panel picker).
+const ADMIN_PANEL_MIGRATE = {
+  enabled: true,
+  batch_size: 20,
+  panels: [
+    { name: 'Alpha', code: 'alpha', type: 'marzban', status: 'active' },
+    { name: 'Beta', code: 'beta', type: 'marzneshin', status: 'active' },
+  ],
+}
 // Masked gateway credential hints; the raw values never leave the server.
 const ADMIN_GATEWAY_CREDENTIALS = {
   variza: {
@@ -427,6 +436,9 @@ const state = {
   panelCredentials: structuredClone(ADMIN_PANEL_CREDENTIALS),
   panelCredentialFailOnce: true,
   panelCredentialSets: [],
+  panelMigrate: structuredClone(ADMIN_PANEL_MIGRATE),
+  panelMigrateRunFailOnce: true,
+  panelMigrateBatches: [],
   gatewayCredentials: structuredClone(ADMIN_GATEWAY_CREDENTIALS),
   gatewayCredentialFailOnce: true,
   gatewayCredentialSets: [],
@@ -514,6 +526,10 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_order_create',
   'admin_panel_username_method_set',
   'admin_panel_credentials_set',
+  'admin_panel_migrate_single',
+  'admin_panel_migrate_bulk_dry_run',
+  'admin_panel_migrate_bulk_run',
+  'admin_panel_migrate_bulk_retry',
   'admin_gateway_credentials_set',
   'admin_agent_credentials_set',
   'admin_export_create',
@@ -1807,6 +1823,34 @@ function handleAction(action, params) {
       state.keyboard.rows = rows.map((row) => [...row])
       return ok(structuredClone(state.keyboard))
     }
+
+    // --- admin panel migration (Phase 3G) ----------------------------------
+    case 'admin_panel_migrate_status':
+      return ok(structuredClone(state.panelMigrate))
+    case 'admin_panel_migrate_bulk_dry_run':
+      if (!params.from_code || !params.to_code || params.from_code === params.to_code) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      return ok({ eligible: 2, blocked_incompatible: 1, blocked_status: 0, source_unreachable: 0, duplicate_on_target: 0, items_total: 3, items: [{ id_invoice: 'inv-1', username: 'alice', reason: '' }, { id_invoice: 'inv-2', username: 'bob', reason: 'status_blocked' }] })
+    case 'admin_panel_migrate_bulk_run': {
+      if (state.panelMigrateRunFailOnce) {
+        state.panelMigrateRunFailOnce = false
+        return { __httpStatus: 502, body: { status: false, msg: 'migrate_failed', obj: [] } }
+      }
+      const batchId = params.batch_id || 'a'.repeat(32)
+      const nextCursor = params.next_cursor ? '' : 'inv-20'
+      const batch = { batch_id: batchId, next_cursor: nextCursor, batch_size: 20, processed: 2, done: 1, failed: 1, auto_rebuild: 0, results: [{ id_invoice: 'inv-1', phase: 'done', reason: '', ok: true, source_removed: false }, { id_invoice: 'inv-2', phase: 'create_failed', reason: 'create_failed', ok: false, source_removed: false }] }
+      state.panelMigrateBatches.push({ ...params })
+      return ok(structuredClone(batch))
+    }
+    case 'admin_panel_migrate_bulk_retry': {
+      const batch = { batch_id: params.batch_id, next_cursor: '', batch_size: 20, processed: 1, done: 1, failed: 0, auto_rebuild: 1, results: [{ id_invoice: 'inv-2', phase: 'done', reason: '', ok: true, source_removed: false }] }
+      state.panelMigrateBatches.push({ ...params })
+      return ok(structuredClone(batch))
+    }
+    case 'admin_panel_migrate_single':
+      return ok({ id_invoice: params.id_invoice, phase: 'done', reason: '', ok: true, source_removed: false })
+
     case 'admin_articles_list': {
       const q = String(params.q ?? '').trim().toLowerCase()
       const category = String(params.category ?? '').trim()
@@ -6231,6 +6275,120 @@ async function run() {
       state.cronTimesFailOnce = true
       state.cronTimesSets = []
       state.cronFixes = []
+    })
+
+    // ------------------------------------------------------------------
+    // Panel migration (Phase 3G): status renders, dry run previews, a
+    // failed batch retries with the same key, the next batch mints a fresh
+    // key, retry covers the failed rows and single migrates an invoice.
+    // ------------------------------------------------------------------
+    await step('admin panel migrate: dry run, batch, retry and single', async () => {
+      const statusCalls = state.requests.filter(
+        (request) => request.action === 'admin_panel_migrate_status' && request.method === 'GET',
+      ).length
+      await openAdminTab('System')
+      const section = en.locator('[data-testid="admin-panel-migrate"]')
+      await section.waitFor({ timeout: 15_000 })
+      const status = section.locator('[data-testid="admin-panel-migrate-status"]')
+      await status.getByText('Enabled', { exact: true }).waitFor()
+      await status.getByText('Batch size: 20', { exact: true }).waitFor()
+      await waitForGet('admin_panel_migrate_status', {}, statusCalls + 1)
+
+      const source = section.locator('[data-testid="admin-panel-migrate-source"]')
+      const target = section.locator('[data-testid="admin-panel-migrate-target"]')
+      await source.selectOption('alpha')
+      await target.selectOption('beta')
+      assert.equal(
+        await target.locator('option[value="alpha"]').count(),
+        0,
+        'target must exclude the source panel',
+      )
+
+      const dryRun = section.getByRole('button', { name: 'Dry run' })
+      await dryRun.click()
+      await assertDisabledWhilePending(dryRun, 'dry run must be disabled while pending')
+      await section.getByText('Eligible: 2').waitFor()
+      await section.getByText('Blocked: incompatible panels: 1').waitFor()
+      await section.getByText('inv-2 · Service status blocks migration', { exact: true }).waitFor()
+      const dryRunPost = await waitForPost('admin_panel_migrate_bulk_dry_run', { from_code: 'alpha', to_code: 'beta' })
+      assert.equal(payloadOf(dryRunPost).rebuild_from_invoice, false)
+
+      const assertKey = (value, label) => {
+        assert.ok(
+          typeof value === 'string' && /^[A-Za-z0-9._:-]{8,128}$/.test(value),
+          `${label} must carry a valid idempotency key`,
+        )
+      }
+
+      const confirm = topDialog(en).getByRole('button', { name: 'Confirm', exact: true })
+      await section.getByRole('button', { name: 'Run batch' }).click()
+      await confirm.click()
+      await assertDisabledWhilePending(confirm, 'confirm must be disabled while the batch is pending')
+      // First batch fails once (502): the sheet stays open with the error,
+      // and the retry reuses the stored key because nothing was cleared.
+      const alert = section.locator('[role="alert"]')
+      await alert.waitFor()
+      await alert.filter({ hasText: 'Server error. Please try again.' }).waitFor()
+      await confirm.click()
+      await section.locator('[data-testid="admin-panel-migrate-results"]').getByText('inv-1').waitFor()
+      await section.getByText('1/2', { exact: true }).waitFor()
+      await waitDialogs(en, 0)
+      await successToast(en)
+      const runCalls = state.requests.filter((request) => request.action === 'admin_panel_migrate_bulk_run')
+      assert.equal(runCalls.length, 2, 'failed batch retries with the same key')
+      assert.equal(payloadOf(runCalls[1]).idempotency_key, payloadOf(runCalls[0]).idempotency_key)
+      assert.equal(payloadOf(runCalls[0]).from_code, 'alpha')
+      assert.equal(payloadOf(runCalls[0]).to_code, 'beta')
+      assert.equal(payloadOf(runCalls[0]).batch_id, '')
+      assert.equal(payloadOf(runCalls[0]).next_cursor, '')
+      assertKey(payloadOf(runCalls[0]).idempotency_key, 'bulk run')
+
+      // Retry while a next page is still pending: the retry response has
+      // next_cursor '', but the card keeps the batch cursor so "Run next batch"
+      // survives (admin-panel-migrate.tsx:227-231).
+      await section.getByRole('button', { name: 'Retry failed' }).click()
+      await confirm.click()
+      await assertDisabledWhilePending(confirm, 'confirm must be disabled while the retry is pending')
+      await section.locator('[data-testid="admin-panel-migrate-retry"]').waitFor({ state: 'detached' })
+      await waitDialogs(en, 0)
+      await successToast(en)
+      const retryCall = state.requests.find((request) => request.action === 'admin_panel_migrate_bulk_retry')
+      assert.ok(retryCall, 'admin_panel_migrate_bulk_retry not called')
+      assert.equal(payloadOf(retryCall).batch_id, 'a'.repeat(32))
+      assert.equal(payloadOf(retryCall).to_code, 'beta')
+      assertKey(payloadOf(retryCall).idempotency_key, 'batch retry')
+      assert.notEqual(payloadOf(retryCall).idempotency_key, payloadOf(runCalls[1]).idempotency_key)
+      await section.getByRole('button', { name: 'Run next batch' }).waitFor()
+
+      // Continuation has no confirm sheet: after the previous sheet closed on
+      // success the card fires the next batch directly (admin-panel-migrate.tsx:430).
+      const next = section.getByRole('button', { name: 'Run next batch' })
+      await next.click()
+      await assertDisabledWhilePending(next, 'next batch must be disabled while pending')
+      await waitForPost('admin_panel_migrate_bulk_run', { batch_id: 'a'.repeat(32), next_cursor: 'inv-20' })
+      await next.waitFor({ state: 'detached' })
+      const nextCall = payloadOf(state.requests.filter((request) => request.action === 'admin_panel_migrate_bulk_run')[2])
+      assert.equal(nextCall.batch_id, 'a'.repeat(32))
+      assert.equal(nextCall.next_cursor, 'inv-20')
+      assert.notEqual(nextCall.idempotency_key, payloadOf(runCalls[1]).idempotency_key)
+      assertKey(nextCall.idempotency_key, 'next batch')
+      assert.equal(state.panelMigrateBatches.length, 3, 'two runs and one retry reached the mock')
+
+      await section.locator('[data-testid="admin-panel-migrate-invoice"]').fill('inv-9')
+      await section.getByRole('button', { name: 'Migrate invoice' }).click()
+      await confirm.click()
+      await assertDisabledWhilePending(confirm, 'confirm must be disabled while the single migrate is pending')
+      await section.locator('[data-testid="admin-panel-migrate-results"]').getByText('inv-9').waitFor()
+      await waitDialogs(en, 0)
+      await successToast(en)
+      const singleCall = state.requests.find((request) => request.action === 'admin_panel_migrate_single')
+      assert.ok(singleCall, 'admin_panel_migrate_single not called')
+      assert.equal(payloadOf(singleCall).id_invoice, 'inv-9')
+      assert.equal(payloadOf(singleCall).target_code, 'beta')
+      assert.equal(payloadOf(singleCall).same_server_confirmed, false)
+      assertKey(payloadOf(singleCall).idempotency_key, 'single')
+      assert.equal(state.panelMigrateRunFailOnce, false, 'the one-shot failure was consumed')
+      await snap(en, 'task-7-admin-panel-migrate')
     })
 
     await enContext.close()

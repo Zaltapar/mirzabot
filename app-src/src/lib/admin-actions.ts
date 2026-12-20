@@ -28,6 +28,9 @@ import type {
   AdminManualOrderResult,
   AdminMassBalanceResult,
   AdminPanelCredentials,
+  AdminPanelMigrateBatch,
+  AdminPanelMigrateDryRun,
+  AdminPanelMigrateItem,
   AdminPanelSummary,
   AdminReceiptDeleteResult,
   AdminRemoveRequestDecideResult,
@@ -2528,6 +2531,92 @@ export async function adminCronTimesSet(
   const response = await action<AdminCronTimes>(
     'admin_cron_times_set',
     payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminPanelMigrateSingle(
+  idInvoice: unknown,
+  targetCode: unknown,
+  sameServerConfirmed: boolean,
+  idempotencyKey?: string,
+): Promise<AdminPanelMigrateItem> {
+  const id = guardText(idInvoice, 200)
+  const target = guardText(targetCode, 200)
+  if (id === '' || target === '') fail('Invalid migration target.')
+  const response = await action<AdminPanelMigrateItem>(
+    'admin_panel_migrate_single',
+    {
+      id_invoice: id,
+      target_code: target,
+      same_server_confirmed: sameServerConfirmed === true,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminPanelMigrateBulkDryRun(
+  fromCode: unknown,
+  toCode: unknown,
+  rebuildFromInvoice: boolean,
+): Promise<AdminPanelMigrateDryRun> {
+  const from = guardText(fromCode, 200)
+  const to = guardText(toCode, 200)
+  if (from === '' || to === '' || from === to) fail('Invalid migration panels.')
+  const response = await action<AdminPanelMigrateDryRun>(
+    'admin_panel_migrate_bulk_dry_run',
+    { from_code: from, to_code: to, rebuild_from_invoice: rebuildFromInvoice === true },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminPanelMigrateBulkRun(
+  fromCode: unknown,
+  toCode: unknown,
+  options: { nextCursor?: string; batchId?: string; rebuildFromInvoice?: boolean; sameServerConfirmed?: boolean },
+  idempotencyKey?: string,
+): Promise<AdminPanelMigrateBatch> {
+  const from = guardText(fromCode, 200)
+  const to = guardText(toCode, 200)
+  if (from === '' || to === '' || from === to) fail('Invalid migration panels.')
+  const response = await action<AdminPanelMigrateBatch>(
+    'admin_panel_migrate_bulk_run',
+    {
+      from_code: from,
+      to_code: to,
+      next_cursor: guardText(options.nextCursor ?? '', 200),
+      batch_id: guardText(options.batchId ?? '', 32),
+      rebuild_from_invoice: options.rebuildFromInvoice === true,
+      same_server_confirmed: options.sameServerConfirmed === true,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export async function adminPanelMigrateBulkRetry(
+  batchId: unknown,
+  toCode: unknown,
+  options: { rebuildFromInvoice?: boolean; sameServerConfirmed?: boolean },
+  idempotencyKey?: string,
+): Promise<AdminPanelMigrateBatch> {
+  const batch = guardText(batchId, 32)
+  const to = guardText(toCode, 200)
+  if (batch === '' || to === '') fail('Invalid migration retry.')
+  const response = await action<AdminPanelMigrateBatch>(
+    'admin_panel_migrate_bulk_retry',
+    {
+      batch_id: batch,
+      to_code: to,
+      rebuild_from_invoice: options.rebuildFromInvoice === true,
+      same_server_confirmed: options.sameServerConfirmed === true,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
     { method: 'POST' },
   )
   return response.obj

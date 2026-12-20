@@ -32,6 +32,7 @@ import { AdminDepartments } from '../components/admin/admin-departments'
 import { AdminDepositSettings } from '../components/admin/admin-deposit-settings'
 import { AdminDiscounts } from '../components/admin/admin-discounts'
 import { AdminExports } from '../components/admin/admin-exports'
+import { AdminPanelMigrate } from '../components/admin/admin-panel-migrate'
 import { AdminGatewayCredentials } from '../components/admin/admin-gateway-credentials'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminImports } from '../components/admin/admin-imports'
@@ -203,6 +204,7 @@ export function AdminScreen() {
               <div className="space-y-6">
                 <AdminCron />
                 <AdminExports />
+                <AdminPanelMigrate />
               </div>
             ) : null}
           </div>
