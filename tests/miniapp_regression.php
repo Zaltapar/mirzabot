@@ -9052,5 +9052,48 @@ foreach ($nodeUsed3h as $nodeUsedKey3h) {
 check('3H i18n: every admin.* key used by the nodes UI exists in fa and en', $nodeUsed3h !== [] && $nodeMissing3h === []);
 check('3H i18n: the Nodes tab label exists in fa and en', substr_count($i18n3h, "'admin.tabNodes'") === 2);
 
+// --- Phase 3H Task 9: cross-cutting regression sweep ---
+$phase3hHandlers = [
+    'admin_nodes_list' => 'GET',
+    'admin_node_detail' => 'GET',
+    'admin_node_update' => 'POST',
+    'admin_node_delete' => 'POST',
+    'admin_node_reconnect' => 'POST',
+];
+$phase3hPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase3hDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase3hHandlers as $phase3hAction => $phase3hMethod) {
+    $phase3hSlice = fnTopSlice($miniapp, $phase3hAction);
+    check("3H sweep: {$phase3hAction} dispatched once", substr_count($phase3hDispatch, "'{$phase3hAction}' =>") === 1);
+    check("3H sweep: {$phase3hAction} not public", $phase3hPublic !== '' && strpos($phase3hPublic, $phase3hAction) === false);
+    check("3H sweep: {$phase3hAction} method-first {$phase3hMethod}", $phase3hSlice !== '' && strpos($phase3hSlice, "if (\$method !== '{$phase3hMethod}')") !== false && strpos($phase3hSlice, "if (\$method !== '{$phase3hMethod}')") < strpos($phase3hSlice, 'mini_admin_context()'));
+    check("3H sweep: {$phase3hAction} 403 not_admin then 402 fresh blocked", $phase3hSlice !== '' && strpos($phase3hSlice, "'msg' => 'not_admin'") !== false && strpos($phase3hSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3hSlice, 'http_response_code(403)') !== false && strpos($phase3hSlice, 'http_response_code(402)') !== false && strpos($phase3hSlice, 'http_response_code(403)') < strpos($phase3hSlice, 'http_response_code(402)'));
+    check("3H sweep: {$phase3hAction} never reads client-supplied user or chat id", $phase3hSlice !== '' && strpos($phase3hSlice, "\$data['user_id']") === false && strpos($phase3hSlice, "\$data['chat_id']") === false);
+    $phase3hPanelAt = strpos($phase3hSlice, 'mini_admin_node_panel($pdo, $panelName)');
+    $phase3hNodeCallAt = false;
+    foreach (['Get_Nodes(', 'Get_Node(', 'removenode(', 'reconnect_node(', 'Modifyuser_node('] as $phase3hCallLiteral) {
+        $phase3hCallAt = strpos($phase3hSlice, $phase3hCallLiteral);
+        if ($phase3hCallAt !== false && ($phase3hNodeCallAt === false || $phase3hCallAt < $phase3hNodeCallAt)) {
+            $phase3hNodeCallAt = $phase3hCallAt;
+        }
+    }
+    check("3H sweep: {$phase3hAction} resolves the panel before any node call", $phase3hPanelAt !== false && $phase3hNodeCallAt !== false && $phase3hPanelAt < $phase3hNodeCallAt && strpos($phase3hSlice, "['type'] ?? '') !== 'marzban'") !== false);
+}
+foreach (['admin_nodes_list', 'admin_node_detail', 'admin_node_update', 'admin_node_reconnect'] as $phase3hUnkeyed) {
+    check("3H sweep: {$phase3hUnkeyed} stays unkeyed", strpos(fnTopSlice($miniapp, $phase3hUnkeyed), 'mini_idempotency') === false);
+}
+$phase3hRegion = between($miniapp, 'function mini_admin_node_str', 'match ($action)');
+check('3H sweep: exactly one panel guard query, five type checks', $phase3hRegion !== '' && substr_count($phase3hRegion, 'SELECT name_panel, code_panel, type, status FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1') === 1 && substr_count($phase3hRegion, "!== 'marzban'") === 5);
+check('3H sweep: no legacy update() writer, no SELECT * and no column discovery', $phase3hRegion !== '' && strpos($phase3hRegion, 'update("') === false && strpos($phase3hRegion, "update('") === false && strpos($phase3hRegion, 'SELECT *') === false && strpos($phase3hRegion, 'information_schema') === false && strpos($phase3hRegion, "\$data['table']") === false && strpos($phase3hRegion, "\$data['column']") === false);
+check('3H sweep: no panel or admin credentials in the region', $phase3hRegion !== '' && strpos($phase3hRegion, 'url_panel') === false && strpos($phase3hRegion, 'password_panel') === false && strpos($phase3hRegion, 'secret_code') === false && strpos($phase3hRegion, 'username_panel') === false && strpos($phase3hRegion, 'datelogin') === false && strpos($phase3hRegion, 'bot_token') === false && strpos($phase3hRegion, 'webhook_secret') === false && strpos($phase3hRegion, 'admin.password') === false && strpos($phase3hRegion, 'oidc_client_secret') === false && strpos($phase3hRegion, '$APIKEY') === false);
+check('3H sweep: no raw $_GET, no Telegram send, no debug dump', $phase3hRegion !== '' && strpos($phase3hRegion, '$_GET') === false && strpos($phase3hRegion, 'sendmessage(') === false && strpos($phase3hRegion, 'telegram(') === false && strpos($phase3hRegion, 'var_dump') === false && strpos($phase3hRegion, 'print_r') === false);
+$phase3hDtos = fnTopSlice($miniapp, 'mini_admin_node_summary_dto') . fnTopSlice($miniapp, 'mini_admin_node_detail_dto');
+foreach (["'certificate'", "'api_key'", "'token'", "'url_panel'", "'password_panel'", "'secret_code'", "'username_panel'", "'bot_token'", "'webhook_secret'"] as $phase3hBanned) {
+    check("3H sweep: node DTOs never emit {$phase3hBanned}", $phase3hDtos !== '' && strpos($phase3hDtos, $phase3hBanned) === false);
+}
+$phase3hDelete = fnTopSlice($miniapp, 'admin_node_delete');
+check('3H sweep: delete is the only keyed handler and audits metadata only', $phase3hDelete !== '' && strpos($phase3hDelete, 'mini_idempotency_claim(') !== false && strpos($phase3hDelete, 'logApiRequest($headers,') !== false && strpos($phase3hDelete, "'admin_node_delete'") !== false && preg_match('~logApiRequest\([^;]*token~', $phase3hDelete) === 0 && strpos($phase3hDelete, 'password') === false);
+check('3H sweep: the 2B settings allow-list stays node-free', $settingsSet !== '' && $switchMap !== '' && strpos($settingsSet, 'usage_coefficient') === false && strpos($switchMap, 'usage_coefficient') === false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
