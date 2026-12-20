@@ -8030,5 +8030,51 @@ $missingKeys3d = [];
 foreach ($usedKeys3d as $usedKey3d) { if (substr_count($i18n3d, "'{$usedKey3d}'") !== 2) { $missingKeys3d[] = $usedKey3d; } }
 check('3D i18n: every admin.* key used by the gateway editor exists in fa and en', $usedKeys3d !== [] && $missingKeys3d === []);
 
+// --- Phase 3D Task 5: smoke coverage ---
+$smoke3d = src($root . '/app-src/tests/smoke-admin.mjs');
+check('3D smoke: gateway credential mocks, slow action and clear/422 flow',
+    $smoke3d !== ''
+    && strpos($smoke3d, "case 'admin_gateway_credentials_get':") !== false
+    && strpos($smoke3d, "case 'admin_gateway_credentials_set':") !== false
+    && strpos($smoke3d, 'gatewayCredentialFailOnce') !== false
+    && strpos($smoke3d, 'gatewayCredentialSets') !== false
+    && strpos($smoke3d, "'admin_gateway_credentials_set',") !== false
+    && strpos($smoke3d, 'task-5-admin-gateway-credentials') !== false);
+
+// --- Phase 3D Task 6: cross-cutting regression sweep ---
+$phase3dHandlers = [
+    'admin_gateway_credentials_get' => ['mini_admin_gateway_credentials_get', 'GET'],
+    'admin_gateway_credentials_set' => ['mini_admin_gateway_credentials_set', 'POST'],
+];
+$phase3dPublic = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+$phase3dDispatch = between($miniapp, 'match ($action) {', '};');
+foreach ($phase3dHandlers as $phase3dAction => [$phase3dFn, $phase3dMethod]) {
+    $phase3dSlice = fnSlice($miniapp, $phase3dFn);
+    check("3D sweep: {$phase3dAction} dispatched once", substr_count($phase3dDispatch, "'{$phase3dAction}' =>") === 1);
+    check("3D sweep: {$phase3dAction} not public", $phase3dPublic !== '' && strpos($phase3dPublic, $phase3dAction) === false);
+    check("3D sweep: {$phase3dAction} method-first {$phase3dMethod}", $phase3dSlice !== '' && strpos($phase3dSlice, "if (\$method !== '{$phase3dMethod}')") !== false && strpos($phase3dSlice, "if (\$method !== '{$phase3dMethod}')") < strpos($phase3dSlice, 'mini_admin_context()'));
+    check("3D sweep: {$phase3dAction} 403 not_admin then 402 fresh blocked", $phase3dSlice !== '' && strpos($phase3dSlice, "'msg' => 'not_admin'") !== false && strpos($phase3dSlice, "\$ctx['user']['User_Status']") !== false && strpos($phase3dSlice, 'http_response_code(403)') !== false && strpos($phase3dSlice, 'http_response_code(402)') !== false && strpos($phase3dSlice, 'http_response_code(403)') < strpos($phase3dSlice, 'http_response_code(402)'));
+    check("3D sweep: {$phase3dAction} never reads client-supplied user or chat id", $phase3dSlice !== '' && strpos($phase3dSlice, "\$data['user_id']") === false && strpos($phase3dSlice, "\$data['chat_id']") === false);
+}
+$phase3dRegion = between($miniapp, 'function mini_admin_gateway_credential_fields', 'match ($action)');
+check('3D sweep: no legacy update() writer', $phase3dRegion !== '' && strpos($phase3dRegion, 'update("') === false && strpos($phase3dRegion, "update('") === false);
+check('3D sweep: no SELECT * or column discovery', $phase3dRegion !== '' && strpos($phase3dRegion, 'SELECT *') === false && strpos($phase3dRegion, 'information_schema') === false && strpos($phase3dRegion, "\$data['table']") === false && strpos($phase3dRegion, "\$data['column']") === false);
+check('3D sweep: variza gateway only, no other credential group', $phase3dRegion !== '' && strpos($phase3dRegion, 'marzban_panel') === false && strpos($phase3dRegion, 'botsaz') === false && strpos($phase3dRegion, 'apinowpayment') === false && strpos($phase3dRegion, 'marchent_tronseller') === false && strpos($phase3dRegion, 'merchant_zarinpal') === false && strpos($phase3dRegion, 'merchant_id_aqayepardakht') === false && strpos($phase3dRegion, 'apiiranpay4') === false && strpos($phase3dRegion, 'apiternado') === false && strpos($phase3dRegion, 'marchent_floypay') === false && strpos($phase3dRegion, 'walletaddress') === false && strpos($phase3dRegion, 'CartDirect') === false && strpos($phase3dRegion, 'oidc_client_secret') === false && strpos($phase3dRegion, 'admin.password') === false);
+check('3D sweep: no main bot config key', $phase3dRegion !== '' && strpos($phase3dRegion, 'config.php') === false && strpos($phase3dRegion, '$bot_token') === false && strpos($phase3dRegion, '$APIKEY') === false);
+check('3D sweep: no Telegram or panel-driver side channel', $phase3dRegion !== '' && strpos($phase3dRegion, 'DataUser(') === false && strpos($phase3dRegion, 'createUser(') === false && strpos($phase3dRegion, 'RemoveUser(') === false && strpos($phase3dRegion, 'sendmessage(') === false && strpos($phase3dRegion, 'telegram(') === false);
+check('3D sweep: no raw $_GET and no idempotency machinery', $phase3dRegion !== '' && strpos($phase3dRegion, '$_GET') === false && strpos($phase3dRegion, 'mini_idempotency') === false);
+check('3D sweep: no error_log of credential data', $phase3dRegion !== '' && strpos($phase3dRegion, 'error_log') === false && strpos($phase3dRegion, 'var_dump') === false && strpos($phase3dRegion, 'print_r') === false);
+check('3D sweep: allow-listed UPDATE with a defensive INSERT IGNORE fallback', $phase3dRegion !== '' && substr_count($phase3dRegion, 'UPDATE PaySetting SET ValuePay = :value WHERE NamePay = :namepay') === 1 && substr_count($phase3dRegion, 'INSERT IGNORE INTO PaySetting (NamePay, ValuePay) VALUES (:namepay, :value)') === 1 && strpos($phase3dRegion, 'PDO::PARAM_NULL') === false && strpos($phase3dRegion, 'PDO::PARAM_STR') !== false);
+check('3D sweep: clear precedes mask rejection and stores the empty string', $phase3dRegion !== '' && strpos($phase3dRegion, "filter_var(\$data['clear_' . \$field] ?? false, FILTER_VALIDATE_BOOLEAN)") < strpos($phase3dRegion, "str_starts_with(\$value, '••••')") && strpos($phase3dRegion, "\$writes[\$namePay] = '';") !== false);
+check('3D sweep: the audit slice never carries a value or hint', $phase3dRegion !== '' && preg_match('~logApiRequest\([^;]*\$(value|hint)~', $phase3dRegion) === 0 && strpos($phase3dRegion, "'actor_id' => \$actorId") !== false);
+check('3D sweep: the DTO carries configured and hint only', $gwCredDto3d !== '' && substr_count($gwCredDto3d, "'configured' =>") === 1 && substr_count($gwCredDto3d, "'hint' =>") === 1 && strpos($gwCredDto3d, "'value' =>") === false);
+$phase3dMissing = [];
+foreach (['variza_api_token', 'variza_webhook_secret'] as $phase3dField) {
+    if (strpos($gwCredFields3d, "'{$phase3dField}' => '{$phase3dField}'") === false) {
+        $phase3dMissing[] = $phase3dField;
+    }
+}
+check('3D sweep: every credential field is allow-listed and read through the catalog', $phase3dMissing === [] && strpos($gwCredRead3d, 'mini_admin_gateway_credential_fields()[$gateway]') !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
