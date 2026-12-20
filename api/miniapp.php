@@ -18907,6 +18907,112 @@ function admin_node_detail(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_node_detail_dto($node, $uplink, $downlink, $usageAvailable)]);
 }
 
+/**
+ * Allow-listed node changes from the request; null = invalid input, [] = none.
+ * Only name/address/usage_coefficient are writable - never the id or api_port.
+ */
+function mini_admin_node_changes(array $data): ?array
+{
+    $changes = [];
+    if (array_key_exists('name', $data)) {
+        $name = mini_admin_node_str($data, 'name');
+        if ($name === '' || strlen($name) > 200) {
+            return null;
+        }
+        $changes['name'] = $name;
+    }
+    if (array_key_exists('address', $data)) {
+        $address = mini_admin_node_str($data, 'address');
+        if ($address === '' || strlen($address) > 255) {
+            return null;
+        }
+        $changes['address'] = $address;
+    }
+    if (array_key_exists('usage_coefficient', $data)) {
+        $raw = $data['usage_coefficient'];
+        if (!is_scalar($raw) || !is_numeric($raw)) {
+            return null;
+        }
+        $coefficient = (float) $raw;
+        if ($coefficient < 0 || $coefficient > 1000000 || !is_finite($coefficient)) {
+            return null;
+        }
+        $changes['usage_coefficient'] = $coefficient;
+    }
+    return $changes;
+}
+
+/** Admin node update: allow-listed fields only, applied to an existing Marzban node. */
+function admin_node_update(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelName = mini_admin_node_str($data, 'panel_name');
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $panel = mini_admin_node_panel($pdo, $panelName);
+    if ($panel === null) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if ((string) ($panel['type'] ?? '') !== 'marzban') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $nodeId = mini_admin_node_id($data);
+    if ($nodeId === 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $exists = mini_admin_node_call(Get_Node($panelName, (string) $nodeId));
+    if ($exists['gone']) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!$exists['ok']) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_error', 'obj' => []]);
+        return;
+    }
+    $changes = mini_admin_node_changes($data);
+    if ($changes === null || $changes === []) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $result = Modifyuser_node($panelName, (string) $nodeId, $changes);
+    if (!is_array($result) || !isset($result['id'])) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'panel_error', 'obj' => []]);
+        return;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['updated' => true]]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -19090,6 +19196,7 @@ match ($action) {
     'admin_panel_migrate_bulk_retry' => admin_panel_migrate_bulk_retry($data, $method),
     'admin_nodes_list' => admin_nodes_list($data, $method),
     'admin_node_detail' => admin_node_detail($data, $method),
+    'admin_node_update' => admin_node_update($data, $method),
     'logout' => mini_logout($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
