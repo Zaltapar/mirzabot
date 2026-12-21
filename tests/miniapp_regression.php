@@ -1948,7 +1948,7 @@ check(
 check(
     'Task10 block: scalar-presence + FILTER_VALIDATE_BOOLEAN parse, block/Active values, unblock resets description_blocking to single space, prepared UPDATEs, rowCount race guard, clearSelectCache user, {user_status} obj',
     strpos($blockSrc, "is_scalar(\$data['block'] ?? null)") !== false
-    && strpos($blockSrc, "filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($blockSrc, "filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($blockSrc, 'if ($block === null)') !== false
     && strpos($blockSrc, "\$userStatus = \$block ? 'block' : 'Active';") !== false
     && strpos($blockSrc, "UPDATE user SET User_Status = :user_status WHERE id = :target_user_id") !== false
@@ -1961,7 +1961,7 @@ check(
 check(
     'Task10 verify: writes user.verify 1/0 only (never number), returns frozen {number} as the unchanged current number',
     strpos($verifySrc, "is_scalar(\$data['verified'] ?? null)") !== false
-    && strpos($verifySrc, "filter_var(mini_scalar_str(\$data, 'verified'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($verifySrc, "filter_var(mini_scalar_str(\$data, 'verified'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($verifySrc, 'if ($verified === null)') !== false
     && strpos($verifySrc, "\$verifyValue = \$verified ? '1' : '0';") !== false
     && strpos($verifySrc, "UPDATE user SET verify = :verify WHERE id = :target_user_id") !== false
@@ -2001,7 +2001,7 @@ check(
     strpos($hidePanelSrc, "\$panelName = trim(mini_scalar_str(\$data, 'panel_name'));") !== false
     && strpos($hidePanelSrc, "if (\$panelName === '')") !== false
     && strpos($hidePanelSrc, 'SELECT name_panel, hide_user FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1') !== false
-    && strpos($hidePanelSrc, "filter_var(mini_scalar_str(\$data, 'hidden'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($hidePanelSrc, "filter_var(mini_scalar_str(\$data, 'hidden'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($hidePanelSrc, 'if ($hidden === null)') !== false
     && strpos($hidePanelSrc, 'in_array($targetIdStr, $hiddenListNormalized, true)') !== false
     && strpos($hidePanelSrc, 'if ($hiddenListNormalized !== $originalList)') !== false
@@ -2281,7 +2281,7 @@ $t11DisablePreReadPos = strpos($serviceDisableSrc, '$ManagePanel->DataUser($pane
 check(
     'Task11 disable: disabled bool scalar-presence + FILTER_VALIDATE_BOOLEAN parse (422 on garbage), DataUser pre-read guards on_hold/Unsuccessful before panel-first Change_status, removeby* 404',
     strpos($serviceDisableSrc, "is_scalar(\$data['disabled'] ?? null)") !== false
-    && strpos($serviceDisableSrc, "filter_var(mini_scalar_str(\$data, 'disabled'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($serviceDisableSrc, "filter_var(mini_scalar_str(\$data, 'disabled'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($serviceDisableSrc, 'if ($disabled === null)') !== false
     && strpos($serviceDisableSrc, "strpos(\$normalizedStatus, 'removeby') === 0") !== false
     && $t11DisablePreReadPos !== false && $t11DisableFirstChangePos !== false && $t11DisablePreReadPos < $t11DisableFirstChangePos
@@ -2609,7 +2609,7 @@ check(
     && $t13DecisionPos !== false
     && strpos(substr($removeRequestDecideSrc, $t13DecisionPos, 300), 'http_response_code(422)') !== false
     && strpos($removeRequestDecideSrc, "is_scalar(\$data['refund'] ?? null)") !== false
-    && strpos($removeRequestDecideSrc, "filter_var(mini_scalar_str(\$data, 'refund'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($removeRequestDecideSrc, "filter_var(mini_scalar_str(\$data, 'refund'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($removeRequestDecideSrc, 'if ($refund === null)') !== false
     && strpos($removeRequestDecideSrc, "\$manualAmountPresent = \$decision === 'approve' && array_key_exists('amount', \$data) && is_scalar(\$data['amount'] ?? null) && trim(mini_scalar_str(\$data, 'amount')) !== '';") !== false
 );
@@ -10299,6 +10299,195 @@ check('P3c help: exactly 22 marks are mounted', preg_match_all("/<HelpMark\\s+la
 check('P3c help: no admin component overloads one surface', max(array_map(static function ($file) {
     return substr_count(src($file), '<HelpMark');
 }, $adminHelpFileList)) <= 3);
+
+// --- P4 Task 1: privilege-change serialization + token revocation ---
+$p4Tokens = src($root . '/lib/auth_tokens.php');
+$p4Update = extractFunction($miniapp, 'mini_admin_account_update');
+$p4Create = extractFunction($miniapp, 'mini_admin_account_create');
+$p4Delete = extractFunction($miniapp, 'mini_admin_account_delete');
+$p4Logout = extractFunction($miniapp, 'mini_logout');
+$p4I18n = src($root . '/app-src/src/lib/i18n.tsx');
+$p4LockPos = strpos($p4Update, 'miniapp_user_lock($pdo, $idAdmin, 5)');
+$p4BeginPos = strpos($p4Update, 'beginTransaction()');
+$p4RulePos = strpos($p4Update, 'UPDATE admin SET rule');
+$p4RevokePos = strpos($p4Update, 'revoke_miniapp_token(');
+$p4CommitPos = strpos($p4Update, '$pdo->commit()');
+check(
+    'P4 token helpers: lock on the existing name, unlock never throws, revocation clears both columns',
+    $p4Tokens !== ''
+    && strpos($p4Tokens, 'function miniapp_user_lock(') !== false
+    && strpos($p4Tokens, 'function miniapp_user_unlock(') !== false
+    && strpos($p4Tokens, 'function revoke_miniapp_token(') !== false
+    && strpos($p4Tokens, "'mirza_user_' . \$userId") !== false
+    && strpos($p4Tokens, 'GET_LOCK') !== false
+    && strpos($p4Tokens, 'RELEASE_LOCK') !== false
+    && strpos($p4Tokens, 'UPDATE user SET token = NULL, token_expires_at = NULL WHERE id = ?') !== false
+    && strpos($p4Tokens, 'catch (Throwable') !== false
+);
+check(
+    'P4 token helpers are loaded everywhere and own the miniapp pipeline lock',
+    strpos($functions, 'lib/auth_tokens.php') !== false
+    && strpos($miniapp, 'if (!miniapp_user_lock($pdo, (string) $usercheck[\'id\']))') !== false
+    && strpos($miniapp, 'SELECT GET_LOCK') === false
+    && $p4Logout !== ''
+    && strpos($p4Logout, 'revoke_miniapp_token(') !== false
+);
+check(
+    'P4 privilege writers: target lock outside the transaction, revoke inside it, unlock in finally',
+    $p4Update !== ''
+    && $p4LockPos !== false && $p4BeginPos !== false && $p4RulePos !== false && $p4RevokePos !== false && $p4CommitPos !== false
+    && $p4LockPos < $p4BeginPos
+    && $p4RulePos < $p4RevokePos && $p4RevokePos < $p4CommitPos
+    && strpos($p4Update, 'miniapp_user_unlock($pdo, $idAdmin)') !== false
+    && strpos($p4Update, 'finally') !== false
+    && strpos($p4Update, "'busy'") !== false
+    && strpos($p4Update, 'if ($idAdmin !== $actorTrim)') !== false
+    && $p4Create !== '' && strpos($p4Create, 'revoke_miniapp_token($pdo, $idAdmin)') !== false
+    && $p4Delete !== '' && strpos($p4Delete, 'revoke_miniapp_token($pdo, $idAdmin)') !== false
+);
+check(
+    'P4 busy message is translated in both dictionaries',
+    substr_count($p4I18n, "'admin.accountBusy'") === 2
+    && strpos(src($root . '/app-src/src/components/admin/admin-accounts.tsx'), "error.message === 'busy'") !== false
+);
+
+// --- P4 Task 2: password change revokes the bearer ---
+$p4PwRegion = between($advSetP2b, "if (\$group === 'security_password')", "if (\$group === 'gateway')");
+$p4PwUpdate = strpos($p4PwRegion, 'UPDATE admin SET password = :hash WHERE id_admin = :id');
+$p4PwBegin = strpos($p4PwRegion, 'beginTransaction()');
+$p4PwRevoke = strpos($p4PwRegion, 'revoke_miniapp_token($pdo, $actorId)');
+$p4PwCommit = strpos($p4PwRegion, '$pdo->commit()');
+check(
+    'P4 password change: revoke committed with the password write, never echoed',
+    $p4PwUpdate !== false && $p4PwBegin !== false && $p4PwRevoke !== false && $p4PwCommit !== false
+    && $p4PwBegin < $p4PwUpdate && $p4PwUpdate < $p4PwRevoke && $p4PwRevoke < $p4PwCommit
+    && strpos($p4PwRegion, "'token' =>") === false
+    && strpos($p4PwRegion, "'new_password' =>") === false
+);
+$p4PanelSettings = src($root . '/panel/settings.php');
+$p4PanelRevoke = strpos($p4PanelSettings, 'revoke_miniapp_token($pdo, (string) $admin[\'id_admin\'])');
+$p4PanelUpdate = strpos($p4PanelSettings, 'UPDATE admin SET password');
+check(
+    'P4 panel password change: miniapp bearer revoked after the password write',
+    $p4PanelRevoke !== false && $p4PanelUpdate !== false && $p4PanelUpdate < $p4PanelRevoke
+);
+
+// --- P4 Task 3: authenticated rate limits ---
+$p4AuthLimitPos = strpos($miniapp, "'miniapp_auth', 'user:' . \$usercheck['id'], 300, 60");
+$p4AdminLimitPos = strpos($miniapp, "'miniapp_admin', 'user:' . \$usercheck['id'], 120, 60, true");
+$p4ExpiryPos = strpos($miniapp, '"Token expired"');
+$p4PipelineLockPos = strpos($miniapp, 'miniapp_user_lock(');
+check(
+    'P4 rate limits: per-token buckets, admin fail-closed, after expiry and before the lock',
+    $p4AuthLimitPos !== false
+    && $p4AdminLimitPos !== false
+    && $p4ExpiryPos !== false
+    && $p4PipelineLockPos !== false
+    && $p4AuthLimitPos > $p4ExpiryPos
+    && $p4AuthLimitPos < $p4PipelineLockPos
+    && strpos($miniapp, "str_starts_with(\$preAction, 'admin_')") !== false
+    && substr_count($miniapp, "header('Retry-After: '") >= 3
+    && strpos($miniapp, "'retry_after' => \$authLimit['retry_after']") !== false
+);
+
+// --- P4 Task 4: role snapshot + outcome in the admin audit row ---
+$p4Pipeline = between($miniapp, '$isPublicRequest =', 'function mini_panel_visible');
+$p4AuditBlock = between($p4Pipeline, 'if (str_starts_with($auditAction', '} else {');
+check(
+    'P4 audit: admin rows are written at shutdown with role, status and outcome only',
+    $p4AuditBlock !== ''
+    && strpos($p4AuditBlock, 'register_shutdown_function') !== false
+    && strpos($p4AuditBlock, "'admin_rule' =>") !== false
+    && strpos($p4AuditBlock, "'status' =>") !== false
+    && strpos($p4AuditBlock, "'outcome' =>") !== false
+    && strpos($p4AuditBlock, 'http_response_code()') !== false
+    && strpos($p4AuditBlock, "select('admin', 'rule', 'id_admin'") !== false
+    && strpos($p4AuditBlock, 'mini_admin_context()') === false
+    && strpos($p4AuditBlock, "'token' =>") === false
+    && strpos($p4AuditBlock, "'password' =>") === false
+    && strpos($p4AuditBlock, 'file_get_contents(') === false
+    && strpos($p4Pipeline, "logApiRequest(\$headers, ['method' => \$method, 'user_id' => \$auditUserId], \$auditAction);") !== false
+);
+
+// --- P4 Task 5: runtime negative-auth suite ---
+$p4Runtime = src($root . '/tests/admin_auth_runtime.php');
+check(
+    'P4 runtime suite: DB-gated, every negative identity, rate limit and audit asserted',
+    $p4Runtime !== ''
+    && strpos($p4Runtime, 'MIRZA_TEST_PDO_DSN') !== false
+    && strpos($p4Runtime, '[SKIP]') !== false
+    && strpos($p4Runtime, '990000101') !== false
+    && strpos($p4Runtime, '990000110') !== false
+    && substr_count($p4Runtime, "'not_admin'") >= 3
+    && strpos($p4Runtime, "'user blocked'") !== false
+    && strpos($p4Runtime, "'Token expired'") !== false
+    && strpos($p4Runtime, "'Token invalid'") !== false
+    && strpos($p4Runtime, "'miniapp_admin'") !== false
+    && strpos($p4Runtime, "'busy'") !== false
+    && strpos($p4Runtime, "'admin_rule'") !== false
+    && strpos($p4Runtime, "'outcome'") !== false
+);
+
+// --- P4 Task 6: admin authorization sweep ---
+$p4DispatchBlock = between($miniapp, 'match ($action) {', 'default =>');
+preg_match_all("/'(admin_[a-z_0-9]+)' => ([a-zA-Z_0-9]+)\(/", $p4DispatchBlock, $p4DispatchMatches, PREG_SET_ORDER);
+$p4AdminActions = [];
+foreach ($p4DispatchMatches as $p4Match) {
+    $p4AdminActions[$p4Match[1]] = $p4Match[2];
+}
+$p4Post = 0;
+$p4Get = 0;
+$p4GateViolations = [];
+$p4GetWrites = [];
+foreach ($p4AdminActions as $p4Action => $p4Fn) {
+    $p4Body = extractFunction($miniapp, $p4Fn);
+    $p4IsPost = preg_match('/\$method\s*!==?\s*[\'"]POST[\'"]/', $p4Body, $p4MethodMatch, PREG_OFFSET_CAPTURE) === 1;
+    $p4IsGet = !$p4IsPost && preg_match('/\$method\s*!==?\s*[\'"]GET[\'"]/', $p4Body, $p4MethodMatch, PREG_OFFSET_CAPTURE) === 1;
+    if ($p4IsPost) { $p4Post++; } elseif ($p4IsGet) { $p4Get++; }
+    $p4CtxPos = strpos($p4Body, 'mini_admin_context()');
+    $p4GuardPos = strpos($p4Body, 'if (!$ctx)');
+    $p4BlockedPos = strpos($p4Body, "User_Status'] ?? '') == 'block'");
+    if (
+        (!$p4IsPost && !$p4IsGet)
+        || $p4CtxPos === false || $p4GuardPos === false || $p4BlockedPos === false
+        || substr_count($p4Body, 'mini_admin_context()') !== 1
+        || !($p4MethodMatch[0][1] < $p4CtxPos && $p4CtxPos < $p4GuardPos && $p4GuardPos < $p4BlockedPos)
+    ) {
+        $p4GateViolations[] = $p4Action;
+    }
+    $p4Stripped = preg_replace('#/\*.*?\*/#s', '', $p4Body);
+    $p4Stripped = preg_replace('#^\s*//.*$#m', '', $p4Stripped);
+    if ($p4IsGet && preg_match('/\b(UPDATE|INSERT INTO|DELETE FROM)\b|->exec\(/', $p4Stripped)) {
+        $p4GetWrites[] = $p4Action;
+    }
+}
+check(
+    'P4 sweep: 161 admin actions, 104 POST / 57 GET, no duplicate dispatch key',
+    count($p4AdminActions) === 161
+    && $p4Post === 104
+    && $p4Get === 57
+    && count($p4DispatchMatches) === 161
+    && count(array_unique($p4AdminActions)) === 161
+);
+check('P4 sweep: every admin handler is method -> context -> guard -> blocked', $p4GateViolations === []);
+check('P4 sweep: no GET admin handler writes', $p4GetWrites === []);
+$p4PublicBlock = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+preg_match_all("/'([a-z_0-9]+)'/", $p4PublicBlock, $p4PublicMatches);
+sort($p4PublicMatches[1]);
+check(
+    'P4 sweep: public allow-list is exactly the 7 catalog actions and never admin',
+    $p4PublicMatches[1] === ['categories', 'countries', 'custom_price', 'feature_status', 'services', 'terms', 'time_ranges']
+);
+
+// --- P4 fix: boolean request flags must use the filter id, not flags-as-id ---
+check(
+    'P4 fix: no combined flags used as the filter id',
+    strpos($miniapp, 'FILTER_VALIDATE_BOOLEAN |') === false
+);
+check(
+    'P4 fix: admin_user_block parses its block flag with FILTER_NULL_ON_FAILURE',
+    strpos($miniapp, "\$block = filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);") !== false
+);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
