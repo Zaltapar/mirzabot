@@ -9994,8 +9994,8 @@ foreach (['admin.repsTitle', 'admin.repsDesc', 'admin.repsSearch', 'admin.repsSt
 // the invoice stats join on the bot token. Remove those exact shapes, then
 // nothing else may name a credential column.
 $p3aSweep = str_replace(["(webhook_secret <> '')", 'i.bottype = b.bot_token'], '', $p3aRegion);
-check('P3a sweep: no legacy update() writer', $p3aRegion !== '' && strpos($p3aRegion, 'update("') === false && strpos($p3aRegion, "update('") === false);
-check('P3a sweep: no SELECT * or column discovery', $p3aRegion !== '' && strpos($p3aRegion, 'SELECT *') === false && strpos($p3aRegion, 'information_schema') === false && strpos($p3aRegion, "\$data['table']") === false && strpos($p3aRegion, "\$data['column']") === false);
+check('P3a sweep: no legacy update() writer', $p3aRegion !== '' && preg_match('/(?<![\w$>])update\(/', $p3aRegion) === 0);
+check('P3a sweep: no SELECT * or column discovery', $p3aRegion !== '' && stripos($p3aRegion, 'select *') === false && strpos($p3aRegion, 'information_schema') === false && strpos($p3aRegion, "\$data['table']") === false && strpos($p3aRegion, "\$data['column']") === false);
 check('P3a sweep: no raw bot token or webhook secret select', $p3aSweep !== '' && strpos($p3aSweep, 'bot_token') === false && strpos($p3aSweep, 'webhook_secret') === false);
 check('P3a sweep: no credential columns or literals', $p3aRegion !== '' && strpos($p3aRegion, 'password_panel') === false && strpos($p3aRegion, 'url_panel') === false && strpos($p3aRegion, 'secret_code') === false && strpos($p3aRegion, 'oidc_client_secret') === false && strpos($p3aRegion, 'walletaddress') === false);
 check('P3a sweep: no raw superglobals or panel driver side channel', $p3aRegion !== '' && strpos($p3aRegion, '$_GET') === false && strpos($p3aRegion, '$_REQUEST') === false && strpos($p3aRegion, 'DataUser(') === false && strpos($p3aRegion, 'createUser(') === false && strpos($p3aRegion, 'RemoveUser(') === false);
@@ -10189,8 +10189,8 @@ check(
 // fixed INSERT, detail selects them only to mask), so this sweep pins the
 // generic-writer/discovery/superglobal bans instead.
 $p3bRegion = between($miniapp, 'function mini_admin_panel_type_credentials', 'function mini_admin_gateway_credential_fields');
-check('P3b sweep: no legacy update() writer', $p3bRegion !== '' && strpos($p3bRegion, 'update("') === false && strpos($p3bRegion, "update('") === false);
-check('P3b sweep: no SELECT * or column discovery', $p3bRegion !== '' && strpos($p3bRegion, 'SELECT *') === false && strpos($p3bRegion, 'information_schema') === false && strpos($p3bRegion, "\$data['table']") === false && strpos($p3bRegion, "\$data['column']") === false);
+check('P3b sweep: no legacy update() writer', $p3bRegion !== '' && preg_match('/(?<![\w$>])update\(/', $p3bRegion) === 0);
+check('P3b sweep: no SELECT * or column discovery', $p3bRegion !== '' && stripos($p3bRegion, 'select *') === false && strpos($p3bRegion, 'information_schema') === false && strpos($p3bRegion, "\$data['table']") === false && strpos($p3bRegion, "\$data['column']") === false);
 check('P3b sweep: no raw superglobals or panel driver side channel', $p3bRegion !== '' && strpos($p3bRegion, '$_GET') === false && strpos($p3bRegion, '$_REQUEST') === false && strpos($p3bRegion, 'DataUser(') === false && strpos($p3bRegion, 'createUser(') === false && strpos($p3bRegion, 'RemoveUser(') === false && strpos($p3bRegion, 'sendmessage(') === false && strpos($p3bRegion, 'telegram(') === false);
 
 // --- P3 final fix wave: blank agent, labels, error mapping, help copy ---
