@@ -4,6 +4,7 @@ import { action, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
 import type {
   AdminAccountsData,
+  AdminAdvancedSettings,
   AdminAgentCredentials,
   AdminAppButtonPage,
   AdminArticle,
@@ -137,6 +138,7 @@ export const queryKeys = {
     ['admin', 'tickets', q, status, page, limit] as const,
   adminTicketDetail: (tracking: string) => ['admin', 'ticket', tracking] as const,
   adminSettings: () => ['admin', 'settings'] as const,
+  adminAdvancedSettings: ['admin', 'advanced-settings'] as const,
   adminBotTexts: (lang: string, q: string) => ['admin', 'bot-texts', lang, q] as const,
   adminArticles: (q: string, category: string, page: number, limit: number) => ['admin', 'articles', q, category, page, limit] as const,
   adminArticleDetail: (articleId: number) => ['admin', 'article', articleId] as const,
@@ -1023,6 +1025,17 @@ export function useAdminSettings(enabled: boolean) {
       ).obj,
     enabled,
     retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Administrator-only advanced settings (browser login, runtime, security, gateways). */
+export function useAdminAdvancedSettings(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminAdvancedSettings,
+    queryFn: async () =>
+      (await action<AdminAdvancedSettings>('admin_advanced_settings_get', {}, { method: 'GET' })).obj,
+    enabled,
     staleTime: 30_000,
   })
 }

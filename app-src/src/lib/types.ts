@@ -939,3 +939,37 @@ export interface AdminPanelMigrateDryRun {
   items: { id_invoice: string; username: string; reason: string }[]
 }
 
+export interface AdminAdvancedGateway {
+  gateway: string
+  label: string
+  enabled: boolean
+  min: number
+  max: number
+  cashback: number | null
+}
+
+export interface AdminAdvancedSettings {
+  browser: {
+    enabled: boolean
+    bot_username: string
+    oidc_client_id: string
+    oidc_client_secret: { configured: boolean; hint: string }
+  }
+  runtime: {
+    payg_enabled: boolean
+    cleanup_enabled: boolean
+    cleanup_days: number
+    cleanup_notify: boolean
+    owner_inactive_days: number
+    card_protect_content: boolean
+  }
+  security: { allowed_ips: string }
+  gateways: AdminAdvancedGateway[]
+}
+
+export type AdminAdvancedSettingsGroup = 'browser' | 'runtime' | 'security_ips' | 'security_password' | 'gateway'
+
+export interface AdminAdvancedSettingsSetResult {
+  group: AdminAdvancedSettingsGroup
+  changed: string[]
+}

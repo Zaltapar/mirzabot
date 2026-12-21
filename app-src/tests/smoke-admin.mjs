@@ -201,6 +201,7 @@ const ADMIN_SETTINGS = {
     uptime_panel: false,
   },
 }
+const ADMIN_ADVANCED_SETTINGS = {browser:{enabled:false,bot_username:'',oidc_client_id:'123456',oidc_client_secret:{configured:true,hint:'••••cdef'}},runtime:{payg_enabled:false,cleanup_enabled:false,cleanup_days:30,cleanup_notify:true,owner_inactive_days:0,card_protect_content:true},security:{allowed_ips:''},gateways:[{gateway:'cart_to_offline',label:'Card to card',enabled:true,min:1000,max:500000,cashback:0}]}
 // Phase 3B System tab cron fixture (mirrors admin_cron_status_dto).
 const ADMIN_CRON_STATUS = {
   dispatcher: { last_run: 1765000000, running: true, ago_seconds: 30 },
@@ -457,6 +458,8 @@ const state = {
     feature_switches: { ...ADMIN_SETTINGS.feature_switches },
     cron_features: { ...ADMIN_SETTINGS.cron_features },
   },
+  advancedSettings: structuredClone(ADMIN_ADVANCED_SETTINGS),
+  advancedSettingsSetCalls: [],
   botTextOverrides: {},
   keyboard: structuredClone(ADMIN_KEYBOARD),
   keyboardFailOnce: true,
@@ -1739,6 +1742,24 @@ function handleAction(action, params) {
       }
       state.settings[field][key] = params.enabled
       return ok({ group, key, enabled: params.enabled })
+    }
+    case 'admin_advanced_settings_get':
+      return ok(structuredClone(state.advancedSettings))
+    case 'admin_advanced_settings_set': {
+      const group = String(params.group)
+      state.advancedSettingsSetCalls.push({ ...params })
+      if (group === 'browser') {
+        if (typeof params.enabled === 'boolean') state.advancedSettings.browser.enabled = params.enabled
+        if (typeof params.bot_username === 'string') state.advancedSettings.browser.bot_username = params.bot_username
+      } else if (group === 'runtime') {
+        for (const key of ['payg_enabled', 'cleanup_enabled', 'cleanup_notify', 'card_protect_content']) {
+          if (typeof params[key] === 'boolean') state.advancedSettings.runtime[key] = params[key]
+        }
+        for (const key of ['cleanup_days', 'owner_inactive_days']) {
+          if (typeof params[key] === 'number') state.advancedSettings.runtime[key] = params[key]
+        }
+      }
+      return ok({ group, changed: Object.keys(params).filter((key) => key !== 'group') })
     }
     case 'admin_bot_texts_get': {
       const lang = String(params.lang ?? '').trim() || 'fa'
@@ -4825,6 +4846,19 @@ async function run() {
       assert.deepEqual(payloadOf(depositSet), { key: 'exclusion_remove', value: '7002' })
       await exclusionRow.waitFor({ state: 'detached' })
       assert.deepEqual(state.depositSettings.excluded_user_ids, [])
+
+      const browserCard = en.locator('[data-testid="admin-browser-login-settings"]')
+      await browserCard.waitFor()
+      await browserCard.getByRole('switch').first().click()
+      await browserCard.getByLabel('Widget bot username').fill('mirza_bot')
+      await browserCard.locator('[data-testid="admin-browser-login-save"]').click()
+      const browserSave = await waitForPost('admin_advanced_settings_set', { group: 'browser', bot_username: 'mirza_bot' })
+      assert.equal(browserSave.params.enabled, true)
+      const runtimeCard = en.locator('[data-testid="admin-runtime-settings"]')
+      await runtimeCard.getByLabel('Inactivity days before removal').fill('45')
+      await runtimeCard.locator('[data-testid="admin-runtime-save"]').click()
+      const runtimeSave = await waitForPost('admin_advanced_settings_set', { group: 'runtime', cleanup_days: 45 })
+      assert.equal(typeof runtimeSave.params.cleanup_days, 'number')
       await snap(en, 'task-8-admin-settings-shop-deposit')
     })
 
