@@ -35,6 +35,7 @@ import { AdminDiscounts } from '../components/admin/admin-discounts'
 import { AdminExports } from '../components/admin/admin-exports'
 import { AdminPanelMigrate } from '../components/admin/admin-panel-migrate'
 import { AdminGatewayCredentials } from '../components/admin/admin-gateway-credentials'
+import { AdminGatewaySettings } from '../components/admin/admin-gateway-settings'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminImports } from '../components/admin/admin-imports'
 import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
@@ -47,6 +48,7 @@ import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
 import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings'
 import { AdminRuntimeSettings } from '../components/admin/admin-runtime-settings'
+import { AdminSecuritySettings } from '../components/admin/admin-security-settings'
 import { AdminServices } from '../components/admin/admin-services'
 import { AdminSettings } from '../components/admin/admin-settings'
 import { AdminShopSettings } from '../components/admin/admin-shop-settings'
@@ -184,6 +186,8 @@ export function AdminScreen() {
                 <AdminSettings />
                 <AdminBrowserLoginSettings />
                 <AdminRuntimeSettings />
+                <AdminSecuritySettings />
+                <AdminGatewaySettings />
                 <AdminShopSettings />
                 <AdminDepositSettings />
                 <AdminCardSettings />

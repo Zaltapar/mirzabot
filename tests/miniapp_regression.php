@@ -9445,5 +9445,47 @@ check(
     && substr_count($p2aMutationsMatch[1], "'admin_advanced_settings_set'") === 1
 );
 
+// --- P2a Task 4: security/gateway settings cards ---
+$securityCardP2d = src($root . '/app-src/src/components/admin/admin-security-settings.tsx');
+$gatewayCardP2d = src($root . '/app-src/src/components/admin/admin-gateway-settings.tsx');
+$actionsP2d = src($root . '/app-src/src/lib/admin-actions.ts');
+$adminScreenP2d = src($root . '/app-src/src/screens/admin.tsx');
+$i18nP2d = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P2a security card: current/new/confirm, mismatch guard, IP save',
+    $securityCardP2d !== ''
+    && strpos($securityCardP2d, 'data-testid="admin-security-settings"') !== false
+    && strpos($securityCardP2d, 'data-testid="admin-security-password-save"') !== false
+    && strpos($securityCardP2d, 'data-testid="admin-security-ips-save"') !== false
+    && strpos($securityCardP2d, "adminAdvancedSettingsSet('security_password'") !== false
+    && strpos($securityCardP2d, "adminAdvancedSettingsSet('security_ips'") !== false
+    && strpos($securityCardP2d, "t('admin.passwordMismatch')") !== false
+    && strpos($securityCardP2d, 'current_password') !== false
+    && strpos($securityCardP2d, 'new_password') !== false
+);
+check(
+    'P2a gateway card: one save per catalog gateway, cashback disabled when unmapped',
+    $gatewayCardP2d !== ''
+    && strpos($gatewayCardP2d, 'data-testid="admin-gateway-settings"') !== false
+    && strpos($gatewayCardP2d, 'data-testid={`admin-gateway-save-${item.gateway}`}') !== false
+    && strpos($gatewayCardP2d, "adminAdvancedSettingsSet('gateway'") !== false
+    && strpos($gatewayCardP2d, 'item.cashback === null') !== false
+    && strpos($gatewayCardP2d, 'dir="ltr"') !== false
+);
+check(
+    'P2a action guard: five frozen groups only',
+    $actionsP2d !== ''
+    && strpos($actionsP2d, "const ADVANCED_SETTING_GROUPS = ['browser', 'runtime', 'security_ips', 'security_password', 'gateway'] as const") !== false
+);
+check(
+    'P2a security/gateway cards render in the settings tab',
+    strpos($adminScreenP2d, '<AdminSecuritySettings />') !== false
+    && strpos($adminScreenP2d, '<AdminGatewaySettings />') !== false
+);
+$p2aKeys2 = ['admin.securityTitle', 'admin.adminPasswordTitle', 'admin.currentPassword', 'admin.newPassword', 'admin.confirmNewPassword', 'admin.passwordChanged', 'admin.passwordMismatch', 'admin.allowedIps', 'admin.allowedIpsHint', 'admin.allowedIpsLockOut', 'admin.gatewaysTitle', 'admin.gatewayEnabled', 'admin.gatewayMin', 'admin.gatewayMax', 'admin.gatewayCashback', 'admin.gatewayMinMaxInvalid'];
+foreach ($p2aKeys2 as $p2aKey2) {
+    check("P2a i18n {$p2aKey2} fa+en", substr_count($i18nP2d, "'{$p2aKey2}'") === 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

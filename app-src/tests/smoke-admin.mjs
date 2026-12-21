@@ -1758,6 +1758,32 @@ function handleAction(action, params) {
         for (const key of ['cleanup_days', 'owner_inactive_days']) {
           if (typeof params[key] === 'number') state.advancedSettings.runtime[key] = params[key]
         }
+      } else if (group === 'security_password') {
+        // Recorded above; the password itself is never stored or echoed.
+        return ok({ group, changed: ['new_password'] })
+      } else if (group === 'security_ips') {
+        const allowedIps = String(params.allowed_ips ?? '')
+        if (allowedIps === '203.0.113.9') {
+          return {
+            __httpStatus: 422,
+            body: {
+              status: false,
+              msg: 'would_lock_out',
+              obj: { current_ip: '198.51.100.7' },
+            },
+          }
+        }
+        state.advancedSettings.security.allowed_ips = allowedIps
+      } else if (group === 'gateway') {
+        const gateway = state.advancedSettings.gateways.find(
+          (entry) => entry.gateway === params.gateway,
+        )
+        if (gateway) {
+          if (typeof params.enabled === 'boolean') gateway.enabled = params.enabled
+          for (const key of ['min', 'max', 'cashback']) {
+            if (typeof params[key] === 'number') gateway[key] = params[key]
+          }
+        }
       }
       return ok({ group, changed: Object.keys(params).filter((key) => key !== 'group') })
     }
@@ -4859,6 +4885,27 @@ async function run() {
       await runtimeCard.locator('[data-testid="admin-runtime-save"]').click()
       const runtimeSave = await waitForPost('admin_advanced_settings_set', { group: 'runtime', cleanup_days: 45 })
       assert.equal(typeof runtimeSave.params.cleanup_days, 'number')
+      const securityCard = en.locator('[data-testid="admin-security-settings"]')
+      await securityCard.waitFor()
+      await securityCard.getByLabel('Panel allowed IPs').fill('203.0.113.9')
+      await securityCard.locator('[data-testid="admin-security-ips-save"]').click()
+      await en.getByText('This list would lock out your current IP: 198.51.100.7').waitFor()
+      await securityCard.getByLabel('Panel allowed IPs').fill('198.51.100.7')
+      await securityCard.locator('[data-testid="admin-security-ips-save"]').click()
+      await waitForPost('admin_advanced_settings_set', { group: 'security_ips', allowed_ips: '198.51.100.7' })
+      await securityCard.getByLabel('Current password').fill('old-secret')
+      await securityCard.getByLabel('New password', { exact: true }).fill('new-secret')
+      await securityCard.getByLabel('Confirm new password').fill('different')
+      await securityCard.locator('[data-testid="admin-security-password-save"]').click()
+      await en.getByText('The new password and its confirmation do not match.').waitFor()
+      assert.ok(!state.advancedSettingsSetCalls.some((call) => call.group === 'security_password'))
+      await securityCard.getByLabel('Confirm new password').fill('new-secret')
+      await securityCard.locator('[data-testid="admin-security-password-save"]').click()
+      await waitForPost('admin_advanced_settings_set', { group: 'security_password', current_password: 'old-secret', new_password: 'new-secret' })
+      const gatewayCard = en.locator('[data-testid="admin-gateway-settings"]')
+      await gatewayCard.waitFor()
+      await gatewayCard.locator('[data-testid="admin-gateway-save-cart_to_offline"]').click()
+      await waitForPost('admin_advanced_settings_set', { group: 'gateway', gateway: 'cart_to_offline' })
       await snap(en, 'task-8-admin-settings-shop-deposit')
     })
 
