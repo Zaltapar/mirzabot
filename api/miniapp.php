@@ -4121,6 +4121,7 @@ function mini_admin_receipt_summary(array $row): array
         'method' => (string) ($row['Payment_Method'] ?? ''),
         'time' => (string) ($row['time'] ?? ''),
         'id_invoice' => isset($row['id_invoice']) ? (string) $row['id_invoice'] : null,
+        'has_media' => (int) ($row['has_media'] ?? 0) === 1,
     ];
 }
 
@@ -4364,7 +4365,7 @@ function mini_admin_user_payments(array $data, string $method): void
     $stmt->execute();
     $total = (int) $stmt->fetchColumn();
 
-    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice FROM Payment_report WHERE {$where} ORDER BY id DESC LIMIT :limit OFFSET :offset");
+    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, (receipt_file_id IS NOT NULL AND receipt_file_id <> '') AS has_media FROM Payment_report WHERE {$where} ORDER BY id DESC LIMIT :limit OFFSET :offset");
     $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
     $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
@@ -6617,7 +6618,7 @@ function mini_admin_receipts_list(array $data, string $method): void
     $stmt->execute();
     $total = (int) $stmt->fetchColumn();
 
-    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice FROM Payment_report {$whereSql} ORDER BY id DESC LIMIT :limit OFFSET :offset");
+    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, (receipt_file_id IS NOT NULL AND receipt_file_id <> '') AS has_media FROM Payment_report {$whereSql} ORDER BY id DESC LIMIT :limit OFFSET :offset");
     if ($receiptIdFilter !== '') {
         $stmt->bindValue(':receipt_id', $receiptIdFilter, PDO::PARAM_STR);
     }
@@ -6641,6 +6642,80 @@ function mini_admin_receipts_list(array $data, string $method): void
             'pages' => $pages,
         ],
     ]);
+}
+
+/**
+ * admin_receipt_media streams the stored Telegram receipt photo for one
+ * main-bot payment row. The file id stays server-side: it is resolved with
+ * getFile and downloaded with the bot token from config, never echoed or
+ * logged. Responses are binary (GET only) with no-store/nosniff headers;
+ * a missing row or missing photo is a stable 404 and any download/type
+ * failure is a 502.
+ */
+function mini_admin_receipt_media(array $data, string $method): void
+{
+    global $pdo, $APIKEY;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $receiptId = trim(mini_scalar_str($data, 'receipt_id'));
+    if (preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $receiptId) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT id_order, receipt_type, receipt_file_id, bottype FROM Payment_report WHERE id_order = :receipt_id LIMIT 1');
+    $stmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
+    $stmt->execute();
+    $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($payment)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!admin_payment_is_main_bot($payment)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $fileId = trim((string) ($payment['receipt_file_id'] ?? ''));
+    if (trim((string) ($payment['receipt_type'] ?? '')) !== 'photo' || $fileId === '') {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'no_media', 'obj' => []]);
+        return;
+    }
+
+    $bytes = receipt_download_photo_bytes($fileId, (string) $APIKEY, 5, 8 * 1024 * 1024);
+    $info = is_string($bytes) ? @getimagesizefromstring($bytes) : false;
+    $allowed = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    $mime = is_array($info) ? (string) image_type_to_mime_type((int) ($info[2] ?? 0)) : '';
+    if (!is_string($bytes) || $bytes === '' || !isset($allowed[$mime])) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'media_unavailable', 'obj' => []]);
+        return;
+    }
+
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . strlen($bytes));
+    header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Disposition: inline; filename="receipt.' . $allowed[$mime] . '"');
+    header("Content-Security-Policy: default-src 'none'");
+    echo $bytes;
 }
 
 /**
@@ -19760,6 +19835,7 @@ match ($action) {
     'admin_remove_requests' => mini_admin_remove_requests($data, $method),
     'admin_remove_request_decide' => mini_admin_remove_request_decide($data, $method),
     'admin_receipts_list' => mini_admin_receipts_list($data, $method),
+    'admin_receipt_media' => mini_admin_receipt_media($data, $method),
     'admin_receipt_confirm' => mini_admin_receipt_confirm($data, $method),
     'admin_receipt_reject' => mini_admin_receipt_reject($data, $method),
     'admin_receipt_override' => mini_admin_receipt_override($data, $method),
