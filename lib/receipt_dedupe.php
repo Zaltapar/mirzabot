@@ -400,9 +400,12 @@ interface ReceiptOcrAdapter
     public function isEnabled(): bool;
 
     public function hashBytes(string $bytes): ?string;
+
+    /** @return array{text:string,hash:string,meta:array}|null */
+    public function recognize(string $bytes): ?array;
 }
 
-/** Phase 1 OCR adapter: always disabled, always null. */
+/** Always-disabled OCR adapter: the default until OCR is configured. */
 final class NullReceiptOcrAdapter implements ReceiptOcrAdapter
 {
     public function isEnabled(): bool
@@ -414,11 +417,357 @@ final class NullReceiptOcrAdapter implements ReceiptOcrAdapter
     {
         return null;
     }
+
+    public function recognize(string $bytes): ?array
+    {
+        return null;
+    }
+}
+
+/**
+ * Tesseract OCR adapter (F2). The availability probe shells out lazily, is
+ * cached per request and must never throw: a missing binary or language pack
+ * simply degrades to disabled. OCR text is never logged.
+ */
+final class TesseractReceiptOcrAdapter implements ReceiptOcrAdapter
+{
+    public function __construct(private string $binary = 'tesseract', private array $languages = ['fas', 'eng'], private int $timeout = 15)
+    {
+    }
+
+    public function isEnabled(): bool
+    {
+        static $cache = [];
+        $key = $this->binary . '|' . implode(',', $this->languages);
+        if (array_key_exists($key, $cache)) {
+            return $cache[$key];
+        }
+
+        try {
+            if (!class_exists(\thiagoalessio\TesseractOCR\TesseractOCR::class)) {
+                return $cache[$key] = false;
+            }
+
+            $ocr = new \thiagoalessio\TesseractOCR\TesseractOCR();
+            $available = $ocr->executable($this->binary)->availableLanguages();
+            foreach ($this->languages as $language) {
+                if (!in_array($language, $available, true)) {
+                    return $cache[$key] = false;
+                }
+            }
+
+            return $cache[$key] = true;
+        } catch (\Throwable $e) {
+            error_log('[receipt_dedupe] ocr stage=isEnabled failed: ' . get_class($e));
+            return $cache[$key] = false;
+        }
+    }
+
+    public function recognize(string $bytes): ?array
+    {
+        if ($bytes === '' || !$this->isEnabled()) {
+            return null;
+        }
+
+        try {
+            $image = receipt_ocr_prepare_image($bytes);
+            if ($image === null) {
+                return null;
+            }
+
+            $ocr = new \thiagoalessio\TesseractOCR\TesseractOCR();
+            $raw = $ocr->executable($this->binary)
+                ->imageData($image, strlen($image))
+                ->lang(...$this->languages)
+                ->psm(6)
+                ->run($this->timeout);
+
+            $text = receipt_ocr_limit_text((string) $raw);
+            if (trim($text) === '') {
+                return null;
+            }
+
+            $normalized = receipt_normalize_text($text);
+            if ($normalized === null) {
+                return null;
+            }
+
+            return [
+                'text' => $text,
+                'hash' => hash('sha256', $normalized),
+                'meta' => receipt_ocr_canonicalize($text),
+            ];
+        } catch (\Throwable $e) {
+            error_log('[receipt_dedupe] ocr stage=recognize failed: ' . get_class($e));
+            return null;
+        }
+    }
+
+    public function hashBytes(string $bytes): ?string
+    {
+        return $this->recognize($bytes)['hash'] ?? null;
+    }
 }
 
 function receipt_ocr_adapter(): ReceiptOcrAdapter
 {
-    return new NullReceiptOcrAdapter();
+    $override = $GLOBALS['receiptOcrAdapterOverride'] ?? null;
+    if ($override instanceof ReceiptOcrAdapter) {
+        return $override;
+    }
+    if (!receipt_ocr_enabled()) {
+        return new NullReceiptOcrAdapter();
+    }
+    if (!class_exists(\thiagoalessio\TesseractOCR\TesseractOCR::class)) {
+        return new NullReceiptOcrAdapter();
+    }
+    $config = receipt_dedupe_config();
+    $adapter = new TesseractReceiptOcrAdapter((string) $config['ocr_binary'], $config['ocr_langs'], (int) $config['ocr_timeout']);
+    return $adapter->isEnabled() ? $adapter : new NullReceiptOcrAdapter();
+}
+
+/**
+ * Strip control bytes and invalid UTF-8, then cap the OCR output (F3).
+ */
+function receipt_ocr_limit_text(string $text, int $maxChars = 20000): string
+{
+    $maxChars = max(0, $maxChars);
+
+    // Keep tab/newline/carriage return, drop the remaining ASCII controls.
+    $text = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $text);
+
+    if (!mb_check_encoding($text, 'UTF-8')) {
+        $converted = @iconv('UTF-8', 'UTF-8//IGNORE', $text);
+        if (!is_string($converted)) {
+            $converted = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
+        }
+        $text = $converted;
+    }
+
+    return mb_substr($text, 0, $maxChars, 'UTF-8');
+}
+
+/**
+ * Prepare receipt image bytes for OCR (F3): decode with GD, cap the longest
+ * side at 2000 px, widen a too-narrow image when that stays under the cap,
+ * convert to grayscale and re-encode as PNG. Without GD only JPEG/PNG bytes
+ * are passed through unchanged. Null when the payload is not a usable image.
+ */
+function receipt_ocr_prepare_image(string $bytes): ?string
+{
+    if ($bytes === '') {
+        return null;
+    }
+
+    if (!function_exists('imagecreatefromstring')) {
+        $info = @getimagesizefromstring($bytes);
+        $type = is_array($info) ? ($info[2] ?? null) : null;
+        return in_array($type, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true) ? $bytes : null;
+    }
+
+    $image = @imagecreatefromstring($bytes);
+    if ($image === false) {
+        return null;
+    }
+
+    try {
+        $width = imagesx($image);
+        $height = imagesy($image);
+        $maxDimension = max($width, $height);
+        if ($maxDimension > 2000) {
+            $scale = 2000 / $maxDimension;
+            $width = max(1, (int) round($width * $scale));
+            $height = max(1, (int) round($height * $scale));
+        }
+        if ($width < 800 && max($width * 2, $height * 2) <= 2000) {
+            $width *= 2;
+            $height *= 2;
+        }
+
+        if ($width !== imagesx($image) || $height !== imagesy($image)) {
+            $resized = imagecreatetruecolor($width, $height);
+            if ($resized === false) {
+                return null;
+            }
+            imagecopyresampled($resized, $image, 0, 0, 0, 0, $width, $height, imagesx($image), imagesy($image));
+            imagedestroy($image);
+            $image = $resized;
+        }
+
+        if (!imageistruecolor($image) && function_exists('imagepalettetotruecolor')) {
+            imagepalettetotruecolor($image);
+        }
+        imagefilter($image, IMG_FILTER_GRAYSCALE);
+
+        ob_start();
+        $encoded = imagepng($image);
+        $png = ob_get_clean();
+
+        return ($encoded && is_string($png) && $png !== '') ? $png : null;
+    } finally {
+        imagedestroy($image);
+    }
+}
+
+/**
+ * Canonical receipt tokens (F3): amount, card last four, reference and date.
+ * Runs on the normalized text, so digits are already ASCII.
+ *
+ * @return array{amount:?int,card_last4:?string,ref:?string,date:?string}
+ */
+function receipt_ocr_canonicalize(string $text): array
+{
+    $meta = ['amount' => null, 'card_last4' => null, 'ref' => null, 'date' => null];
+    $normalized = receipt_normalize_text($text);
+    if ($normalized === null) {
+        return $meta;
+    }
+
+    $distance = static function (array $a, array $b): int {
+        if ($a['end'] < $b['start']) {
+            return $b['start'] - $a['end'];
+        }
+        if ($b['end'] < $a['start']) {
+            return $a['start'] - $b['end'];
+        }
+        return 0;
+    };
+
+    // preg offsets are bytes; the contract's proximity windows are characters.
+    $charOffset = static function (string $text, int $byteOffset): int {
+        return mb_strlen(substr($text, 0, $byteOffset), 'UTF-8');
+    };
+
+    // 16 digits, optionally separated by single spaces/dashes.
+    $cards = [];
+    if (preg_match_all('/(?<!\d)(\d(?:[ -]?\d){15})(?!\d)/', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[1] as [$raw, $offset]) {
+            $cards[] = [
+                'digits' => (string) preg_replace('/[ -]/', '', $raw),
+                'start' => $charOffset($normalized, $offset),
+                'end' => $charOffset($normalized, $offset + strlen($raw)),
+            ];
+        }
+    }
+    if ($cards !== []) {
+        $chosen = $cards[0];
+        if (count($cards) > 1 && preg_match_all('/کارت|card/u', $normalized, $keywords, PREG_OFFSET_CAPTURE)) {
+            $best = PHP_INT_MAX;
+            foreach ($cards as $card) {
+                foreach ($keywords[0] as [$word, $offset]) {
+                    $gap = $distance($card, ['start' => $charOffset($normalized, $offset), 'end' => $charOffset($normalized, $offset + strlen($word))]);
+                    if ($gap <= 20 && $gap < $best) {
+                        $best = $gap;
+                        $chosen = $card;
+                    }
+                }
+            }
+        }
+        $meta['card_last4'] = substr($chosen['digits'], -4);
+    }
+
+    // Persian (13xx/14xx) or Gregorian (20xx) dates, normalized to YYYY/MM/DD.
+    $dates = [];
+    if (preg_match_all('/(?<!\d)((?:1[34]\d\d|20\d\d)[\/.-](\d{1,2})[\/.-](\d{1,2}))(?!\d)/', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[1] as $index => [$raw, $offset]) {
+            $dates[] = ['start' => $charOffset($normalized, $offset), 'end' => $charOffset($normalized, $offset + strlen($raw))];
+            if ($meta['date'] === null) {
+                $meta['date'] = sprintf('%s/%02d/%02d', substr($raw, 0, 4), (int) $matches[2][$index][0], (int) $matches[3][$index][0]);
+            }
+        }
+    }
+
+    // Reference number right after a tracking/reference keyword.
+    $refs = [];
+    if (preg_match_all('/(?<![a-z])(?:پیگیری|مرجع|tracking|reference|ref|شناسه)(?![a-z])/u', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[0] as [$word, $offset]) {
+            $tailStart = $offset + strlen($word);
+            $tail = substr($normalized, $tailStart, 35);
+            if (preg_match('/(?<!\d)(\d{4,20})(?!\d)/', $tail, $refMatch, PREG_OFFSET_CAPTURE)
+                && $charOffset($tail, $refMatch[1][1]) <= 15) {
+                $start = $tailStart + $refMatch[1][1];
+                $refs[] = [
+                    'start' => $charOffset($normalized, $start),
+                    'end' => $charOffset($normalized, $start + strlen($refMatch[1][0])),
+                ];
+                if ($meta['ref'] === null) {
+                    $meta['ref'] = $refMatch[1][0];
+                }
+            }
+        }
+    }
+
+    // Amount: a 3+ digit number next to a money keyword, else the largest one
+    // that is not part of the card/date/reference spans found above.
+    $keywords = [];
+    if (preg_match_all('/(?<![a-z])(?:مبلغ|واریز|پرداخت|تومان|ریال|amount|deposit)(?![a-z])/u', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[0] as [$word, $offset]) {
+            $keywords[] = ['start' => $charOffset($normalized, $offset), 'end' => $charOffset($normalized, $offset + strlen($word))];
+        }
+    }
+
+    $excluded = array_merge($cards, $dates, $refs);
+    $amounts = [];
+    if (preg_match_all('/(?<!\d)(\d{1,3}(?:[,٬]\d{3})+|\d{3,})(?!\d)/', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[1] as [$raw, $offset]) {
+            $end = $offset + strlen($raw);
+            $startChar = $charOffset($normalized, $offset);
+            $endChar = $charOffset($normalized, $end);
+            foreach ($excluded as $span) {
+                if ($startChar < $span['end'] && $endChar > $span['start']) {
+                    continue 2;
+                }
+            }
+            $amounts[] = ['value' => (int) preg_replace('/[,٬]/', '', $raw), 'start' => $startChar, 'end' => $endChar];
+        }
+    }
+
+    $best = null;
+    $bestGap = PHP_INT_MAX;
+    foreach ($amounts as $amount) {
+        foreach ($keywords as $keyword) {
+            $gap = $distance($amount, $keyword);
+            if ($gap <= 15 && $gap < $bestGap) {
+                $bestGap = $gap;
+                $best = $amount['value'];
+            }
+        }
+    }
+    if ($best === null && $amounts !== []) {
+        $best = max(array_column($amounts, 'value'));
+    }
+    if ($best !== null && $best <= 1000000000000000) {
+        $meta['amount'] = $best;
+    }
+
+    return $meta;
+}
+
+/**
+ * Mask every 16-digit card-like sequence as ************ + last four (F3).
+ * Deterministic and idempotent.
+ */
+function receipt_mask_card_numbers(string $text): string
+{
+    $masked = preg_replace_callback(
+        '/(?<!\d)(\d(?:[ -]?\d){15})(?!\d)/',
+        static function (array $match): string {
+            $digits = (string) preg_replace('/[ -]/', '', $match[1]);
+            return '************' . substr($digits, -4);
+        },
+        $text
+    );
+
+    return is_string($masked) ? $masked : $text;
+}
+
+/**
+ * Safe OCR preview (F3): normalized, card-masked, at most 500 characters.
+ */
+function receipt_ocr_preview(string $text): string
+{
+    $normalized = receipt_normalize_text($text) ?? '';
+    return mb_substr(receipt_mask_card_numbers($normalized), 0, 500, 'UTF-8');
 }
 
 function receipt_row_has_fingerprint(array $row): bool
