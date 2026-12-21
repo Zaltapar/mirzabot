@@ -17230,6 +17230,7 @@ function mini_admin_user_transfer(array $data, string $method): void
 function mini_admin_panel_dto(array $row): array
 {
     return [
+        'id' => (int) ($row['id'] ?? 0),
         'name' => (string) ($row['name_panel'] ?? ''),
         'code' => (string) ($row['code_panel'] ?? ''),
         'type' => (string) ($row['type'] ?? ''),
@@ -17266,7 +17267,7 @@ function mini_admin_panels_list(array $data, string $method): void
         return;
     }
 
-    $stmt = $pdo->prepare('SELECT name_panel, code_panel, type, agent, status, MethodUsername, namecustom FROM marzban_panel ORDER BY display_order, id');
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, agent, status, MethodUsername, namecustom FROM marzban_panel ORDER BY display_order, id');
     $stmt->execute();
     $items = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -17278,7 +17279,7 @@ function mini_admin_panels_list(array $data, string $method): void
     echo json_encode([
         'status' => true,
         'msg' => 'Successful',
-        'obj' => ['items' => $items, 'methods' => $methods, 'namecustom_methods' => $namecustomMethods],
+        'obj' => ['items' => $items, 'methods' => $methods, 'namecustom_methods' => $namecustomMethods, 'panel_types' => PanelRegistry::types()],
     ]);
 }
 
@@ -17358,7 +17359,7 @@ function mini_admin_panel_username_method_set(array $data, string $method): void
     }
 
     clearSelectCache('marzban_panel');
-    $stmt = $pdo->prepare('SELECT name_panel, code_panel, type, agent, status, MethodUsername, namecustom FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, agent, status, MethodUsername, namecustom FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
     $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
     $stmt->execute();
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -19072,6 +19073,551 @@ function mini_admin_panel_credentials_set(array $data, string $method): void
     }
 
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_credentials_dto($row)]);
+}
+
+/**
+ * Credential shape the bot add-panel wizard asks for per driver type
+ * (admin.php:801-837): none, URL only, URL + token, or URL + username + password.
+ */
+function mini_admin_panel_type_credentials(string $type): string
+{
+    if ($type === 'Manualsale') {
+        return 'none';
+    }
+    if ($type === 'hiddify') {
+        return 'url';
+    }
+    if (in_array($type, ['WGDashboard', 'x-ui_single', 'mirza_agent', 'rebecca', 'nexora', 'wg_mate'], true)) {
+        return 'token';
+    }
+    if (in_array($type, ['marzban', 'marzneshin', 'ibsng', 'mikrotik'], true)) {
+        return 'user_pass';
+    }
+    return 'none';
+}
+
+/**
+ * Admin detail DTO for one panel: the non-secret summary plus operational
+ * settings, masked credentials, read-only prices and stored inbound/proxy
+ * presence. Raw credential columns never leave this builder.
+ */
+function mini_admin_panel_detail_dto(array $row): array
+{
+    $prices = [];
+    foreach (['priceChangeloc', 'priceextravolume', 'pricecustomvolume', 'pricecustomtime', 'priceextratime', 'mainvolume', 'maxvolume', 'maintime', 'maxtime'] as $priceColumn) {
+        $prices[$priceColumn] = json_decode((string) ($row[$priceColumn] ?? ''), true);
+    }
+    $storedInbounds = json_decode((string) ($row['inbounds'] ?? ''), true);
+
+    return array_merge(mini_admin_panel_dto($row), [
+        'display_order' => (int) ($row['display_order'] ?? 0),
+        'sublink' => (string) ($row['sublink'] ?? ''),
+        'config' => (string) ($row['config'] ?? ''),
+        'conecton' => (string) ($row['conecton'] ?? ''),
+        'TestAccount' => (string) ($row['TestAccount'] ?? ''),
+        'limit_panel' => (string) ($row['limit_panel'] ?? ''),
+        'Methodextend' => (string) ($row['Methodextend'] ?? ''),
+        'status_extend' => (string) ($row['status_extend'] ?? ''),
+        'subvip' => (string) ($row['subvip'] ?? ''),
+        'changeloc' => (string) ($row['changeloc'] ?? ''),
+        'version_panel' => (string) ($row['version_panel'] ?? ''),
+        'on_hold_test' => (string) ($row['on_hold_test'] ?? ''),
+        'import_sub_status' => (string) ($row['import_sub_status'] ?? ''),
+        'extravol_status' => (string) ($row['extravol_status'] ?? ''),
+        'extratime_status' => (string) ($row['extratime_status'] ?? ''),
+        'time_usertest' => (string) ($row['time_usertest'] ?? ''),
+        'val_usertest' => (string) ($row['val_usertest'] ?? ''),
+        'inboundstatus' => (string) ($row['inboundstatus'] ?? ''),
+        'linksubx_configured' => trim((string) ($row['linksubx'] ?? '')) !== '',
+        'credentials' => mini_admin_panel_credentials_dto($row)['fields'],
+        'prices' => $prices,
+        'inbounds' => ['stored_count' => is_array($storedInbounds) ? count($storedInbounds) : 0],
+        'proxies_configured' => trim((string) ($row['proxies'] ?? '')) !== '',
+    ]);
+}
+
+/**
+ * admin_panel_create: add one panel with the bot wizard's defaults
+ * (finishAddPanel(), function.php:4258-4306). The credential shape follows the
+ * driver type; the initial credential values are written once inside the fixed
+ * INSERT and never returned, hinted or logged (spec §B.3).
+ */
+function mini_admin_panel_create(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $name = trim(htmlspecialchars_decode(mini_scalar_str($data, 'name'), ENT_QUOTES));
+    $nameLength = function_exists('mb_strlen') ? mb_strlen($name) : strlen($name);
+    if ($name === '' || $nameLength > 100 || containsHtmlMarkup($name)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM marzban_panel WHERE name_panel = :name');
+    $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() !== 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'name_taken', 'obj' => []]);
+        return;
+    }
+
+    $type = trim(mini_scalar_str($data, 'type'));
+    if (!in_array($type, PanelRegistry::types(), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $credentialShape = mini_admin_panel_type_credentials($type);
+
+    $urlStored = null;
+    $usernameStored = null;
+    $passwordStored = null;
+    if ($credentialShape !== 'none') {
+        $url = normalizePanelUrl(mini_scalar_str($data, 'url'));
+        if ($url === '' || strlen($url) > 2000 || filter_var($url, FILTER_VALIDATE_URL) === false) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $urlStored = $url;
+    }
+    if ($credentialShape === 'user_pass') {
+        $username = trim(mini_scalar_str($data, 'username'));
+        if ($username === '' || strlen($username) > 200) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $usernameStored = $username;
+    }
+    if ($credentialShape === 'user_pass' || $credentialShape === 'token') {
+        $password = mini_scalar_str($data, 'password');
+        if ($password === '' || strlen($password) > 65535) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $passwordStored = $password;
+    }
+
+    $agent = trim(mini_scalar_str($data, 'agent', 'all'));
+    if ($agent === '') {
+        $agent = 'all';
+    }
+    if ($agent !== 'all') {
+        if (strlen($agent) > 200) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare('SELECT agent FROM user WHERE id = :agent_id LIMIT 1');
+        $stmt->bindValue(':agent_id', $agent, PDO::PARAM_STR);
+        $stmt->execute();
+        $agentRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($agentRow) || !in_array((string) ($agentRow['agent'] ?? ''), ['n', 'n2'], true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+
+    $status = trim(mini_scalar_str($data, 'status', 'active'));
+    if ($status === '') {
+        $status = 'active';
+    }
+    if (!in_array($status, ['active', 'disable'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $namecustom = array_key_exists('namecustom', $data) ? trim(mini_scalar_str($data, 'namecustom')) : 'vpn';
+    $namecustomLength = function_exists('mb_strlen') ? mb_strlen($namecustom) : strlen($namecustom);
+    if ($namecustomLength > 100) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $methodKey = trim(mini_scalar_str($data, 'method_username', 'numericIdRandom'));
+    if ($methodKey === '') {
+        $methodKey = 'numericIdRandom';
+    }
+    if (!in_array($methodKey, usernameMethodKeys(), true) || (mini_admin_username_needs_namecustom($methodKey) && $namecustom === '')) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $versionPanel = trim(mini_scalar_str($data, 'version_panel', '0'));
+    if ($versionPanel === '') {
+        $versionPanel = '0';
+    }
+    if (!in_array($versionPanel, ['0', '1'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $importSubStatus = trim(mini_scalar_str($data, 'import_sub_status', 'onimportsub'));
+    if ($importSubStatus === '') {
+        $importSubStatus = 'onimportsub';
+    }
+    if (!in_array($importSubStatus, ['onimportsub', 'offimportsub'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $defaultPrice = json_encode(['f' => '4000', 'n' => '4000', 'n2' => '4000']);
+    $defaultMain = json_encode(['f' => '1', 'n' => '1', 'n2' => '1']);
+    $defaultMax = json_encode(['f' => '1000', 'n' => '1000', 'n2' => '1000']);
+    $panelData = [
+        'code_panel' => bin2hex(random_bytes(3)),
+        'name_panel' => $name,
+        'sublink' => 'onsublink',
+        'config' => 'offconfig',
+        'MethodUsername' => $methodKey,
+        'TestAccount' => 'ONTestAccount',
+        'status' => $status,
+        'limit_panel' => 'unlimited',
+        'namecustom' => $namecustom,
+        'Methodextend' => 'resetVolumeTime',
+        'type' => $type,
+        'conecton' => 'offconecton',
+        'inboundid' => '1',
+        'agent' => $agent,
+        'inbound_deactive' => '1',
+        'inboundstatus' => 'offinbounddisable',
+        'url_panel' => $urlStored,
+        'linksubx' => $urlStored,
+        'username_panel' => $usernameStored,
+        'password_panel' => $passwordStored,
+        'time_usertest' => '1',
+        'val_usertest' => '100',
+        'priceextravolume' => $defaultPrice,
+        'priceextratime' => $defaultPrice,
+        'pricecustomvolume' => $defaultPrice,
+        'pricecustomtime' => $defaultPrice,
+        'mainvolume' => $defaultMain,
+        'maxvolume' => $defaultMax,
+        'maintime' => $defaultMain,
+        'maxtime' => $defaultMax,
+        'status_extend' => 'on_extend',
+        'subvip' => 'offsubvip',
+        'changeloc' => 'offchangeloc',
+        'customvolume' => json_encode(['f' => '0', 'n' => '0', 'n2' => '0']),
+        'on_hold_test' => '1',
+        'version_panel' => $versionPanel,
+        'import_sub_status' => $importSubStatus,
+    ];
+
+    $columns = array_keys($panelData);
+    $stmt = $pdo->prepare('INSERT INTO marzban_panel (' . implode(', ', $columns) . ') VALUES (:' . implode(', :', $columns) . ')');
+    foreach ($panelData as $column => $value) {
+        if ($value === null) {
+            $stmt->bindValue(':' . $column, null, PDO::PARAM_NULL);
+        } else {
+            $stmt->bindValue(':' . $column, (string) $value, PDO::PARAM_STR);
+        }
+    }
+    $stmt->execute();
+    $panelId = (int) $pdo->lastInsertId();
+
+    $stmt = $pdo->prepare('UPDATE marzban_panel SET display_order = id WHERE id = :panel_id');
+    $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+    $stmt->execute();
+    clearSelectCache('marzban_panel');
+
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, agent, status, MethodUsername, namecustom FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['panel_id' => $panelId, 'type' => $type, 'actor_id' => $actorId], 'admin_panel_create');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_dto($row)]);
+}
+
+/**
+ * admin_panel_update: non-secret panel settings only. Credentials keep their
+ * write-only pair; every written column comes from $writableColumns, and a
+ * rename moves invoice and product locations in the same transaction
+ * (admin.php:3386-3388).
+ */
+function mini_admin_panel_update(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $panelId = mini_admin_int_field($data, 'panel_id', 1, 2147483647);
+    if ($panelId === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $writableColumns = [
+        'status' => 'status',
+        'agent' => 'agent',
+        'display_order' => 'display_order',
+        'Methodextend' => 'Methodextend',
+        'TestAccount' => 'TestAccount',
+        'limit_panel' => 'limit_panel',
+        'sublink' => 'sublink',
+        'config' => 'config',
+        'conecton' => 'conecton',
+        'linksubx' => 'linksubx',
+        'inboundstatus' => 'inboundstatus',
+        'time_usertest' => 'time_usertest',
+        'val_usertest' => 'val_usertest',
+        'status_extend' => 'status_extend',
+        'subvip' => 'subvip',
+        'changeloc' => 'changeloc',
+        'version_panel' => 'version_panel',
+        'on_hold_test' => 'on_hold_test',
+        'extravol_status' => 'extravol_status',
+        'extratime_status' => 'extratime_status',
+        'import_sub_status' => 'import_sub_status',
+    ];
+
+    $updates = [];
+    $changed = [];
+    $newName = null;
+
+    if (array_key_exists('name', $data)) {
+        $newName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'name'), ENT_QUOTES));
+        $nameLength = function_exists('mb_strlen') ? mb_strlen($newName) : strlen($newName);
+        if ($newName === '' || $nameLength > 100 || containsHtmlMarkup($newName)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $changed[] = 'name';
+    }
+
+    $enumFields = [
+        'status' => ['active', 'disable'],
+        'TestAccount' => ['ONTestAccount', 'OFFTestAccount'],
+        'sublink' => ['onsublink', 'offsublink'],
+        'config' => ['onconfig', 'offconfig'],
+        'conecton' => ['onconecton', 'offconecton'],
+        'inboundstatus' => ['oninbounddisable', 'offinbounddisable'],
+        'status_extend' => ['on_extend', 'off_extend'],
+        'subvip' => ['onsubvip', 'offsubvip'],
+        'changeloc' => ['onchangeloc', 'offchangeloc'],
+        'version_panel' => ['0', '1'],
+        'on_hold_test' => ['0', '1'],
+        'extravol_status' => ['onextravol', 'offextravol'],
+        'extratime_status' => ['onextratime', 'offextratime'],
+        'import_sub_status' => ['onimportsub', 'offimportsub'],
+    ];
+    foreach ($enumFields as $field => $allowed) {
+        if (!array_key_exists($field, $data)) {
+            continue;
+        }
+        $value = trim(mini_scalar_str($data, $field));
+        if (!in_array($value, $allowed, true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $updates[$field] = $value;
+        $changed[] = $field;
+    }
+
+    if (array_key_exists('agent', $data)) {
+        $value = trim(mini_scalar_str($data, 'agent'));
+        if ($value === '' || strlen($value) > 200) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        if ($value !== 'all') {
+            $stmt = $pdo->prepare('SELECT agent FROM user WHERE id = :agent_id LIMIT 1');
+            $stmt->bindValue(':agent_id', $value, PDO::PARAM_STR);
+            $stmt->execute();
+            $agentRow = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($agentRow) || !in_array((string) ($agentRow['agent'] ?? ''), ['n', 'n2'], true)) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $updates['agent'] = $value;
+        $changed[] = 'agent';
+    }
+
+    foreach (['display_order', 'time_usertest', 'val_usertest'] as $field) {
+        if (!array_key_exists($field, $data)) {
+            continue;
+        }
+        $value = mini_admin_int_field($data, $field, 0, 2147483647);
+        if ($value === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $updates[$field] = $value;
+        $changed[] = $field;
+    }
+
+    if (array_key_exists('Methodextend', $data)) {
+        $value = trim(mini_scalar_str($data, 'Methodextend'));
+        if (!in_array($value, extendMethodKeys(), true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $updates['Methodextend'] = $value;
+        $changed[] = 'Methodextend';
+    }
+
+    if (array_key_exists('limit_panel', $data)) {
+        $rawLimit = trim(mini_scalar_str($data, 'limit_panel'));
+        if ($rawLimit === 'unlimited' || $rawLimit === 'unlimted') {
+            $updates['limit_panel'] = 'unlimited';
+        } elseif ($rawLimit !== '' && ctype_digit($rawLimit) && strlen($rawLimit) <= 10 && (int) $rawLimit <= 2147483647) {
+            $updates['limit_panel'] = (string) (int) $rawLimit;
+        } else {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $changed[] = 'limit_panel';
+    }
+
+    if (array_key_exists('linksubx', $data)) {
+        $value = trim(mini_scalar_str($data, 'linksubx'));
+        if ($value !== '') {
+            $value = normalizePanelUrl($value);
+            if (strlen($value) > 1000 || filter_var($value, FILTER_VALIDATE_URL) === false) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $updates['linksubx'] = $value;
+        $changed[] = 'linksubx';
+    }
+
+    foreach ($updates as $column => $value) {
+        if (!in_array($column, $writableColumns, true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+    if ($updates === [] && $newName === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, name_panel FROM marzban_panel WHERE id = :panel_id FOR UPDATE');
+        $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+        $stmt->execute();
+        $locked = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($locked)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $oldName = (string) ($locked['name_panel'] ?? '');
+        if ($newName !== null && $newName !== $oldName) {
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM marzban_panel WHERE name_panel = :name AND id <> :panel_id');
+            $stmt->bindValue(':name', $newName, PDO::PARAM_STR);
+            $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+            $stmt->execute();
+            if ((int) $stmt->fetchColumn() !== 0) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'name_taken', 'obj' => []]);
+                return;
+            }
+            $stmt = $pdo->prepare('UPDATE invoice SET Service_location = :new WHERE Service_location = :old');
+            $stmt->bindValue(':new', $newName, PDO::PARAM_STR);
+            $stmt->bindValue(':old', $oldName, PDO::PARAM_STR);
+            $stmt->execute();
+            $stmt = $pdo->prepare('UPDATE product SET Location = :new WHERE Location = :old');
+            $stmt->bindValue(':new', $newName, PDO::PARAM_STR);
+            $stmt->bindValue(':old', $oldName, PDO::PARAM_STR);
+            $stmt->execute();
+            $stmt = $pdo->prepare('UPDATE marzban_panel SET name_panel = :new WHERE id = :id');
+            $stmt->bindValue(':new', $newName, PDO::PARAM_STR);
+            $stmt->bindValue(':id', $panelId, PDO::PARAM_INT);
+            $stmt->execute();
+        }
+        foreach ($updates as $column => $value) {
+            $stmt = $pdo->prepare("UPDATE marzban_panel SET {$column} = :value WHERE id = :panel_id");
+            $stmt->bindValue(':value', $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
+            $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+            $stmt->execute();
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('marzban_panel');
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, agent, status, MethodUsername, namecustom, display_order, sublink, config, conecton, TestAccount, limit_panel, Methodextend, status_extend, subvip, changeloc, version_panel, on_hold_test, import_sub_status, extravol_status, extratime_status, time_usertest, val_usertest, inboundstatus, linksubx, url_panel, username_panel, password_panel, secret_code, priceChangeloc, priceextravolume, pricecustomvolume, pricecustomtime, priceextratime, mainvolume, maxvolume, maintime, maxtime, inbounds, proxies FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    logApiRequest($headers, ['panel_id' => $panelId, 'fields' => $changed, 'actor_id' => $actorId], 'admin_panel_update');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_detail_dto($row)]);
 }
 
 /**
@@ -20995,6 +21541,8 @@ match ($action) {
     'admin_cron_times_set' => mini_admin_cron_times_set($data, $method),
     'admin_panel_credentials_get' => mini_admin_panel_credentials_get($data, $method),
     'admin_panel_credentials_set' => mini_admin_panel_credentials_set($data, $method),
+    'admin_panel_create' => mini_admin_panel_create($data, $method),
+    'admin_panel_update' => mini_admin_panel_update($data, $method),
     'admin_gateway_credentials_get' => mini_admin_gateway_credentials_get($data, $method),
     'admin_gateway_credentials_set' => mini_admin_gateway_credentials_set($data, $method),
     'admin_agent_credentials_get' => mini_admin_agent_credentials_get($data, $method),
