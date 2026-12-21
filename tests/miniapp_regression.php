@@ -9386,6 +9386,12 @@ check(
     && strpos($advSetP2b, "\$def['cashback']") !== false
     && strpos($advSetP2b, 'mini_admin_gateway_credential_write(') !== false
 );
+check(
+    'P2a security writes: malformed allowed_ips and NUL passwords are rejected',
+    $advSetP2b !== ''
+    && strpos($advSetP2b, "!is_string(\$data['allowed_ips'] ?? null)") !== false
+    && strpos($advSetP2b, 'str_contains($new, "\0")') !== false
+);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

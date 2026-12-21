@@ -10389,7 +10389,12 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     }
 
     if ($group === 'security_ips') {
-        $raw = is_scalar($data['allowed_ips'] ?? null) ? trim((string) $data['allowed_ips']) : '';
+        if (!is_string($data['allowed_ips'] ?? null)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $raw = trim($data['allowed_ips']);
         $entries = preg_split('/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         if (strlen($raw) > 4000 || count($entries) > 100) {
             http_response_code(422);
@@ -10422,7 +10427,7 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     if ($group === 'security_password') {
         $current = is_scalar($data['current_password'] ?? null) ? (string) $data['current_password'] : '';
         $new = is_scalar($data['new_password'] ?? null) ? (string) $data['new_password'] : '';
-        if ($current === '' || strlen($new) < 6 || strlen($new) > 72 || str_starts_with($new, '••••')) {
+        if ($current === '' || str_contains($new, "\0") || strlen($new) < 6 || strlen($new) > 72 || str_starts_with($new, '••••')) {
             http_response_code(422);
             echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
             return;
