@@ -5,6 +5,10 @@ import type {
   AdminAdvancedSettingsGroup,
   AdminAdvancedSettingsSetResult,
   AdminAgentCredentials,
+  AdminAgentRequestDecideResult,
+  AdminAgentRoleSetResult,
+  AdminAgentSaleLimits,
+  AdminAgentUpdateResult,
   AdminBotTextLang,
   AdminBroadcastCancelResult,
   AdminBroadcastPreview,
@@ -2651,6 +2655,177 @@ export async function adminPanelMigrateBulkRetry(
       same_server_confirmed: options.sameServerConfirmed === true,
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/** Name prefix a representative's bot may generate; mirrors the server pattern. */
+const AGENT_NAMECUSTOM_PATTERN = /^(?!_)[a-z][a-z\d_]{2,32}(?<!_)$/i
+
+export interface AdminAgentUpdateInput {
+  discount?: number
+  creditCap?: number
+  expireDays?: number
+  namecustom?: string
+  botPricevolume?: number
+  botPricetime?: number
+  botMinpricevolume?: number
+  botMinpricetime?: number
+  hiddenPanels?: string[]
+}
+
+/**
+ * One representative's user row and sales-bot settings (§B). Only the fields
+ * present in the input are sent; the server re-validates every one and returns
+ * the changed field names, never the values.
+ */
+export async function adminAgentUpdate(
+  targetUserId: unknown,
+  input: AdminAgentUpdateInput,
+): Promise<AdminAgentUpdateResult> {
+  const target = requireTargetUserId(targetUserId)
+  const payload: Record<string, number | string | string[]> = { target_user_id: target }
+  if (input.discount !== undefined) {
+    payload.discount = requireSettingInt(input.discount, 'Invalid discount.', 100)
+  }
+  if (input.creditCap !== undefined) {
+    payload.credit_cap = requireSettingInt(input.creditCap, 'Invalid credit cap.')
+  }
+  if (input.expireDays !== undefined) {
+    payload.expire_days = requireSettingInt(input.expireDays, 'Invalid expiry.', 36500)
+  }
+  if (input.namecustom !== undefined) {
+    const namecustom = guardText(input.namecustom, 32)
+    if (!AGENT_NAMECUSTOM_PATTERN.test(namecustom) || namecustom.toLowerCase() === 'none') {
+      fail('Invalid username prefix.')
+    }
+    payload.namecustom = namecustom
+  }
+  const botPrices: Array<[keyof AdminAgentUpdateInput, string]> = [
+    ['botPricevolume', 'bot_pricevolume'],
+    ['botPricetime', 'bot_pricetime'],
+    ['botMinpricevolume', 'bot_minpricevolume'],
+    ['botMinpricetime', 'bot_minpricetime'],
+  ]
+  for (const [key, field] of botPrices) {
+    const value = input[key]
+    if (value !== undefined) payload[field] = requireSettingInt(value, 'Invalid bot price.')
+  }
+  if (input.hiddenPanels !== undefined) {
+    if (!Array.isArray(input.hiddenPanels) || input.hiddenPanels.length > 200) {
+      fail('Invalid hidden panels.')
+    }
+    const seen = new Set<string>()
+    for (const panel of input.hiddenPanels) {
+      const name = guardText(panel, 100)
+      if (name === '') fail('Invalid hidden panels.')
+      seen.add(name)
+    }
+    payload.hidden_panels = [...seen]
+  }
+  if (Object.keys(payload).length === 1) fail('No setting to save.')
+  const response = await action<AdminAgentUpdateResult>(
+    'admin_agent_update',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminAgentSaleLimitsInput {
+  min?: number
+  max?: number
+  period?: string
+  cap?: number
+}
+
+export const AGENT_SALE_PERIODS = ['none', 'daily', 'monthly'] as const
+
+/** One representative's sale limits (§B); returns the full merged limits object. */
+export async function adminAgentSaleLimitsSet(
+  targetUserId: unknown,
+  input: AdminAgentSaleLimitsInput,
+): Promise<AdminAgentSaleLimits> {
+  const target = requireTargetUserId(targetUserId)
+  const payload: Record<string, number | string> = { target_user_id: target }
+  if (input.min !== undefined) payload.min = requireSettingInt(input.min, 'Invalid minimum sale.')
+  if (input.max !== undefined) payload.max = requireSettingInt(input.max, 'Invalid maximum sale.')
+  if (input.cap !== undefined) payload.cap = requireSettingInt(input.cap, 'Invalid sale cap.')
+  if (input.period !== undefined) {
+    if (!(AGENT_SALE_PERIODS as readonly string[]).includes(input.period)) {
+      fail('Invalid sale period.')
+    }
+    payload.period = input.period
+  }
+  if (Object.keys(payload).length === 1) fail('No sale limit to save.')
+  const response = await action<AdminAgentSaleLimits>(
+    'admin_agent_sale_limits_set',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminAgentRoleSetOptions {
+  /** Required for role 'f': the typed target id, checked server-side too. */
+  confirmUserId?: string
+}
+
+/** Promote (n/n2) or remove (f) one representative role; keyed for replay. */
+export async function adminAgentRoleSet(
+  targetUserId: unknown,
+  role: 'f' | 'n' | 'n2',
+  options: AdminAgentRoleSetOptions = {},
+  idempotencyKey?: string,
+): Promise<AdminAgentRoleSetResult> {
+  const target = requireTargetUserId(targetUserId)
+  if (!['f', 'n', 'n2'].includes(role)) fail('Invalid role.')
+  const payload: Record<string, string | number> = {
+    target_user_id: target,
+    role,
+    idempotency_key: resolveIdempotencyKey(idempotencyKey),
+  }
+  if (role === 'f') {
+    const confirm = guardText(options.confirmUserId, 20)
+    if (confirm !== String(target)) fail('Type the user id to confirm.')
+    payload.confirm_user_id = target
+  }
+  const response = await action<AdminAgentRoleSetResult>(
+    'admin_agent_role_set',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminAgentRequestDecideOptions {
+  /** Required when approving: the representative role granted to the applicant. */
+  type?: 'n' | 'n2'
+}
+
+/** Approve or reject one representative request; keyed for replay. */
+export async function adminAgentRequestDecide(
+  requestId: unknown,
+  decision: 'accept' | 'reject',
+  options: AdminAgentRequestDecideOptions = {},
+  idempotencyKey?: string,
+): Promise<AdminAgentRequestDecideResult> {
+  const id = guardText(requestId, 20)
+  if (!/^\d+$/.test(id)) fail('Invalid request id.')
+  if (!['accept', 'reject'].includes(decision)) fail('Invalid decision.')
+  const payload: Record<string, string> = {
+    request_id: id,
+    decision,
+    idempotency_key: resolveIdempotencyKey(idempotencyKey),
+  }
+  if (decision === 'accept') {
+    if (options.type !== 'n' && options.type !== 'n2') fail('Choose the representative role.')
+    payload.type = options.type
+  }
+  const response = await action<AdminAgentRequestDecideResult>(
+    'admin_agent_request_decide',
+    payload,
     { method: 'POST' },
   )
   return response.obj

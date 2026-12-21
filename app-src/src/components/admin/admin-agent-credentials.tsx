@@ -16,7 +16,12 @@ import { Button } from '../ui/button'
 import { Input, Label } from '../ui/input'
 import { EmptyState, ErrorState, ListSkeleton } from '../ui/state'
 
-export function AdminAgentCredentials() {
+/**
+ * Representative bot credentials. With `agentId` the card is scoped to one
+ * representative for presentation only - the server stays authoritative and
+ * `admin_agent_credentials_set` scopes its lookup to the submitted agent id.
+ */
+export function AdminAgentCredentials({ agentId }: { agentId?: string }) {
   const { t } = useI18n()
   const credentials = useAdminAgentCredentials()
 
@@ -31,7 +36,9 @@ export function AdminAgentCredentials() {
       />
     )
   }
-  const items = credentials.data?.items ?? []
+  const items = (credentials.data?.items ?? []).filter(
+    (item) => agentId === undefined || item.agent_id === agentId,
+  )
   if (items.length === 0) return <EmptyState title={t('admin.agentBotsEmpty')} />
 
   return (
@@ -85,7 +92,6 @@ function AgentCredentialCard({
     },
   })
 
-  const token = fields.bot_token
   return (
     <section
       data-testid={`admin-agent-credential-card-${agentId}`}
@@ -99,22 +105,6 @@ function AgentCredentialCard({
           </span>
         </h3>
         <p className="text-xs text-muted-foreground">{t('admin.agentCredentialsDesc')}</p>
-      </div>
-      <div className="space-y-1">
-        <Label>{t('admin.agentField.bot_token')}</Label>
-        <p data-testid="admin-agent-credential-hint-bot_token" className="text-xs text-muted-foreground">
-          {token?.configured ? (
-            <>
-              {t('admin.credentialsConfigured')}{' '}
-              <span dir="ltr" className="font-mono">
-                {token.hint}
-              </span>
-            </>
-          ) : (
-            <span>{t('admin.credentialsNotConfigured')}</span>
-          )}
-        </p>
-        <p className="text-xs text-muted-foreground">{t('admin.agentBotTokenManaged')}</p>
       </div>
       {AGENT_CREDENTIAL_WRITE_FIELDS.map((field) => (
         <div key={field} className="space-y-1">

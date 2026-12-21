@@ -855,6 +855,104 @@ export interface AdminAgentCredentialItem {
 export interface AdminAgentCredentials {
   items: AdminAgentCredentialItem[]
 }
+export interface AdminAgentBot {
+  exists: boolean
+  username: string
+  webhook_configured: boolean
+}
+export interface AdminAgentAffiliates {
+  referrer_id: string | null
+  count: number
+}
+/** M13 allow-list of one representative row (mini_admin_agent_summary). */
+export interface AdminAgentSummary {
+  user_id: string
+  username: string
+  role: string
+  user_status: string
+  balance: number
+  discount: number
+  credit_cap: number
+  expire: number | null
+  register: number
+  namecustom: string
+  bot: AdminAgentBot
+  affiliates: AdminAgentAffiliates
+}
+export interface AdminAgentSaleLimits {
+  min: number
+  max: number
+  period: string
+  cap: number
+  current: number
+  remaining: number | null
+}
+export interface AdminAgentBotPrices {
+  pricevolume: number
+  pricetime: number
+  minpricevolume: number
+  minpricetime: number
+}
+export interface AdminAgentBotSettings {
+  exists: boolean
+  username: string
+  webhook_configured: boolean
+  prices: AdminAgentBotPrices
+  hidden_panels: string[]
+}
+/** One representative approval-queue item (admin_agent_requests_list). */
+export interface AdminAgentRequest {
+  id: string
+  username: string
+  time: string
+  description: string
+  status: string
+  type: string
+}
+/** The detail DTO's own request card omits the queue-only username field. */
+export interface AdminAgentDetailRequest extends Omit<AdminAgentRequest, 'username'> {}
+export interface AdminAgentDetail extends AdminAgentSummary {
+  sale_limits: AdminAgentSaleLimits
+  bot_settings: AdminAgentBotSettings
+  request: AdminAgentDetailRequest | null
+  login_codes: { active: number }
+  stats: { customers: number; orders: number; paid_sum: number }
+}
+export interface AdminAgentStats {
+  total: number
+  normal: number
+  senior: number
+  pending_requests: number
+  total_balance: number
+}
+export interface AdminAgentPage {
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+  stats: AdminAgentStats
+  items: AdminAgentSummary[]
+}
+export interface AdminAgentRequestsPage {
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+  items: AdminAgentRequest[]
+}
+export interface AdminAgentUpdateResult { changed: string[] }
+export interface AdminAgentRoleSetResult {
+  role: string
+  changed: boolean
+  request_reviewed?: boolean
+  reset?: string[]
+  bot_exists?: boolean
+}
+export interface AdminAgentRequestDecideResult {
+  decision: 'accept' | 'reject'
+  type?: string
+  refunded?: number
+}
 export interface AdminExportResult { sent: boolean; kind: string; rows: number }
 
 export interface AdminKeyboardCatalogItem {

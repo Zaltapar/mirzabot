@@ -6,6 +6,9 @@ import type {
   AdminAccountsData,
   AdminAdvancedSettings,
   AdminAgentCredentials,
+  AdminAgentDetail,
+  AdminAgentPage,
+  AdminAgentRequestsPage,
   AdminAppButtonPage,
   AdminArticle,
   AdminArticlePage,
@@ -168,6 +171,9 @@ export const queryKeys = {
   adminPanelCredentials: (panelName: string) => ['admin', 'panel-credentials', panelName] as const,
   adminGatewayCredentials: (gateway: string) => ['admin', 'gateway-credentials', gateway] as const,
   adminAgentCredentials: () => ['admin', 'agent-credentials'] as const,
+  adminAgents: (filters: AdminAgentsFilters) => ['admin', 'agents', filters] as const,
+  adminAgent: (id: string) => ['admin', 'agent', id] as const,
+  adminAgentRequests: (status: string) => ['admin', 'agent-requests', status] as const,
   adminKeyboard: (lang: string) => ['admin', 'keyboard', lang] as const,
   adminCronStatus: () => ['admin', 'cron-status'] as const,
   adminPanelMigrateStatus: () => ['admin', 'panel-migrate', 'status'] as const,
@@ -594,6 +600,14 @@ export interface AdminUsersParams {
   customer?: string
   minBalance?: string
   maxBalance?: string
+}
+
+export interface AdminAgentsFilters {
+  q?: string
+  agent?: string
+  status?: string
+  page?: number
+  limit?: number
 }
 
 export interface AdminServicesParams {
@@ -1498,6 +1512,71 @@ export function useAdminAgentCredentials() {
     queryKey: queryKeys.adminAgentCredentials(),
     queryFn: async () =>
       (await action<AdminAgentCredentials>('admin_agent_credentials_get', {}, { method: 'GET' })).obj,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Representative list filtered by q/role/status, paged; stats are global. */
+export function useAdminAgents(enabled: boolean, filters: AdminAgentsFilters = {}) {
+  const q = filters.q ?? ''
+  const agent = filters.agent ?? ''
+  const status = filters.status ?? ''
+  const page = filters.page ?? 1
+  const limit = filters.limit ?? 20
+  return useQuery({
+    queryKey: queryKeys.adminAgents({ q, agent, status, page, limit }),
+    queryFn: async () =>
+      (
+        await action<AdminAgentPage>(
+          'admin_agents_list',
+          {
+            q: q || undefined,
+            agent: agent || undefined,
+            status: status || undefined,
+            page,
+            limit,
+          },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** One representative's settings, limits, bot, queue card and sales stats. */
+export function useAdminAgentDetail(enabled: boolean, targetUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.adminAgent(targetUserId),
+    queryFn: async () =>
+      (
+        await action<AdminAgentDetail>(
+          'admin_agent_detail',
+          { target_user_id: targetUserId },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && targetUserId.length > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Representative approval queue filtered by status. */
+export function useAdminAgentRequests(enabled: boolean, status: string) {
+  return useQuery({
+    queryKey: queryKeys.adminAgentRequests(status),
+    queryFn: async () =>
+      (
+        await action<AdminAgentRequestsPage>(
+          'admin_agent_requests_list',
+          { status, page: 1, limit: 20 },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && status.length > 0,
     retry: false,
     staleTime: 30_000,
   })

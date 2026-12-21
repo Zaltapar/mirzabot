@@ -129,6 +129,46 @@ const ADMIN_AGENT_CREDENTIALS = {
     },
   ],
 }
+// P3a representative console fixtures: two representatives (one with a sales
+// bot), their settings, sale limits and one waiting approval request.
+const ADMIN_AGENTS = [
+  {
+    user_id: '7001',
+    username: 'alice',
+    role: 'n',
+    user_status: 'Active',
+    balance: 125000,
+    discount: 5,
+    credit_cap: 0,
+    expire: 1765000000,
+    register: 1700000000,
+    namecustom: 'alice',
+    bot: { exists: true, username: 'agent_seven_bot', webhook_configured: true },
+    affiliates: { referrer_id: null, count: 3 },
+  },
+  {
+    user_id: '7002',
+    username: 'bob',
+    role: 'n2',
+    user_status: 'Active',
+    balance: 80000,
+    discount: 10,
+    credit_cap: 500000,
+    expire: null,
+    register: 1710000000,
+    namecustom: 'bob',
+    bot: { exists: false, username: '', webhook_configured: false },
+    affiliates: { referrer_id: '7001', count: 0 },
+  },
+]
+const ADMIN_AGENT_LIMITS = {
+  '7001': { min: 0, max: 0, period: 'none', cap: 0, current: 45000 },
+  '7002': { min: 0, max: 0, period: 'none', cap: 0, current: 0 },
+}
+const ADMIN_AGENT_PRICES = {
+  '7001': { pricevolume: 4000, pricetime: 4000, minpricevolume: 4000, minpricetime: 4000 },
+  '7002': { pricevolume: 0, pricetime: 0, minpricevolume: 0, minpricetime: 0 },
+}
 const ADMIN_PRODUCTS = [
   { id: 101, code: 'prd101', name: 'Starter 30GB', price: 120000, volume: 30, service_time: 30, location: 'panel-a', agent: 'f', note: '', data_limit_reset: 'no_reset', category: 'General', status: 'active', one_buy: false, limit_ip: 0, display_order: 101 },
   { id: 102, code: 'prd102', name: 'Pro 80GB', price: 250000, volume: 80, service_time: 30, location: 'panel-b', agent: 'n', note: 'Best seller', data_limit_reset: 'no_reset', category: null, status: 'active', one_buy: true, limit_ip: 1, display_order: 102 },
@@ -447,6 +487,17 @@ const state = {
   agentCredentials: structuredClone(ADMIN_AGENT_CREDENTIALS),
   agentCredentialFailOnce: true,
   agentCredentialSets: [],
+  agents: structuredClone(ADMIN_AGENTS),
+  agentLimits: structuredClone(ADMIN_AGENT_LIMITS),
+  agentPrices: structuredClone(ADMIN_AGENT_PRICES),
+  agentHidden: { '7001': [], '7002': [] },
+  agentRequests: [
+    { id: '7001', username: 'alice', time: '1765000000', description: 'I sell a lot for you', status: 'waiting', type: 'None' },
+  ],
+  agentUpdates: [],
+  agentLimitSets: [],
+  agentRoleSets: [],
+  agentRequestDecisions: [],
   exportFailOnce: true,
   exportRequests: [],
   products: ADMIN_PRODUCTS.map((row) => ({ ...row })),
@@ -2325,6 +2376,198 @@ function handleAction(action, params) {
         item.fields.webhook_secret = { configured: true, hint: `••••${submitted.webhook_secret.slice(-4)}` }
       }
       return ok(structuredClone(state.agentCredentials))
+    }
+
+    case 'admin_agents_list': {
+      const q = String(params.q ?? '').toLowerCase()
+      const agent = String(params.agent ?? '')
+      const status = String(params.status ?? '')
+      const rows = state.agents.filter(
+        (row) =>
+          (!q || row.username.toLowerCase().includes(q) || row.user_id.includes(q)) &&
+          (!agent || agent === 'all' || row.role === agent) &&
+          (!status || status === 'all' || row.user_status === status),
+      )
+      const page = Math.max(1, Number(params.page) || 1)
+      const limit = Math.max(1, Number(params.limit) || 20)
+      return ok({
+        page,
+        limit,
+        total: rows.length,
+        total_pages: rows.length === 0 ? 0 : Math.ceil(rows.length / limit),
+        stats: {
+          total: state.agents.length,
+          normal: state.agents.filter((row) => row.role === 'n').length,
+          senior: state.agents.filter((row) => row.role === 'n2').length,
+          pending_requests: state.agentRequests.filter((row) => row.status === 'waiting').length,
+          total_balance: state.agents.reduce((sum, row) => sum + row.balance, 0),
+        },
+        items: rows.slice((page - 1) * limit, page * limit).map((row) => structuredClone(row)),
+      })
+    }
+    case 'admin_agent_detail': {
+      const row = state.agents.find((item) => item.user_id === String(params.target_user_id))
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const limits = state.agentLimits[row.user_id]
+      const request = state.agentRequests.find((item) => item.id === row.user_id) ?? null
+      return ok({
+        ...structuredClone(row),
+        sale_limits: {
+          ...limits,
+          remaining:
+            limits.period === 'none' || limits.cap === 0
+              ? null
+              : Math.max(0, limits.cap - limits.current),
+        },
+        bot_settings: {
+          exists: row.bot.exists,
+          username: row.bot.username,
+          webhook_configured: row.bot.webhook_configured,
+          prices: { ...state.agentPrices[row.user_id] },
+          hidden_panels: [...state.agentHidden[row.user_id]],
+        },
+        request: request
+          ? {
+              id: request.id,
+              status: request.status,
+              type: request.type,
+              time: request.time,
+              description: request.description,
+            }
+          : null,
+        login_codes: { active: 2 },
+        stats: { customers: 4, orders: 9, paid_sum: 450000 },
+      })
+    }
+    case 'admin_agent_update': {
+      const row = state.agents.find((item) => item.user_id === String(params.target_user_id))
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const changed = []
+      if (params.discount !== undefined) {
+        row.discount = Number(params.discount)
+        changed.push('discount')
+      }
+      if (params.credit_cap !== undefined) {
+        row.credit_cap = Number(params.credit_cap)
+        changed.push('credit_cap')
+      }
+      if (params.expire_days !== undefined) {
+        const days = Number(params.expire_days)
+        row.expire = days > 0 ? Math.floor(Date.now() / 1000) + days * 86400 : null
+        changed.push('expire')
+      }
+      if (params.namecustom !== undefined) {
+        row.namecustom = String(params.namecustom)
+        changed.push('namecustom')
+      }
+      for (const field of ['pricevolume', 'pricetime', 'minpricevolume', 'minpricetime']) {
+        if (params[`bot_${field}`] !== undefined) {
+          state.agentPrices[row.user_id][field] = Number(params[`bot_${field}`])
+          changed.push(`bot_${field}`)
+        }
+      }
+      if (params.hidden_panels !== undefined) {
+        state.agentHidden[row.user_id] = [...params.hidden_panels]
+        changed.push('hidden_panels')
+      }
+      state.agentUpdates.push({ ...params })
+      return ok({ changed })
+    }
+    case 'admin_agent_sale_limits_set': {
+      const row = state.agents.find((item) => item.user_id === String(params.target_user_id))
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const limits = state.agentLimits[row.user_id]
+      const next = {
+        ...limits,
+        min: params.min !== undefined ? Number(params.min) : limits.min,
+        max: params.max !== undefined ? Number(params.max) : limits.max,
+        period: params.period !== undefined ? String(params.period) : limits.period,
+        cap: params.cap !== undefined ? Number(params.cap) : limits.cap,
+      }
+      if (next.max > 0 && next.min > 0 && next.max < next.min) {
+        return { __httpStatus: 422, body: { status: false, msg: 'max_below_min', obj: [] } }
+      }
+      if (next.period !== 'none' && next.cap > 0 && next.cap < next.current) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'cap_below_current', obj: { current: next.current } },
+        }
+      }
+      state.agentLimits[row.user_id] = next
+      state.agentLimitSets.push({ ...params })
+      return ok({
+        ...next,
+        remaining:
+          next.period === 'none' || next.cap === 0
+            ? null
+            : Math.max(0, next.cap - next.current),
+      })
+    }
+    case 'admin_agent_role_set': {
+      const target = String(params.target_user_id)
+      const row = state.agents.find((item) => item.user_id === target)
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const role = String(params.role)
+      if (role === 'f') {
+        if (String(params.confirm_user_id) !== target) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        state.agentRoleSets.push({ ...params })
+        state.agents = state.agents.filter((item) => item.user_id !== target)
+        state.agentRequests = state.agentRequests.filter((item) => item.id !== target)
+        return ok({
+          role: 'f',
+          changed: true,
+          reset: ['discount', 'credit_cap', 'expire', 'sale_limits', 'request'],
+          bot_exists: row.bot.exists,
+        })
+      }
+      row.role = role
+      const request = state.agentRequests.find(
+        (item) => item.id === target && item.status === 'waiting',
+      )
+      if (request) request.status = 'accept'
+      state.agentRoleSets.push({ ...params })
+      return ok({ role, changed: true, request_reviewed: !!request })
+    }
+    case 'admin_agent_requests_list': {
+      const status = String(params.status ?? 'waiting')
+      const rows = state.agentRequests.filter(
+        (item) => status === 'all' || item.status === status,
+      )
+      const page = Math.max(1, Number(params.page) || 1)
+      const limit = Math.max(1, Number(params.limit) || 20)
+      return ok({
+        page,
+        limit,
+        total: rows.length,
+        total_pages: rows.length === 0 ? 0 : Math.ceil(rows.length / limit),
+        items: rows.slice((page - 1) * limit, page * limit).map((row) => ({ ...row })),
+      })
+    }
+    case 'admin_agent_request_decide': {
+      const request = state.agentRequests.find(
+        (item) => item.id === String(params.request_id),
+      )
+      if (!request) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (request.status !== 'waiting') {
+        return { __httpStatus: 409, body: { status: false, msg: 'already_reviewed', obj: [] } }
+      }
+      if (params.decision === 'reject') {
+        request.status = 'reject'
+        state.agentRequestDecisions.push({ ...params })
+        return ok({ decision: 'reject', refunded: 50000 })
+      }
+      const type = String(params.type ?? '')
+      if (!['n', 'n2'].includes(type)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      request.status = 'accept'
+      request.type = type
+      const row = state.agents.find((item) => item.user_id === request.id)
+      if (row) row.role = type
+      state.agentRequestDecisions.push({ ...params })
+      return ok({ decision: 'accept', type })
     }
 
     case 'admin_export_create': {
@@ -6343,9 +6586,9 @@ async function run() {
     // ------------------------------------------------------------------
     await step('admin agent credentials: masked read, clear wins, 422 retry', async () => {
       await openAdminTab('Agents')
+      await en.locator('[data-testid="admin-reps-row-7001"]').click()
       const card = en.locator('[data-testid="admin-agent-credential-card-7001"]')
       await card.waitFor()
-      await card.locator('[data-testid="admin-agent-credential-hint-bot_token"]').getByText('••••tk01').waitFor()
       await card.locator('[data-testid="admin-agent-credential-hint-webhook_secret"]').getByText('••••wh01').waitFor()
       const webhook = card.locator('[data-testid="admin-agent-credential-input-webhook_secret"]')
       assert.equal(await webhook.inputValue(), '', 'credential inputs never prefill the hint')
@@ -6376,6 +6619,86 @@ async function run() {
       state.agentCredentialFailOnce = true
       state.agentCredentialSets = []
       state.agentCredentials = structuredClone(ADMIN_AGENT_CREDENTIALS)
+      await topDialog(en).getByRole('button', { name: 'Close', exact: true }).click()
+    })
+
+    // ------------------------------------------------------------------
+    // Representatives console (P3a): stats and rows, detail settings,
+    // sale limits against the current turnover, request approval and the
+    // typed-id role removal that drops the row. No request carries a bot
+    // token or webhook secret.
+    // ------------------------------------------------------------------
+    await step('representatives console: settings, limits, request and role removal', async () => {
+      await openAdminTab('Agents')
+      const section = en.locator('[data-testid="admin-representatives"]')
+      await section.waitFor()
+      await section.locator('[data-testid="admin-reps-stats"]').getByText('Pending review').waitFor()
+      const row = section.locator('[data-testid="admin-reps-row-7001"]')
+      await row.waitFor()
+      await row.getByText('@agent_seven_bot').waitFor()
+      await section.locator('[data-testid="admin-reps-role-filter"]').selectOption('n2')
+      await section.locator('[data-testid="admin-reps-row-7002"]').waitFor()
+      assert.equal(await section.locator('[data-testid="admin-reps-row-7001"]').count(), 0)
+      await section.locator('[data-testid="admin-reps-role-filter"]').selectOption('all')
+      await row.waitFor()
+      await row.click()
+
+      const detail = en.locator('[data-testid="admin-rep-detail"]')
+      await detail.waitFor()
+      const discount = detail.locator('[data-testid="admin-rep-discount"]')
+      await discount.fill('12')
+      await detail.locator('[data-testid="admin-rep-profile-save"]').click()
+      await en.getByText('Saved.', { exact: true }).first().waitFor()
+      assert.equal(state.agents.find((item) => item.user_id === '7001').discount, 12)
+
+      // A cap below the current turnover is refused with the server message;
+      // a cap above it saves.
+      await detail.locator('[data-testid="admin-rep-limit-period"]').selectOption('daily')
+      await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('1000')
+      await detail.locator('[data-testid="admin-rep-limits-save"]').click()
+      await en.getByText('cap_below_current', { exact: true }).first().waitFor()
+      assert.equal(state.agentLimitSets.length, 0, 'the rejected cap is not stored')
+      await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('60000')
+      await detail.locator('[data-testid="admin-rep-limits-save"]').click()
+      await en.getByText('Saved.', { exact: true }).first().waitFor()
+      assert.equal(state.agentLimits['7001'].period, 'daily')
+      assert.equal(state.agentLimits['7001'].cap, 60000)
+
+      await detail.locator('[data-testid="admin-rep-approve-role"]').selectOption('n2')
+      await detail.locator('[data-testid="admin-rep-request-7001-approve"]').click()
+      await en.getByText('Request reviewed.', { exact: true }).first().waitFor()
+      assert.equal(state.agentRequests[0].status, 'accept')
+      assert.equal(state.agentRequests[0].type, 'n2')
+      assert.equal(state.agentRequestDecisions[0].type, 'n2')
+
+      // Removing the role needs the typed id, then a destructive confirm.
+      const remove = detail.locator('[data-testid="admin-rep-remove-typed"]')
+      await detail.locator('[data-testid="admin-rep-remove-open"]').waitFor()
+      assert.equal(await detail.locator('[data-testid="admin-rep-remove-open"]').isDisabled(), true)
+      await remove.fill('7001')
+      await detail.locator('[data-testid="admin-rep-remove-open"]').click()
+      const confirm = topDialog(en)
+      await confirm.getByRole('button', { name: 'Remove representative role', exact: true }).click()
+      await en.locator('[data-testid="admin-reps-row-7001"]').waitFor({ state: 'detached' })
+      assert.equal(state.agentRoleSets.length, 1)
+      assert.equal(state.agentRoleSets[0].confirm_user_id, 7001)
+
+      const repActions = new Set([
+        'admin_agents_list',
+        'admin_agent_detail',
+        'admin_agent_update',
+        'admin_agent_sale_limits_set',
+        'admin_agent_role_set',
+        'admin_agent_requests_list',
+        'admin_agent_request_decide',
+      ])
+      const repRequests = state.requests.filter((request) => repActions.has(request.action))
+      assert.ok(repRequests.length > 0, 'the representatives console posted its actions')
+      for (const request of repRequests) {
+        const serialized = JSON.stringify(request)
+        assert.ok(!serialized.includes('bot_token'), 'no request carries bot_token')
+        assert.ok(!serialized.includes('webhook_secret'), 'no request carries webhook_secret')
+      }
     })
 
     await step('admin exports: failed send retries with the stored idempotency key', async () => {
