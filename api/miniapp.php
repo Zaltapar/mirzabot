@@ -17372,6 +17372,276 @@ function mini_admin_panel_username_method_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_dto($row)]);
 }
 
+/** Public sales-bot fields for one representative: never the token or webhook secret. */
+function mini_admin_agent_bot_public(PDO $pdo, string $agentId): array
+{
+    $stmt = $pdo->prepare("SELECT username, (webhook_secret <> '') AS webhook_configured FROM botsaz WHERE id_user = :agent_id ORDER BY id ASC LIMIT 1");
+    $stmt->bindValue(':agent_id', $agentId, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return [
+        'exists' => is_array($row),
+        'username' => is_array($row) ? (string) ($row['username'] ?? '') : '',
+        'webhook_configured' => is_array($row) && (int) ($row['webhook_configured'] ?? 0) === 1,
+    ];
+}
+
+/** M13 allow-list for one representative row; the bot array comes from the public helper. */
+function mini_admin_agent_summary(array $row, array $bot): array
+{
+    $referrer = trim((string) ($row['affiliates'] ?? ''));
+    return [
+        'user_id' => (string) ($row['id'] ?? ''),
+        'username' => (string) ($row['username'] ?? ''),
+        'role' => (string) ($row['agent'] ?? ''),
+        'user_status' => (string) ($row['User_Status'] ?? ''),
+        'balance' => (int) ($row['Balance'] ?? 0),
+        'discount' => (int) ($row['pricediscount'] ?? 0),
+        'credit_cap' => (int) ($row['maxbuyagent'] ?? 0),
+        'expire' => ($row['expire'] ?? null) === null ? null : (int) $row['expire'],
+        'register' => (int) ($row['register'] ?? 0),
+        'namecustom' => (string) ($row['namecustom'] ?? ''),
+        'bot' => $bot,
+        'affiliates' => [
+            'referrer_id' => ($referrer === '' || $referrer === '0') ? null : $referrer,
+            'count' => (int) ($row['affiliatescount'] ?? 0),
+        ],
+    ];
+}
+
+/** Sales aggregate for one representative's bot: orders, distinct customers and paid volume. */
+function mini_admin_agent_sales_stats(PDO $pdo, string $agentId): array
+{
+    $stmt = $pdo->prepare("SELECT COUNT(*) AS orders, COUNT(DISTINCT i.id_user) AS customers, COALESCE(SUM(CAST(NULLIF(i.price_product, '') AS SIGNED)), 0) AS paid_sum FROM invoice i JOIN botsaz b ON i.bottype = b.bot_token WHERE b.id_user = :agent_id");
+    $stmt->bindValue(':agent_id', $agentId, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stats = ['customers' => 0, 'orders' => 0, 'paid_sum' => 0];
+    if (is_array($row)) {
+        $stats['customers'] = (int) ($row['customers'] ?? 0);
+        $stats['orders'] = (int) ($row['orders'] ?? 0);
+        $stats['paid_sum'] = (int) ($row['paid_sum'] ?? 0);
+    }
+    return $stats;
+}
+
+/** Admin detail DTO for one representative: the summary plus limits, bot settings, queue, codes and sales. */
+function mini_admin_agent_detail_dto(PDO $pdo, array $row): array
+{
+    $agentId = (string) ($row['id'] ?? '');
+
+    $stmt = $pdo->prepare("SELECT username, (webhook_secret <> '') AS webhook_configured, setting, hide_panel FROM botsaz WHERE id_user = :agent_id ORDER BY id ASC LIMIT 1");
+    $stmt->bindValue(':agent_id', $agentId, PDO::PARAM_STR);
+    $stmt->execute();
+    $botRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    $botExists = is_array($botRow);
+    $bot = [
+        'exists' => $botExists,
+        'username' => $botExists ? (string) ($botRow['username'] ?? '') : '',
+        'webhook_configured' => $botExists && (int) ($botRow['webhook_configured'] ?? 0) === 1,
+    ];
+    $dto = mini_admin_agent_summary($row, $bot);
+
+    $setting = $botExists ? mini_agent_setting_decode($botRow['setting'] ?? '') : [];
+    $hiddenPanels = [];
+    $decodedHidden = $botExists ? json_decode((string) ($botRow['hide_panel'] ?? ''), true) : [];
+    if (is_array($decodedHidden)) {
+        foreach (array_slice($decodedHidden, 0, 200) as $hiddenPanel) {
+            if (is_string($hiddenPanel) && $hiddenPanel !== '') {
+                $hiddenPanels[] = $hiddenPanel;
+            }
+        }
+    }
+    $limits = agent_sale_limits_get($agentId, $pdo);
+    $dto['sale_limits'] = [
+        'min' => (int) ($limits['min'] ?? 0),
+        'max' => (int) ($limits['max'] ?? 0),
+        'period' => (string) ($limits['period'] ?? 'none'),
+        'cap' => (int) ($limits['cap'] ?? 0),
+        'current' => (int) ($limits['current'] ?? 0),
+        'remaining' => ($limits['remaining'] ?? null) === null ? null : (int) $limits['remaining'],
+    ];
+    $dto['bot_settings'] = [
+        'exists' => $bot['exists'],
+        'username' => $bot['username'],
+        'webhook_configured' => $bot['webhook_configured'],
+        'prices' => mini_agent_prices_public($setting),
+        'hidden_panels' => $hiddenPanels,
+    ];
+
+    $stmt = $pdo->prepare('SELECT id, status, type, time, Description FROM Requestagent WHERE id = :agent_id ORDER BY time DESC LIMIT 1');
+    $stmt->bindValue(':agent_id', $agentId, PDO::PARAM_STR);
+    $stmt->execute();
+    $requestRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    $dto['request'] = is_array($requestRow) ? [
+        'id' => (string) ($requestRow['id'] ?? ''),
+        'status' => (string) ($requestRow['status'] ?? ''),
+        'type' => (string) ($requestRow['type'] ?? ''),
+        'time' => (string) ($requestRow['time'] ?? ''),
+        'description' => (string) ($requestRow['Description'] ?? ''),
+    ] : null;
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM agent_login_codes WHERE user_id = :agent_id AND used_at IS NULL AND expires_at > :now');
+    $stmt->bindValue(':agent_id', $agentId, PDO::PARAM_STR);
+    $stmt->bindValue(':now', time(), PDO::PARAM_INT);
+    $stmt->execute();
+    $dto['login_codes'] = ['active' => (int) $stmt->fetchColumn()];
+
+    $dto['stats'] = $botExists
+        ? mini_admin_agent_sales_stats($pdo, $agentId)
+        : ['customers' => 0, 'orders' => 0, 'paid_sum' => 0];
+
+    return $dto;
+}
+
+function mini_admin_agents_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    [$page, $limit] = mini_history_pagination($data, 20, 50);
+    $offset = ($page - 1) * $limit;
+    $q = trim(mini_scalar_str($data, 'q'));
+    if (mb_strlen($q) > 64) {
+        $q = mb_substr($q, 0, 64);
+    }
+    $agent = trim(mini_scalar_str($data, 'agent'));
+    $status = trim(mini_scalar_str($data, 'status'));
+    if (
+        !in_array($agent, ['', 'all', 'n', 'n2'], true)
+        || !in_array($status, ['', 'all', 'Active', 'block'], true)
+    ) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $clauses = ["agent IN ('n', 'n2')"];
+    $params = [];
+    if ($q !== '') {
+        $qPattern = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+        $clauses[] = "(username LIKE :q_name ESCAPE '!' OR id LIKE :q_id ESCAPE '!')";
+        $params[':q_name'] = $qPattern;
+        $params[':q_id'] = $qPattern;
+    }
+    if ($agent !== '' && $agent !== 'all') {
+        $clauses[] = 'agent = :agent';
+        $params[':agent'] = $agent;
+    }
+    if ($status !== '' && $status !== 'all') {
+        $clauses[] = 'User_Status = :status';
+        $params[':status'] = $status;
+    }
+    $whereSql = ' WHERE ' . implode(' AND ', $clauses);
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM user{$whereSql}");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT id, username, Balance, agent, User_Status, pricediscount, maxbuyagent, expire, register, namecustom, affiliates, affiliatescount FROM user{$whereSql} ORDER BY register DESC, id ASC LIMIT :limit OFFSET :offset");
+    foreach ($params as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = mini_admin_agent_summary($row, mini_admin_agent_bot_public($pdo, (string) ($row['id'] ?? '')));
+    }
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) AS total, COALESCE(SUM(agent = 'n'), 0) AS normal, COALESCE(SUM(agent = 'n2'), 0) AS senior, COALESCE(SUM(Balance), 0) AS balance FROM user WHERE agent IN ('n', 'n2')");
+    $stmt->execute();
+    $statsRow = $stmt->fetch(PDO::FETCH_ASSOC);
+    $statsRow = is_array($statsRow) ? $statsRow : [];
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM Requestagent WHERE status = 'waiting'");
+    $stmt->execute();
+    $pendingRequests = (int) $stmt->fetchColumn();
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'page' => $page,
+            'limit' => $limit,
+            'total' => $total,
+            'total_pages' => $total > 0 ? (int) ceil($total / $limit) : 0,
+            'stats' => [
+                'total' => (int) ($statsRow['total'] ?? 0),
+                'normal' => (int) ($statsRow['normal'] ?? 0),
+                'senior' => (int) ($statsRow['senior'] ?? 0),
+                'pending_requests' => $pendingRequests,
+                'total_balance' => (int) ($statsRow['balance'] ?? 0),
+            ],
+            'items' => $items,
+        ],
+    ]);
+}
+
+function mini_admin_agent_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $targetUserId = mini_scalar_int($data, 'target_user_id', 0);
+    if ($targetUserId <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, username, Balance, agent, User_Status, pricediscount, maxbuyagent, expire, register, namecustom, affiliates, affiliatescount FROM user WHERE id = :target_user_id LIMIT 1');
+    $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!in_array((string) ($row['agent'] ?? ''), ['n', 'n2'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_agent_detail_dto($pdo, $row)]);
+}
+
 /** Kinds accepted by admin_export_create (panel/export.php datasets + summary). */
 function mini_admin_export_kinds(): array
 {
@@ -20008,6 +20278,8 @@ match ($action) {
     'admin_gateway_credentials_set' => mini_admin_gateway_credentials_set($data, $method),
     'admin_agent_credentials_get' => mini_admin_agent_credentials_get($data, $method),
     'admin_agent_credentials_set' => mini_admin_agent_credentials_set($data, $method),
+    'admin_agents_list' => mini_admin_agents_list($data, $method),
+    'admin_agent_detail' => mini_admin_agent_detail($data, $method),
     'admin_keyboard_get' => admin_keyboard_get($data, $method),
     'admin_keyboard_set' => admin_keyboard_set($data, $method),
     'admin_panel_migrate_status' => admin_panel_migrate_status($data, $method),
