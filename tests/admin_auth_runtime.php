@@ -5,7 +5,8 @@
  * DB-backed, mirroring tests/browser_mode_regression.php: it runs only with
  * MIRZA_TEST_PDO_DSN (+ optional MIRZA_TEST_DB_USER / MIRZA_TEST_DB_PASS), needs
  * an installed config.php pointing at that same database, and serves
- * /api/miniapp through php -S. Without a DSN it prints [SKIP] and exits 0.
+ * /api/miniapp through php -S. MIRZA_TEST_AUDIT_POLL_SECONDS tunes the
+ * audit-row poll (default 5s). Without a DSN it prints [SKIP] and exits 0.
  *
  * It seeds disposable users/admins in 990000101..990000110, drives the real
  * endpoint over HTTP, and deletes every row it created (user, admin,
@@ -96,7 +97,10 @@ $tokens = [
 ];
 $testActions = ['admin_stats_overview', 'admin_user_block', 'admin_account_update', 'admin_accounts_list'];
 $logFloor = (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM logs_api')->fetchColumn();
-$cleanup = static function () use ($pdo, $seededIds, $logFloor, $testActions): void {
+$userHash = static function (string $userId): string {
+    return hash('sha256', 'user:' . $userId);
+};
+$cleanup = static function () use ($pdo, $seededIds, $logFloor, $testActions, $userHash): void {
     $in = implode(',', array_fill(0, count($seededIds), '?'));
     foreach ([['user', 'id'], ['admin', 'id_admin'], ['idempotency_keys', 'user_id']] as $pair) {
         try {
@@ -107,14 +111,34 @@ $cleanup = static function () use ($pdo, $seededIds, $logFloor, $testActions): v
             // checks still report the real failure.
         }
     }
+    // Limiter rows are scoped to the seeded identities' hashes (the same
+    // hash('sha256', 'user:<id>') the limiter stores): other bearers in a
+    // shared database are never touched.
     try {
-        $pdo->exec("DELETE FROM rate_limits WHERE bucket IN ('miniapp_auth','miniapp_admin')");
+        $hashIn = implode(',', array_fill(0, count($seededIds), '?'));
+        $stmt = $pdo->prepare("DELETE FROM rate_limits WHERE bucket IN ('miniapp_auth','miniapp_admin') AND identifier_hash IN ($hashIn)");
+        $stmt->execute(array_map($userHash, $seededIds));
     } catch (Throwable $e) {
     }
+    // Audit rows: this run's rows (id > floor) plus stale rows from an
+    // interrupted earlier run, recognised by their seeded actor id. The data
+    // column is decoded in PHP, so no JSON SQL function is required.
     try {
         $actionIn = implode(',', array_fill(0, count($testActions), '?'));
-        $stmt = $pdo->prepare("DELETE FROM logs_api WHERE id > ? AND actions IN ($actionIn)");
-        $stmt->execute(array_merge([$logFloor], $testActions));
+        $stmt = $pdo->prepare("SELECT id, data FROM logs_api WHERE actions IN ($actionIn)");
+        $stmt->execute($testActions);
+        $deleteIds = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $logRow) {
+            $logData = json_decode((string) $logRow['data'], true);
+            if ((int) $logRow['id'] > $logFloor
+                || (is_array($logData) && in_array((string) ($logData['user_id'] ?? ''), $seededIds, true))) {
+                $deleteIds[] = (int) $logRow['id'];
+            }
+        }
+        foreach (array_chunk($deleteIds, 500) as $chunk) {
+            $idIn = implode(',', array_fill(0, count($chunk), '?'));
+            $pdo->prepare("DELETE FROM logs_api WHERE id IN ($idIn)")->execute($chunk);
+        }
     } catch (Throwable $e) {
     }
 };
@@ -190,13 +214,14 @@ try {
         }
         $context = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headerLines), 'content' => $body, 'ignore_errors' => true, 'timeout' => 30]]);
         $response = @file_get_contents($url, false, $context);
+        $responseHeaders = $http_response_header ?? [];
         $status = 0;
-        foreach ($http_response_header ?? [] as $h) {
+        foreach ($responseHeaders as $h) {
             if (preg_match('#^HTTP/\S+\s+(\d+)#', $h, $hm)) {
                 $status = (int) $hm[1];
             }
         }
-        return ['status' => $status, 'body' => $response === false ? '' : $response, 'json' => json_decode($response === false ? '' : $response, true)];
+        return ['status' => $status, 'headers' => $responseHeaders, 'body' => $response === false ? '' : $response, 'json' => json_decode($response === false ? '' : $response, true)];
     };
     $callMiniapp = static function (string $action, string $token, array $query = []) use ($mhttp, $port): array {
         $headers = [];
@@ -231,11 +256,13 @@ try {
         $logMax = static function () use ($pdo): int {
             return (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM logs_api')->fetchColumn();
         };
-        // Poll up to 2s for the first audit row after $afterId with this
-        // action: the row is written at request shutdown, so it can trail the
-        // HTTP response. Never accept a row from an earlier request.
-        $waitAudit = static function (int $afterId, string $action) use ($pdo): ?array {
-            $deadline = microtime(true) + 2.0;
+        // Poll up to $auditPollSeconds (env-tunable; a loaded matrix DB can be
+        // slow) for the first audit row after $afterId with this action: the
+        // row is written at request shutdown, so it can trail the HTTP
+        // response. Never accept a row from an earlier request.
+        $auditPollSeconds = max(0.5, (float) (getenv('MIRZA_TEST_AUDIT_POLL_SECONDS') ?: 5.0));
+        $waitAudit = static function (int $afterId, string $action) use ($pdo, $auditPollSeconds): ?array {
+            $deadline = microtime(true) + $auditPollSeconds;
             do {
                 $stmt = $pdo->prepare('SELECT id, data FROM logs_api WHERE id > :max_id AND actions = :action ORDER BY id ASC LIMIT 1');
                 $stmt->execute([':max_id' => $afterId, ':action' => $action]);
@@ -248,11 +275,16 @@ try {
             return null;
         };
         // Boot probe: the installed config.php must point at the same database
-        // the suite seeded, otherwise every identity assertion below is noise.
+        // the suite seeded. A 403 Token invalid is the positive mismatch signal
+        // (the token exists in the DSN database but not in the server's); every
+        // other non-200 (500, 402, 429, 403 not_admin...) is a real failure and
+        // must not be masked as a skip.
         $probeBefore = $logMax();
         $probe = $callMiniapp('admin_stats_overview', $tokens['administrator']);
-        if ($probe['status'] !== 200) {
+        if ($probe['status'] === 403 && ($probe['json']['msg'] ?? '') === 'Token invalid') {
             $skipReason = '[SKIP] admin auth runtime matrix (config.php does not point at the MIRZA_TEST_PDO_DSN database)';
+        } elseif ($probe['status'] !== 200) {
+            check('boot probe: administrator admin_stats_overview -> 200 (got ' . $probe['status'] . ' ' . (string) ($probe['json']['msg'] ?? '') . ')', false);
         } else {
             // Drain the boot probe's shutdown audit row before the first
             // baseline capture. It has the same action and actor as the admin
@@ -261,6 +293,15 @@ try {
             check('audit: boot probe row is visible before the baseline', $waitAudit($probeBefore, 'admin_stats_overview') !== null);
             $expect = static function (string $name, array $response, int $status, string $msg): void {
                 check($name, ($response['status'] ?? 0) === $status && (($response['json']['msg'] ?? null) === $msg));
+            };
+            $headerValue = static function (array $headers, string $name): string {
+                $value = '';
+                foreach ($headers as $h) {
+                    if (preg_match('#^' . preg_quote($name, '#') . ':\s*(.*)$#i', (string) $h, $hm)) {
+                        $value = trim($hm[1]);
+                    }
+                }
+                return $value;
             };
 
             // --- Representative GET admin action: positive baseline + audit ---
@@ -364,23 +405,43 @@ try {
             check('admin_accounts_list: 200 and every item exposes exactly id_admin, rule, is_self', $r['status'] === 200 && $keysOk);
 
             // --- Admin rate limit: 120/60s fixed window, 121st -> 429 ---
-            $pdo->exec("DELETE FROM rate_limits WHERE bucket = 'miniapp_admin'");
-            if (time() % 60 > 30) {
-                // Windows are epoch-minute aligned; starting mid-window would
-                // let the 121-request loop straddle a reset and never limit.
-                sleep(61 - (time() % 60));
-            }
-            $statuses = [];
-            $lastLimit = null;
-            for ($i = 1; $i <= 121; $i++) {
-                $r = $callMiniapp('admin_stats_overview', $tokens['administrator']);
-                $statuses[$i] = $r['status'];
-                if ($i === 121) {
-                    $lastLimit = $r;
+            // Fixed windows are epoch-minute aligned. Always start just after a
+            // boundary so the 121-request loop (seconds locally, but slow under
+            // load) has ~58s of headroom instead of as little as 30s. If a
+            // recorded window_start still changed mid-loop, retry once.
+            $adminHash = $userHash('990000101');
+            $runAdminLimitLoop = static function () use ($pdo, $callMiniapp, $tokens, $adminHash): array {
+                $second = time() % 60;
+                if ($second > 2) {
+                    sleep(60 - $second);
                 }
+                $pdo->prepare("DELETE FROM rate_limits WHERE bucket = 'miniapp_admin' AND identifier_hash = ?")->execute([$adminHash]);
+                $windowStart = time() - (time() % 60);
+                $statuses = [];
+                $last = null;
+                for ($i = 1; $i <= 121; $i++) {
+                    $r = $callMiniapp('admin_stats_overview', $tokens['administrator']);
+                    $statuses[$i] = $r['status'];
+                    if ($i === 121) {
+                        $last = $r;
+                    }
+                }
+                $stmt = $pdo->prepare("SELECT MAX(window_start) FROM rate_limits WHERE bucket = 'miniapp_admin' AND identifier_hash = ?");
+                $stmt->execute([$adminHash]);
+                $storedWindow = (int) $stmt->fetchColumn();
+                return ['statuses' => $statuses, 'last' => $last, 'straddled' => $storedWindow !== 0 && $storedWindow !== $windowStart];
+            };
+            $limit = $runAdminLimitLoop();
+            if ($limit['straddled']) {
+                $limit = $runAdminLimitLoop(); // one retry from a fresh window
             }
-            check('rate limit: request 120 with the administrator token -> 200', ($statuses[120] ?? 0) === 200);
-            check('rate limit: request 121 -> 429 with a positive retry_after', ($statuses[121] ?? 0) === 429 && (int) ($lastLimit['json']['retry_after'] ?? 0) > 0);
+            check('rate limit: request 120 with the administrator token -> 200', ($limit['statuses'][120] ?? 0) === 200);
+            check(
+                'rate limit: request 121 -> 429 with positive retry_after and Retry-After header',
+                ($limit['statuses'][121] ?? 0) === 429
+                && (int) ($limit['last']['json']['retry_after'] ?? 0) > 0
+                && (int) $headerValue($limit['last']['headers'] ?? [], 'Retry-After') > 0
+            );
         }
     }
 } catch (AdminAuthRuntimeSkip $e) {
