@@ -10300,5 +10300,56 @@ check('P3c help: no admin component overloads one surface', max(array_map(static
     return substr_count(src($file), '<HelpMark');
 }, $adminHelpFileList)) <= 3);
 
+// --- P4 Task 1: privilege-change serialization + token revocation ---
+$p4Tokens = src($root . '/lib/auth_tokens.php');
+$p4Update = extractFunction($miniapp, 'mini_admin_account_update');
+$p4Create = extractFunction($miniapp, 'mini_admin_account_create');
+$p4Delete = extractFunction($miniapp, 'mini_admin_account_delete');
+$p4Logout = extractFunction($miniapp, 'mini_logout');
+$p4I18n = src($root . '/app-src/src/lib/i18n.tsx');
+$p4LockPos = strpos($p4Update, 'miniapp_user_lock($pdo, $idAdmin, 5)');
+$p4BeginPos = strpos($p4Update, 'beginTransaction()');
+$p4RulePos = strpos($p4Update, 'UPDATE admin SET rule');
+$p4RevokePos = strpos($p4Update, 'revoke_miniapp_token(');
+$p4CommitPos = strpos($p4Update, '$pdo->commit()');
+check(
+    'P4 token helpers: lock on the existing name, unlock never throws, revocation clears both columns',
+    $p4Tokens !== ''
+    && strpos($p4Tokens, 'function miniapp_user_lock(') !== false
+    && strpos($p4Tokens, 'function miniapp_user_unlock(') !== false
+    && strpos($p4Tokens, 'function revoke_miniapp_token(') !== false
+    && strpos($p4Tokens, "'mirza_user_' . \$userId") !== false
+    && strpos($p4Tokens, 'GET_LOCK') !== false
+    && strpos($p4Tokens, 'RELEASE_LOCK') !== false
+    && strpos($p4Tokens, 'UPDATE user SET token = NULL, token_expires_at = NULL WHERE id = ?') !== false
+    && strpos($p4Tokens, 'catch (Throwable') !== false
+);
+check(
+    'P4 token helpers are loaded everywhere and own the miniapp pipeline lock',
+    strpos($functions, 'lib/auth_tokens.php') !== false
+    && strpos($miniapp, 'if (!miniapp_user_lock($pdo, (string) $usercheck[\'id\']))') !== false
+    && strpos($miniapp, 'SELECT GET_LOCK') === false
+    && $p4Logout !== ''
+    && strpos($p4Logout, 'revoke_miniapp_token(') !== false
+);
+check(
+    'P4 privilege writers: target lock outside the transaction, revoke inside it, unlock in finally',
+    $p4Update !== ''
+    && $p4LockPos !== false && $p4BeginPos !== false && $p4RulePos !== false && $p4RevokePos !== false && $p4CommitPos !== false
+    && $p4LockPos < $p4BeginPos
+    && $p4RulePos < $p4RevokePos && $p4RevokePos < $p4CommitPos
+    && strpos($p4Update, 'miniapp_user_unlock($pdo, $idAdmin)') !== false
+    && strpos($p4Update, 'finally') !== false
+    && strpos($p4Update, "'busy'") !== false
+    && strpos($p4Update, 'if ($idAdmin !== $actorTrim)') !== false
+    && $p4Create !== '' && strpos($p4Create, 'revoke_miniapp_token($pdo, $idAdmin)') !== false
+    && $p4Delete !== '' && strpos($p4Delete, 'revoke_miniapp_token($pdo, $idAdmin)') !== false
+);
+check(
+    'P4 busy message is translated in both dictionaries',
+    substr_count($p4I18n, "'admin.accountBusy'") === 2
+    && strpos(src($root . '/app-src/src/components/admin/admin-accounts.tsx'), "error.message === 'busy'") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -82,6 +82,7 @@ interface AccountDeleteConfirm {
 function accountErrorText(error: unknown, t: TFunction): string {
   if (error instanceof ApiError) {
     if (error.message === 'already_exists') return t('admin.accountExists')
+    if (error.message === 'busy') return t('admin.accountBusy')
     if (error.message === 'cannot_demote_self' || error.message === 'cannot_delete_self') {
       return t('admin.accountCannotModifySelf')
     }

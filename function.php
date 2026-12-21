@@ -5,6 +5,7 @@ require_once __DIR__ . '/lib/amounts.php';
 require_once __DIR__ . '/lib/receipt_dedupe.php';
 require_once __DIR__ . '/lib/ip_allowlist.php';
 require_once __DIR__ . '/lib/autoextend.php';
+require_once __DIR__ . '/lib/auth_tokens.php';
 require_once __DIR__ . '/agent_sale_limits.php';
 ini_set('error_log', 'error_log');
 

@@ -140,9 +140,7 @@ if (!in_array($userLang, $supportedLanguages, true)) {
 $textbotlang = languagechange(null, $userLang);
 $data['user_id'] = $usercheck['id'];
 if ($method !== "GET") {
-    $userLock = $pdo->prepare("SELECT GET_LOCK(?, 0)");
-    $userLock->execute(["mirza_user_" . $usercheck['id']]);
-    if ((int) $userLock->fetchColumn() !== 1) {
+    if (!miniapp_user_lock($pdo, (string) $usercheck['id'])) {
         http_response_code(429);
         echo json_encode([
             'status' => false,
@@ -3488,8 +3486,7 @@ function mini_logout(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST']);
         return;
     }
-    $stmt = $pdo->prepare("UPDATE user SET token = NULL, token_expires_at = NULL WHERE id = ?");
-    $stmt->execute([$usercheck['id']]);
+    revoke_miniapp_token($pdo, (string) $usercheck['id']);
     echo json_encode(['status' => true, 'msg' => 'Logged out', 'obj' => []]);
 }
 
@@ -12029,6 +12026,16 @@ function mini_admin_account_create(array $data, string $method): void
     }
 
     try {
+        $actorTrim = trim($actorId);
+        $lockAcquired = false;
+        if ($idAdmin !== $actorTrim) {
+            $lockAcquired = miniapp_user_lock($pdo, $idAdmin, 5);
+            if (!$lockAcquired) {
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'busy', 'obj' => []]);
+                return;
+            }
+        }
         $pdo->beginTransaction();
         $stmt = $pdo->prepare('SELECT id_admin FROM admin FOR UPDATE');
         $stmt->execute();
@@ -12050,6 +12057,7 @@ function mini_admin_account_create(array $data, string $method): void
         $stmt->bindValue(':password', $unusablePasswordHash, PDO::PARAM_STR);
         $stmt->bindValue(':rule', $rule, PDO::PARAM_STR);
         $stmt->execute();
+        revoke_miniapp_token($pdo, $idAdmin);
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -12059,6 +12067,10 @@ function mini_admin_account_create(array $data, string $method): void
         http_response_code(500);
         echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
         return;
+    } finally {
+        if ($lockAcquired) {
+            miniapp_user_unlock($pdo, $idAdmin);
+        }
     }
 
     clearSelectCache('admin');
@@ -12101,6 +12113,16 @@ function mini_admin_account_update(array $data, string $method): void
     }
 
     try {
+        $actorTrim = trim($actorId);
+        $lockAcquired = false;
+        if ($idAdmin !== $actorTrim) {
+            $lockAcquired = miniapp_user_lock($pdo, $idAdmin, 5);
+            if (!$lockAcquired) {
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'busy', 'obj' => []]);
+                return;
+            }
+        }
         $pdo->beginTransaction();
         $stmt = $pdo->prepare('SELECT id_admin, rule FROM admin FOR UPDATE');
         $stmt->execute();
@@ -12147,6 +12169,7 @@ function mini_admin_account_update(array $data, string $method): void
             $stmt->bindValue(':rule', $rule, PDO::PARAM_STR);
             $stmt->bindValue(':id_admin', $idAdmin, PDO::PARAM_STR);
             $stmt->execute();
+            revoke_miniapp_token($pdo, $idAdmin);
         }
         $pdo->commit();
     } catch (Throwable $e) {
@@ -12157,6 +12180,10 @@ function mini_admin_account_update(array $data, string $method): void
         http_response_code(500);
         echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
         return;
+    } finally {
+        if ($lockAcquired) {
+            miniapp_user_unlock($pdo, $idAdmin);
+        }
     }
 
     clearSelectCache('admin');
@@ -12206,6 +12233,16 @@ function mini_admin_account_delete(array $data, string $method): void
     }
 
     try {
+        $actorTrim = trim($actorId);
+        $lockAcquired = false;
+        if ($idAdmin !== $actorTrim) {
+            $lockAcquired = miniapp_user_lock($pdo, $idAdmin, 5);
+            if (!$lockAcquired) {
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'busy', 'obj' => []]);
+                return;
+            }
+        }
         $pdo->beginTransaction();
         $stmt = $pdo->prepare('SELECT id_admin, rule FROM admin FOR UPDATE');
         $stmt->execute();
@@ -12254,6 +12291,7 @@ function mini_admin_account_delete(array $data, string $method): void
             echo json_encode(['status' => false, 'msg' => 'already_deleted', 'obj' => []]);
             return;
         }
+        revoke_miniapp_token($pdo, $idAdmin);
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -12263,6 +12301,10 @@ function mini_admin_account_delete(array $data, string $method): void
         http_response_code(500);
         echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
         return;
+    } finally {
+        if ($lockAcquired) {
+            miniapp_user_unlock($pdo, $idAdmin);
+        }
     }
 
     clearSelectCache('admin');
