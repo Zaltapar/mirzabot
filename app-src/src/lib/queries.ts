@@ -69,6 +69,7 @@ import type {
   ExtraOptions,
   FeatureStatus,
   HistoryPage,
+  ImportOptions,
   InvoiceSummary,
   OrderHistoryItem,
   PaginationMeta,
@@ -102,6 +103,7 @@ export const queryKeys = {
   orderHistoryInfinite: (status: string) => ['order_history', 'infinite', status] as const,
   terms: ['terms'] as const,
   channelCheck: ['channel_check'] as const,
+  importOptions: ['import-options'] as const,
   tickets: ['tickets'] as const,
   agentOverview: ['agent', 'overview'] as const,
   agentStats: ['agent', 'stats'] as const,
@@ -189,6 +191,16 @@ export function useFeatureStatus(enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.featureStatus,
     queryFn: async () => (await action<FeatureStatus>('feature_status')).obj,
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
+/** Subscription import availability and the panels that accept imports. */
+export function useImportOptions(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.importOptions,
+    queryFn: async () => (await action<ImportOptions>('import_options', {}, { method: 'GET' })).obj,
     enabled,
     staleTime: 60_000,
   })

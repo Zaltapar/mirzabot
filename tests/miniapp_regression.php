@@ -9548,5 +9548,35 @@ check(
     && strpos($importSubmitP2e, 'sendmessage(') === false
 );
 
+// --- P2b Task 6: import card ---
+$importCardP2f = src($root . '/app-src/src/components/account/import-sub.tsx');
+$accountScreenP2f = src($root . '/app-src/src/screens/account.tsx');
+$accountActionsP2f = src($root . '/app-src/src/lib/account-actions.ts');
+$queriesP2f = src($root . '/app-src/src/lib/queries.ts');
+$i18nP2f = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P2b import card: mounted in account, panel select, both modes and submit',
+    $importCardP2f !== ''
+    && strpos($accountScreenP2f, '<ImportSub />') !== false
+    && strpos($importCardP2f, 'data-testid="import-sub"') !== false
+    && strpos($importCardP2f, 'id="import-panel"') !== false
+    && strpos($importCardP2f, 'data-testid="import-mode-username"') !== false
+    && strpos($importCardP2f, 'data-testid="import-mode-url"') !== false
+    && strpos($importCardP2f, 'data-testid="import-submit"') !== false
+    && strpos($importCardP2f, 'id="import-username"') !== false
+    && strpos($importCardP2f, 'id="import-url"') !== false
+    && strpos($importCardP2f, 'const panels = options.data?.panels ?? []') !== false
+);
+check(
+    'P2b import data layer: query literal in queries, mutation literal in account-actions',
+    strpos($queriesP2f, "'import_options'") !== false
+    && strpos($accountActionsP2f, "'import_submit'") !== false
+    && strpos($accountActionsP2f, 'function importSubmit(') !== false
+);
+$p2bKeys = ['account.importTitle', 'account.importDesc', 'account.importModeUsername', 'account.importModeUrl', 'account.importPanel', 'account.importUsername', 'account.importUrl', 'account.importSubmit', 'account.importSubmitted', 'account.importPending', 'account.importFeatureOff', 'account.importNoPanel', 'account.importPanelInvalid', 'account.importUserNotFound', 'account.importInvalidUsername', 'account.importInvalidUrl', 'account.importThreshold', 'account.importLowTraffic', 'account.importLowDays'];
+foreach ($p2bKeys as $p2bKey) {
+    check("P2b i18n {$p2bKey} fa+en", substr_count($i18nP2f, "'{$p2bKey}'") === 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

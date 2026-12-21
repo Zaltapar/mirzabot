@@ -141,6 +141,12 @@ export interface TermsInfo {
   accepted: boolean
 }
 
+/** Subscription import availability: the feature flag and the panels that accept imports. */
+export interface ImportOptions {
+  enabled: boolean
+  panels: string[]
+}
+
 export interface PaymentHistoryItem {
   id_order: string
   price: string | number

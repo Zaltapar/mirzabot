@@ -417,6 +417,7 @@ const state = {
   importRequests: IMPORT_REQUESTS.map((row) => ({ ...row })),
   importDecisions: [],
   importFailOnce: true,
+  importSubmits: [],
   manualConfigs: MANUAL_CONFIGS.map((row) => ({ ...row })),
   manualConfigAdds: [],
   manualConfigUpdates: [],
@@ -704,6 +705,12 @@ function handleAction(action, params) {
       })
     case 'terms':
       return ok({ required: false, accepted: true, text: 'Sample terms.' })
+    case 'import_options':
+      return ok({ enabled: true, panels: ['panel-1'] })
+    case 'import_submit': {
+      state.importSubmits.push({ ...params })
+      return ok({ state: 'pending' })
+    }
     case 'invoices': {
       const page = Math.max(1, Number(params.page) || 1)
       const limit = 10
@@ -3311,6 +3318,20 @@ async function run() {
       await guest.goto(`${BASE_URL}/account`)
       assert.equal(await guest.locator('[data-testid="account-section-admin"]').count(), 0, 'admin section on account')
       assert.equal(await guest.locator('[data-testid="admin-entry"]').count(), 0, 'admin entry on account')
+    })
+
+    await step('account import card submits a username import for approval', async () => {
+      const importCard = guest.locator('[data-testid="import-sub"]')
+      await importCard.waitFor()
+      await importCard.locator('#import-panel').selectOption('panel-1')
+      await importCard.locator('[data-testid="import-mode-username"]').click()
+      await importCard.locator('#import-username').fill('sub_alpha')
+      await importCard.locator('[data-testid="import-submit"]').click()
+      await guest.getByText('Submitted for approval.').waitFor()
+      const lastImport = state.importSubmits.at(-1)
+      assert.equal(lastImport.mode, 'username')
+      assert.equal(lastImport.panel_name, 'panel-1')
+      assert.equal(lastImport.username, 'sub_alpha')
     })
 
     await step('non-admin direct /admin shows not-admin state with zero admin_* calls', async () => {
