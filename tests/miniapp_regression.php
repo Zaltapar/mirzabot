@@ -10351,5 +10351,26 @@ check(
     && strpos(src($root . '/app-src/src/components/admin/admin-accounts.tsx'), "error.message === 'busy'") !== false
 );
 
+// --- P4 Task 2: password change revokes the bearer ---
+$p4PwRegion = between($advSetP2b, "if (\$group === 'security_password')", "if (\$group === 'gateway')");
+$p4PwUpdate = strpos($p4PwRegion, 'UPDATE admin SET password = :hash WHERE id_admin = :id');
+$p4PwBegin = strpos($p4PwRegion, 'beginTransaction()');
+$p4PwRevoke = strpos($p4PwRegion, 'revoke_miniapp_token($pdo, $actorId)');
+$p4PwCommit = strpos($p4PwRegion, '$pdo->commit()');
+check(
+    'P4 password change: revoke committed with the password write, never echoed',
+    $p4PwUpdate !== false && $p4PwBegin !== false && $p4PwRevoke !== false && $p4PwCommit !== false
+    && $p4PwBegin < $p4PwUpdate && $p4PwUpdate < $p4PwRevoke && $p4PwRevoke < $p4PwCommit
+    && strpos($p4PwRegion, "'token' =>") === false
+    && strpos($p4PwRegion, "'new_password' =>") === false
+);
+$p4PanelSettings = src($root . '/panel/settings.php');
+$p4PanelRevoke = strpos($p4PanelSettings, 'revoke_miniapp_token($pdo, (string) $admin[\'id_admin\'])');
+$p4PanelUpdate = strpos($p4PanelSettings, 'UPDATE admin SET password');
+check(
+    'P4 panel password change: miniapp bearer revoked after the password write',
+    $p4PanelRevoke !== false && $p4PanelUpdate !== false && $p4PanelUpdate < $p4PanelRevoke
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

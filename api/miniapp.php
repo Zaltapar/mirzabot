@@ -10714,10 +10714,23 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
             return;
         }
         $hash = password_hash($new, PASSWORD_BCRYPT, ['cost' => 12]);
-        $stmt = $pdo->prepare('UPDATE admin SET password = :hash WHERE id_admin = :id');
-        $stmt->bindValue(':hash', $hash, PDO::PARAM_STR);
-        $stmt->bindValue(':id', (string) ($ctx['admin']['id_admin'] ?? ''), PDO::PARAM_STR);
-        $stmt->execute();
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('UPDATE admin SET password = :hash WHERE id_admin = :id');
+            $stmt->bindValue(':hash', $hash, PDO::PARAM_STR);
+            $stmt->bindValue(':id', (string) ($ctx['admin']['id_admin'] ?? ''), PDO::PARAM_STR);
+            $stmt->execute();
+            revoke_miniapp_token($pdo, $actorId);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('admin password change: ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+            return;
+        }
         logApiRequest($headers, ['group' => 'security_password', 'actor_id' => $actorId], 'admin_advanced_settings_set');
         echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => 'security_password', 'changed' => ['new_password']]]);
         return;

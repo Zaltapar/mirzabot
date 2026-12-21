@@ -25,6 +25,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
             "UPDATE admin SET password = ? WHERE username = ?",
             [password_hash($new, PASSWORD_BCRYPT, ['cost' => 12]), $_SESSION['admin_user']]
         );
+        try {
+            revoke_miniapp_token($pdo, (string) $admin['id_admin']);
+        } catch (Throwable $e) {
+            error_log('panel password change token revoke: ' . $e->getMessage());
+        }
         flash('success', $textbotlang['panel']['settingsPasswordChanged']);
     }
     header('Location: settings.php?tab=security');
