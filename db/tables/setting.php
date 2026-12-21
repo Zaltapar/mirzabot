@@ -203,6 +203,9 @@ return [
         // Protect card-number messages from forwarding/saving (Telegram
         // protect_content). Default on: it does not change what users can read.
         ['card_protect_content', '1', 'VARCHAR(10)'],
+        // OCR receipt matching. Default off: OCR stays disabled unless the
+        // Tesseract binary and languages are available.
+        ['ocr_enabled', '0', 'VARCHAR(10)'],
         // Standalone website (browser mode). Default off: with '0' the server
         // behaves exactly as before (widget_verify rejects, no public catalog).
         ['browser_login_enabled', '0', 'VARCHAR(10)'],

@@ -24,6 +24,15 @@ check('hamming 4', receipt_phash_hamming('0000000000000000', '000000000000000f')
 check('hamming invalid null', receipt_phash_hamming('xyz', '0000000000000000') === null);
 check('ocr null adapter', receipt_ocr_adapter()->isEnabled() === false && receipt_ocr_adapter()->hashBytes('x') === null);
 check('config defaults', receipt_dedupe_config()['phash_max_distance'] === 4 && receipt_dedupe_config()['ocr_enabled'] === false);
+check('config OCR defaults off and bounded', receipt_dedupe_config()['ocr_min_similarity'] === 75
+    && receipt_dedupe_config()['ocr_candidate_limit'] === 50
+    && receipt_dedupe_config()['ocr_min_text_len'] === 20
+    && receipt_dedupe_config()['ocr_langs'] === ['fas', 'eng']);
+$GLOBALS['setting'] = ['ocr_enabled' => '1'];
+check('config OCR follows the setting', receipt_dedupe_config()['ocr_enabled'] === true);
+$GLOBALS['setting'] = ['ocr_enabled' => '0'];
+check('config OCR explicit off wins', receipt_dedupe_config()['ocr_enabled'] === false);
+unset($GLOBALS['setting']);
 
 // Task 3: fingerprint build (pure — bytes passed in, no network).
 $fp = receipt_build_fingerprint(['type'=>'text','raw_text'=>'کد ۱۲۳ ABC']);

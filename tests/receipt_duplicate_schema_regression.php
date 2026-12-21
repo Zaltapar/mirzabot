@@ -68,6 +68,17 @@ foreach ($columns as $column => $type) {
     check("Payment_report.php declares {$column}", $declaration !== '');
     check("Payment_report.{$column} uses {$type}", strpos($declaration, "'{$type}'") !== false, $declaration);
 }
+$declarativeOnlyColumns = [
+    'receipt_ocr_text' => 'MEDIUMTEXT NULL',
+    'receipt_ocr_preview' => 'VARCHAR(512) NULL',
+    'receipt_ocr_meta' => 'VARCHAR(1024) NULL',
+    'receipt_ocr_status' => 'VARCHAR(16) NULL',
+];
+foreach ($declarativeOnlyColumns as $column => $type) {
+    $declaration = columnDeclaration($paymentReport, $column);
+    check("Payment_report.php declares {$column}", $declaration !== '');
+    check("Payment_report.{$column} uses {$type}", strpos($declaration, "'{$type}'") !== false, $declaration);
+}
 $createStart = strpos($paymentReport, "'create' => <<<SQL");
 $createEnd = $createStart === false ? false : strpos($paymentReport, 'SQL,', $createStart);
 $createBody = ($createStart === false || $createEnd === false)
@@ -141,6 +152,7 @@ foreach ([
     "['Payment_report', 'idx_payreport_receipt_text_hash', '`receipt_text_hash`']",
     "['Payment_report', 'idx_payreport_receipt_phash', '`receipt_phash`']",
     "['Payment_report', 'idx_payreport_receipt_phash_algover', '`receipt_phash_algo`, `receipt_phash_version`']",
+    "['Payment_report', 'idx_payreport_receipt_ocr_hash', '`receipt_ocr_hash`']",
 ] as $entry) {
     check("indexes.php declares {$entry}", strpos($indexes, $entry) !== false);
 }
@@ -157,6 +169,13 @@ $libDedupe = src('lib/receipt_dedupe.php');
 check('lib/receipt_dedupe.php is readable', $libDedupe !== '');
 check('lib never references dec_not_confirmed', strpos($libDedupe, 'dec_not_confirmed') === false);
 check('lib introduces no UNIQUE constraint', preg_match('/\bUNIQUE\b/i', $libDedupe) === 0);
+
+$settingSchema = src('db/tables/setting.php');
+check(
+    'setting.php declares the OCR toggle with a safe default',
+    columnDeclaration($settingSchema, 'ocr_enabled') !== ''
+    && strpos(columnDeclaration($settingSchema, 'ocr_enabled'), "'0'") !== false
+);
 
 echo "\n" . ($failures === 0 ? 'PASS' : 'FAIL') . " ({$passed} passed, {$failures} failed)\n";
 exit($failures === 0 ? 0 : 1);

@@ -9,7 +9,51 @@
  */
 
 /**
- * @return array{phash_max_distance:int,match_statuses:array,phash_algo:string,phash_version:string,preview_len:int,download_timeout:int,ocr_enabled:bool}
+ * OCR runtime switch. Explicit constant/env wins, then the main setting row
+ * visible in the current request, then one cache-disabled DB read (vpnbot
+ * keeps its own botsaz JSON in $GLOBALS['setting'], so it falls through).
+ * Defaults to false so a missing binary or setting can never enable OCR.
+ */
+function receipt_ocr_enabled(): bool
+{
+    $raw = null;
+    if (defined('RECEIPT_OCR_ENABLED')) {
+        $raw = constant('RECEIPT_OCR_ENABLED');
+    } else {
+        $env = getenv('RECEIPT_OCR_ENABLED');
+        if ($env !== false) {
+            $raw = $env;
+        }
+    }
+    if (is_bool($raw)) {
+        return $raw;
+    }
+    if (is_string($raw) || is_int($raw)) {
+        $filtered = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($filtered !== null) {
+            return $filtered;
+        }
+    }
+
+    $setting = $GLOBALS['setting'] ?? null;
+    if (is_array($setting) && array_key_exists('ocr_enabled', $setting)) {
+        return (string) $setting['ocr_enabled'] === '1';
+    }
+
+    static $dbValue = null;
+    if ($dbValue === null && function_exists('select')) {
+        try {
+            $row = select('setting', 'ocr_enabled', null, null, 'select', ['cache' => false]);
+            $dbValue = (string) (is_array($row) ? ($row['ocr_enabled'] ?? '0') : '0') === '1';
+        } catch (Throwable $e) {
+            $dbValue = false;
+        }
+    }
+    return (bool) $dbValue;
+}
+
+/**
+ * @return array{phash_max_distance:int,match_statuses:array,phash_algo:string,phash_version:string,preview_len:int,download_timeout:int,ocr_enabled:bool,ocr_binary:string,ocr_langs:array,ocr_timeout:int,ocr_min_similarity:int,ocr_candidate_limit:int,ocr_min_text_len:int}
  */
 function receipt_dedupe_config(): array
 {
@@ -28,11 +72,28 @@ function receipt_dedupe_config(): array
         }
         return (int) $value;
     };
+    $stringOverride = static function (string $name, string $default): string {
+        $value = defined($name) ? constant($name) : getenv($name);
+        return is_string($value) && trim($value) !== '' ? trim($value) : $default;
+    };
+    $listOverride = static function (string $name, array $default): array {
+        $value = defined($name) ? constant($name) : getenv($name);
+        if (!is_string($value) || trim($value) === '') {
+            return $default;
+        }
+        $list = array_values(array_filter(array_map('trim', explode(',', $value)), static fn ($item) => $item !== ''));
+        return $list === [] ? $default : $list;
+    };
 
     $phashMaxDistance = $intOverride('RECEIPT_PHASH_MAX_DISTANCE', 4);
     $phashMaxDistance = max(0, min(64, $phashMaxDistance));
     $previewLen = max(0, $intOverride('RECEIPT_PREVIEW_LEN', 500));
     $downloadTimeout = max(1, $intOverride('RECEIPT_DOWNLOAD_TIMEOUT', 5));
+
+    $ocrTimeout = max(1, min(60, $intOverride('RECEIPT_OCR_TIMEOUT', 15)));
+    $ocrMinSimilarity = max(0, min(100, $intOverride('RECEIPT_OCR_MIN_SIMILARITY', 75)));
+    $ocrCandidateLimit = max(1, min(200, $intOverride('RECEIPT_OCR_CANDIDATE_LIMIT', 50)));
+    $ocrMinTextLen = max(1, min(1000, $intOverride('RECEIPT_OCR_MIN_TEXT_LEN', 20)));
 
     return [
         'phash_max_distance' => $phashMaxDistance,
@@ -41,7 +102,13 @@ function receipt_dedupe_config(): array
         'phash_version' => '1',
         'preview_len' => $previewLen,
         'download_timeout' => $downloadTimeout,
-        'ocr_enabled' => false,
+        'ocr_enabled' => receipt_ocr_enabled(),
+        'ocr_binary' => $stringOverride('RECEIPT_OCR_BINARY', 'tesseract'),
+        'ocr_langs' => $listOverride('RECEIPT_OCR_LANGS', ['fas', 'eng']),
+        'ocr_timeout' => $ocrTimeout,
+        'ocr_min_similarity' => $ocrMinSimilarity,
+        'ocr_candidate_limit' => $ocrCandidateLimit,
+        'ocr_min_text_len' => $ocrMinTextLen,
     ];
 }
 
