@@ -9988,6 +9988,18 @@ foreach (['admin.repsTitle', 'admin.repsDesc', 'admin.repsSearch', 'admin.repsSt
     check("P3a i18n {$p3aKey} fa+en", substr_count($p3aI18n, "'{$p3aKey}'") === 2);
 }
 
+// --- P3a region sweep: older phase sweeps strip $p3aRegion, so pin it here ---
+// The only credential-column touches allowed in P3a are the two non-secret
+// shapes the plan itself specifies: a masked webhook-configured boolean and
+// the invoice stats join on the bot token. Remove those exact shapes, then
+// nothing else may name a credential column.
+$p3aSweep = str_replace(["(webhook_secret <> '')", 'i.bottype = b.bot_token'], '', $p3aRegion);
+check('P3a sweep: no legacy update() writer', $p3aRegion !== '' && strpos($p3aRegion, 'update("') === false && strpos($p3aRegion, "update('") === false);
+check('P3a sweep: no SELECT * or column discovery', $p3aRegion !== '' && strpos($p3aRegion, 'SELECT *') === false && strpos($p3aRegion, 'information_schema') === false && strpos($p3aRegion, "\$data['table']") === false && strpos($p3aRegion, "\$data['column']") === false);
+check('P3a sweep: no raw bot token or webhook secret select', $p3aSweep !== '' && strpos($p3aSweep, 'bot_token') === false && strpos($p3aSweep, 'webhook_secret') === false);
+check('P3a sweep: no credential columns or literals', $p3aRegion !== '' && strpos($p3aRegion, 'password_panel') === false && strpos($p3aRegion, 'url_panel') === false && strpos($p3aRegion, 'secret_code') === false && strpos($p3aRegion, 'oidc_client_secret') === false && strpos($p3aRegion, 'walletaddress') === false);
+check('P3a sweep: no raw superglobals or panel driver side channel', $p3aRegion !== '' && strpos($p3aRegion, '$_GET') === false && strpos($p3aRegion, '$_REQUEST') === false && strpos($p3aRegion, 'DataUser(') === false && strpos($p3aRegion, 'createUser(') === false && strpos($p3aRegion, 'RemoveUser(') === false);
+
 // --- P3b Task 5: panel create + non-secret edit ---
 $p3bCreate = extractFunction($miniapp, 'mini_admin_panel_create');
 $p3bUpdate = extractFunction($miniapp, 'mini_admin_panel_update');
@@ -10170,6 +10182,64 @@ check(
     && strpos($p3bDetailQueries, 'export function useAdminPanelDetail(') !== false
     && strpos($p3bDetailQueries, "'admin_panel_detail'") !== false
     && strpos($p3bDetailBrowser, "'admin_panel_detail'") !== false
+);
+
+// --- P3b region sweep: same compensating guard as P3a ---
+// Credential column names are legitimate here (create writes them once in the
+// fixed INSERT, detail selects them only to mask), so this sweep pins the
+// generic-writer/discovery/superglobal bans instead.
+$p3bRegion = between($miniapp, 'function mini_admin_panel_type_credentials', 'function mini_admin_gateway_credential_fields');
+check('P3b sweep: no legacy update() writer', $p3bRegion !== '' && strpos($p3bRegion, 'update("') === false && strpos($p3bRegion, "update('") === false);
+check('P3b sweep: no SELECT * or column discovery', $p3bRegion !== '' && strpos($p3bRegion, 'SELECT *') === false && strpos($p3bRegion, 'information_schema') === false && strpos($p3bRegion, "\$data['table']") === false && strpos($p3bRegion, "\$data['column']") === false);
+check('P3b sweep: no raw superglobals or panel driver side channel', $p3bRegion !== '' && strpos($p3bRegion, '$_GET') === false && strpos($p3bRegion, '$_REQUEST') === false && strpos($p3bRegion, 'DataUser(') === false && strpos($p3bRegion, 'createUser(') === false && strpos($p3bRegion, 'RemoveUser(') === false && strpos($p3bRegion, 'sendmessage(') === false && strpos($p3bRegion, 'telegram(') === false);
+
+// --- P3 final fix wave: blank agent, labels, error mapping, help copy ---
+$p3FinalActions = src($root . '/app-src/src/lib/admin-actions.ts');
+$p3FinalPanelsUi = src($root . '/app-src/src/components/admin/admin-panels.tsx');
+$p3FinalRepUi = src($root . '/app-src/src/components/admin/admin-representative-detail.tsx');
+$p3FinalI18n = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P3 fix: an explicit blank agent id never degrades to all',
+    $p3bCreate !== ''
+    && strpos($p3bCreate, "array_key_exists('agent', \$data)") !== false
+    && strpos($p3FinalActions, "input.agent !== undefined") !== false
+    && strpos($p3FinalActions, "if (!agent) fail(") !== false
+    && strpos($p3FinalPanelsUi, "agentMode === 'custom' && agentId.trim() === ''") !== false
+);
+foreach (['admin.panelAgentId', 'admin.panelAgentIdRequired', 'admin.actionInvalid', 'admin.repErrorNotFound', 'admin.repErrorNotAgent', 'admin.repErrorBotNotFound', 'admin.repErrorPriceBelowMin', 'admin.repErrorMaxBelowMin', 'admin.repErrorCapBelowCurrent', 'admin.repErrorAlreadyReviewed'] as $p3FinalKey) {
+    check("P3 fix i18n {$p3FinalKey} fa+en", substr_count($p3FinalI18n, "'{$p3FinalKey}'") === 2);
+}
+check(
+    'P3 fix: bot price inputs carry visible volume/time labels',
+    strpos($p3FinalRepUi, "'agent.volume'") !== false
+    && strpos($p3FinalRepUi, "'agent.time'") !== false
+    && strpos($p3FinalRepUi, "'agent.priceVolume'") !== false
+    && strpos($p3FinalRepUi, "'agent.minPriceVolume'") !== false
+    && strpos($p3FinalRepUi, "'agent.priceTime'") !== false
+    && strpos($p3FinalRepUi, "'agent.minPriceTime'") !== false
+    && strpos($p3FinalRepUi, '<Label htmlFor={testId}>{t(labelKey)}</Label>') !== false
+);
+check(
+    'P3 fix: representative guards map to dictionary copy including the current turnover',
+    strpos($p3FinalRepUi, 'representativeErrorMessage(error, t)') !== false
+    && strpos($p3FinalRepUi, "case 'cap_below_current'") !== false
+    && strpos($p3FinalRepUi, "t('admin.repErrorCapBelowCurrent', {") !== false
+    && strpos($p3FinalRepUi, "case 'already_reviewed'") !== false
+);
+check(
+    'P3 fix: panel create/detail/credentials map name_taken and generic invalid',
+    strpos($p3FinalPanelsUi, "error.message === 'name_taken'") !== false
+    && strpos($p3FinalPanelsUi, "t('admin.panelNameTaken')") !== false
+    && strpos($p3FinalPanelsUi, "error.message === 'invalid'") !== false
+    && substr_count($p3FinalPanelsUi, 'panelMutationMessage(err, t)') === 3
+);
+check(
+    'P3 fix: help copy matches the rendered cards',
+    strpos($p3FinalI18n, 'cleanup removes a service only after the configured days of inactivity') !== false
+    && strpos($p3FinalI18n, 'older than the configured number of days') === false
+    && strpos($p3FinalI18n, 'top-up bonus') === false
+    && strpos($p3FinalI18n, 'payment method; only receipts') === false
+    && strpos($p3FinalI18n, 'volume-reset strategy') !== false
 );
 
 // --- P3c Task 8: help marks on settings cards + filters ---

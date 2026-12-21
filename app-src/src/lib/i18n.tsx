@@ -1712,7 +1712,7 @@ const fa = {
     'ورود از مرورگر مستقل را فعال می‌کند؛ کلید مخفی OIDC فقط نوشته می‌شود و هرگز کامل نمایش داده نمی‌شود.',
   'help.settings.runtime.title': 'اجرا و پاک‌سازی',
   'help.settings.runtime.body':
-    'تسویه PAYG و پاک‌سازی خودکار اشتراک‌های بلااستفاده را کنترل می‌کند؛ پاک‌سازی فقط سرویس‌های قدیمی‌تر از تعداد روز تعیین‌شده را حذف می‌کند.',
+    'تسویه PAYG، پاک‌سازی خودکار اشتراک‌های بلااستفاده، اطلاع‌رسانی پیش از حذف و محافظت از محتوای کارت را کنترل می‌کند؛ پاک‌سازی سرویس را فقط پس از تعداد روز تعیین‌شده بی‌فعالیتی (بر اساس شواهد استفاده، نه فقط سن سرویس) حذف می‌کند و روزهای عدم فعالیت مالک، ربات را پس از این مدت بی‌خبری مدیر خاموش می‌کند (۰ یعنی غیرفعال).',
   'help.settings.security.title': 'امنیت',
   'help.settings.security.body':
     'رمز مدیر را عوض می‌کند و آی‌پی‌های مجاز پنل را محدود می‌کند؛ اگر فهرست آی‌پی فعلی شما را نگیرد، ذخیره رد می‌شود تا قفل نشوید.',
@@ -1724,13 +1724,13 @@ const fa = {
     'رفتار فروش و نمایش محصولات را تغییر می‌دهد؛ این مقادیر با تنظیمات همان بخش در ربات مشترک‌اند.',
   'help.settings.deposit.title': 'تنظیمات واریز',
   'help.settings.deposit.body':
-    'حداقل و حداکثر واریز، پاداش شارژ و شرایط آن را تعیین می‌کند؛ تغییر حداقل و حداکثر روی همه روش‌های پرداخت اعمال می‌شود.',
+    'تأیید خودکار واریز (تا سقف مبلغ و در بازه دقیقه)، فهرست مستثنی‌ها و جدول محدودیت‌های واریز برای هر نقش را مدیریت می‌کند؛ کاربران مستثنی هرگز خودکار تأیید نمی‌شوند و هر سطر جدول سقف روزانه، سقف کیف پول و حداقل/حداکثر موجودی را برای همان نقش تعیین می‌کند.',
   'help.settings.card.title': 'کارت به کارت',
   'help.settings.card.body':
     'شماره کارت‌ها و وضعیت نمایش کارت به کاربر را مدیریت می‌کند؛ حذف یک کارت فقط کارت را از فهرست برمی‌دارد و رسیدهای قبلی را تغییر نمی‌دهد.',
   'help.settings.limits.title': 'محدودیت‌ها',
   'help.settings.limits.body':
-    'سقف‌های تست، تغییر لوکیشن و خرید را تعیین می‌کند؛ مقدار صفر معمولاً یعنی بدون محدودیت و این سقف‌ها برای هر کاربر اعمال می‌شوند.',
+    'سقف پیش‌فرض حساب تست (برای کاربران جدید و با ذخیره برای همه کاربران فعلی)، سقف تغییر موقعیت رایگان و کل، و بازنشانی شمارنده تغییر موقعیت همه کاربران را تعیین می‌کند؛ بازنشانی قابل بازگشت نیست.',
   'help.settings.rewards.title': 'جوایز و کمپین‌ها',
   'help.settings.rewards.body':
     'قرعه‌کشی، گردونه و پورسانت زیرمجموعه را کنترل می‌کند؛ روشن‌کردن هر مورد ممکن است موجودی یا امتیاز کاربران را تغییر دهد.',
@@ -1739,13 +1739,13 @@ const fa = {
     'فیلترها با جستجو ترکیب می‌شوند و صفحه را به ابتدا برمی‌گردانند؛ «مشتری» یعنی کاربری که حداقل یک سفارش دارد.',
   'help.filters.receipts.title': 'فیلتر رسیدها',
   'help.filters.receipts.body':
-    'وضعیت و روش پرداخت را محدود می‌کند؛ فقط رسیدهای نمایش‌داده‌شده در همین فیلتر قابل تأیید یا رد هستند.',
+    'بین رسیدهای در انتظار و نگه‌داشته‌شده جابه‌جا می‌شود؛ فقط رسیدهای همان نمای فعلی قابل تأیید، رد یا تأیید اجباری هستند.',
   'help.product.pricing.title': 'قیمت‌گذاری محصول',
   'help.product.pricing.body':
     'قیمت پایه با حجم و زمان ترکیب می‌شود؛ قیمت هر گیگ و هر روز روی خرید و تمدید همین محصول اثر می‌گذارد و ارزان‌تر از هزینه پنل می‌تواند ضرر بسازد.',
-  'help.product.limits.title': 'محدودیت‌های محصول',
+  'help.product.limits.title': 'بازنشانی حجم',
   'help.product.limits.body':
-    'حداکثر حجم، زمان و تعداد آی‌پی را تعیین می‌کند؛ صفر یعنی بدون محدودیت و این مقادیر هنگام ساخت سرویس به پنل ارسال می‌شوند.',
+    'سیاست بازنشانی حجم را تعیین می‌کند که پنل برای سرویس‌های این محصول اعمال می‌کند (پیش‌فرض no_reset)؛ این مقدار با هر ساخت سرویس به پنل ارسال می‌شود.',
   'help.panel.identity.title': 'مشخصات پنل',
   'help.panel.identity.body':
     'نوع پنل تعیین می‌کند چه فیلدهای ورودی لازم است؛ نام پنل باید یکتا باشد و تغییر آن ارجاع سفارش‌های قبلی را هم جابه‌جا می‌کند.',
@@ -1767,6 +1767,17 @@ const fa = {
   'help.destructive.receiptOverride.title': 'تأیید اجباری رسید',
   'help.destructive.receiptOverride.body':
     'بررسی تکراری‌بودن رسید را دور می‌زند و موجودی را واریز می‌کند؛ فقط وقتی مطمئنید پرداخت واقعی است استفاده کنید.',
+
+  'admin.actionInvalid': 'درخواست معتبر نیست؛ مقادیر را بررسی کنید و دوباره تلاش کنید.',
+  'admin.panelAgentId': 'شناسه نماینده',
+  'admin.panelAgentIdRequired': 'برای نماینده مجاز، شناسه کاربر را وارد کنید.',
+  'admin.repErrorNotFound': 'این نماینده پیدا نشد.',
+  'admin.repErrorNotAgent': 'این کاربر نماینده نیست.',
+  'admin.repErrorBotNotFound': 'ربات فروش این نماینده پیدا نشد.',
+  'admin.repErrorPriceBelowMin': 'قیمت حداقل نمی‌تواند از قیمت بیشتر باشد.',
+  'admin.repErrorMaxBelowMin': 'حداکثر مبلغ فروش نمی‌تواند از حداقل آن کمتر باشد.',
+  'admin.repErrorCapBelowCurrent': 'سقف دوره نمی‌تواند از گردش دوره جاری ({current}) کمتر باشد.',
+  'admin.repErrorAlreadyReviewed': 'این درخواست قبلاً بررسی شده است.',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -3467,7 +3478,7 @@ const en: Record<TranslationKey, string> = {
     'Enables standalone browser login; the OIDC secret is write-only and is never shown in full.',
   'help.settings.runtime.title': 'Runtime and cleanup',
   'help.settings.runtime.body':
-    'Controls PAYG settlement and automatic cleanup of unused subscriptions; cleanup only removes services older than the configured number of days.',
+    'Controls PAYG settlement, automatic cleanup of unused subscriptions, pre-removal notices and card content protection; cleanup removes a service only after the configured days of inactivity (proven from usage, not mere age), and owner inactivity days turn the bot off after that long without an admin message (0 disables it).',
   'help.settings.security.title': 'Security',
   'help.settings.security.body':
     'Changes the administrator password and restricts panel IPs; a list that would lock out your current IP is rejected.',
@@ -3479,13 +3490,13 @@ const en: Record<TranslationKey, string> = {
     'Changes how products are sold and displayed; these values are shared with the same section in the bot.',
   'help.settings.deposit.title': 'Deposit settings',
   'help.settings.deposit.body':
-    'Sets deposit min/max, top-up bonus and its conditions; min/max apply to every payment method.',
+    'Manages deposit auto-confirm (up to the maximum amount within the minutes window), the exclusion list and the per-role deposit limit table; excluded users are never auto-confirmed, and each table row sets the daily limit, wallet limit and min/max balance for that role.',
   'help.settings.card.title': 'Card-to-card',
   'help.settings.card.body':
     'Manages card numbers and whether users see them; deleting a card only removes it from the list and leaves past receipts untouched.',
   'help.settings.limits.title': 'Limits',
   'help.settings.limits.body':
-    'Sets test, location-change and purchase caps; zero usually means unlimited, and the caps apply per user.',
+    "Sets the default test-account limit (for new users and, on save, every existing user), the free and total change-location caps, and resets every user's used change-location counter; the reset cannot be undone.",
   'help.settings.rewards.title': 'Rewards and campaigns',
   'help.settings.rewards.body':
     'Controls lottery, wheel and affiliate commission; enabling one can change user balances or points.',
@@ -3494,13 +3505,13 @@ const en: Record<TranslationKey, string> = {
     'Filters combine with search and reset the page; “customer” means a user with at least one order.',
   'help.filters.receipts.title': 'Receipt filters',
   'help.filters.receipts.body':
-    'Restricts status and payment method; only receipts shown under this filter can be confirmed or rejected.',
+    'Switches between pending and held receipts; only receipts in the current view can be confirmed, rejected or force-approved.',
   'help.product.pricing.title': 'Product pricing',
   'help.product.pricing.body':
     'The base price combines with volume and time; per-GB and per-day prices affect purchases and renewals of this product, and pricing below the panel cost loses money.',
-  'help.product.limits.title': 'Product limits',
+  'help.product.limits.title': 'Data limit reset',
   'help.product.limits.body':
-    'Sets max volume, time and IP count; zero means unlimited, and these values are sent to the panel when a service is created.',
+    'Sets the volume-reset strategy the panel applies to services of this product (no_reset by default); it is sent to the panel whenever a service is created.',
   'help.panel.identity.title': 'Panel identity',
   'help.panel.identity.body':
     'The panel type decides which credentials are required; the name must be unique and renaming moves existing invoice references too.',
@@ -3522,6 +3533,17 @@ const en: Record<TranslationKey, string> = {
   'help.destructive.receiptOverride.title': 'Forced receipt approval',
   'help.destructive.receiptOverride.body':
     'Bypasses the duplicate check and credits the balance; use it only when you are sure the payment is real.',
+
+  'admin.actionInvalid': 'The request is invalid; check the values and try again.',
+  'admin.panelAgentId': 'Representative ID',
+  'admin.panelAgentIdRequired': 'Enter a user ID for the allowed representative.',
+  'admin.repErrorNotFound': 'This representative was not found.',
+  'admin.repErrorNotAgent': 'This user is not a representative.',
+  'admin.repErrorBotNotFound': 'The sales bot for this representative was not found.',
+  'admin.repErrorPriceBelowMin': 'A minimum price cannot be higher than its price.',
+  'admin.repErrorMaxBelowMin': 'The maximum sale amount cannot be lower than the minimum.',
+  'admin.repErrorCapBelowCurrent': 'The period cap cannot be below the current period turnover ({current}).',
+  'admin.repErrorAlreadyReviewed': 'This request has already been reviewed.',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

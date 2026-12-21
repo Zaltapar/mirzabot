@@ -2377,6 +2377,12 @@ function handleAction(action, params) {
       if (fields.length === 0 || fields.some((key) => !allowed.includes(key))) {
         return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
       }
+      if (
+        params.name !== undefined &&
+        state.panels.some((item) => item.id !== panelId && item.name === String(params.name))
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_taken', obj: [] } }
+      }
       const oldName = panel.name
       for (const field of fields) panel[field] = params[field]
       if (panel.name !== oldName) {
@@ -6734,6 +6740,22 @@ async function run() {
         assert.equal((await nameTaken.textContent())?.trim(), 'That panel name is already used.')
         assert.equal(state.panelCreates.length, 0, 'a taken name must not create a row')
 
+        // Custom agent mode with a blank id blocks submit and explains why.
+        await create.locator('[data-testid="admin-panel-create-agent-mode"]').selectOption('custom')
+        const createAgentId = create.locator('[data-testid="admin-panel-create-agent-id"]')
+        await createAgentId.waitFor()
+        assert.equal(
+          await en.locator('[data-testid="admin-panel-create-submit"]').isDisabled(),
+          true,
+          'a blank custom agent id must block submit',
+        )
+        await create
+          .getByText('Enter a user ID for the allowed representative.', { exact: true })
+          .waitFor()
+        await createAgentId.fill('7001')
+        assert.equal(await en.locator('[data-testid="admin-panel-create-submit"]').isDisabled(), false)
+        await create.locator('[data-testid="admin-panel-create-agent-mode"]').selectOption('all')
+
         // Create: credential shape follows the type; the all-agent default is omitted.
         await create.locator('[data-testid="admin-panel-create-name"]').fill('panel-new')
         await en.locator('[data-testid="admin-panel-create-submit"]').click()
@@ -6794,6 +6816,13 @@ async function run() {
           'offsublink',
           'a refetch must not clobber an in-progress edit',
         )
+
+        // Rename: a taken name maps to the same §G2 message as create.
+        const detailName = detail.locator('[data-testid="admin-panel-detail-name"]')
+        await detailName.fill('panel-a')
+        await detail.locator('[data-testid="admin-panel-detail-save"]').click()
+        await en.getByText('That panel name is already used.', { exact: true }).first().waitFor()
+        await detailName.fill('panel-new')
 
         // Delete: a wrong echoed name is refused with the typed-name message.
         const typed = detail.locator('[data-testid="admin-panel-delete-typed"]')
@@ -7001,7 +7030,12 @@ async function run() {
       await detail.locator('[data-testid="admin-rep-limit-period"]').selectOption('daily')
       await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('1000')
       await detail.locator('[data-testid="admin-rep-limits-save"]').click()
-      await en.getByText('cap_below_current', { exact: true }).first().waitFor()
+      await en
+        .getByText('The period cap cannot be below the current period turnover (45000).', {
+          exact: true,
+        })
+        .first()
+        .waitFor()
       assert.equal(state.agentLimitSets.length, 0, 'the rejected cap is not stored')
       await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('60000')
       await detail.locator('[data-testid="admin-rep-limits-save"]').click()

@@ -150,6 +150,16 @@ function inboundText(value: unknown): string {
   }
 }
 
+/** Maps the shared create/edit/credentials panel failures to §G2 copy. */
+function panelMutationMessage(error: unknown, t: TFunction): string {
+  if (error instanceof ApiError) {
+    if (error.message === 'name_taken') return t('admin.panelNameTaken')
+    if (error.message === 'not_found') return t('admin.notFound')
+    if (error.message === 'invalid') return t('admin.actionInvalid')
+  }
+  return apiErrorMessage(error, t)
+}
+
 /** Maps a panel delete failure to a §G2 message (invoice count included). */
 function panelDeleteMessage(error: unknown, t: TFunction, panelName: string): string {
   if (error instanceof ApiError) {
@@ -483,10 +493,7 @@ function PanelCreateSheet({ types, methods, namecustomMethods, onClose }: PanelC
       onClose()
     },
     onError: (err) => {
-      const message =
-        err instanceof ApiError && err.message === 'name_taken'
-          ? t('admin.panelNameTaken')
-          : apiErrorMessage(err, t)
+      const message = panelMutationMessage(err, t)
       setError(message)
       haptic.notification('error')
       toast.error(message)
@@ -512,7 +519,12 @@ function PanelCreateSheet({ types, methods, namecustomMethods, onClose }: PanelC
           <Button
             className="flex-1"
             data-testid="admin-panel-create-submit"
-            disabled={create.isPending || name.trim() === '' || type === ''}
+            disabled={
+              create.isPending ||
+              name.trim() === '' ||
+              type === '' ||
+              (agentMode === 'custom' && agentId.trim() === '')
+            }
             onClick={() => create.mutate()}
           >
             {create.isPending ? t('common.loading') : t('admin.panelCreate')}
@@ -626,14 +638,23 @@ function PanelCreateSheet({ types, methods, namecustomMethods, onClose }: PanelC
             <option value="custom">{t('admin.panelAgentVisibility')}</option>
           </select>
           {agentMode === 'custom' ? (
-            <Input
-              dir="ltr"
-              inputMode="numeric"
-              autoComplete="off"
-              value={agentId}
-              onChange={(event) => setAgentId(event.target.value)}
-              data-testid="admin-panel-create-agent-id"
-            />
+            <div className="space-y-1">
+              <Label htmlFor="admin-panel-create-agent-id">{t('admin.panelAgentId')}</Label>
+              <Input
+                id="admin-panel-create-agent-id"
+                dir="ltr"
+                inputMode="numeric"
+                autoComplete="off"
+                value={agentId}
+                onChange={(event) => setAgentId(event.target.value)}
+                data-testid="admin-panel-create-agent-id"
+              />
+              {agentId.trim() === '' ? (
+                <p className="text-[11px] text-destructive">
+                  {t('admin.panelAgentIdRequired')}
+                </p>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
@@ -764,7 +785,7 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
       void queryClient.invalidateQueries({ queryKey: ['admin'] })
     },
     onError: (err) => {
-      const message = apiErrorMessage(err, t)
+      const message = panelMutationMessage(err, t)
       setError(message)
       haptic.notification('error')
       toast.error(message)
@@ -1155,7 +1176,7 @@ function PanelCredentialsEditor({
       toast.success(t('admin.credentialsSaved'))
     },
     onError: (err) => {
-      const message = apiErrorMessage(err, t)
+      const message = panelMutationMessage(err, t)
       setError(message)
       haptic.notification('error')
       toast.error(message)

@@ -11,9 +11,10 @@ import {
   type AdminAgentSaleLimitsInput,
   type AdminAgentUpdateInput,
 } from '../../lib/admin-actions'
+import { ApiError } from '../../lib/api'
 import { apiErrorMessage } from '../../lib/error-message'
 import { formatNumber, toLatinDigits } from '../../lib/format'
-import { useI18n, type TranslationKey } from '../../lib/i18n'
+import { useI18n, type TFunction, type TranslationKey } from '../../lib/i18n'
 import { clearIdempotencyKey, persistentIdempotencyKey } from '../../lib/idempotency'
 import {
   useAdminAgentDetail,
@@ -44,6 +45,38 @@ const PERIOD_KEYS: Record<string, TranslationKey> = {
 
 function intText(value: string): number {
   return Number(toLatinDigits(value).trim() || '0')
+}
+
+/** Maps representative-mutation guard failures to readable dictionary copy. */
+function representativeErrorMessage(error: unknown, t: TFunction): string {
+  if (error instanceof ApiError) {
+    switch (error.message) {
+      case 'not_found':
+        return t('admin.repErrorNotFound')
+      case 'not_agent':
+        return t('admin.repErrorNotAgent')
+      case 'bot_not_found':
+        return t('admin.repErrorBotNotFound')
+      case 'price_below_min':
+        return t('admin.repErrorPriceBelowMin')
+      case 'max_below_min':
+        return t('admin.repErrorMaxBelowMin')
+      case 'cap_below_current': {
+        const payload = error.payload as { obj?: { current?: unknown } } | undefined
+        const current = payload?.obj?.current
+        return t('admin.repErrorCapBelowCurrent', {
+          current: current === undefined || current === null ? '0' : String(current),
+        })
+      }
+      case 'already_reviewed':
+        return t('admin.repErrorAlreadyReviewed')
+      case 'invalid':
+        return t('admin.actionInvalid')
+      default:
+        break
+    }
+  }
+  return apiErrorMessage(error, t)
 }
 
 /**
@@ -129,7 +162,7 @@ export function AdminRepresentativeDetail({
     },
     onError: (error) => {
       haptic.notification('error')
-      toast.error(apiErrorMessage(error, t))
+      toast.error(representativeErrorMessage(error, t))
     },
   })
 
@@ -142,7 +175,7 @@ export function AdminRepresentativeDetail({
     },
     onError: (error) => {
       haptic.notification('error')
-      toast.error(apiErrorMessage(error, t))
+      toast.error(representativeErrorMessage(error, t))
     },
   })
 
@@ -162,7 +195,7 @@ export function AdminRepresentativeDetail({
     },
     onError: (error) => {
       haptic.notification('error')
-      toast.error(apiErrorMessage(error, t))
+      toast.error(representativeErrorMessage(error, t))
     },
   })
 
@@ -185,7 +218,7 @@ export function AdminRepresentativeDetail({
     },
     onError: (error) => {
       haptic.notification('error')
-      toast.error(apiErrorMessage(error, t))
+      toast.error(representativeErrorMessage(error, t))
     },
   })
 
@@ -453,26 +486,45 @@ export function AdminRepresentativeDetail({
                     {t('admin.repsActiveLoginCodes')}: {formatNumber(data.login_codes.active, lang)}
                   </p>
                   <h4 className="text-xs font-semibold">{t('admin.repsBotPrices')}</h4>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        ['admin-rep-price-volume', pricevolume, setPricevolume],
-                        ['admin-rep-price-time', pricetime, setPricetime],
-                        ['admin-rep-min-price-volume', minpricevolume, setMinpricevolume],
-                        ['admin-rep-min-price-time', minpricetime, setMinpricetime],
-                      ] as const
-                    ).map(([testId, value, setValue]) => (
-                      <Input
-                        key={testId}
-                        dir="ltr"
-                        inputMode="numeric"
-                        aria-label={testId}
-                        value={value}
-                        onChange={(event) => setValue(event.target.value)}
-                        data-testid={testId}
-                      />
-                    ))}
-                  </div>
+                  {(
+                    [
+                      {
+                        groupKey: 'agent.volume',
+                        fields: [
+                          ['admin-rep-price-volume', 'agent.priceVolume', pricevolume, setPricevolume],
+                          ['admin-rep-min-price-volume', 'agent.minPriceVolume', minpricevolume, setMinpricevolume],
+                        ],
+                      },
+                      {
+                        groupKey: 'agent.time',
+                        fields: [
+                          ['admin-rep-price-time', 'agent.priceTime', pricetime, setPricetime],
+                          ['admin-rep-min-price-time', 'agent.minPriceTime', minpricetime, setMinpricetime],
+                        ],
+                      },
+                    ] as const
+                  ).map((group) => (
+                    <div key={group.groupKey} className="space-y-1">
+                      <h5 className="text-[11px] font-medium text-muted-foreground">
+                        {t(group.groupKey)}
+                      </h5>
+                      <div className="grid grid-cols-2 gap-2">
+                        {group.fields.map(([testId, labelKey, value, setValue]) => (
+                          <div key={testId} className="space-y-1">
+                            <Label htmlFor={testId}>{t(labelKey)}</Label>
+                            <Input
+                              id={testId}
+                              dir="ltr"
+                              inputMode="numeric"
+                              value={value}
+                              onChange={(event) => setValue(event.target.value)}
+                              data-testid={testId}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                   <h4 className="text-xs font-semibold">{t('admin.repsHiddenPanels')}</h4>
                   <div className="grid grid-cols-2 gap-1">
                     {panelNames.map((name) => (

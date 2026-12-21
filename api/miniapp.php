@@ -19219,9 +19219,16 @@ function mini_admin_panel_create(array $data, string $method): void
         $passwordStored = $password;
     }
 
-    $agent = trim(mini_scalar_str($data, 'agent', 'all'));
-    if ($agent === '') {
-        $agent = 'all';
+    // An explicitly sent agent must never degrade to "all": only an absent key
+    // means the default. An empty/blank id is rejected.
+    $agent = 'all';
+    if (array_key_exists('agent', $data)) {
+        $agent = trim(mini_scalar_str($data, 'agent'));
+        if ($agent === '') {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
     }
     if ($agent !== 'all') {
         if (strlen($agent) > 200) {

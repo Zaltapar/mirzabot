@@ -2460,8 +2460,13 @@ export async function adminPanelCreate(input: AdminPanelCreateInput): Promise<Ad
   if (typeof input.password === 'string' && input.password !== '') {
     payload.password = input.password.slice(0, 65535)
   }
-  const agent = guardText(input.agent, 200)
-  if (agent) payload.agent = agent
+  if (input.agent !== undefined) {
+    // An explicitly chosen representative must never degrade to "all": an
+    // empty/blank id is a caller bug, not "no filter".
+    const agent = guardText(input.agent, 200)
+    if (!agent) fail('Representative id is required.')
+    payload.agent = agent
+  }
   if (input.status === 'active' || input.status === 'disable') payload.status = input.status
   const namecustom = guardText(input.namecustom, 100)
   if (namecustom) payload.namecustom = namecustom
