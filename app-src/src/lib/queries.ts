@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
-import { action, type ActionParams } from './api'
+import { action, actionBlob, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
 import type {
   AdminAccountsData,
@@ -123,6 +123,7 @@ export const queryKeys = {
     ['admin', 'services', q, status, page, limit] as const,
   adminServiceDetail: (idInvoice: string) => ['admin', 'service', idInvoice] as const,
   adminReceipts: (page: number, limit: number, status: string = '') => ['admin', 'receipts', status, page, limit] as const,
+  adminReceiptMedia: (receiptId: string) => ['admin', 'receipt-media', receiptId] as const,
   adminRemoveRequests: (page: number, limit: number) =>
     ['admin', 'remove-requests', page, limit] as const,
   adminProducts: (q: string, category: string, panelName: string, agent: string, page: number, limit: number) =>
@@ -763,6 +764,16 @@ export function useAdminReceipts(enabled: boolean, page = 1, limit = 10, status:
       ).obj,
     enabled,
     staleTime: 30_000,
+  })
+}
+
+/** One receipt image as a Blob; fetched only when the viewer opens. */
+export function useReceiptMedia(enabled: boolean, receiptId: string) {
+  return useQuery({
+    queryKey: queryKeys.adminReceiptMedia(receiptId),
+    queryFn: () => actionBlob('admin_receipt_media', { receipt_id: receiptId }, { method: 'GET' }),
+    enabled: enabled && receiptId !== '',
+    staleTime: 5 * 60_000,
   })
 }
 

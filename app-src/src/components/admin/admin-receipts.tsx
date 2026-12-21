@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Wallet } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import {
@@ -16,7 +16,7 @@ import { apiErrorMessage } from '../../lib/error-message'
 import { formatNumber, formatToman, parseAmount } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
 import { clearIdempotencyKey, persistentIdempotencyKey } from '../../lib/idempotency'
-import { queryKeys, useAdminReceipts } from '../../lib/queries'
+import { queryKeys, useAdminReceipts, useReceiptMedia } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import type { AdminReceiptSummary, PaymentHistoryItem } from '../../lib/types'
 import {
@@ -116,6 +116,7 @@ export function AdminReceipts() {
   const [overrideAmount, setOverrideAmount] = useState('')
   const [overrideReason, setOverrideReason] = useState('')
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
+  const [mediaReceipt, setMediaReceipt] = useState<string | null>(null)
 
   const receipts = useAdminReceipts(true, page, PAGE_LIMIT, view === 'held' ? 'held' : '')
   const rows = receipts.data?.items ?? []
@@ -298,6 +299,19 @@ export function AdminReceipts() {
                     </span>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-2">
+                    {item.has_media ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        data-testid={`receipt-media-open-${item.id_order}`}
+                        onClick={() => {
+                          haptic.selection()
+                          setMediaReceipt(item.id_order)
+                        }}
+                      >
+                        {t('admin.viewReceipt')}
+                      </Button>
+                    ) : null}
                     {view === 'held' ? (
                       <Button
                         variant="outline"
@@ -398,6 +412,7 @@ export function AdminReceipts() {
               <ChevronRight className="size-4 rtl:rotate-180" aria-hidden />
             </Button>
           </div>
+          <ReceiptMediaSheet receiptId={mediaReceipt} onClose={() => setMediaReceipt(null)} />
         </>
       )}
 
@@ -599,5 +614,31 @@ export function AdminReceipts() {
         />
       ) : null}
     </div>
+  )
+}
+
+function ReceiptMediaSheet({ receiptId, onClose }: { receiptId: string | null; onClose: () => void }) {
+  const { t } = useI18n()
+  const media = useReceiptMedia(receiptId !== null, receiptId ?? '')
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    if (!media.data) {
+      setUrl('')
+      return
+    }
+    const objectUrl = URL.createObjectURL(media.data)
+    setUrl(objectUrl)
+    return () => URL.revokeObjectURL(objectUrl)
+  }, [media.data])
+  return (
+    <Sheet open={receiptId !== null} onClose={onClose} title={t('admin.receiptImageTitle')}>
+      {media.isPending ? (
+        <ListSkeleton rows={3} />
+      ) : media.isError || !url ? (
+        <p className="text-sm text-muted-foreground">{t('admin.receiptImageUnavailable')}</p>
+      ) : (
+        <img data-testid="receipt-media-image" src={url} alt={t('admin.receiptImageTitle')} className="w-full rounded-xl" />
+      )}
+    </Sheet>
   )
 }

@@ -65,7 +65,7 @@ const ADMIN_SERVICES = [
 ]
 
 const RECEIPTS = [
-  { id_order: 'bbbb2222bbbb2222bbbb2222bbbb2222', id_user: '7001', price: 60000, status: 'waiting', method: 'variza', time: '2026/12/02 11:00:00', id_invoice: ADMIN_SERVICES[0].id_invoice },
+  { id_order: 'bbbb2222bbbb2222bbbb2222bbbb2222', id_user: '7001', price: 60000, status: 'waiting', method: 'variza', time: '2026/12/02 11:00:00', id_invoice: ADMIN_SERVICES[0].id_invoice, has_media: true },
   { id_order: 'cccc3333cccc3333cccc3333cccc3333', id_user: '7002', price: 70000, status: 'waiting', method: 'variza', time: '2026/12/03 11:00:00', id_invoice: ADMIN_SERVICES[2].id_invoice },
   { id_order: 'dddd4444dddd4444dddd4444dddd4444', id_user: '7001', price: 45000, status: 'waiting', method: 'variza', time: '2026/12/04 11:00:00', id_invoice: ADMIN_SERVICES[1].id_invoice },
   { id_order: 'aaaa1111aaaa1111aaaa1111aaaa1111', id_user: '7002', price: 50000, status: 'waiting', method: 'variza', time: '2026/12/05 11:00:00', id_invoice: ADMIN_SERVICES[3].id_invoice },
@@ -809,6 +809,8 @@ function handleAction(action, params) {
     case 'admin_receipts_list':
       if (String(params.status ?? '') === 'held') return pageOf(state.heldReceipts, params)
       return pageOf(state.receipts, params)
+    case 'admin_receipt_media':
+      return { __binary: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }
     case 'admin_remove_requests':
       return pageOf(state.removeRequests, params)
     case 'admin_users_mass_balance_meta':
@@ -3225,6 +3227,13 @@ async function run() {
         if (result && typeof result === 'object' && '__httpStatus' in result) {
           return route.fulfill({ status: result.__httpStatus, json: result.body })
         }
+        if (result && typeof result === 'object' && '__binary' in result) {
+          return route.fulfill({
+            status: 200,
+            contentType: result.__binary,
+            body: Buffer.from(result.base64, 'base64'),
+          })
+        }
         return route.fulfill({ json: result })
       })
       const page = await context.newPage()
@@ -3651,6 +3660,14 @@ async function run() {
       await receipts.waitFor()
       await receipts.locator('li', { hasText: HELD_RECEIPT_ID }).waitFor()
       await snap(en, 'task-21-admin-payments')
+
+      await en.locator('[data-testid^="receipt-media-open-"]').first().click()
+      await en.locator('[data-testid="receipt-media-image"]').waitFor()
+      assert.ok(state.requests.some((request) => request.action === 'admin_receipt_media' && request.method === 'GET'))
+      const noMediaRow = en.locator('[data-testid="admin-receipts"] li', { hasText: RECEIPTS[1].id_order })
+      assert.equal(await noMediaRow.locator('[data-testid^="receipt-media-open-"]').count(), 0)
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
 
       await receipts.locator('li', { hasText: HELD_RECEIPT_ID }).getByRole('button', { name: 'Confirm receipt' }).click()
       await confirmTop(en)

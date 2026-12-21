@@ -576,6 +576,7 @@ export interface AdminReceiptSummary {
   method: string
   time: string
   id_invoice: string | null
+  has_media: boolean
 }
 
 export interface AdminBalanceLogItem {

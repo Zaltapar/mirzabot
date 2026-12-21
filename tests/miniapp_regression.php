@@ -3855,8 +3855,9 @@ $t20Phase3gFrontendReads = ['admin_panel_migrate_status'];
 $t20Phase3gFrontendMutations = ['admin_panel_migrate_single', 'admin_panel_migrate_bulk_dry_run', 'admin_panel_migrate_bulk_run', 'admin_panel_migrate_bulk_retry'];
 $t20PhaseP2aFrontendReads = ['admin_advanced_settings_get'];
 $t20PhaseP2aFrontendMutations = ['admin_advanced_settings_set'];
+$t20PhaseP2cFrontendReads = ['admin_receipt_media'];
 $t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations, $t20Phase2d4bFrontendMutations, $t20Phase2d4cFrontendMutations, $t20Phase2d5FrontendMutations, $t20Phase2e1FrontendMutations, $t20Phase3aFrontendMutations, $t20Phase3bFrontendMutations, $t20Phase3cFrontendMutations, $t20Phase3dFrontendMutations, $t20Phase3eFrontendMutations, $t20Phase3fFrontendMutations, $t20Phase3gFrontendMutations, $t20PhaseP2aFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads, $t20Phase2e1FrontendReads, $t20Phase3bFrontendReads, $t20Phase3cFrontendReads, $t20Phase3dFrontendReads, $t20Phase3eFrontendReads, $t20Phase3fFrontendReads, $t20Phase3gFrontendReads, $t20PhaseP2aFrontendReads));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads, $t20Phase2e1FrontendReads, $t20Phase3bFrontendReads, $t20Phase3cFrontendReads, $t20Phase3dFrontendReads, $t20Phase3eFrontendReads, $t20Phase3fFrontendReads, $t20Phase3gFrontendReads, $t20PhaseP2aFrontendReads, $t20PhaseP2cFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -3879,6 +3880,8 @@ check('Task20 frontend parity: admin-actions.ts Phase 2C3 literals match allow-l
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2c3Admin))) === $t20Sorted($t20Phase2c3FrontendMutations));
 check('Task20 frontend parity: queries.ts Phase 2C3 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2c3Admin))) === $t20Sorted($t20Phase2c3FrontendReads));
+check('Task20 frontend parity Phase P2c reads',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20PhaseP2cAdmin))) === $t20Sorted($t20PhaseP2cFrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D1 literals match allow-list exactly',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase2d1Admin))) === $t20Sorted($t20Phase2d1FrontendReads));
 check('Task20 frontend parity: queries.ts Phase 2D2 literals match allow-list exactly',
@@ -9636,6 +9639,35 @@ check(
     preg_match('/^\$t20PhaseP2cAdmin = \[(.*?)\];/m', $selfP2g, $p2cListMatch) === 1
     && substr_count($p2cListMatch[1], "'admin_receipt_media'") === 1
 );
+
+// --- P2c Task 8: receipt media viewer ---
+$apiTsP2h = src($root . '/app-src/src/lib/api.ts');
+$queriesP2h = src($root . '/app-src/src/lib/queries.ts');
+$receiptsUiP2h = src($root . '/app-src/src/components/admin/admin-receipts.tsx');
+$typesP2h = src($root . '/app-src/src/lib/types.ts');
+$i18nP2h = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P2c api blob helper: raw request reused, bearer header, JSON error parsing',
+    strpos($apiTsP2h, 'async function requestRaw(') !== false
+    && strpos($apiTsP2h, 'export async function actionBlob(') !== false
+    && strpos($apiTsP2h, 'return response.blob()') !== false
+    && strpos($apiTsP2h, 'await requestRaw(') !== false
+);
+check(
+    'P2c media query and viewer: lazy fetch, object URL revoked, thumbnail only when has_media',
+    strpos($queriesP2h, "'admin_receipt_media'") !== false
+    && strpos($queriesP2h, 'useReceiptMedia(') !== false
+    && strpos($receiptsUiP2h, 'URL.createObjectURL(') !== false
+    && strpos($receiptsUiP2h, 'URL.revokeObjectURL(') !== false
+    && strpos($receiptsUiP2h, 'item.has_media') !== false
+    && strpos($receiptsUiP2h, 'data-testid={`receipt-media-open-${item.id_order}`}') !== false
+    && strpos($receiptsUiP2h, 'data-testid="receipt-media-image"') !== false
+    && strpos($typesP2h, 'has_media: boolean') !== false
+);
+$p2cKeys = ['admin.viewReceipt', 'admin.receiptImageTitle', 'admin.receiptImageUnavailable'];
+foreach ($p2cKeys as $p2cKey) {
+    check("P2c i18n {$p2cKey} fa+en", substr_count($i18nP2h, "'{$p2cKey}'") === 2);
+}
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

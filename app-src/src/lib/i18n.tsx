@@ -1610,6 +1610,9 @@ const fa = {
   'account.importThreshold': 'شرط ورودی را ندارد: {why}',
   'account.importLowTraffic': 'حجم باقی‌مانده {traffic} گیگ کمتر از حداقل {min} گیگ است.',
   'account.importLowDays': 'زمان باقی‌مانده {days} روز کمتر از حداقل {min} روز است.',
+  'admin.viewReceipt': 'مشاهده رسید',
+  'admin.receiptImageTitle': 'تصویر رسید',
+  'admin.receiptImageUnavailable': 'تصویر رسید در دسترس نیست.',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -3208,6 +3211,9 @@ const en: Record<TranslationKey, string> = {
   'account.importThreshold': 'Does not meet the import threshold: {why}',
   'account.importLowTraffic': 'remaining traffic {traffic}GB is below the minimum {min}GB',
   'account.importLowDays': 'remaining days {days} is below the minimum {min} days',
+  'admin.viewReceipt': 'View receipt',
+  'admin.receiptImageTitle': 'Receipt image',
+  'admin.receiptImageUnavailable': 'Receipt image is unavailable.',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }
