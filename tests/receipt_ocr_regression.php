@@ -60,6 +60,29 @@ if (function_exists('imagecreatetruecolor')) {
     echo "[SKIP] image prep: GD unavailable\n";
 }
 
+// --- image decode guards and ref window (fix round 1) ---
+// A tiny file can declare a huge bitmap; GD memory is outside PHP's
+// memory_limit, so the header must be checked before imagecreatefromstring().
+$bombWidth = 5000;
+$bombHeight = 5000; // 25 MP, above the 20 MP budget
+$bombDeflate = deflate_init(ZLIB_ENCODING_DEFLATE);
+$bombRow = "\0" . str_repeat("\0", $bombWidth * 3);
+$bombIdat = '';
+for ($i = 0; $i < $bombHeight; $i++) {
+    $bombIdat .= deflate_add($bombDeflate, $bombRow, ZLIB_NO_FLUSH);
+}
+$bombIdat .= deflate_add($bombDeflate, '', ZLIB_FINISH);
+$bombIhdr = pack('NNCCCCC', $bombWidth, $bombHeight, 8, 2, 0, 0, 0);
+$bombPng = "\x89PNG\r\n\x1a\n"
+    . pack('N', 13) . 'IHDR' . $bombIhdr . pack('N', crc32('IHDR' . $bombIhdr))
+    . pack('N', strlen($bombIdat)) . 'IDAT' . $bombIdat . pack('N', crc32('IDAT' . $bombIdat))
+    . pack('N', 0) . 'IEND' . pack('N', crc32('IEND'));
+$bombInfo = getimagesizefromstring($bombPng);
+check('oversized fixture is a valid PNG header', is_array($bombInfo) && $bombInfo[0] === 5000 && $bombInfo[1] === 5000);
+check('image prep refuses an over-budget image before decoding', receipt_ocr_prepare_image($bombPng) === null);
+check('ref window truncation is not accepted as a ref', receipt_ocr_canonicalize('ref ' . str_repeat('ا', 10) . str_repeat('9', 30))['ref'] === null);
+check('ref at the end of a short text is still found', receipt_ocr_canonicalize('ref 998877')['ref'] === '998877');
+
 // --- source pins: real adapter shape, no text in logs ---
 $libSrc = file_get_contents(__DIR__ . '/../lib/receipt_dedupe.php');
 $libSrc = is_string($libSrc) ? $libSrc : '';

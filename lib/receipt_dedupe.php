@@ -559,10 +559,22 @@ function receipt_ocr_prepare_image(string $bytes): ?string
         return null;
     }
 
+    // Check the header first: GD bitmap memory is outside PHP's memory_limit,
+    // so a tiny file declaring a huge image must be refused before decoding.
+    $info = @getimagesizefromstring($bytes);
+    if (!is_array($info) || $info[0] < 1 || $info[1] < 1) {
+        return null;
+    }
+    $width = (int) $info[0];
+    $height = (int) $info[1];
+    if ($width > 20000 || $height > 20000 || $width * $height > 20000000) {
+        return null;
+    }
+
     if (!function_exists('imagecreatefromstring')) {
-        $info = @getimagesizefromstring($bytes);
-        $type = is_array($info) ? ($info[2] ?? null) : null;
-        return in_array($type, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true) ? $bytes : null;
+        $type = $info[2] ?? null;
+        // 10 MiB cap: without GD the bytes are passed through unchanged.
+        return in_array($type, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true) && strlen($bytes) <= 10485760 ? $bytes : null;
     }
 
     $image = @imagecreatefromstring($bytes);
@@ -599,9 +611,16 @@ function receipt_ocr_prepare_image(string $bytes): ?string
         }
         imagefilter($image, IMG_FILTER_GRAYSCALE);
 
+        $bufferLevel = ob_get_level();
         ob_start();
-        $encoded = imagepng($image);
-        $png = ob_get_clean();
+        try {
+            $encoded = imagepng($image);
+            $png = ob_get_clean();
+        } finally {
+            while (ob_get_level() > $bufferLevel) {
+                ob_end_clean();
+            }
+        }
 
         return ($encoded && is_string($png) && $png !== '') ? $png : null;
     } finally {
@@ -682,9 +701,13 @@ function receipt_ocr_canonicalize(string $text): array
     if (preg_match_all('/(?<![a-z])(?:پیگیری|مرجع|tracking|reference|ref|شناسه)(?![a-z])/u', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
         foreach ($matches[0] as [$word, $offset]) {
             $tailStart = $offset + strlen($word);
-            $tail = substr($normalized, $tailStart, 35);
+            $tailStartChar = $charOffset($normalized, $tailStart);
+            $tail = mb_substr($normalized, $tailStartChar, 35, 'UTF-8');
+            $windowTruncated = mb_strlen($normalized, 'UTF-8') > $tailStartChar + 35;
             if (preg_match('/(?<!\d)(\d{4,20})(?!\d)/', $tail, $refMatch, PREG_OFFSET_CAPTURE)
-                && $charOffset($tail, $refMatch[1][1]) <= 15) {
+                && $charOffset($tail, $refMatch[1][1]) <= 15
+                // A number cut by the window edge is not a reliable reference.
+                && !($windowTruncated && $refMatch[1][1] + strlen($refMatch[1][0]) === strlen($tail))) {
                 $start = $tailStart + $refMatch[1][1];
                 $refs[] = [
                     'start' => $charOffset($normalized, $start),
