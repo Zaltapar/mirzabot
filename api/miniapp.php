@@ -183,14 +183,40 @@ $porsantreport = topicId('porsantreport');
 $buyreport = topicId('buyreport');
 $action = $data['actions'] ?? '';
 $auditAction = is_scalar($action) ? (string) $action : '';
+$auditUserId = (string) $usercheck['id'];
 
 // One audit row per authenticated action. logApiRequest() strips
-// Authorization/token/cookie from the headers it stores, and only the
-// method and user id are recorded as payload.
-try {
-    logApiRequest($headers, ['method' => $method, 'user_id' => (string) $usercheck['id']], $auditAction);
-} catch (Throwable $e) {
-    error_log('miniapp audit log: ' . $e->getMessage());
+// Authorization/token/cookie from the headers it stores. Administrator
+// actions are logged at shutdown so the row carries the fresh role snapshot
+// and the final HTTP outcome - never a request body or a secret.
+if (str_starts_with($auditAction, 'admin_')) {
+    // Snapshot the caller's admin rule (if any) with a fresh, cache-disabled
+    // read. The request admin-context helper returns null for Seller/support,
+    // but the audit row must carry their actual rule so a non-admin attempt
+    // stays attributable. No secret is read or logged.
+    $auditAdminRow = select('admin', 'rule', 'id_admin', $auditUserId, 'select', ['cache' => false]);
+    $auditRole = is_array($auditAdminRow) && isset($auditAdminRow['rule']) ? (string) $auditAdminRow['rule'] : 'none';
+    register_shutdown_function(static function () use ($headers, $method, $auditUserId, $auditRole, $auditAction): void {
+        $status = http_response_code();
+        $status = is_int($status) ? $status : 200;
+        try {
+            logApiRequest($headers, [
+                'method' => $method,
+                'user_id' => $auditUserId,
+                'admin_rule' => $auditRole,
+                'status' => $status,
+                'outcome' => $status >= 400 ? 'error' : 'ok',
+            ], $auditAction);
+        } catch (Throwable $e) {
+            error_log('miniapp audit log: ' . $e->getMessage());
+        }
+    });
+} else {
+    try {
+        logApiRequest($headers, ['method' => $method, 'user_id' => $auditUserId], $auditAction);
+    } catch (Throwable $e) {
+        error_log('miniapp audit log: ' . $e->getMessage());
+    }
 }
 } else {
 // Browser-guest public catalog path: synthetic actor, pre-auth default

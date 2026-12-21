@@ -10390,5 +10390,24 @@ check(
     && strpos($miniapp, "'retry_after' => \$authLimit['retry_after']") !== false
 );
 
+// --- P4 Task 4: role snapshot + outcome in the admin audit row ---
+$p4Pipeline = between($miniapp, '$isPublicRequest =', 'function mini_panel_visible');
+$p4AuditBlock = between($p4Pipeline, 'if (str_starts_with($auditAction', '} else {');
+check(
+    'P4 audit: admin rows are written at shutdown with role, status and outcome only',
+    $p4AuditBlock !== ''
+    && strpos($p4AuditBlock, 'register_shutdown_function') !== false
+    && strpos($p4AuditBlock, "'admin_rule' =>") !== false
+    && strpos($p4AuditBlock, "'status' =>") !== false
+    && strpos($p4AuditBlock, "'outcome' =>") !== false
+    && strpos($p4AuditBlock, 'http_response_code()') !== false
+    && strpos($p4AuditBlock, "select('admin', 'rule', 'id_admin'") !== false
+    && strpos($p4AuditBlock, 'mini_admin_context()') === false
+    && strpos($p4AuditBlock, "'token' =>") === false
+    && strpos($p4AuditBlock, "'password' =>") === false
+    && strpos($p4AuditBlock, 'file_get_contents(') === false
+    && strpos($p4Pipeline, "logApiRequest(\$headers, ['method' => \$method, 'user_id' => \$auditUserId], \$auditAction);") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
