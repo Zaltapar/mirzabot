@@ -24,6 +24,7 @@ import { haptic } from '../../lib/telegram'
 import { ConfirmSheet } from '../service/confirm-sheet'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { Sheet } from '../ui/sheet'
 import { EmptyState, ErrorState, ListSkeleton } from '../ui/state'
@@ -353,7 +354,15 @@ export function AdminRepresentativeDetail({
             </section>
 
             <section className="space-y-2 rounded-2xl border border-border p-3">
-              <h3 className="text-sm font-semibold">{t('admin.repsSaleLimits')}</h3>
+              <div className="flex items-center gap-1">
+                <h3 className="text-sm font-semibold">{t('admin.repsSaleLimits')}</h3>
+                <HelpMark
+                  label={t('help.rep.saleLimits.title')}
+                  title={t('help.rep.saleLimits.title')}
+                >
+                  {t('help.rep.saleLimits.body')}
+                </HelpMark>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <Label htmlFor="admin-rep-limit-min">{t('admin.repsSaleMin')}</Label>
@@ -584,9 +593,17 @@ export function AdminRepresentativeDetail({
             </section>
 
             <section className="space-y-2 rounded-2xl border border-destructive/30 p-3">
-              <h3 className="text-sm font-semibold text-destructive">
-                {t('admin.repsRemoveRole')}
-              </h3>
+              <div className="flex items-center gap-1">
+                <h3 className="text-sm font-semibold text-destructive">
+                  {t('admin.repsRemoveRole')}
+                </h3>
+                <HelpMark
+                  label={t('help.destructive.roleRemove.title')}
+                  title={t('help.destructive.roleRemove.title')}
+                >
+                  {t('help.destructive.roleRemove.body')}
+                </HelpMark>
+              </div>
               <p className="text-[11px] leading-6 text-muted-foreground">
                 {t('admin.repsRemoveWarning')}
               </p>

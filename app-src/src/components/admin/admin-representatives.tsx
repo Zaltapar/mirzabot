@@ -16,6 +16,7 @@ import { ConfirmSheet } from '../service/confirm-sheet'
 import { Amount } from '../ui/amount'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { EmptyState, ErrorState, ListSkeleton } from '../ui/state'
 import { AdminRepresentativeDetail } from './admin-representative-detail'
@@ -280,7 +281,12 @@ export function AdminRepresentatives() {
         className="space-y-2 rounded-2xl border border-border bg-card p-3 shadow-sm"
         data-testid="admin-reps-add-role"
       >
-        <h3 className="text-sm font-semibold">{t('admin.repsAddRole')}</h3>
+        <div className="flex items-center gap-1">
+          <h3 className="text-sm font-semibold">{t('admin.repsAddRole')}</h3>
+          <HelpMark label={t('help.rep.role.title')} title={t('help.rep.role.title')}>
+            {t('help.rep.role.body')}
+          </HelpMark>
+        </div>
         <div className="space-y-1">
           <Label htmlFor="admin-reps-add-target">{t('admin.repsTargetId')}</Label>
           <div className="flex gap-2">

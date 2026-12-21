@@ -488,7 +488,15 @@ export function AdminReceipts() {
         >
           <div className="space-y-3">
             <div className="space-y-1">
-              <Label htmlFor="admin-receipt-override-amount">{t('admin.amount')}</Label>
+              <div className="flex items-center gap-1">
+                <Label htmlFor="admin-receipt-override-amount">{t('admin.amount')}</Label>
+                <HelpMark
+                  label={t('help.destructive.receiptOverride.title')}
+                  title={t('help.destructive.receiptOverride.title')}
+                >
+                  {t('help.destructive.receiptOverride.body')}
+                </HelpMark>
+              </div>
               <Input
                 id="admin-receipt-override-amount"
                 dir="ltr"

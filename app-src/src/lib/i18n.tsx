@@ -1740,6 +1740,33 @@ const fa = {
   'help.filters.receipts.title': 'فیلتر رسیدها',
   'help.filters.receipts.body':
     'وضعیت و روش پرداخت را محدود می‌کند؛ فقط رسیدهای نمایش‌داده‌شده در همین فیلتر قابل تأیید یا رد هستند.',
+  'help.product.pricing.title': 'قیمت‌گذاری محصول',
+  'help.product.pricing.body':
+    'قیمت پایه با حجم و زمان ترکیب می‌شود؛ قیمت هر گیگ و هر روز روی خرید و تمدید همین محصول اثر می‌گذارد و ارزان‌تر از هزینه پنل می‌تواند ضرر بسازد.',
+  'help.product.limits.title': 'محدودیت‌های محصول',
+  'help.product.limits.body':
+    'حداکثر حجم، زمان و تعداد آی‌پی را تعیین می‌کند؛ صفر یعنی بدون محدودیت و این مقادیر هنگام ساخت سرویس به پنل ارسال می‌شوند.',
+  'help.panel.identity.title': 'مشخصات پنل',
+  'help.panel.identity.body':
+    'نوع پنل تعیین می‌کند چه فیلدهای ورودی لازم است؛ نام پنل باید یکتا باشد و تغییر آن ارجاع سفارش‌های قبلی را هم جابه‌جا می‌کند.',
+  'help.rep.role.title': 'نقش نماینده',
+  'help.rep.role.body':
+    'نماینده به ربات فروش و پنل نمایندگی دسترسی می‌گیرد؛ حذف نقش تخفیف، سقف خرید، انقضا و محدودیت فروش را صفر می‌کند اما ربات فروش را حذف نمی‌کند.',
+  'help.rep.saleLimits.title': 'محدودیت فروش',
+  'help.rep.saleLimits.body':
+    'حداقل و حداکثر مبلغ هر فروش و سقف گردش روزانه یا ماهانه را تعیین می‌کند؛ سقف نمی‌تواند از گردش دوره جاری کمتر باشد.',
+  'help.destructive.panelDelete.title': 'حذف پنل',
+  'help.destructive.panelDelete.body':
+    'محصولات این پنل غیرفعال می‌شوند و تنظیمات پنل حذف می‌شود؛ اگر سفارشی به آن ارجاع دهد حذف انجام نمی‌شود و تاریخچه پرداخت دست‌نخورده می‌ماند.',
+  'help.destructive.roleRemove.title': 'حذف نقش نماینده',
+  'help.destructive.roleRemove.body':
+    'دسترسی نمایندگی قطع می‌شود، تنظیمات مالی صفر می‌شود و درخواست نمایندگی حذف می‌شود؛ ربات فروش حذف نمی‌شود و این کار قابل بازگشت نیست.',
+  'help.destructive.serviceHardDelete.title': 'حذف قطعی سرویس',
+  'help.destructive.serviceHardDelete.body':
+    'سرویس از پنل و دیتابیس حذف می‌شود و بازگشتی ندارد؛ اگر باید وجه برگردد از حذف با بازپرداخت استفاده کنید.',
+  'help.destructive.receiptOverride.title': 'تأیید اجباری رسید',
+  'help.destructive.receiptOverride.body':
+    'بررسی تکراری‌بودن رسید را دور می‌زند و موجودی را واریز می‌کند؛ فقط وقتی مطمئنید پرداخت واقعی است استفاده کنید.',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -3468,6 +3495,33 @@ const en: Record<TranslationKey, string> = {
   'help.filters.receipts.title': 'Receipt filters',
   'help.filters.receipts.body':
     'Restricts status and payment method; only receipts shown under this filter can be confirmed or rejected.',
+  'help.product.pricing.title': 'Product pricing',
+  'help.product.pricing.body':
+    'The base price combines with volume and time; per-GB and per-day prices affect purchases and renewals of this product, and pricing below the panel cost loses money.',
+  'help.product.limits.title': 'Product limits',
+  'help.product.limits.body':
+    'Sets max volume, time and IP count; zero means unlimited, and these values are sent to the panel when a service is created.',
+  'help.panel.identity.title': 'Panel identity',
+  'help.panel.identity.body':
+    'The panel type decides which credentials are required; the name must be unique and renaming moves existing invoice references too.',
+  'help.rep.role.title': 'Representative role',
+  'help.rep.role.body':
+    'A representative gets the sales bot and agent panel; removing the role resets discount, purchase cap, expiry and sale limits but does not delete the sales bot.',
+  'help.rep.saleLimits.title': 'Sale limits',
+  'help.rep.saleLimits.body':
+    'Sets min/max sale amount and a daily or monthly turnover cap; the cap cannot be below the current period turnover.',
+  'help.destructive.panelDelete.title': 'Deleting a panel',
+  'help.destructive.panelDelete.body':
+    "This panel's products are disabled and its settings deleted; it will not delete while an invoice references it, so payment history stays intact.",
+  'help.destructive.roleRemove.title': 'Removing a representative',
+  'help.destructive.roleRemove.body':
+    'Representative access stops, financial settings reset and the representative request is deleted; the sales bot itself is not deleted and this cannot be undone.',
+  'help.destructive.serviceHardDelete.title': 'Permanent service deletion',
+  'help.destructive.serviceHardDelete.body':
+    'The service is deleted from the panel and database with no undo; use delete-with-refund when money must be returned.',
+  'help.destructive.receiptOverride.title': 'Forced receipt approval',
+  'help.destructive.receiptOverride.body':
+    'Bypasses the duplicate check and credits the balance; use it only when you are sure the payment is real.',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

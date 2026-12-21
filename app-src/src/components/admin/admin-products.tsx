@@ -30,6 +30,7 @@ import { useDebouncedValue } from '../../lib/use-debounced-value'
 import { Amount } from '../ui/amount'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label, Textarea } from '../ui/input'
 import { Sheet } from '../ui/sheet'
 import { EmptyState, ErrorState, ListSkeleton } from '../ui/state'
@@ -607,7 +608,15 @@ export function AdminProducts() {
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1">
-                <Label htmlFor="admin-product-price">{t('admin.price')}</Label>
+                <div className="flex items-center gap-1">
+                  <Label htmlFor="admin-product-price">{t('admin.price')}</Label>
+                  <HelpMark
+                    label={t('help.product.pricing.title')}
+                    title={t('help.product.pricing.title')}
+                  >
+                    {t('help.product.pricing.body')}
+                  </HelpMark>
+                </div>
                 <Input
                   id="admin-product-price"
                   dir="ltr"
@@ -722,7 +731,15 @@ export function AdminProducts() {
               </div>
             </div>
             <div className="space-y-1">
-              <Label htmlFor="admin-product-data-limit-reset">{t('admin.dataLimitReset')}</Label>
+              <div className="flex items-center gap-1">
+                <Label htmlFor="admin-product-data-limit-reset">{t('admin.dataLimitReset')}</Label>
+                <HelpMark
+                  label={t('help.product.limits.title')}
+                  title={t('help.product.limits.title')}
+                >
+                  {t('help.product.limits.body')}
+                </HelpMark>
+              </div>
               <Input
                 id="admin-product-data-limit-reset"
                 autoComplete="off"

@@ -34,6 +34,7 @@ import type { AdminPanelDetail } from '../../lib/types'
 import { ConfirmSheet } from '../service/confirm-sheet'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { Sheet } from '../ui/sheet'
 import { EmptyState, ErrorState, ListSkeleton } from '../ui/state'
@@ -821,7 +822,15 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
         ) : panel ? (
           <div className="space-y-5" data-testid="admin-panel-detail">
             <section className="space-y-2 rounded-2xl border border-border p-3">
-              <h3 className="text-sm font-semibold">{t('admin.panelEdit')}</h3>
+              <div className="flex items-center gap-1">
+                <h3 className="text-sm font-semibold">{t('admin.panelEdit')}</h3>
+                <HelpMark
+                  label={t('help.panel.identity.title')}
+                  title={t('help.panel.identity.title')}
+                >
+                  {t('help.panel.identity.body')}
+                </HelpMark>
+              </div>
               <div className="space-y-1">
                 <Label htmlFor="admin-panel-detail-name">{t('admin.panelName')}</Label>
                 <Input
@@ -915,7 +924,15 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
             <PanelInboundsSection panelName={panel.name} />
 
             <section className="space-y-2 rounded-2xl border border-destructive/30 p-3">
-              <h3 className="text-sm font-semibold text-destructive">{t('admin.panelDelete')}</h3>
+              <div className="flex items-center gap-1">
+                <h3 className="text-sm font-semibold text-destructive">{t('admin.panelDelete')}</h3>
+                <HelpMark
+                  label={t('help.destructive.panelDelete.title')}
+                  title={t('help.destructive.panelDelete.title')}
+                >
+                  {t('help.destructive.panelDelete.body')}
+                </HelpMark>
+              </div>
               <p className="text-[11px] leading-6 text-muted-foreground">
                 {t('admin.panelDeleteWarning')}
               </p>

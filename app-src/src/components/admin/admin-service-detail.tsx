@@ -21,6 +21,7 @@ import type { AdminServiceAutoExtend } from '../../lib/types'
 import { Amount } from '../ui/amount'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { Sheet } from '../ui/sheet'
 import { ErrorState, ListSkeleton } from '../ui/state'
@@ -359,20 +360,28 @@ export function AdminServiceDetailSheet({
             >
               {t('admin.removeRefund')}
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="col-span-2 text-destructive"
-              onClick={() => {
-                haptic.selection()
-                setConfirm({
-                  kind: 'hardDelete',
-                  serial: keys.beginAttempt('service-hard-delete'),
-                })
-              }}
-            >
-              {t('admin.hardDelete')}
-            </Button>
+            <div className="col-span-2 flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1 text-destructive"
+                onClick={() => {
+                  haptic.selection()
+                  setConfirm({
+                    kind: 'hardDelete',
+                    serial: keys.beginAttempt('service-hard-delete'),
+                  })
+                }}
+              >
+                {t('admin.hardDelete')}
+              </Button>
+              <HelpMark
+                label={t('help.destructive.serviceHardDelete.title')}
+                title={t('help.destructive.serviceHardDelete.title')}
+              >
+                {t('help.destructive.serviceHardDelete.body')}
+              </HelpMark>
+            </div>
           </div>
         </div>
       )}

@@ -10194,5 +10194,41 @@ check('P3c help: settings card mounts its mark', strpos($helpSettingsUi, "t('hel
 check('P3c help: user filter bar mounts its mark', strpos($helpUsersUi, "t('help.filters.users.title')") !== false);
 check('P3c help: receipt filter bar mounts its mark', strpos($helpReceiptsUi, "t('help.filters.receipts.title')") !== false);
 
+// --- P3c Task 9: forms + destructive help and the global ledger guard ---
+$helpKeys9 = [
+    'help.product.pricing', 'help.product.limits', 'help.panel.identity', 'help.rep.role',
+    'help.rep.saleLimits', 'help.destructive.panelDelete', 'help.destructive.roleRemove',
+    'help.destructive.serviceHardDelete', 'help.destructive.receiptOverride',
+];
+foreach ($helpKeys9 as $helpKey) {
+    check(
+        "P3c help {$helpKey}: title+body in fa and en",
+        substr_count($helpI18n, "'{$helpKey}.title'") === 2
+        && substr_count($helpI18n, "'{$helpKey}.body'") === 2
+    );
+}
+$allHelpKeys = array_merge($helpKeys8, $helpKeys9);
+$adminHelpLiterals = [];
+foreach (glob($root . '/app-src/src/components/admin/*.tsx') as $adminUiFile) {
+    preg_match_all("/'help\\.([a-zA-Z0-9.]+)\\.(title|body)'/", src($adminUiFile), $helpMatches);
+    foreach (array_unique($helpMatches[1]) as $helpMatch) {
+        $adminHelpLiterals[] = 'help.' . $helpMatch;
+    }
+}
+$adminHelpLiterals = array_values(array_unique($adminHelpLiterals));
+sort($adminHelpLiterals);
+sort($allHelpKeys);
+check('P3c help: every admin help literal is in the ledger', $adminHelpLiterals === $allHelpKeys);
+check('P3c help: ledger has 22 marks, not one per field', count($allHelpKeys) === 22);
+$adminHelpFileList = glob($root . '/app-src/src/components/admin/*.tsx');
+$adminHelpSourceAll = '';
+foreach ($adminHelpFileList as $adminHelpFile) {
+    $adminHelpSourceAll .= src($adminHelpFile);
+}
+check('P3c help: exactly 22 marks are mounted', preg_match_all("/<HelpMark\\s+label=\\{t\\('help\\./", $adminHelpSourceAll) === 22);
+check('P3c help: no admin component overloads one surface', max(array_map(static function ($file) {
+    return substr_count(src($file), '<HelpMark');
+}, $adminHelpFileList)) <= 3);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
