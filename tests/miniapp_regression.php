@@ -10372,5 +10372,23 @@ check(
     $p4PanelRevoke !== false && $p4PanelUpdate !== false && $p4PanelUpdate < $p4PanelRevoke
 );
 
+// --- P4 Task 3: authenticated rate limits ---
+$p4AuthLimitPos = strpos($miniapp, "'miniapp_auth', 'user:' . \$usercheck['id'], 300, 60");
+$p4AdminLimitPos = strpos($miniapp, "'miniapp_admin', 'user:' . \$usercheck['id'], 120, 60, true");
+$p4ExpiryPos = strpos($miniapp, '"Token expired"');
+$p4PipelineLockPos = strpos($miniapp, 'miniapp_user_lock(');
+check(
+    'P4 rate limits: per-token buckets, admin fail-closed, after expiry and before the lock',
+    $p4AuthLimitPos !== false
+    && $p4AdminLimitPos !== false
+    && $p4ExpiryPos !== false
+    && $p4PipelineLockPos !== false
+    && $p4AuthLimitPos > $p4ExpiryPos
+    && $p4AuthLimitPos < $p4PipelineLockPos
+    && strpos($miniapp, "str_starts_with(\$preAction, 'admin_')") !== false
+    && substr_count($miniapp, "header('Retry-After: '") >= 3
+    && strpos($miniapp, "'retry_after' => \$authLimit['retry_after']") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

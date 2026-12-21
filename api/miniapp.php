@@ -129,6 +129,25 @@ if ($tokenExpiresAt <= time()) {
     ]);
     return;
 }
+// Authenticated abuse limits: one bucket per user for every action, plus a
+// stricter fail-closed bucket for the administrator console. The public guest
+// path keeps its own per-IP limit below.
+$authLimit = rate_limit_check($pdo, 'miniapp_auth', 'user:' . $usercheck['id'], 300, 60);
+if (!$authLimit['allowed']) {
+    http_response_code(429);
+    header('Retry-After: ' . (int) $authLimit['retry_after']);
+    echo json_encode(['status' => false, 'msg' => 'Too many requests', 'retry_after' => $authLimit['retry_after']]);
+    return;
+}
+if (str_starts_with($preAction, 'admin_')) {
+    $adminLimit = rate_limit_check($pdo, 'miniapp_admin', 'user:' . $usercheck['id'], 120, 60, true);
+    if (!$adminLimit['allowed']) {
+        http_response_code(429);
+        header('Retry-After: ' . (int) $adminLimit['retry_after']);
+        echo json_encode(['status' => false, 'msg' => 'Too many requests', 'retry_after' => $adminLimit['retry_after']]);
+        return;
+    }
+}
 // The caller is authenticated now: load the language for this user instead of
 // the pre-auth default. Only supported codes are accepted, and languagechange()
 // itself falls back to fa for an unknown or missing language file.
