@@ -10409,5 +10409,24 @@ check(
     && strpos($p4Pipeline, "logApiRequest(\$headers, ['method' => \$method, 'user_id' => \$auditUserId], \$auditAction);") !== false
 );
 
+// --- P4 Task 5: runtime negative-auth suite ---
+$p4Runtime = src($root . '/tests/admin_auth_runtime.php');
+check(
+    'P4 runtime suite: DB-gated, every negative identity, rate limit and audit asserted',
+    $p4Runtime !== ''
+    && strpos($p4Runtime, 'MIRZA_TEST_PDO_DSN') !== false
+    && strpos($p4Runtime, '[SKIP]') !== false
+    && strpos($p4Runtime, '990000101') !== false
+    && strpos($p4Runtime, '990000110') !== false
+    && substr_count($p4Runtime, "'not_admin'") >= 3
+    && strpos($p4Runtime, "'user blocked'") !== false
+    && strpos($p4Runtime, "'Token expired'") !== false
+    && strpos($p4Runtime, "'Token invalid'") !== false
+    && strpos($p4Runtime, "'miniapp_admin'") !== false
+    && strpos($p4Runtime, "'busy'") !== false
+    && strpos($p4Runtime, "'admin_rule'") !== false
+    && strpos($p4Runtime, "'outcome'") !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
