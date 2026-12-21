@@ -17642,6 +17642,388 @@ function mini_admin_agent_detail(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_agent_detail_dto($pdo, $row)]);
 }
 
+/**
+ * Strict bounded integer request field.
+ *
+ * mini_scalar_int() alone would turn '5.5' or 'abc' into a number, so the raw
+ * value must already be an int or an all-digit string before it is cast.
+ * Returns null when the field is absent or invalid; callers check presence
+ * with array_key_exists() first.
+ */
+function mini_admin_int_field(array $data, string $key, int $min, int $max): ?int
+{
+    if (!array_key_exists($key, $data)) {
+        return null;
+    }
+    $raw = $data[$key];
+    if (!is_int($raw) && !(is_string($raw) && $raw !== '' && ctype_digit($raw))) {
+        return null;
+    }
+    $value = mini_scalar_int($data, $key, $min);
+    return ($value >= $min && $value <= $max) ? $value : null;
+}
+
+/**
+ * admin_agent_update: the §B allow-list for one representative's user row and
+ * sales-bot JSON. The target is locked and re-checked before any write; every
+ * field is validated first, then applied as prepared fixed-column updates.
+ */
+function mini_admin_agent_update(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $target = mini_scalar_int($data, 'target_user_id', 0);
+    if ($target <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $fields = ['discount', 'credit_cap', 'expire_days', 'namecustom', 'bot_pricevolume', 'bot_pricetime', 'bot_minpricevolume', 'bot_minpricetime', 'hidden_panels'];
+    $anyField = false;
+    foreach ($fields as $field) {
+        if (array_key_exists($field, $data)) {
+            $anyField = true;
+            break;
+        }
+    }
+    if (!$anyField) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $targetId = (string) $target;
+    $fail = static function (string $msg, int $code, array $obj = []) use ($pdo): void {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        http_response_code($code);
+        echo json_encode(['status' => false, 'msg' => $msg, 'obj' => $obj]);
+    };
+
+    $changed = [];
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, agent FROM user WHERE id = :target FOR UPDATE');
+        $stmt->bindValue(':target', $targetId, PDO::PARAM_STR);
+        $stmt->execute();
+        $locked = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($locked)) {
+            $fail('not_found', 404);
+            return;
+        }
+        if (!in_array((string) ($locked['agent'] ?? ''), ['n', 'n2'], true)) {
+            $fail('not_agent', 422);
+            return;
+        }
+
+        // Validate every requested field before the first write.
+        $writes = [];
+        if (array_key_exists('discount', $data)) {
+            $discount = mini_admin_int_field($data, 'discount', 0, 100);
+            if ($discount === null) {
+                $fail('invalid', 422);
+                return;
+            }
+            $writes['discount'] = $discount;
+            $changed['discount'] = true;
+        }
+        if (array_key_exists('credit_cap', $data)) {
+            $creditCap = mini_admin_int_field($data, 'credit_cap', 0, 2147483647);
+            if ($creditCap === null) {
+                $fail('invalid', 422);
+                return;
+            }
+            $writes['credit_cap'] = $creditCap;
+            $changed['credit_cap'] = true;
+        }
+        if (array_key_exists('expire_days', $data)) {
+            $expireDays = mini_admin_int_field($data, 'expire_days', 0, 36500);
+            if ($expireDays === null) {
+                $fail('invalid', 422);
+                return;
+            }
+            $writes['expire_days'] = $expireDays === 0 ? null : time() + $expireDays * 86400;
+            $changed['expire_days'] = true;
+        }
+        if (array_key_exists('namecustom', $data)) {
+            $namecustom = mini_scalar_str($data, 'namecustom');
+            if (strcasecmp($namecustom, 'none') === 0 || !mini_agent_namecustom_valid($namecustom)) {
+                $fail('invalid', 422);
+                return;
+            }
+            $writes['namecustom'] = $namecustom;
+            $changed['namecustom'] = true;
+        }
+
+        $priceUpdates = [];
+        $hidePanels = null;
+        $needsBot = array_key_exists('hidden_panels', $data);
+        foreach (mini_agent_price_keys() as $priceKey) {
+            if (array_key_exists('bot_' . $priceKey, $data)) {
+                $needsBot = true;
+            }
+        }
+        if ($needsBot) {
+            // The bot row is locked in the same transaction so the JSON read
+            // and merge cannot lose a concurrent bot write.
+            $stmt = $pdo->prepare('SELECT id, setting, hide_panel FROM botsaz WHERE id_user = :target ORDER BY id ASC LIMIT 1 FOR UPDATE');
+            $stmt->bindValue(':target', $targetId, PDO::PARAM_STR);
+            $stmt->execute();
+            $botRow = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($botRow)) {
+                $fail('bot_not_found', 404);
+                return;
+            }
+            foreach (mini_agent_price_keys() as $priceKey) {
+                $field = 'bot_' . $priceKey;
+                if (!array_key_exists($field, $data)) {
+                    continue;
+                }
+                $value = mini_admin_int_field($data, $field, 0, 2147483647);
+                if ($value === null) {
+                    $fail('invalid', 422);
+                    return;
+                }
+                $priceUpdates[$priceKey] = $value;
+                $changed[$field] = true;
+            }
+            if ($priceUpdates !== []) {
+                $setting = mini_agent_prices_merge(mini_agent_setting_decode($botRow['setting'] ?? ''), $priceUpdates);
+                if (mini_agent_price_below_min($setting)) {
+                    $fail('price_below_min', 422);
+                    return;
+                }
+            }
+            if (array_key_exists('hidden_panels', $data)) {
+                $panels = $data['hidden_panels'];
+                if (!is_array($panels) || count($panels) > 200) {
+                    $fail('invalid', 422);
+                    return;
+                }
+                $hidePanels = [];
+                foreach ($panels as $panelName) {
+                    if (!is_string($panelName) || $panelName === '' || mb_strlen($panelName) > 100) {
+                        $fail('invalid', 422);
+                        return;
+                    }
+                    if (!in_array($panelName, $hidePanels, true)) {
+                        $hidePanels[] = $panelName;
+                    }
+                }
+                if ($hidePanels !== []) {
+                    $placeholders = implode(', ', array_fill(0, count($hidePanels), '?'));
+                    // DISTINCT: name_panel is not unique, so duplicate rows must not mask a missing name.
+                    $stmt = $pdo->prepare("SELECT COUNT(DISTINCT name_panel) FROM marzban_panel WHERE name_panel IN ({$placeholders})");
+                    $stmt->execute($hidePanels);
+                    if ((int) $stmt->fetchColumn() !== count($hidePanels)) {
+                        $fail('invalid', 422);
+                        return;
+                    }
+                }
+                $changed['hidden_panels'] = true;
+            }
+        }
+
+        // Fixed-column writes only: column names come from this server-side map.
+        $userSql = [
+            'discount' => 'UPDATE user SET pricediscount = ? WHERE id = ?',
+            'credit_cap' => 'UPDATE user SET maxbuyagent = ? WHERE id = ?',
+            'expire_days' => 'UPDATE user SET expire = ? WHERE id = ?',
+            'namecustom' => 'UPDATE user SET namecustom = ? WHERE id = ?',
+        ];
+        foreach ($writes as $field => $value) {
+            $stmt = $pdo->prepare($userSql[$field]);
+            $stmt->execute([$value, $targetId]);
+        }
+        if ($priceUpdates !== []) {
+            $encoded = json_encode($setting, JSON_UNESCAPED_UNICODE);
+            if ($encoded === false) {
+                $fail('invalid', 422);
+                return;
+            }
+            $stmt = $pdo->prepare('UPDATE botsaz SET setting = ? WHERE id = ?');
+            $stmt->execute([$encoded, (int) $botRow['id']]);
+        }
+        if ($hidePanels !== null) {
+            $encoded = json_encode($hidePanels, JSON_UNESCAPED_UNICODE);
+            if ($encoded === false) {
+                $fail('invalid', 422);
+                return;
+            }
+            $stmt = $pdo->prepare('UPDATE botsaz SET hide_panel = ? WHERE id = ?');
+            $stmt->execute([$encoded, (int) $botRow['id']]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_agent_update: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('user');
+    clearSelectCache('botsaz');
+    logApiRequest($headers, ['target_user_id' => $targetId, 'fields' => array_keys($changed), 'actor_id' => $actorId], 'admin_agent_update');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['changed' => array_keys($changed)]]);
+}
+
+/**
+ * admin_agent_sale_limits_set: one representative's min/max/period/cap on the
+ * user row. Period and numbers are validated before the transaction; the row
+ * is locked, merged with the stored limits, and guarded against a cap below
+ * the turnover already made in the active period.
+ */
+function mini_admin_agent_sale_limits_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $target = mini_scalar_int($data, 'target_user_id', 0);
+    if ($target <= 0) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $provided = [];
+    foreach (['min', 'max', 'cap'] as $field) {
+        if (!array_key_exists($field, $data)) {
+            continue;
+        }
+        $value = mini_admin_int_field($data, $field, 0, 2147483647);
+        if ($value === null) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $provided[$field] = $value;
+    }
+    if (array_key_exists('period', $data)) {
+        $period = strtolower(trim(mini_scalar_str($data, 'period')));
+        if (!in_array($period, ['none', 'daily', 'monthly'], true)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $provided['period'] = $period;
+    }
+    if ($provided === []) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $targetId = (string) $target;
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, agent FROM user WHERE id = ? FOR UPDATE');
+        $stmt->execute([$targetId]);
+        $locked = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($locked)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        if (!in_array((string) ($locked['agent'] ?? ''), ['n', 'n2'], true)) {
+            $pdo->rollBack();
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'not_agent', 'obj' => []]);
+            return;
+        }
+
+        $stored = agent_sale_limits_get($targetId, $pdo);
+        $limits = [
+            'min' => (int) ($stored['min'] ?? 0),
+            'max' => (int) ($stored['max'] ?? 0),
+            'period' => (string) ($stored['period'] ?? 'none'),
+            'cap' => (int) ($stored['cap'] ?? 0),
+        ];
+        foreach ($provided as $field => $value) {
+            $limits[$field] = $value;
+        }
+
+        if ($limits['min'] > 0 && $limits['max'] > 0 && $limits['max'] < $limits['min']) {
+            $pdo->rollBack();
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'max_below_min', 'obj' => []]);
+            return;
+        }
+        if ($limits['period'] !== 'none' && $limits['cap'] > 0) {
+            $current = agent_sale_current_total($targetId, $limits['period'], $pdo);
+            if ($limits['cap'] < $current) {
+                $pdo->rollBack();
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'cap_below_current', 'obj' => ['current' => $current]]);
+                return;
+            }
+        }
+
+        $stmt = $pdo->prepare('UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ? WHERE id = ?');
+        $stmt->execute([$limits['min'], $limits['max'], $limits['period'], $limits['cap'], $targetId]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_agent_sale_limits_set: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('user');
+    $saved = agent_sale_limits_get($targetId, $pdo);
+    $response = [
+        'min' => (int) ($saved['min'] ?? 0),
+        'max' => (int) ($saved['max'] ?? 0),
+        'period' => (string) ($saved['period'] ?? 'none'),
+        'cap' => (int) ($saved['cap'] ?? 0),
+        'current' => (int) ($saved['current'] ?? 0),
+        'remaining' => ($saved['remaining'] ?? null) === null ? null : (int) $saved['remaining'],
+    ];
+    logApiRequest($headers, ['target_user_id' => $targetId, 'min' => $response['min'], 'max' => $response['max'], 'period' => $response['period'], 'cap' => $response['cap'], 'actor_id' => $actorId], 'admin_agent_sale_limits_set');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $response]);
+}
+
 /** Kinds accepted by admin_export_create (panel/export.php datasets + summary). */
 function mini_admin_export_kinds(): array
 {
@@ -20280,6 +20662,8 @@ match ($action) {
     'admin_agent_credentials_set' => mini_admin_agent_credentials_set($data, $method),
     'admin_agents_list' => mini_admin_agents_list($data, $method),
     'admin_agent_detail' => mini_admin_agent_detail($data, $method),
+    'admin_agent_update' => mini_admin_agent_update($data, $method),
+    'admin_agent_sale_limits_set' => mini_admin_agent_sale_limits_set($data, $method),
     'admin_keyboard_get' => admin_keyboard_get($data, $method),
     'admin_keyboard_set' => admin_keyboard_set($data, $method),
     'admin_panel_migrate_status' => admin_panel_migrate_status($data, $method),
