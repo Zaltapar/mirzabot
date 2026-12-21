@@ -474,6 +474,7 @@ foreach ($vpnIndexPaths7 as $labelW => $pathW) {
 }
 
 check('text receipts keep OCR fields null', receipt_build_fingerprint(['type' => 'text', 'raw_text' => 'کد 123'])['receipt_ocr_hash'] === null);
+check('warning shows OCR fuzzy distance', strpos(receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'waiting','match_type'=>'ocr_fuzzy','distance'=>12,'detected_at'=>'T9'], 'A:%s|B:%s|C:%s|D:%s|E:%s|F:%s'), '|E:12|') !== false);
 
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);

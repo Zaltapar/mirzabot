@@ -793,6 +793,121 @@ function receipt_ocr_preview(string $text): string
     return mb_substr(receipt_mask_card_numbers($normalized), 0, 500, 'UTF-8');
 }
 
+/**
+ * Canonical OCR meta tokens (F4): amount, card, reference and date.
+ *
+ * @return array<int,string>
+ */
+function receipt_ocr_meta_tokens(array $meta): array
+{
+    $tokens = [];
+    foreach (['amount' => 'amount', 'card_last4' => 'card', 'ref' => 'ref', 'date' => 'date'] as $key => $prefix) {
+        $value = $meta[$key] ?? null;
+        if (!is_scalar($value)) {
+            continue;
+        }
+        $text = trim((string) $value);
+        if ($text === '') {
+            continue;
+        }
+        $tokens[] = $prefix . ':' . $text;
+    }
+    return $tokens;
+}
+
+/**
+ * Decode persisted OCR meta JSON (F4): a validated array, else [].
+ *
+ * @return array
+ */
+function receipt_ocr_meta_decode($raw): array
+{
+    if (is_array($raw)) {
+        return $raw;
+    }
+    if (!is_string($raw) || trim($raw) === '') {
+        return [];
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+/**
+ * OCR text similarity (F4): 0..100 UTF-8 trigram Jaccard on normalized text.
+ */
+function receipt_ocr_similarity(string $a, string $b): int
+{
+    $normalizedA = receipt_normalize_text($a);
+    $normalizedB = receipt_normalize_text($b);
+    if ($normalizedA === null || $normalizedB === null) {
+        return 0;
+    }
+    if ($normalizedA === $normalizedB) {
+        return 100;
+    }
+
+    $normalizedA = mb_substr($normalizedA, 0, 4000, 'UTF-8');
+    $normalizedB = mb_substr($normalizedB, 0, 4000, 'UTF-8');
+
+    $trigrams = static function (string $text): array {
+        $length = mb_strlen($text, 'UTF-8');
+        if ($length < 3) {
+            return [$text => true];
+        }
+        $set = [];
+        for ($i = 0; $i <= $length - 3; $i++) {
+            $set[mb_substr($text, $i, 3, 'UTF-8')] = true;
+        }
+        return $set;
+    };
+
+    $setA = $trigrams($normalizedA);
+    $setB = $trigrams($normalizedB);
+    $union = count($setA + $setB);
+    if ($union === 0) {
+        return 0;
+    }
+    $intersection = count(array_intersect_key($setA, $setB));
+    return (int) round(100 * $intersection / $union);
+}
+
+/**
+ * Required similarity for a fuzzy OCR pair (F4): the base threshold, except
+ * card-only and token-less pairs need at least 90 (one card can pay
+ * unrelated orders).
+ *
+ * @param array<int,string> $sharedTokens
+ */
+function receipt_ocr_match_required_similarity(array $sharedTokens, int $minSimilarity): int
+{
+    $minSimilarity = max(0, min(100, $minSimilarity));
+    if ($sharedTokens === []) {
+        return max($minSimilarity, 90);
+    }
+    foreach ($sharedTokens as $token) {
+        if (strpos((string) $token, 'card:') !== 0) {
+            return $minSimilarity;
+        }
+    }
+    return max($minSimilarity, 90);
+}
+
+/**
+ * Fuzzy OCR candidate gate (F4): no shared token between two tokened sides
+ * rejects; otherwise the pair must clear the required similarity.
+ */
+function receipt_ocr_match_candidate(string $incomingText, array $incomingMeta, string $candidateText, array $candidateMeta, int $minSimilarity): bool
+{
+    $incomingTokens = receipt_ocr_meta_tokens($incomingMeta);
+    $candidateTokens = receipt_ocr_meta_tokens($candidateMeta);
+    $shared = array_values(array_intersect($incomingTokens, $candidateTokens));
+    if ($incomingTokens !== [] && $candidateTokens !== [] && $shared === []) {
+        return false;
+    }
+    $required = receipt_ocr_match_required_similarity($shared, $minSimilarity);
+    return receipt_ocr_similarity($incomingText, $candidateText) >= $required;
+}
+
 function receipt_row_has_fingerprint(array $row): bool
 {
     foreach (['receipt_file_unique_id', 'receipt_file_id', 'receipt_sha256', 'receipt_phash', 'receipt_text_hash', 'receipt_ocr_hash'] as $key) {
@@ -1197,53 +1312,93 @@ function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, stri
 
         $incomingPhash = isset($fingerprint['receipt_phash']) && is_string($fingerprint['receipt_phash'])
             ? $fingerprint['receipt_phash'] : null;
-        if ($incomingPhash === null || !receipt_phash_is_valid($incomingPhash)) {
-            return null;
-        }
-        $incomingAlgo = $nonEmpty($fingerprint, 'receipt_phash_algo');
-        $incomingVersion = $nonEmpty($fingerprint, 'receipt_phash_version');
-        if (($incomingAlgo !== null && $incomingAlgo !== $config['phash_algo'])
-            || ($incomingVersion !== null && $incomingVersion !== $config['phash_version'])) {
-            return null;
-        }
+        if ($incomingPhash !== null && receipt_phash_is_valid($incomingPhash)) {
+            $incomingAlgo = $nonEmpty($fingerprint, 'receipt_phash_algo');
+            $incomingVersion = $nonEmpty($fingerprint, 'receipt_phash_version');
+            if (($incomingAlgo === null || $incomingAlgo === $config['phash_algo'])
+                && ($incomingVersion === null || $incomingVersion === $config['phash_version'])) {
+                $candidateSelectSql = "SELECT id_order,id_user,payment_Status,receipt_type,receipt_phash,receipt_phash_algo,receipt_phash_version,bottype FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_phash IS NOT NULL AND receipt_phash_algo=? AND receipt_phash_version=?";
+                $stmt = $pdo->prepare($candidateSelectSql);
+                $stmt->execute([$excludeOrderId, $config['phash_algo'], $config['phash_version']]);
 
-        $candidateSelectSql = "SELECT id_order,id_user,payment_Status,receipt_type,receipt_phash,receipt_phash_algo,receipt_phash_version,bottype FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_phash IS NOT NULL AND receipt_phash_algo=? AND receipt_phash_version=?";
-        $stmt = $pdo->prepare($candidateSelectSql);
-        $stmt->execute([$excludeOrderId, $config['phash_algo'], $config['phash_version']]);
+                $bestRow = null;
+                $bestDistance = null;
+                while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
+                    $candidatePhash = isset($row['receipt_phash']) && is_string($row['receipt_phash']) ? $row['receipt_phash'] : null;
+                    if ($candidatePhash === null || !receipt_phash_is_valid($candidatePhash)) {
+                        continue;
+                    }
+                    $distance = receipt_phash_hamming($incomingPhash, $candidatePhash);
+                    if ($distance === null || $distance > (int) $config['phash_max_distance']) {
+                        continue;
+                    }
+                    if ($bestDistance === null || $distance < $bestDistance) {
+                        $bestDistance = $distance;
+                        $bestRow = $row;
+                    }
+                }
 
-        $bestRow = null;
-        $bestDistance = null;
-        while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
-            $candidatePhash = isset($row['receipt_phash']) && is_string($row['receipt_phash']) ? $row['receipt_phash'] : null;
-            if ($candidatePhash === null || !receipt_phash_is_valid($candidatePhash)) {
-                continue;
+                if (is_array($bestRow) && $bestDistance !== null) {
+                    $followStmt = $pdo->prepare('SELECT receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order=? LIMIT 1');
+                    $followStmt->execute([(string) $bestRow['id_order']]);
+                    $followRow = $followStmt->fetch(\PDO::FETCH_ASSOC);
+                    $followRow = is_array($followRow) ? $followRow : [];
+
+                    return $matchFromRow(
+                        $bestRow,
+                        'phash',
+                        (int) $bestDistance,
+                        $followRow['receipt_file_id'] ?? null,
+                        $followRow['receipt_text_preview'] ?? null
+                    );
+                }
             }
-            $distance = receipt_phash_hamming($incomingPhash, $candidatePhash);
-            if ($distance === null || $distance > (int) $config['phash_max_distance']) {
-                continue;
-            }
-            if ($bestDistance === null || $distance < $bestDistance) {
-                $bestDistance = $distance;
-                $bestRow = $row;
+        }
+
+        // OCR exact: the same normalized text read from a different image.
+        $ocrHash = $nonEmpty($fingerprint, 'receipt_ocr_hash');
+        if ($ocrHash !== null) {
+            $stmt = $pdo->prepare("SELECT id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview,receipt_ocr_preview FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_ocr_hash IS NOT NULL AND receipt_ocr_hash=? ORDER BY id ASC LIMIT 1");
+            $stmt->execute([$excludeOrderId, $ocrHash]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (is_array($row)) {
+                return $matchFromRow($row, 'ocr_exact', 0, $row['receipt_file_id'] ?? null, $row['receipt_ocr_preview'] ?? ($row['receipt_text_preview'] ?? null));
             }
         }
 
-        if (!is_array($bestRow) || $bestDistance === null) {
-            return null;
+        // OCR fuzzy: bounded to recent rows; token agreement keeps unrelated
+        // receipts with similar boilerplate apart.
+        $incomingText = $nonEmpty($fingerprint, 'receipt_ocr_text');
+        if ($incomingText !== null && mb_strlen($incomingText, 'UTF-8') >= $config['ocr_min_text_len']) {
+            $incomingMeta = receipt_ocr_meta_decode($fingerprint['receipt_ocr_meta'] ?? null);
+            $stmt = $pdo->prepare("SELECT id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview,receipt_ocr_preview,receipt_ocr_text,receipt_ocr_meta FROM Payment_report WHERE id_order<>:exclude_order AND payment_Status IN ('paid','waiting') AND receipt_ocr_text IS NOT NULL ORDER BY id DESC LIMIT :ocr_limit");
+            $stmt->bindValue(':exclude_order', $excludeOrderId, \PDO::PARAM_STR);
+            $stmt->bindValue(':ocr_limit', (int) $config['ocr_candidate_limit'], \PDO::PARAM_INT);
+            $stmt->execute();
+            $best = null;
+            $bestSimilarity = -1;
+            while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
+                $candidateText = isset($row['receipt_ocr_text']) && is_string($row['receipt_ocr_text']) ? $row['receipt_ocr_text'] : '';
+                if (mb_strlen($candidateText, 'UTF-8') < $config['ocr_min_text_len']) {
+                    continue;
+                }
+                $candidateMeta = receipt_ocr_meta_decode($row['receipt_ocr_meta'] ?? null);
+                if (!receipt_ocr_match_candidate($incomingText, $incomingMeta, $candidateText, $candidateMeta, (int) $config['ocr_min_similarity'])) {
+                    continue;
+                }
+                $similarity = receipt_ocr_similarity($incomingText, $candidateText);
+                // Ties keep the older row: the scan is newest-first and `>=` replaces.
+                if ($similarity >= $bestSimilarity) {
+                    $bestSimilarity = $similarity;
+                    $best = $row;
+                }
+            }
+            if (is_array($best)) {
+                return $matchFromRow($best, 'ocr_fuzzy', 100 - $bestSimilarity, $best['receipt_file_id'] ?? null, $best['receipt_ocr_preview'] ?? ($best['receipt_text_preview'] ?? null));
+            }
         }
 
-        $followStmt = $pdo->prepare('SELECT receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order=? LIMIT 1');
-        $followStmt->execute([(string) $bestRow['id_order']]);
-        $followRow = $followStmt->fetch(\PDO::FETCH_ASSOC);
-        $followRow = is_array($followRow) ? $followRow : [];
-
-        return $matchFromRow(
-            $bestRow,
-            'phash',
-            (int) $bestDistance,
-            $followRow['receipt_file_id'] ?? null,
-            $followRow['receipt_text_preview'] ?? null
-        );
+        return null;
     } catch (\Throwable $e) {
         error_log('[receipt_dedupe] find stage=find order_id=' . $excludeOrderId . ' failed: ' . get_class($e));
         return null;
@@ -1642,7 +1797,7 @@ function receipt_render_duplicate_warning(array $match, ?string $template = null
         return htmlspecialchars(is_scalar($value) ? (string) $value : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     };
     $matchType = isset($match['match_type']) && is_scalar($match['match_type']) ? trim((string) $match['match_type']) : '';
-    $distance = $matchType === 'phash' && isset($match['distance']) && is_numeric($match['distance'])
+    $distance = in_array($matchType, ['phash', 'ocr_fuzzy'], true) && isset($match['distance']) && is_numeric($match['distance'])
         ? (string) (int) $match['distance']
         : '-';
 

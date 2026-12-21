@@ -133,5 +133,36 @@ foreach ($p5OcrResets as $p5OcrKey) {
 check('capture resets every OCR field on the exception path', $captureCatch !== '' && $p5MissingResets === []);
 check('no OCR text is logged anywhere', preg_match('/error_log\([^;]*receipt_ocr_text[^;]*\);/', $libSrc) !== 1);
 
+// --- OCR cross-compare (pure) ---
+$textA = 'بانک ملی واریز 250000 تومان کارت 4455 پیگیری 998877 تاریخ 1404/09/30';
+$textB = 'بانک ملی واریز 250000 تومان کارت 6037 9911 2233 4455 پیگیری 998877 تاریخ 1404/09/30';
+$textC = 'بانک صادرات واریز 900000 تومان کارت 1111 پیگیری 123456 تاریخ 1403/01/02';
+$metaA = receipt_ocr_canonicalize($textA);
+$metaC = receipt_ocr_canonicalize($textC);
+check('similar receipt text scores high', receipt_ocr_similarity($textA, $textB) >= 75);
+check('similar text beats unrelated text', receipt_ocr_similarity($textA, $textB) > receipt_ocr_similarity($textA, $textC));
+check('same text is 100', receipt_ocr_similarity($textA, $textA) === 100);
+check('invalid utf8 is 0', receipt_ocr_similarity("\xFF\xFE", $textA) === 0);
+check('meta tokens are stable', receipt_ocr_meta_tokens(['amount' => 250000, 'card_last4' => '4455', 'ref' => null, 'date' => '1404/09/30']) === ['amount:250000', 'card:4455', 'date:1404/09/30']);
+check('candidate needs a shared token', receipt_ocr_match_candidate($textA, $metaA, $textC, $metaC, 75) === false);
+check('candidate accepts the near-duplicate', receipt_ocr_match_candidate($textA, $metaA, $textB, receipt_ocr_canonicalize($textB), 75) === true);
+check('token-less identical pair still matches', receipt_ocr_match_candidate('واریز 111111', [], 'واریز 111111', [], 75) === true);
+check('token-less unrelated pair is rejected', receipt_ocr_match_candidate('واریز 111111', [], 'خرید سرویس اینترنت', [], 75) === false);
+check('token-less pairs use the stricter 90 threshold', strpos($libSrc, 'max($minSimilarity, 90)') !== false);
+check('required similarity: shared amount uses the base threshold', receipt_ocr_match_required_similarity(['amount:250000'], 75) === 75);
+check('required similarity: card-only uses 90', receipt_ocr_match_required_similarity(['card:4455'], 75) === 90);
+check('required similarity: no token uses 90', receipt_ocr_match_required_similarity([], 75) === 90);
+check('malformed JSON meta decodes to an empty array', receipt_ocr_meta_decode('{not json') === [] && receipt_ocr_meta_decode(null) === []);
+
+// --- source pins: bounded query, exact tier, persisted flag only ---
+$findSrc = between($libSrc, 'function receipt_find_duplicate', 'function receipt_flag_duplicate');
+check('OCR exact tier uses the hash', strpos($findSrc, 'ocr_exact') !== false && strpos($findSrc, 'receipt_ocr_hash=?') !== false);
+check('OCR fuzzy query is bounded and excludes self', strpos($findSrc, 'LIMIT :ocr_limit') !== false && strpos($findSrc, 'id_order<>:exclude_order') !== false && strpos($findSrc, 'ORDER BY id DESC') !== false && strpos($findSrc, "payment_Status IN ('paid','waiting')") !== false && strpos($findSrc, ':exclude_order') !== false);
+check('OCR tier runs after phash', strpos($findSrc, 'ocr_exact') > strpos($findSrc, 'phash'));
+check('OCR match_type values fit the column', strlen('ocr_fuzzy') <= 20 && strlen('ocr_exact') <= 20);
+$warnSrc = between($libSrc, 'function receipt_render_duplicate_warning', 'function receipt_send_prior_preview');
+check('warning shows OCR distance', strpos($warnSrc, "'ocr_fuzzy'") !== false);
+check('OCR never writes duplicate metadata directly', strpos($findSrc, 'UPDATE Payment_report SET receipt_duplicate') === false && strpos($findSrc, 'receipt_duplicate_override') === false);
+
 echo $failures === 0 ? "PASS\n" : "$failures FAILED\n";
 exit($failures === 0 ? 0 : 1);
