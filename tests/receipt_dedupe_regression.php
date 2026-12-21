@@ -476,5 +476,26 @@ foreach ($vpnIndexPaths7 as $labelW => $pathW) {
 check('text receipts keep OCR fields null', receipt_build_fingerprint(['type' => 'text', 'raw_text' => 'کد 123'])['receipt_ocr_hash'] === null);
 check('warning shows OCR fuzzy distance', strpos(receipt_render_duplicate_warning(['order_id'=>'P1','id_user'=>'U2','status'=>'waiting','match_type'=>'ocr_fuzzy','distance'=>12,'detected_at'=>'T9'], 'A:%s|B:%s|C:%s|D:%s|E:%s|F:%s'), '|E:12|') !== false);
 
+// --- P5: text receipts are presented as an image ---
+$p5IndexSrc = file_get_contents(__DIR__ . '/../index.php');
+$p5IndexSrc = is_string($p5IndexSrc) ? $p5IndexSrc : '';
+$p5CryptoStart = strpos($p5IndexSrc, '} elseif ($user[\'step\'] == "getresidcurrency") {');
+$p5CardStart = strpos($p5IndexSrc, '} elseif ($user[\'step\'] == "cart_to_cart_user") {');
+$p5NextStart = strpos($p5IndexSrc, '} elseif ($datain == "Discount") {');
+$p5Crypto = ($p5CryptoStart !== false && $p5CardStart !== false) ? substr($p5IndexSrc, $p5CryptoStart, $p5CardStart - $p5CryptoStart) : '';
+$p5Card = ($p5CardStart !== false && $p5NextStart !== false) ? substr($p5IndexSrc, $p5CardStart, $p5NextStart - $p5CardStart) : '';
+foreach (['crypto' => $p5Crypto, 'card' => $p5Card] as $p5Label => $p5Branch) {
+    $p5PhotoPos = strpos($p5Branch, 'if ($photo)');
+    $p5ImagePos = strpos($p5Branch, 'receipt_send_text_receipt_image(');
+    check("P5 {$p5Label}: text image sent after the photo block", $p5Branch !== '' && $p5PhotoPos !== false && $p5ImagePos !== false && $p5PhotoPos < $p5ImagePos);
+    check("P5 {$p5Label}: exactly one approval keyboard per admin", substr_count($p5Branch, '$Confirm_pay') >= 2 && strpos($p5Branch, "(\$photo || \$receiptImageSent) ? null : \$Confirm_pay") !== false);
+}
+foreach (['vpnbot/Default/index.php', 'vpnbot/update/index.php'] as $p5VpnPath) {
+    $p5Vpn = file_get_contents(__DIR__ . '/../' . $p5VpnPath);
+    check("P5 {$p5VpnPath}: text image send present", is_string($p5Vpn) && strpos($p5Vpn, 'receipt_send_text_receipt_image(') !== false);
+}
+$p5AdminSrc = file_get_contents(__DIR__ . '/../admin.php');
+check('P5 bot info shows the masked OCR preview', is_string($p5AdminSrc) && strpos($p5AdminSrc, 'receipt_ocr_preview') !== false && strpos($p5AdminSrc, 'receipt_ocr_status') !== false);
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);
