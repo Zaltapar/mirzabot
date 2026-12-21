@@ -19621,6 +19621,283 @@ function mini_admin_panel_update(array $data, string $method): void
 }
 
 /**
+ * admin_panel_delete: hard-delete one panel after a typed name confirmation.
+ * Invoices keep the panel name as billing history, so a referenced panel is
+ * refused with 409 and nothing changes; products are disabled, never deleted;
+ * the last active panel is protected. Mirrors admin.php:3514-3560.
+ */
+function mini_admin_panel_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $panelId = mini_admin_int_field($data, 'panel_id', 1, 2147483647);
+    $confirmName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'confirm_name'), ENT_QUOTES));
+    if ($panelId === null || $confirmName === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $panelName = '';
+    $productsDisabled = 0;
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, name_panel, status FROM marzban_panel WHERE id = :panel_id FOR UPDATE');
+        $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+        $stmt->execute();
+        $locked = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($locked)) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+            return;
+        }
+        $panelName = (string) ($locked['name_panel'] ?? '');
+        if ($confirmName !== $panelName) {
+            $pdo->rollBack();
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'confirm_mismatch', 'obj' => []]);
+            return;
+        }
+
+        // Billing history wins: an invoice reference blocks the delete inside
+        // the transaction so a concurrent insert cannot slip in.
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM invoice WHERE Service_location = :panel_name');
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        $invoiceRefs = (int) $stmt->fetchColumn();
+        if ($invoiceRefs > 0) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'panel_in_use', 'obj' => ['invoices' => $invoiceRefs]]);
+            return;
+        }
+
+        if ((string) ($locked['status'] ?? '') === 'active') {
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM marzban_panel WHERE status = 'active'");
+            $stmt->execute();
+            if ((int) $stmt->fetchColumn() === 1) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(['status' => false, 'msg' => 'last_active_panel', 'obj' => []]);
+                return;
+            }
+        }
+
+        $stmt = $pdo->prepare("UPDATE product SET status_product = 'disable' WHERE Location = :panel_name");
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        $stmt->execute();
+        $productsDisabled = $stmt->rowCount();
+
+        $stmt = $pdo->prepare('DELETE FROM marzban_panel WHERE id = :panel_id');
+        $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+        $stmt->execute();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_panel_delete: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('marzban_panel');
+    clearSelectCache('product');
+    logApiRequest($headers, ['panel_id' => $panelId, 'panel_name' => $panelName, 'products_disabled' => $productsDisabled, 'actor_id' => $actorId], 'admin_panel_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['deleted' => true, 'products_disabled' => $productsDisabled]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_panel_inbounds_get: the stored inbound selection plus the live Marzban
+ * catalogue. Only protocol/tag pairs are exposed; proxies contents (which can
+ * hold protocol secrets) never leave the driver, and a failed live call
+ * degrades to the stored data instead of failing the request.
+ */
+function mini_admin_panel_inbounds_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel, type, inbounds FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $storedInbounds = json_decode((string) ($row['inbounds'] ?? ''), true);
+    $type = (string) ($row['type'] ?? '');
+    $liveSupported = $type === 'marzban';
+    $available = null;
+    if ($liveSupported) {
+        try {
+            $live = getinbounds((string) $row['name_panel']);
+        } catch (Throwable $e) {
+            // The stored selection is still useful: a failed live call must not
+            // turn the read into a 502.
+            error_log('admin_panel_inbounds_get: ' . $e->getMessage());
+            $live = null;
+        }
+        if (is_array($live)) {
+            $available = [];
+            foreach (['vless', 'vmess', 'trojan', 'shadowsocks'] as $protocol) {
+                $entries = $live[$protocol] ?? null;
+                if (!is_array($entries)) {
+                    continue;
+                }
+                $kept = 0;
+                foreach ($entries as $entry) {
+                    if (!is_array($entry) || !isset($entry['tag']) || !is_scalar($entry['tag'])) {
+                        continue;
+                    }
+                    $available[] = ['protocol' => $protocol, 'tag' => (string) $entry['tag']];
+                    if (++$kept >= 200) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'panel_name' => (string) $row['name_panel'],
+            'type' => $type,
+            'inbounds' => is_array($storedInbounds) ? $storedInbounds : null,
+            'live_supported' => $liveSupported,
+            'available' => $available,
+        ],
+    ]);
+}
+
+/**
+ * admin_panel_inbounds_clear: drop the stored inbound selection so the panel
+ * falls back to its own defaults. Proxies (protocol credentials) stay: unlike
+ * the token API, "clear inbound selection" is not "clear every credential".
+ */
+function mini_admin_panel_inbounds_clear(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $panelName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'panel_name'), ENT_QUOTES));
+    if ($panelName === '' || strlen($panelName) > 200) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_inbounds_clear', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    if ($stmt->fetchColumn() === false) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('UPDATE marzban_panel SET inbounds = NULL WHERE name_panel = :panel_name');
+    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    $stmt->execute();
+    clearSelectCache('marzban_panel');
+
+    logApiRequest($headers, ['panel_name' => $panelName, 'actor_id' => $actorId], 'admin_panel_inbounds_clear');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['cleared' => true]]);
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_inbounds_clear', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
  * Write-only gateway credential fields (spec §B.3; inventory §I.17). The
  * outer key is the gateway id accepted by the actions; the inner key and the
  * stored NamePay are identical by design, so this map is the only source
@@ -21543,6 +21820,9 @@ match ($action) {
     'admin_panel_credentials_set' => mini_admin_panel_credentials_set($data, $method),
     'admin_panel_create' => mini_admin_panel_create($data, $method),
     'admin_panel_update' => mini_admin_panel_update($data, $method),
+    'admin_panel_delete' => mini_admin_panel_delete($data, $method),
+    'admin_panel_inbounds_get' => mini_admin_panel_inbounds_get($data, $method),
+    'admin_panel_inbounds_clear' => mini_admin_panel_inbounds_clear($data, $method),
     'admin_gateway_credentials_get' => mini_admin_gateway_credentials_get($data, $method),
     'admin_gateway_credentials_set' => mini_admin_gateway_credentials_set($data, $method),
     'admin_agent_credentials_get' => mini_admin_agent_credentials_get($data, $method),
