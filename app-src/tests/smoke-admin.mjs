@@ -65,7 +65,7 @@ const ADMIN_SERVICES = [
 ]
 
 const RECEIPTS = [
-  { id_order: 'bbbb2222bbbb2222bbbb2222bbbb2222', id_user: '7001', price: 60000, status: 'waiting', method: 'variza', time: '2026/12/02 11:00:00', id_invoice: ADMIN_SERVICES[0].id_invoice },
+  { id_order: 'bbbb2222bbbb2222bbbb2222bbbb2222', id_user: '7001', price: 60000, status: 'waiting', method: 'variza', time: '2026/12/02 11:00:00', id_invoice: ADMIN_SERVICES[0].id_invoice, has_media: true },
   { id_order: 'cccc3333cccc3333cccc3333cccc3333', id_user: '7002', price: 70000, status: 'waiting', method: 'variza', time: '2026/12/03 11:00:00', id_invoice: ADMIN_SERVICES[2].id_invoice },
   { id_order: 'dddd4444dddd4444dddd4444dddd4444', id_user: '7001', price: 45000, status: 'waiting', method: 'variza', time: '2026/12/04 11:00:00', id_invoice: ADMIN_SERVICES[1].id_invoice },
   { id_order: 'aaaa1111aaaa1111aaaa1111aaaa1111', id_user: '7002', price: 50000, status: 'waiting', method: 'variza', time: '2026/12/05 11:00:00', id_invoice: ADMIN_SERVICES[3].id_invoice },
@@ -201,6 +201,7 @@ const ADMIN_SETTINGS = {
     uptime_panel: false,
   },
 }
+const ADMIN_ADVANCED_SETTINGS = {browser:{enabled:false,bot_username:'',oidc_client_id:'123456',oidc_client_secret:{configured:true,hint:'••••cdef'}},runtime:{payg_enabled:false,cleanup_enabled:false,cleanup_days:30,cleanup_notify:true,owner_inactive_days:0,card_protect_content:true},security:{allowed_ips:''},gateways:[{gateway:'cart_to_offline',label:'Card to card',enabled:true,min:1000,max:500000,cashback:0}]}
 // Phase 3B System tab cron fixture (mirrors admin_cron_status_dto).
 const ADMIN_CRON_STATUS = {
   dispatcher: { last_run: 1765000000, running: true, ago_seconds: 30 },
@@ -416,6 +417,7 @@ const state = {
   importRequests: IMPORT_REQUESTS.map((row) => ({ ...row })),
   importDecisions: [],
   importFailOnce: true,
+  importSubmits: [],
   manualConfigs: MANUAL_CONFIGS.map((row) => ({ ...row })),
   manualConfigAdds: [],
   manualConfigUpdates: [],
@@ -457,6 +459,8 @@ const state = {
     feature_switches: { ...ADMIN_SETTINGS.feature_switches },
     cron_features: { ...ADMIN_SETTINGS.cron_features },
   },
+  advancedSettings: structuredClone(ADMIN_ADVANCED_SETTINGS),
+  advancedSettingsSetCalls: [],
   botTextOverrides: {},
   keyboard: structuredClone(ADMIN_KEYBOARD),
   keyboardFailOnce: true,
@@ -701,6 +705,12 @@ function handleAction(action, params) {
       })
     case 'terms':
       return ok({ required: false, accepted: true, text: 'Sample terms.' })
+    case 'import_options':
+      return ok({ enabled: true, panels: ['panel-1'] })
+    case 'import_submit': {
+      state.importSubmits.push({ ...params })
+      return ok({ state: 'pending' })
+    }
     case 'invoices': {
       const page = Math.max(1, Number(params.page) || 1)
       const limit = 10
@@ -799,6 +809,8 @@ function handleAction(action, params) {
     case 'admin_receipts_list':
       if (String(params.status ?? '') === 'held') return pageOf(state.heldReceipts, params)
       return pageOf(state.receipts, params)
+    case 'admin_receipt_media':
+      return { __binary: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }
     case 'admin_remove_requests':
       return pageOf(state.removeRequests, params)
     case 'admin_users_mass_balance_meta':
@@ -1739,6 +1751,53 @@ function handleAction(action, params) {
       }
       state.settings[field][key] = params.enabled
       return ok({ group, key, enabled: params.enabled })
+    }
+    case 'admin_advanced_settings_get':
+      return ok(structuredClone(state.advancedSettings))
+    case 'admin_advanced_settings_set': {
+      const group = String(params.group)
+      state.advancedSettingsSetCalls.push({ ...params })
+      if (group === 'browser') {
+        if (typeof params.enabled === 'boolean') state.advancedSettings.browser.enabled = params.enabled
+        if (typeof params.bot_username === 'string') state.advancedSettings.browser.bot_username = params.bot_username
+        if (params.clear_oidc_client_secret === true) {
+          state.advancedSettings.browser.oidc_client_secret = { configured: false, hint: '' }
+        }
+      } else if (group === 'runtime') {
+        for (const key of ['payg_enabled', 'cleanup_enabled', 'cleanup_notify', 'card_protect_content']) {
+          if (typeof params[key] === 'boolean') state.advancedSettings.runtime[key] = params[key]
+        }
+        for (const key of ['cleanup_days', 'owner_inactive_days']) {
+          if (typeof params[key] === 'number') state.advancedSettings.runtime[key] = params[key]
+        }
+      } else if (group === 'security_password') {
+        // Recorded above; the password itself is never stored or echoed.
+        return ok({ group, changed: ['new_password'] })
+      } else if (group === 'security_ips') {
+        const allowedIps = String(params.allowed_ips ?? '')
+        if (allowedIps === '203.0.113.9') {
+          return {
+            __httpStatus: 422,
+            body: {
+              status: false,
+              msg: 'would_lock_out',
+              obj: { current_ip: '198.51.100.7' },
+            },
+          }
+        }
+        state.advancedSettings.security.allowed_ips = allowedIps
+      } else if (group === 'gateway') {
+        const gateway = state.advancedSettings.gateways.find(
+          (entry) => entry.gateway === params.gateway,
+        )
+        if (gateway) {
+          if (typeof params.enabled === 'boolean') gateway.enabled = params.enabled
+          for (const key of ['min', 'max', 'cashback']) {
+            if (typeof params[key] === 'number') gateway[key] = params[key]
+          }
+        }
+      }
+      return ok({ group, changed: Object.keys(params).filter((key) => key !== 'group') })
     }
     case 'admin_bot_texts_get': {
       const lang = String(params.lang ?? '').trim() || 'fa'
@@ -3171,6 +3230,13 @@ async function run() {
         if (result && typeof result === 'object' && '__httpStatus' in result) {
           return route.fulfill({ status: result.__httpStatus, json: result.body })
         }
+        if (result && typeof result === 'object' && '__binary' in result) {
+          return route.fulfill({
+            status: 200,
+            contentType: result.__binary,
+            body: Buffer.from(result.base64, 'base64'),
+          })
+        }
         return route.fulfill({ json: result })
       })
       const page = await context.newPage()
@@ -3264,6 +3330,20 @@ async function run() {
       await guest.goto(`${BASE_URL}/account`)
       assert.equal(await guest.locator('[data-testid="account-section-admin"]').count(), 0, 'admin section on account')
       assert.equal(await guest.locator('[data-testid="admin-entry"]').count(), 0, 'admin entry on account')
+    })
+
+    await step('account import card submits a username import for approval', async () => {
+      const importCard = guest.locator('[data-testid="import-sub"]')
+      await importCard.waitFor()
+      await importCard.locator('#import-panel').selectOption('panel-1')
+      await importCard.locator('[data-testid="import-mode-username"]').click()
+      await importCard.locator('#import-username').fill('sub_alpha')
+      await importCard.locator('[data-testid="import-submit"]').click()
+      await guest.getByText('Submitted for approval.').waitFor()
+      const lastImport = state.importSubmits.at(-1)
+      assert.equal(lastImport.mode, 'username')
+      assert.equal(lastImport.panel_name, 'panel-1')
+      assert.equal(lastImport.username, 'sub_alpha')
     })
 
     await step('non-admin direct /admin shows not-admin state with zero admin_* calls', async () => {
@@ -3583,6 +3663,14 @@ async function run() {
       await receipts.waitFor()
       await receipts.locator('li', { hasText: HELD_RECEIPT_ID }).waitFor()
       await snap(en, 'task-21-admin-payments')
+
+      await en.locator('[data-testid^="receipt-media-open-"]').first().click()
+      await en.locator('[data-testid="receipt-media-image"]').waitFor()
+      assert.ok(state.requests.some((request) => request.action === 'admin_receipt_media' && request.method === 'GET'))
+      const noMediaRow = en.locator('[data-testid="admin-receipts"] li', { hasText: RECEIPTS[1].id_order })
+      assert.equal(await noMediaRow.locator('[data-testid^="receipt-media-open-"]').count(), 0)
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
 
       await receipts.locator('li', { hasText: HELD_RECEIPT_ID }).getByRole('button', { name: 'Confirm receipt' }).click()
       await confirmTop(en)
@@ -4825,6 +4913,55 @@ async function run() {
       assert.deepEqual(payloadOf(depositSet), { key: 'exclusion_remove', value: '7002' })
       await exclusionRow.waitFor({ state: 'detached' })
       assert.deepEqual(state.depositSettings.excluded_user_ids, [])
+
+      const browserCard = en.locator('[data-testid="admin-browser-login-settings"]')
+      await browserCard.waitFor()
+      await browserCard.getByRole('switch').first().click()
+      await browserCard.getByLabel('Widget bot username').fill('@mirza_bot')
+      await browserCard.locator('[data-testid="admin-browser-login-save"]').click()
+      const browserSave = await waitForPost('admin_advanced_settings_set', { group: 'browser', bot_username: 'mirza_bot' })
+      assert.equal(browserSave.params.enabled, true)
+      // Clearing the stored OIDC secret sends the clear flag, never an empty value.
+      await browserCard.locator('#admin-browser-oidc-secret-clear').check()
+      await browserCard.locator('[data-testid="admin-browser-login-save"]').click()
+      const browserClear = await waitForPost('admin_advanced_settings_set', {
+        group: 'browser',
+        clear_oidc_client_secret: true,
+      })
+      assert.ok(!('oidc_client_secret' in browserClear.params))
+      const runtimeCard = en.locator('[data-testid="admin-runtime-settings"]')
+      await runtimeCard.getByLabel('Inactivity days before removal').fill('45')
+      await runtimeCard.locator('[data-testid="admin-runtime-save"]').click()
+      const runtimeSave = await waitForPost('admin_advanced_settings_set', { group: 'runtime', cleanup_days: 45 })
+      assert.equal(typeof runtimeSave.params.cleanup_days, 'number')
+      const securityCard = en.locator('[data-testid="admin-security-settings"]')
+      await securityCard.waitFor()
+      await securityCard.getByLabel('Panel allowed IPs').fill('203.0.113.9')
+      await securityCard.locator('[data-testid="admin-security-ips-save"]').click()
+      await en.getByText('This list would lock out your current IP: 198.51.100.7').waitFor()
+      await securityCard.getByLabel('Panel allowed IPs').fill('198.51.100.7')
+      await securityCard.locator('[data-testid="admin-security-ips-save"]').click()
+      await waitForPost('admin_advanced_settings_set', { group: 'security_ips', allowed_ips: '198.51.100.7' })
+      await securityCard.getByLabel('Current password').fill('old-secret')
+      await securityCard.getByLabel('New password', { exact: true }).fill('new-secret')
+      await securityCard.getByLabel('Confirm new password').fill('different')
+      await securityCard.locator('[data-testid="admin-security-password-save"]').click()
+      await en.getByText('The new password and its confirmation do not match.').waitFor()
+      assert.ok(!state.advancedSettingsSetCalls.some((call) => call.group === 'security_password'))
+      await securityCard.getByLabel('Confirm new password').fill('new-secret')
+      await securityCard.locator('[data-testid="admin-security-password-save"]').click()
+      await waitForPost('admin_advanced_settings_set', { group: 'security_password', current_password: 'old-secret', new_password: 'new-secret' })
+      const gatewayCard = en.locator('[data-testid="admin-gateway-settings"]')
+      await gatewayCard.waitFor()
+      // max = 0 means unlimited and must not trip the min > max guard.
+      await gatewayCard.locator('#admin-gateway-cart_to_offline-max').fill('0')
+      await gatewayCard.locator('[data-testid="admin-gateway-save-cart_to_offline"]').click()
+      const gatewaySave = await waitForPost('admin_advanced_settings_set', {
+        group: 'gateway',
+        gateway: 'cart_to_offline',
+        max: 0,
+      })
+      assert.equal(gatewaySave.params.min, 1000)
       await snap(en, 'task-8-admin-settings-shop-deposit')
     })
 

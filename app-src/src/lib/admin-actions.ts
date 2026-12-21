@@ -2,6 +2,8 @@ import { ApiError, action } from './api'
 import { newIdempotencyKey } from './buying'
 import type {
   AdminAccount,
+  AdminAdvancedSettingsGroup,
+  AdminAdvancedSettingsSetResult,
   AdminAgentCredentials,
   AdminBotTextLang,
   AdminBroadcastCancelResult,
@@ -1404,6 +1406,38 @@ export async function adminSettingsSet(
   const response = await action<AdminSettingsSetResult>(
     'admin_settings_set',
     { group: cleanGroup, key: cleanKey, enabled },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+const ADVANCED_SETTING_GROUPS = ['browser', 'runtime', 'security_ips', 'security_password', 'gateway'] as const
+
+export async function adminAdvancedSettingsSet(
+  group: AdminAdvancedSettingsGroup,
+  fields: Record<string, string | number | boolean>,
+): Promise<AdminAdvancedSettingsSetResult> {
+  if (!ADVANCED_SETTING_GROUPS.includes(group)) fail('Invalid settings group.')
+  const payload: Record<string, string | number | boolean> = { group }
+  for (const [key, value] of Object.entries(fields)) {
+    if (!/^[a-z_]{1,40}$/.test(key)) fail('Invalid settings field.')
+    if (typeof value === 'string') {
+      // A mask-prefixed string means stale UI state, never a real value; reject
+      // it for every field (the server additionally rejects it on secret fields).
+      if (value.length > 4000 || value.startsWith('••••')) fail('Invalid settings value.')
+      payload[key] = value
+    } else if (typeof value === 'number') {
+      if (!Number.isFinite(value) || value < 0) fail('Invalid settings value.')
+      payload[key] = Math.trunc(value)
+    } else if (typeof value === 'boolean') {
+      payload[key] = value
+    } else {
+      fail('Invalid settings value.')
+    }
+  }
+  const response = await action<AdminAdvancedSettingsSetResult>(
+    'admin_advanced_settings_set',
+    payload,
     { method: 'POST' },
   )
   return response.obj

@@ -59,135 +59,32 @@ function rate_limit_cleanup(PDO $pdo): void
 }
 
 /**
- * Client-IP resolution for api/* rate-limit keys. Mirrors the panel's
- * trusted-proxy logic (panel_client_ip() in panel/inc/config.php): the
- * X-Forwarded-For chain is honored only when REMOTE_ADDR matches an entry
- * of the trusted-proxy allow-list — either the $TRUSTED_PROXY_IPS global
- * (panel config sets it; empty by default) or the same-named environment
- * variable. Without a configured trusted proxy, REMOTE_ADDR is used as-is,
- * so behind an unconfigured CDN/proxy all users share the edge node's
- * bucket — configure TRUSTED_PROXY_IPS (or MIRZA_TRUSTED_PROXY_IPS) with
- * the edge ranges to get per-client buckets. Never trusts XFF blindly.
+ * Client-IP resolution for api/* rate-limit keys. The trusted-proxy list and
+ * the resolver live in lib/ip_allowlist.php and are shared with the web panel
+ * (panel_client_ip()), so both surfaces always agree on the client IP. The
+ * allow-list comes from the $TRUSTED_PROXY_IPS global or the
+ * MIRZA_TRUSTED_PROXY_IPS environment variable; empty means X-Forwarded-For
+ * is never trusted. Never trusts XFF blindly.
  */
+require_once __DIR__ . '/ip_allowlist.php';
+
 if (!function_exists('api_ip_in_cidr')) {
     function api_ip_in_cidr(string $ip, string $entry): bool
     {
-        $ip = trim($ip);
-        $entry = trim($entry);
-        if ($ip === '' || $entry === '') {
-            return false;
-        }
-        $bits = null;
-        if (str_contains($entry, '/')) {
-            [$entry, $bitsRaw] = explode('/', $entry, 2);
-            if (!ctype_digit($bitsRaw)) {
-                return false;
-            }
-            $bits = (int) $bitsRaw;
-        }
-        $ipBin = @inet_pton($ip);
-        $netBin = @inet_pton(trim($entry));
-        if ($ipBin === false || $netBin === false) {
-            return false;
-        }
-        // Dual-stack servers report IPv4 clients as ::ffff:a.b.c.d. Treat
-        // that as plain IPv4 so IPv4 allow-list entries still match.
-        $mappedPrefix = "\0\0\0\0\0\0\0\0\0\0\xff\xff";
-        if (strlen($ipBin) === 16 && str_starts_with($ipBin, $mappedPrefix)) {
-            $ipBin = substr($ipBin, 12);
-        }
-        if (strlen($netBin) === 16 && str_starts_with($netBin, $mappedPrefix) && ($bits === null || $bits >= 96)) {
-            $netBin = substr($netBin, 12);
-            if ($bits !== null) {
-                $bits -= 96;
-            }
-        }
-        if (strlen($ipBin) !== strlen($netBin)) {
-            return false;
-        }
-        $maxBits = strlen($ipBin) * 8;
-        if ($bits === null) {
-            $bits = $maxBits;
-        }
-        if ($bits > $maxBits) {
-            return false;
-        }
-        $fullBytes = intdiv($bits, 8);
-        if ($fullBytes > 0 && strncmp($ipBin, $netBin, $fullBytes) !== 0) {
-            return false;
-        }
-        $remaining = $bits % 8;
-        if ($remaining === 0) {
-            return true;
-        }
-        $mask = (0xFF << (8 - $remaining)) & 0xFF;
-        return (ord($ipBin[$fullBytes]) & $mask) === (ord($netBin[$fullBytes]) & $mask);
+        return panel_ip_in_cidr($ip, $entry);
     }
 }
 
 if (!function_exists('api_trusted_proxy_ips')) {
     function api_trusted_proxy_ips(): array
     {
-        global $TRUSTED_PROXY_IPS;
-        if (is_array($TRUSTED_PROXY_IPS ?? null) && $TRUSTED_PROXY_IPS !== []) {
-            return array_values(array_filter(array_map('strval', $TRUSTED_PROXY_IPS), static fn($v) => trim($v) !== ''));
-        }
-        $env = getenv('MIRZA_TRUSTED_PROXY_IPS');
-        if (!is_string($env) || trim($env) === '') {
-            $env = (string) ($_SERVER['MIRZA_TRUSTED_PROXY_IPS'] ?? '');
-        }
-        if (trim($env) === '') {
-            return [];
-        }
-        return preg_split('/[\s,]+/', trim($env), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        return trusted_proxy_ips();
     }
 }
 
 if (!function_exists('api_client_ip')) {
     function api_client_ip(): string
     {
-        $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
-        $trusted = api_trusted_proxy_ips();
-        if ($remote === '' || !$trusted) {
-            return $remote;
-        }
-        $isTrusted = false;
-        foreach ($trusted as $proxy) {
-            if (api_ip_in_cidr($remote, (string) $proxy)) {
-                $isTrusted = true;
-                break;
-            }
-        }
-        if (!$isTrusted) {
-            return $remote;
-        }
-        $xff = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
-        if (!is_string($xff) || trim($xff) === '') {
-            return $remote;
-        }
-        // Walk right to left: the right-most untrusted hop is the real client.
-        $chain = preg_split('/[\s,]+/', trim($xff), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        for ($i = count($chain) - 1; $i >= 0; $i--) {
-            $candidate = trim($chain[$i]);
-            if (@inet_pton($candidate) === false) {
-                // A malformed hop means the chain cannot be trusted; never walk
-                // further left into values the client could have supplied.
-                return $remote;
-            }
-            $candidateTrusted = false;
-            foreach ($trusted as $proxy) {
-                if (api_ip_in_cidr($candidate, (string) $proxy)) {
-                    $candidateTrusted = true;
-                    break;
-                }
-            }
-            if (!$candidateTrusted) {
-                return $candidate;
-            }
-        }
-        // Every hop (including the edge) is a trusted proxy: the left-most
-        // entry is the closest thing to the client we have. Falling back to
-        // $remote here would collapse every client into one bucket.
-        return $chain[0] ?? $remote;
+        return client_ip_from_trusted_proxies();
     }
 }

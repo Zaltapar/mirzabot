@@ -249,6 +249,16 @@ function mini_scalar_int(array $data, string $key, int $default = 0): int
     return is_scalar($value) ? (int) $value : $default;
 }
 
+/**
+ * Undo the transport escaping sanitize_recursive() applies to request strings
+ * (htmlspecialchars with ENT_QUOTES). Never trims: passwords and secrets may
+ * legitimately contain leading/trailing spaces.
+ */
+function mini_transport_str(array $data, string $key, string $default = ''): string
+{
+    return htmlspecialchars_decode(mini_scalar_str($data, $key, $default), ENT_QUOTES);
+}
+
 /** Invoice status is the fallback source of truth when no panel snapshot is cached. */
 function mini_invoice_db_status(array $invoice): string
 {
@@ -3055,6 +3065,147 @@ function mini_feature_status(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => $features]);
 }
 
+/** Bot parity: import is on only when the setting and the bot keyboard button are on. */
+function mini_import_enabled(array $setting): bool
+{
+    return ((string) ($setting['import_sub_enabled'] ?? '1') === '1')
+        && check_active_btn((string) ($setting['keyboardmain'] ?? ''), 'text_importsub');
+}
+
+/**
+ * Active panels that accept imports and are visible to this user, in display
+ * order. The bot predicate is kept verbatim; mini_panel_visible adds the
+ * miniapp's hide-user/hide-tier restrictions.
+ */
+function mini_import_panels(PDO $pdo, array $user): array
+{
+    $stmt = $pdo->prepare("SELECT name_panel, status, type, agent, hide_user, hide_tiers FROM marzban_panel WHERE status = 'active' AND (agent = :agent OR agent = 'all') AND COALESCE(import_sub_status, 'onimportsub') = 'onimportsub' ORDER BY display_order, id");
+    $stmt->bindValue(':agent', (string) ($user['agent'] ?? 'f'), PDO::PARAM_STR);
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        if (mini_panel_visible($row, $user)) {
+            $panels[] = (string) $row['name_panel'];
+        }
+    }
+    return $panels;
+}
+
+function mini_import_options(array $data, string $method): void
+{
+    global $pdo, $setting, $usercheck;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $enabled = mini_import_enabled($setting);
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'enabled' => $enabled,
+            'panels' => $enabled ? mini_import_panels($pdo, $usercheck) : [],
+        ],
+    ]);
+}
+
+/**
+ * Submit an existing subscription for import approval, mirroring the bot's
+ * importsub flow. Side effects go through the bot helpers only; the request
+ * pipeline's per-user GET_LOCK already serializes POSTs, so no second lock.
+ */
+function mini_import_submit(array $data, string $method): void
+{
+    global $pdo, $setting, $textbotlang, $usercheck;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $userId = (string) ($usercheck['id'] ?? '');
+    if (!mini_import_enabled($setting)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
+        return;
+    }
+    // POST strings were HTML-escaped in transport by sanitize_recursive():
+    // decode before matching panel names and validating URLs.
+    $mode = trim(mini_transport_str($data, 'mode'));
+    if (!in_array($mode, ['username', 'url'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $panel = trim(mini_transport_str($data, 'panel_name'));
+    if ($panel === '' || !in_array($panel, mini_import_panels($pdo, $usercheck), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'panel_invalid', 'obj' => []]);
+        return;
+    }
+    $limit = rate_limit_check($pdo, 'import_submit', 'user:' . $userId, 5, 600);
+    if (!$limit['allowed']) {
+        header('Retry-After: ' . (int) $limit['retry_after']);
+        http_response_code(429);
+        echo json_encode(['status' => false, 'msg' => 'Too many requests', 'obj' => []]);
+        return;
+    }
+
+    if ($mode === 'username') {
+        $username = trim(mini_transport_str($data, 'username'));
+        if (!preg_match('~(?!_)^[a-zA-Z0-9_]{2,100}(?<!_)$~', $username)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid_username', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare("SELECT id FROM import_request WHERE id_user = :user AND panel_name = :panel AND status = 'pending' AND sub_username = :sub LIMIT 1");
+        $stmt->execute([':user' => $userId, ':panel' => $panel, ':sub' => $username]);
+        if ($stmt->fetchColumn() !== false) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'import_pending', 'obj' => []]);
+            return;
+        }
+        $check = panelUserCached($panel, $username, 30);
+        if (!is_array($check) || ($check['status'] ?? '') === 'Unsuccessful' || empty($check['username'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'user_not_found', 'obj' => []]);
+            return;
+        }
+        $threshold = importSubThresholdCheck($check, $setting, $textbotlang);
+        if (!$threshold['ok']) {
+            http_response_code(422);
+            echo json_encode([
+                'status' => false,
+                'msg' => 'import_threshold',
+                'obj' => [
+                    'traffic_gb' => $threshold['data']['trafficGB'] ?? null,
+                    'days' => $threshold['data']['days'] ?? null,
+                    'min_traffic_gb' => (float) ($setting['import_min_traffic_gb'] ?? 0),
+                    'min_days' => (int) ($setting['import_min_days'] ?? 0),
+                ],
+            ]);
+            return;
+        }
+        importSubSubmitPending((int) $userId, $panel, $username, $threshold, $textbotlang, $setting);
+    } else {
+        $url = trim(mini_transport_str($data, 'sub_url'));
+        if ($url === '' || strlen($url) > 2000 || !filter_var($url, FILTER_VALIDATE_URL) || stripos($url, 'http') !== 0) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid_url', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare("SELECT id FROM import_request WHERE id_user = :user AND panel_name = :panel AND status = 'pending' AND sub_url = :url LIMIT 1");
+        $stmt->execute([':user' => $userId, ':panel' => $panel, ':url' => $url]);
+        if ($stmt->fetchColumn() !== false) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'import_pending', 'obj' => []]);
+            return;
+        }
+        importSubSubmitUrl((int) $userId, $panel, $url, $textbotlang, $setting);
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['state' => 'pending']]);
+}
+
 function mini_ticket_status(array $data, string $method): void
 {
     global $pdo;
@@ -3982,6 +4133,7 @@ function mini_admin_receipt_summary(array $row): array
         'method' => (string) ($row['Payment_Method'] ?? ''),
         'time' => (string) ($row['time'] ?? ''),
         'id_invoice' => isset($row['id_invoice']) ? (string) $row['id_invoice'] : null,
+        'has_media' => (int) ($row['has_media'] ?? 0) === 1,
     ];
 }
 
@@ -4225,7 +4377,7 @@ function mini_admin_user_payments(array $data, string $method): void
     $stmt->execute();
     $total = (int) $stmt->fetchColumn();
 
-    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice FROM Payment_report WHERE {$where} ORDER BY id DESC LIMIT :limit OFFSET :offset");
+    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, (receipt_file_id IS NOT NULL AND receipt_file_id <> '') AS has_media FROM Payment_report WHERE {$where} ORDER BY id DESC LIMIT :limit OFFSET :offset");
     $stmt->bindValue(':target_user_id', (string) $targetUserId, PDO::PARAM_STR);
     $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
@@ -6478,7 +6630,7 @@ function mini_admin_receipts_list(array $data, string $method): void
     $stmt->execute();
     $total = (int) $stmt->fetchColumn();
 
-    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice FROM Payment_report {$whereSql} ORDER BY id DESC LIMIT :limit OFFSET :offset");
+    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, (receipt_file_id IS NOT NULL AND receipt_file_id <> '') AS has_media FROM Payment_report {$whereSql} ORDER BY id DESC LIMIT :limit OFFSET :offset");
     if ($receiptIdFilter !== '') {
         $stmt->bindValue(':receipt_id', $receiptIdFilter, PDO::PARAM_STR);
     }
@@ -6502,6 +6654,80 @@ function mini_admin_receipts_list(array $data, string $method): void
             'pages' => $pages,
         ],
     ]);
+}
+
+/**
+ * admin_receipt_media streams the stored Telegram receipt photo for one
+ * main-bot payment row. The file id stays server-side: it is resolved with
+ * getFile and downloaded with the bot token from config, never echoed or
+ * logged. Responses are binary (GET only) with no-store/nosniff headers;
+ * a missing row or missing photo is a stable 404 and any download/type
+ * failure is a 502.
+ */
+function mini_admin_receipt_media(array $data, string $method): void
+{
+    global $pdo, $APIKEY;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $receiptId = trim(mini_scalar_str($data, 'receipt_id'));
+    if (preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $receiptId) !== 1) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT id_order, receipt_type, receipt_file_id, bottype FROM Payment_report WHERE id_order = :receipt_id LIMIT 1');
+    $stmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
+    $stmt->execute();
+    $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($payment)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if (!admin_payment_is_main_bot($payment)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $fileId = trim((string) ($payment['receipt_file_id'] ?? ''));
+    if (trim((string) ($payment['receipt_type'] ?? '')) !== 'photo' || $fileId === '') {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'no_media', 'obj' => []]);
+        return;
+    }
+
+    $bytes = receipt_download_photo_bytes($fileId, (string) $APIKEY, 5, 8 * 1024 * 1024);
+    $info = is_string($bytes) ? @getimagesizefromstring($bytes) : false;
+    $allowed = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    $mime = is_array($info) ? (string) image_type_to_mime_type((int) ($info[2] ?? 0)) : '';
+    if (!is_string($bytes) || $bytes === '' || !isset($allowed[$mime])) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'media_unavailable', 'obj' => []]);
+        return;
+    }
+
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . strlen($bytes));
+    header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Disposition: inline; filename="receipt.' . $allowed[$mime] . '"');
+    header("Content-Security-Policy: default-src 'none'");
+    echo $bytes;
 }
 
 /**
@@ -10177,6 +10403,414 @@ function mini_admin_settings_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => $group, 'key' => $key, 'enabled' => $enabled]]);
 }
 
+/**
+ * Server-side allow-list for admin_advanced_settings_set. Every column name
+ * is a literal from this map - request input never reaches SQL. `store`
+ * selects the table/writer; `kind` selects the validator.
+ */
+function mini_advanced_setting_groups(): array
+{
+    return [
+        'browser' => [
+            'enabled' => ['store' => 'setting', 'column' => 'browser_login_enabled', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
+            'bot_username' => ['store' => 'setting', 'column' => 'browser_login_bot_username', 'kind' => 'string', 'max' => 100, 'pattern' => '/^[A-Za-z0-9_]{0,100}$/', 'strip_at' => true],
+            'oidc_client_id' => ['store' => 'setting', 'column' => 'oidc_client_id', 'kind' => 'string', 'max' => 20, 'pattern' => '/^\d{0,20}$/'],
+            'oidc_client_secret' => ['store' => 'setting', 'column' => 'oidc_client_secret', 'kind' => 'secret', 'max' => 200],
+        ],
+        'runtime' => [
+            'payg_enabled' => ['store' => 'PaySetting', 'column' => 'statuspayg', 'kind' => 'toggle', 'on' => 'onpayg', 'off' => 'offpayg'],
+            'cleanup_enabled' => ['store' => 'shopSetting', 'column' => 'statuscleanup', 'kind' => 'toggle', 'on' => 'oncleanup', 'off' => 'offcleanup'],
+            'cleanup_days' => ['store' => 'shopSetting', 'column' => 'cleanupdays', 'kind' => 'int', 'min' => 1, 'max' => 3650],
+            'cleanup_notify' => ['store' => 'shopSetting', 'column' => 'cleanupnotify', 'kind' => 'toggle', 'on' => 'oncleanupnotify', 'off' => 'offcleanupnotify'],
+            'owner_inactive_days' => ['store' => 'setting', 'column' => 'owner_inactive_days', 'kind' => 'int', 'min' => 0, 'max' => 3650],
+            'card_protect_content' => ['store' => 'setting', 'column' => 'card_protect_content', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
+        ],
+    ];
+}
+
+/** Fixed gateway catalog: keys and labels come from the shared config; the cashback map is a server literal. */
+function mini_advanced_gateway_catalog(): array
+{
+    $cashback = [
+        'cart_to_offline' => 'chashbackcart',
+        'aqayepardakht' => 'chashbackaqaypardokht',
+        'zarinpal' => 'chashbackzarinpal',
+        'variza' => 'chashbackvariza',
+        'plisio' => 'chashbackplisio',
+        'nowpayment' => 'cashbacknowpayment',
+        'iranpay1' => 'chashbackiranpay1',
+        'iranpay2' => 'chashbackiranpay2',
+        'iranpay3' => 'chashbackiranpay3',
+        'iranpay4' => 'chashbackiranpay4',
+        'startelegrams' => 'chashbackstar',
+    ];
+    $catalog = [];
+    foreach (get_payment_gateways_config() as $key => $config) {
+        $catalog[$key] = [
+            'label' => (string) ($config['label'] ?? $key),
+            'status' => (string) $config['status_key'],
+            'on' => (string) $config['on_value'],
+            'off' => (string) ($config['off_value'] ?? '0'),
+            'min' => (string) $config['min_key'],
+            'max' => (string) $config['max_key'],
+            'cashback' => $cashback[$key] ?? null,
+        ];
+    }
+    return $catalog;
+}
+
+/**
+ * Explicit allow-list DTO (M13). The OIDC secret is write-only (§B.3): only
+ * configured + hint ever leave this builder. No admin username/password and
+ * no main bot key.
+ */
+function mini_advanced_settings_dto(PDO $pdo): array
+{
+    $stmt = $pdo->prepare('SELECT browser_login_enabled, browser_login_bot_username, oidc_client_id, oidc_client_secret, owner_inactive_days, card_protect_content, panel_allowed_ips FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        $row = [];
+    }
+    $secret = trim((string) ($row['oidc_client_secret'] ?? ''));
+    $gateways = [];
+    foreach (mini_advanced_gateway_catalog() as $gateway => $def) {
+        $gateways[] = [
+            'gateway' => $gateway,
+            'label' => $def['label'],
+            'enabled' => (string) getPaySettingValue($def['status'], $def['off']) === $def['on'],
+            'min' => (int) getPaySettingValue($def['min'], 0),
+            'max' => (int) getPaySettingValue($def['max'], 0),
+            'cashback' => $def['cashback'] === null ? null : (int) getPaySettingValue($def['cashback'], 0),
+        ];
+    }
+    return [
+        'browser' => [
+            'enabled' => (string) ($row['browser_login_enabled'] ?? '0') === '1',
+            'bot_username' => (string) ($row['browser_login_bot_username'] ?? ''),
+            'oidc_client_id' => (string) ($row['oidc_client_id'] ?? ''),
+            'oidc_client_secret' => [
+                'configured' => $secret !== '',
+                'hint' => $secret !== '' ? mini_admin_secret_hint($secret) : '',
+            ],
+        ],
+        'runtime' => [
+            'payg_enabled' => (string) getPaySettingValue('statuspayg', 'offpayg') === 'onpayg',
+            'cleanup_enabled' => (string) getShopSettingValue('statuscleanup', 'offcleanup') === 'oncleanup',
+            'cleanup_days' => (int) getShopSettingValue('cleanupdays', 30),
+            'cleanup_notify' => (string) getShopSettingValue('cleanupnotify', 'oncleanupnotify') === 'oncleanupnotify',
+            'owner_inactive_days' => (int) ($row['owner_inactive_days'] ?? 0),
+            'card_protect_content' => (string) ($row['card_protect_content'] ?? '1') === '1',
+        ],
+        'security' => [
+            'allowed_ips' => (string) ($row['panel_allowed_ips'] ?? ''),
+        ],
+        'gateways' => $gateways,
+    ];
+}
+
+function mini_admin_advanced_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_advanced_settings_dto($pdo)]);
+}
+
+function mini_admin_advanced_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $group = trim(mini_transport_str($data, 'group'));
+    $groups = mini_advanced_setting_groups();
+    $specialGroups = ['security_ips', 'security_password', 'gateway'];
+    if (!in_array($group, array_keys($groups), true) && !in_array($group, $specialGroups, true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    // Unknown keys are rejected before any validation or write: the request
+    // may only carry the group selector, allow-listed fields, the gateway
+    // selector and clear_<field> for secret/credential fields (§B).
+    $allowedKeys = ['group' => true];
+    foreach ($groups[$group] ?? [] as $field => $def) {
+        $allowedKeys[$field] = true;
+        if ($def['kind'] === 'secret') {
+            $allowedKeys['clear_' . $field] = true;
+        }
+    }
+    if ($group === 'gateway') {
+        foreach (['gateway', 'enabled', 'min', 'max', 'cashback'] as $key) {
+            $allowedKeys[$key] = true;
+        }
+    } elseif ($group === 'security_ips') {
+        $allowedKeys['allowed_ips'] = true;
+    } elseif ($group === 'security_password') {
+        $allowedKeys['current_password'] = true;
+        $allowedKeys['new_password'] = true;
+    }
+    foreach (array_keys($data) as $key) {
+        if (!isset($allowedKeys[(string) $key])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+    }
+
+    $changed = [];
+    $pending = [];
+    foreach ($groups[$group] ?? [] as $field => $def) {
+        $clearField = 'clear_' . $field;
+        $clear = filter_var($data[$clearField] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if (!$clear && !array_key_exists($field, $data)) {
+            continue;
+        }
+        $raw = $data[$field] ?? null;
+        if ($def['kind'] === 'secret') {
+            // Credentials are stored exactly as sent after transport decoding:
+            // never trim a secret (spaces may be significant).
+            $value = $clear ? '' : mini_transport_str($data, $field);
+            if (!$clear && $value === '') {
+                continue;
+            }
+            if (!$clear && str_starts_with($value, '••••')) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            if (strlen($value) > (int) $def['max']) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        } elseif ($def['kind'] === 'toggle') {
+            // filter_var(null/'') is false, not null: reject non-boolean
+            // payloads (null, arrays, empty strings) explicitly.
+            if ($raw === null || is_array($raw) || (is_string($raw) && trim($raw) === '')) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            $enabled = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($enabled === null) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            $value = $enabled ? (string) $def['on'] : (string) $def['off'];
+        } elseif ($def['kind'] === 'int') {
+            $int = filter_var($raw, FILTER_VALIDATE_INT, ['options' => ['min_range' => (int) $def['min'], 'max_range' => (int) $def['max']]]);
+            if ($int === false) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            $value = (string) $int;
+        } else {
+            $value = trim(mini_transport_str($data, $field));
+            if (!empty($def['strip_at']) && str_starts_with($value, '@')) {
+                $value = substr($value, 1);
+            }
+            if (strlen($value) > (int) $def['max'] || preg_match((string) $def['pattern'], $value) !== 1) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $pending[] = ['store' => (string) $def['store'], 'column' => (string) $def['column'], 'value' => $value];
+        $changed[] = $field;
+    }
+
+    if ($group === 'security_ips') {
+        if (!is_string($data['allowed_ips'] ?? null)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $raw = trim(mini_transport_str($data, 'allowed_ips'));
+        $entries = preg_split('/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (strlen($raw) > 4000 || count($entries) > 100) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        foreach ($entries as $entry) {
+            if (!panel_valid_ip_entry($entry)) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $normalized = implode(', ', $entries);
+        $currentIp = api_client_ip();
+        if ($entries !== [] && $currentIp !== '' && !panel_ip_allowed($currentIp, $normalized)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'would_lock_out', 'obj' => ['current_ip' => $currentIp]]);
+            return;
+        }
+        $stmt = $pdo->prepare('UPDATE setting SET panel_allowed_ips = :value');
+        $stmt->bindValue(':value', $normalized, PDO::PARAM_STR);
+        $stmt->execute();
+        clearSelectCache('setting');
+        logApiRequest($headers, ['group' => 'security_ips', 'actor_id' => $actorId], 'admin_advanced_settings_set');
+        echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => 'security_ips', 'changed' => ['allowed_ips']]]);
+        return;
+    }
+
+    if ($group === 'security_password') {
+        // Passwords are transport-decoded but never trimmed: whitespace is part
+        // of the credential and must match the web panel's raw POST handling.
+        $current = mini_transport_str($data, 'current_password');
+        $new = mini_transport_str($data, 'new_password');
+        if ($current === '' || str_contains($new, "\0") || strlen($new) < 6 || strlen($new) > 72 || str_starts_with($new, '••••')) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $limit = rate_limit_check($pdo, 'admin_password_change', 'admin:' . $actorId, 5, 300);
+        if (!$limit['allowed']) {
+            http_response_code(429);
+            header('Retry-After: ' . (int) $limit['retry_after']);
+            echo json_encode(['status' => false, 'msg' => 'Too many requests', 'obj' => []]);
+            return;
+        }
+        $stored = (string) ($ctx['admin']['password'] ?? '');
+        $isHash = str_starts_with($stored, '$2') || str_starts_with($stored, '$argon2');
+        $valid = $isHash ? password_verify($current, $stored) : hash_equals($stored, $current);
+        if (!$valid) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'wrong_password', 'obj' => []]);
+            return;
+        }
+        $hash = password_hash($new, PASSWORD_BCRYPT, ['cost' => 12]);
+        $stmt = $pdo->prepare('UPDATE admin SET password = :hash WHERE id_admin = :id');
+        $stmt->bindValue(':hash', $hash, PDO::PARAM_STR);
+        $stmt->bindValue(':id', (string) ($ctx['admin']['id_admin'] ?? ''), PDO::PARAM_STR);
+        $stmt->execute();
+        logApiRequest($headers, ['group' => 'security_password', 'actor_id' => $actorId], 'admin_advanced_settings_set');
+        echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => 'security_password', 'changed' => ['new_password']]]);
+        return;
+    }
+
+    if ($group === 'gateway') {
+        $catalog = mini_advanced_gateway_catalog();
+        $gateway = trim(mini_transport_str($data, 'gateway'));
+        $invalid = static function (): void {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        };
+        if (!isset($catalog[$gateway])) {
+            $invalid();
+            return;
+        }
+        $def = $catalog[$gateway];
+        $writes = [];
+        if (array_key_exists('enabled', $data)) {
+            // filter_var(null/'') is false, not null: reject non-boolean
+            // payloads (null, arrays, empty strings) explicitly.
+            $rawEnabled = $data['enabled'];
+            if ($rawEnabled === null || is_array($rawEnabled) || (is_string($rawEnabled) && trim($rawEnabled) === '')) {
+                $invalid();
+                return;
+            }
+            $enabled = filter_var($rawEnabled, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($enabled === null) {
+                $invalid();
+                return;
+            }
+            $writes[$def['status']] = $enabled ? $def['on'] : $def['off'];
+        }
+        foreach (['min' => 'min', 'max' => 'max', 'cashback' => 'cashback'] as $field => $key) {
+            if (!array_key_exists($field, $data)) {
+                continue;
+            }
+            if ($key === 'cashback' && $def['cashback'] === null) {
+                $invalid();
+                return;
+            }
+            $int = filter_var($data[$field], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 2147483647]]);
+            if ($int === false) {
+                $invalid();
+                return;
+            }
+            $writes[$key === 'cashback' ? $def['cashback'] : $def[$key]] = (string) $int;
+        }
+        $effectiveMin = array_key_exists($def['min'], $writes) ? (int) $writes[$def['min']] : (int) getPaySettingValue($def['min'], 0);
+        $effectiveMax = array_key_exists($def['max'], $writes) ? (int) $writes[$def['max']] : (int) getPaySettingValue($def['max'], 0);
+        if ($effectiveMax > 0 && $effectiveMin > $effectiveMax) {
+            $invalid();
+            return;
+        }
+        if ($writes === []) {
+            $invalid();
+            return;
+        }
+        foreach ($writes as $name => $value) {
+            mini_admin_gateway_credential_write($pdo, $name, $value);
+        }
+        clearSelectCache('PaySetting');
+        echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => 'gateway', 'changed' => array_keys($writes)]]);
+        return;
+    }
+
+    if ($changed === []) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    // Validate every field first, then write: a 422 on a later field must not
+    // leave earlier fields half-applied.
+    foreach ($pending as $write) {
+        if ($write['store'] === 'PaySetting') {
+            mini_admin_gateway_credential_write($pdo, $write['column'], $write['value']);
+        } elseif ($write['store'] === 'shopSetting') {
+            mini_admin_shop_setting_write($pdo, $write['column'], $write['value']);
+        } else {
+            $stmt = $pdo->prepare("UPDATE setting SET {$write['column']} = :value");
+            $stmt->bindValue(':value', $write['value'], PDO::PARAM_STR);
+            $stmt->execute();
+        }
+    }
+    clearSelectCache('setting');
+    clearSelectCache('PaySetting');
+    logApiRequest($headers, ['group' => $group, 'fields' => $changed, 'actor_id' => $actorId], 'admin_advanced_settings_set');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => $group, 'changed' => $changed]]);
+}
+
 function mini_admin_bot_texts_get(array $data, string $method): void
 {
     global $pdo;
@@ -11670,6 +12304,8 @@ function mini_admin_shop_setting_write(PDO $pdo, string $name, string $value): v
     $stmt->bindValue(':namevalue', $name, PDO::PARAM_STR);
     $stmt->execute();
     clearSelectCache('shopSetting');
+    $cache = &getShopSettingCache();
+    $cache[$name] = $value;
 }
 
 function mini_admin_shop_settings_dto(array $settingRow, array $shopValues): array
@@ -19216,6 +19852,8 @@ match ($action) {
     'delete_service' => mini_delete_service($data, $method),
     'change_link' => mini_change_link($data, $method),
     'feature_status' => mini_feature_status($data, $method),
+    'import_options' => mini_import_options($data, $method),
+    'import_submit' => mini_import_submit($data, $method),
     'ticket_status' => mini_ticket_status($data, $method),
     'channel_check' => mini_channel_check($data, $method),
     'terms' => mini_terms($data, $method),
@@ -19258,6 +19896,7 @@ match ($action) {
     'admin_remove_requests' => mini_admin_remove_requests($data, $method),
     'admin_remove_request_decide' => mini_admin_remove_request_decide($data, $method),
     'admin_receipts_list' => mini_admin_receipts_list($data, $method),
+    'admin_receipt_media' => mini_admin_receipt_media($data, $method),
     'admin_receipt_confirm' => mini_admin_receipt_confirm($data, $method),
     'admin_receipt_reject' => mini_admin_receipt_reject($data, $method),
     'admin_receipt_override' => mini_admin_receipt_override($data, $method),
@@ -19288,6 +19927,8 @@ match ($action) {
     'admin_ticket_close' => mini_admin_ticket_close($data, $method),
     'admin_settings_get' => mini_admin_settings_get($data, $method),
     'admin_settings_set' => mini_admin_settings_set($data, $method),
+    'admin_advanced_settings_get' => mini_admin_advanced_settings_get($data, $method),
+    'admin_advanced_settings_set' => mini_admin_advanced_settings_set($data, $method),
     'admin_bot_texts_get' => mini_admin_bot_texts_get($data, $method),
     'admin_bot_texts_set' => mini_admin_bot_texts_set($data, $method),
     'admin_articles_list' => mini_admin_articles_list($data, $method),

@@ -3,6 +3,7 @@ require_once 'vendor/autoload.php';
 require 'config.php';
 require_once __DIR__ . '/lib/amounts.php';
 require_once __DIR__ . '/lib/receipt_dedupe.php';
+require_once __DIR__ . '/lib/ip_allowlist.php';
 require_once __DIR__ . '/lib/autoextend.php';
 require_once __DIR__ . '/agent_sale_limits.php';
 ini_set('error_log', 'error_log');
@@ -3262,6 +3263,7 @@ function get_payment_gateways_config(): array
         'cart_to_offline' => [
             'status_key' => 'Cartstatus',
             'on_value' => 'oncard',
+            'off_value' => 'offcard',
             'min_key' => 'minbalancecart',
             'max_key' => 'maxbalancecart',
             'label' => 'Card to card',
@@ -3269,6 +3271,7 @@ function get_payment_gateways_config(): array
         'aqayepardakht' => [
             'status_key' => 'statusaqayepardakht',
             'on_value' => 'onaqayepardakht',
+            'off_value' => 'offaqayepardakht',
             'min_key' => 'minbalanceaqayepardakht',
             'max_key' => 'maxbalanceaqayepardakht',
             'label' => 'Aqayepardakht',
@@ -3276,6 +3279,7 @@ function get_payment_gateways_config(): array
         'zarinpal' => [
             'status_key' => 'zarinpalstatus',
             'on_value' => 'onzarinpal',
+            'off_value' => 'offzarinpal',
             'min_key' => 'minbalancezarinpal',
             'max_key' => 'maxbalancezarinpal',
             'label' => 'Zarinpal',
@@ -3283,6 +3287,7 @@ function get_payment_gateways_config(): array
         'variza' => [
             'status_key' => 'variza_status',
             'on_value' => 'onvariza',
+            'off_value' => 'offvariza',
             'min_key' => 'minbalancevariza',
             'max_key' => 'maxbalancevariza',
             'label' => 'Variza',
@@ -3290,6 +3295,7 @@ function get_payment_gateways_config(): array
         'plisio' => [
             'status_key' => 'nowpaymentstatus',
             'on_value' => 'onnowpayment',
+            'off_value' => 'offnowpayment',
             'min_key' => 'minbalanceplisio',
             'max_key' => 'maxbalanceplisio',
             'label' => 'Plisio',
@@ -3297,6 +3303,7 @@ function get_payment_gateways_config(): array
         'nowpayment' => [
             'status_key' => 'statusnowpayment',
             'on_value' => '1',
+            'off_value' => '0',
             'min_key' => 'minbalancenowpayment',
             'max_key' => 'maxbalancenowpayment',
             'label' => 'NOWPayments',
@@ -3304,6 +3311,7 @@ function get_payment_gateways_config(): array
         'iranpay1' => [
             'status_key' => 'statusSwapWallet',
             'on_value' => 'onSwapinoBot',
+            'off_value' => 'offSwapinoBot',
             'min_key' => 'minbalanceiranpay1',
             'max_key' => 'maxbalanceiranpay1',
             'label' => 'IranPay 1',
@@ -3311,6 +3319,7 @@ function get_payment_gateways_config(): array
         'iranpay2' => [
             'status_key' => 'statustarnado',
             'on_value' => 'onternado',
+            'off_value' => 'offternado',
             'min_key' => 'minbalanceiranpay2',
             'max_key' => 'maxbalanceiranpay2',
             'label' => 'IranPay 2',
@@ -3318,6 +3327,7 @@ function get_payment_gateways_config(): array
         'iranpay3' => [
             'status_key' => 'statusiranpay3',
             'on_value' => 'oniranpay3',
+            'off_value' => 'offiranpay3',
             'min_key' => 'minbalanceiranpay',
             'max_key' => 'maxbalanceiranpay',
             'label' => 'IranPay 3',
@@ -3325,6 +3335,7 @@ function get_payment_gateways_config(): array
         'iranpay4' => [
             'status_key' => 'statusiranpay4',
             'on_value' => 'oniranpay4',
+            'off_value' => 'offiranpay4',
             'min_key' => 'minbalanceiranpay4',
             'max_key' => 'maxbalanceiranpay4',
             'label' => 'IranPay 4',
@@ -3332,6 +3343,7 @@ function get_payment_gateways_config(): array
         'digitaltron' => [
             'status_key' => 'digistatus',
             'on_value' => 'ondigi',
+            'off_value' => 'offdigi',
             'min_key' => 'minbalancedigitaltron',
             'max_key' => 'maxbalancedigitaltron',
             'label' => 'DigitalTron',
@@ -3339,6 +3351,7 @@ function get_payment_gateways_config(): array
         'startelegrams' => [
             'status_key' => 'statusstar',
             'on_value' => '1',
+            'off_value' => '0',
             'min_key' => 'minbalancestar',
             'max_key' => 'maxbalancestar',
             'label' => 'Star Telegram',

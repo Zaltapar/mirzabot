@@ -24,6 +24,7 @@ import { AdminKeyboard } from '../components/admin/admin-keyboard'
 import { AdminArticles } from '../components/admin/admin-articles'
 import { AdminBotTexts } from '../components/admin/admin-bot-texts'
 import { AdminBroadcast } from '../components/admin/admin-broadcast'
+import { AdminBrowserLoginSettings } from '../components/admin/admin-browser-login-settings'
 import { AdminCardSettings } from '../components/admin/admin-card-settings'
 import { AdminCategories } from '../components/admin/admin-categories'
 import { AdminChannels } from '../components/admin/admin-channels'
@@ -34,6 +35,7 @@ import { AdminDiscounts } from '../components/admin/admin-discounts'
 import { AdminExports } from '../components/admin/admin-exports'
 import { AdminPanelMigrate } from '../components/admin/admin-panel-migrate'
 import { AdminGatewayCredentials } from '../components/admin/admin-gateway-credentials'
+import { AdminGatewaySettings } from '../components/admin/admin-gateway-settings'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
 import { AdminImports } from '../components/admin/admin-imports'
 import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
@@ -45,6 +47,8 @@ import { AdminPanels } from '../components/admin/admin-panels'
 import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
 import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings'
+import { AdminRuntimeSettings } from '../components/admin/admin-runtime-settings'
+import { AdminSecuritySettings } from '../components/admin/admin-security-settings'
 import { AdminServices } from '../components/admin/admin-services'
 import { AdminSettings } from '../components/admin/admin-settings'
 import { AdminShopSettings } from '../components/admin/admin-shop-settings'
@@ -180,6 +184,10 @@ export function AdminScreen() {
             ) : tab === 'settings' ? (
               <div className="space-y-6">
                 <AdminSettings />
+                <AdminBrowserLoginSettings />
+                <AdminRuntimeSettings />
+                <AdminSecuritySettings />
+                <AdminGatewaySettings />
                 <AdminShopSettings />
                 <AdminDepositSettings />
                 <AdminCardSettings />

@@ -378,12 +378,12 @@ export async function ensureSession(): Promise<string | null> {
   return verify()
 }
 
-async function request(
+async function requestRaw(
   name: string,
   params: ActionParams,
   options: ActionOptions,
   retried = false,
-): Promise<Record<string, unknown>> {
+): Promise<Response> {
   const method = options.method ?? 'GET'
   // Public (browser guest) catalog reads are the only token-less requests:
   // they go out header-less. Everything else still needs a session.
@@ -440,7 +440,7 @@ async function request(
       if (getInitData()) {
         try {
           await verify()
-          return request(name, params, options, true)
+          return requestRaw(name, params, options, true)
         } catch {
           // Keep the existing token; surface the original 403 below.
         }
@@ -455,6 +455,15 @@ async function request(
     }
   }
 
+  return response
+}
+
+async function request(
+  name: string,
+  params: ActionParams,
+  options: ActionOptions,
+): Promise<Record<string, unknown>> {
+  const response = await requestRaw(name, params, options)
   const payload = await readJson<Record<string, unknown>>(response)
 
   if (!response.ok) {
@@ -472,6 +481,30 @@ async function request(
   }
 
   return payload
+}
+
+/**
+ * Authenticated binary GET (receipt media). Same bearer/retry semantics as
+ * request(), but returns the raw Blob instead of parsing JSON. Errors are
+ * still JSON envelopes and become ApiError with their msg/status.
+ */
+export async function actionBlob(
+  name: string,
+  params: ActionParams = {},
+  options: ActionOptions = {},
+): Promise<Blob> {
+  const response = await requestRaw(name, params, options)
+  if (!response.ok) {
+    const payload = await readJson<Record<string, unknown>>(response)
+    const retryAfter = Number(response.headers.get('Retry-After')) || undefined
+    throw new ApiError(
+      typeof payload?.msg === 'string' ? payload.msg : `Request failed (${response.status}).`,
+      response.status,
+      mapStatus(response.status),
+      { retryAfter, payload },
+    )
+  }
+  return response.blob()
 }
 
 /**

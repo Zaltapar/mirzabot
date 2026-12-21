@@ -1,9 +1,10 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
-import { action, type ActionParams } from './api'
+import { action, actionBlob, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
 import type {
   AdminAccountsData,
+  AdminAdvancedSettings,
   AdminAgentCredentials,
   AdminAppButtonPage,
   AdminArticle,
@@ -68,6 +69,7 @@ import type {
   ExtraOptions,
   FeatureStatus,
   HistoryPage,
+  ImportOptions,
   InvoiceSummary,
   OrderHistoryItem,
   PaginationMeta,
@@ -101,6 +103,7 @@ export const queryKeys = {
   orderHistoryInfinite: (status: string) => ['order_history', 'infinite', status] as const,
   terms: ['terms'] as const,
   channelCheck: ['channel_check'] as const,
+  importOptions: ['import-options'] as const,
   tickets: ['tickets'] as const,
   agentOverview: ['agent', 'overview'] as const,
   agentStats: ['agent', 'stats'] as const,
@@ -120,6 +123,7 @@ export const queryKeys = {
     ['admin', 'services', q, status, page, limit] as const,
   adminServiceDetail: (idInvoice: string) => ['admin', 'service', idInvoice] as const,
   adminReceipts: (page: number, limit: number, status: string = '') => ['admin', 'receipts', status, page, limit] as const,
+  adminReceiptMedia: (receiptId: string) => ['admin', 'receipt-media', receiptId] as const,
   adminRemoveRequests: (page: number, limit: number) =>
     ['admin', 'remove-requests', page, limit] as const,
   adminProducts: (q: string, category: string, panelName: string, agent: string, page: number, limit: number) =>
@@ -137,6 +141,7 @@ export const queryKeys = {
     ['admin', 'tickets', q, status, page, limit] as const,
   adminTicketDetail: (tracking: string) => ['admin', 'ticket', tracking] as const,
   adminSettings: () => ['admin', 'settings'] as const,
+  adminAdvancedSettings: ['admin', 'advanced-settings'] as const,
   adminBotTexts: (lang: string, q: string) => ['admin', 'bot-texts', lang, q] as const,
   adminArticles: (q: string, category: string, page: number, limit: number) => ['admin', 'articles', q, category, page, limit] as const,
   adminArticleDetail: (articleId: number) => ['admin', 'article', articleId] as const,
@@ -187,6 +192,16 @@ export function useFeatureStatus(enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.featureStatus,
     queryFn: async () => (await action<FeatureStatus>('feature_status')).obj,
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
+/** Subscription import availability and the panels that accept imports. */
+export function useImportOptions(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.importOptions,
+    queryFn: async () => (await action<ImportOptions>('import_options', {}, { method: 'GET' })).obj,
     enabled,
     staleTime: 60_000,
   })
@@ -752,6 +767,16 @@ export function useAdminReceipts(enabled: boolean, page = 1, limit = 10, status:
   })
 }
 
+/** One receipt image as a Blob; fetched only when the viewer opens. */
+export function useReceiptMedia(enabled: boolean, receiptId: string) {
+  return useQuery({
+    queryKey: queryKeys.adminReceiptMedia(receiptId),
+    queryFn: () => actionBlob('admin_receipt_media', { receipt_id: receiptId }, { method: 'GET' }),
+    enabled: enabled && receiptId !== '',
+    staleTime: 5 * 60_000,
+  })
+}
+
 /** Waiting subscription remove-requests, paged. */
 export function useAdminRemoveRequests(enabled: boolean, page = 1, limit = 10) {
   return useQuery({
@@ -1023,6 +1048,17 @@ export function useAdminSettings(enabled: boolean) {
       ).obj,
     enabled,
     retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Administrator-only advanced settings (browser login, runtime, security, gateways). */
+export function useAdminAdvancedSettings(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminAdvancedSettings,
+    queryFn: async () =>
+      (await action<AdminAdvancedSettings>('admin_advanced_settings_get', {}, { method: 'GET' })).obj,
+    enabled,
     staleTime: 30_000,
   })
 }

@@ -19,3 +19,14 @@ export async function reportIssue(
   if (username) params.username = username
   return (await action<{ ticket: string }>('report_issue', params, { method: 'POST' })).obj
 }
+
+/** Submits a subscription import request; an admin reviews it before it is added. */
+export async function importSubmit(input: {
+  mode: 'username' | 'url'
+  panel_name: string
+  username?: string
+  sub_url?: string
+}): Promise<{ state: string }> {
+  const response = await action<{ state: string }>('import_submit', input, { method: 'POST' })
+  return response.obj
+}

@@ -382,16 +382,18 @@ function receipt_row_is_flagged(array $row): bool
  * Bounded Telegram photo download: POST getFile for the file_path, then
  * fetch the file bytes with a stream-context timeout. Bytes pass through
  * a short-lived temp file deleted in finally; nothing is retained.
- * The file_path and bot token are never logged.
+ * $maxBytes caps the stored bytes (0 = no cap) and oversized files are
+ * rejected before they are read back.
+ * The file_path, file id and bot token are never logged.
  */
-function receipt_download_photo_bytes(string $fileId, string $botToken, int $timeoutSeconds = 5): ?string
+function receipt_download_photo_bytes(string $fileId, string $botToken, int $timeoutSeconds = 5, int $maxBytes = 0): ?string
 {
     $fileId = trim($fileId);
     $botToken = trim($botToken);
     $timeout = max(1, $timeoutSeconds);
 
     if ($fileId === '' || $botToken === '') {
-        error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: empty file_id or token');
+        error_log('[receipt_dedupe] download stage=getFile failed: empty file_id or token');
         return null;
     }
 
@@ -403,7 +405,7 @@ function receipt_download_photo_bytes(string $fileId, string $botToken, int $tim
     try {
         $ch = curl_init('https://api.telegram.org/bot' . $botToken . '/getFile');
         if ($ch === false) {
-            error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: curl init');
+            error_log('[receipt_dedupe] download stage=getFile failed: curl init');
             return null;
         }
 
@@ -417,7 +419,7 @@ function receipt_download_photo_bytes(string $fileId, string $botToken, int $tim
 
         $raw = curl_exec($ch);
         if (!is_string($raw) || $raw === '') {
-            error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: empty response');
+            error_log('[receipt_dedupe] download stage=getFile failed: empty response');
             return null;
         }
 
@@ -425,7 +427,7 @@ function receipt_download_photo_bytes(string $fileId, string $botToken, int $tim
         if (!is_array($decoded) || empty($decoded['ok'])
             || !isset($decoded['result']['file_path']) || !is_string($decoded['result']['file_path'])
             || $decoded['result']['file_path'] === '') {
-            error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: bad response');
+            error_log('[receipt_dedupe] download stage=getFile failed: bad response');
             return null;
         }
 
@@ -443,17 +445,17 @@ function receipt_download_photo_bytes(string $fileId, string $botToken, int $tim
         if (is_string($tempPath) && $tempPath !== '') {
             $inputStream = @fopen($fileUrl, 'rb', false, $context);
             if (!is_resource($inputStream)) {
-                error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: cannot open file stream');
+                error_log('[receipt_dedupe] download stage=fetch failed: cannot open file stream');
                 return null;
             }
             $outputStream = @fopen($tempPath, 'wb');
             if (!is_resource($outputStream)) {
-                error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: cannot open temp file');
+                error_log('[receipt_dedupe] download stage=fetch failed: cannot open temp file');
                 return null;
             }
             $copied = stream_copy_to_stream($inputStream, $outputStream);
             if ($copied === false || $copied === 0) {
-                error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: stream copy failed');
+                error_log('[receipt_dedupe] download stage=fetch failed: stream copy failed');
                 return null;
             }
             fclose($outputStream);
@@ -461,9 +463,14 @@ function receipt_download_photo_bytes(string $fileId, string $botToken, int $tim
             fclose($inputStream);
             $inputStream = null;
 
+            if ($maxBytes > 0 && (int) filesize($tempPath) > $maxBytes) {
+                error_log('[receipt_dedupe] download failed: file exceeds the size limit');
+                return null;
+            }
+
             $bytes = @file_get_contents($tempPath);
             if (!is_string($bytes) || $bytes === '') {
-                error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: empty file bytes');
+                error_log('[receipt_dedupe] download stage=fetch failed: empty file bytes');
                 return null;
             }
             return $bytes;
@@ -471,12 +478,16 @@ function receipt_download_photo_bytes(string $fileId, string $botToken, int $tim
 
         $bytes = @file_get_contents($fileUrl, false, $context);
         if (!is_string($bytes) || $bytes === '') {
-            error_log('[receipt_dedupe] download stage=fetch file_id=' . $fileId . ' failed: empty file bytes');
+            error_log('[receipt_dedupe] download stage=fetch failed: empty file bytes');
+            return null;
+        }
+        if ($maxBytes > 0 && strlen($bytes) > $maxBytes) {
+            error_log('[receipt_dedupe] download failed: file exceeds the size limit');
             return null;
         }
         return $bytes;
     } catch (\Throwable $e) {
-        error_log('[receipt_dedupe] download stage=getFile file_id=' . $fileId . ' failed: ' . get_class($e));
+        error_log('[receipt_dedupe] download stage=getFile failed: ' . get_class($e));
         return null;
     } finally {
         if (is_resource($outputStream)) {

@@ -16,6 +16,7 @@
 
 $root = dirname(__DIR__);
 $configSource = (string) file_get_contents($root . '/panel/inc/config.php');
+$ipLibSource = (string) file_get_contents($root . '/lib/ip_allowlist.php');
 $settingsSource = (string) file_get_contents($root . '/panel/settings.php');
 $loginSource = (string) file_get_contents($root . '/panel/login.php');
 $settingTableSource = (string) file_get_contents($root . '/db/tables/setting.php');
@@ -126,13 +127,23 @@ check('trusted proxy list is declared in the panel config', str_contains($config
  * 2-4. Behavioral checks on the extracted helpers
  * ------------------------------------------------------------------ */
 
-$helperNames = ['panel_ip_in_cidr', 'panel_valid_ip_entry', 'panel_ip_allowed', 'panel_client_ip'];
+$helperSources = [
+    'panel_ip_in_cidr' => $ipLibSource,
+    'panel_valid_ip_entry' => $ipLibSource,
+    'panel_ip_allowed' => $ipLibSource,
+    'trusted_proxy_ips' => $ipLibSource,
+    'client_ip_from_trusted_proxies' => $ipLibSource,
+    // The panel keeps a thin wrapper over the shared resolver.
+    'panel_client_ip' => $configSource,
+    // The API wrapper must resolve through the same shared helpers.
+    'api_client_ip' => (string) file_get_contents($root . '/lib/rate_limit.php'),
+];
 $helpers = [];
-foreach ($helperNames as $helperName) {
-    $helpers[$helperName] = extractFunction($configSource, $helperName);
+foreach ($helperSources as $helperName => $helperSource) {
+    $helpers[$helperName] = extractFunction($helperSource, $helperName);
 }
 if (in_array('', $helpers, true)) {
-    check('IP allow-list helpers are extractable from panel/inc/config.php', false);
+    check('IP allow-list helpers are extractable from lib/ip_allowlist.php, panel/inc/config.php and lib/rate_limit.php', false);
 } else {
     foreach ($helpers as $helperSource) {
         eval($helperSource);
@@ -203,7 +214,7 @@ if (in_array('', $helpers, true)) {
     check('trusted hops are skipped from the right', panel_client_ip() === '1.2.3.4');
 
     $_SERVER['HTTP_X_FORWARDED_FOR'] = '10.0.0.9';
-    check('all-trusted XFF chain falls back to REMOTE_ADDR', panel_client_ip() === '10.0.0.5');
+    check('all-trusted XFF chain keeps the left-most hop', panel_client_ip() === '10.0.0.9');
 
     $_SERVER['HTTP_X_FORWARDED_FOR'] = '1.2.3.4, not-an-ip';
     check('malformed right-most XFF hop fails closed to REMOTE_ADDR', panel_client_ip() === '10.0.0.5');
@@ -221,6 +232,24 @@ if (in_array('', $helpers, true)) {
     $_SERVER['REMOTE_ADDR'] = '::ffff:127.0.0.1';
     $_SERVER['HTTP_X_FORWARDED_FOR'] = '1.2.3.4';
     check('mapped IPv6 REMOTE_ADDR matches an IPv4 trusted proxy', panel_client_ip() === '1.2.3.4');
+
+    // --- panel and API share the trusted-proxy configuration/resolver ---
+    $GLOBALS['TRUSTED_PROXY_IPS'] = ['10.0.0.0/8'];
+    $_SERVER['REMOTE_ADDR'] = '10.0.0.5';
+    $_SERVER['HTTP_X_FORWARDED_FOR'] = '1.2.3.4, 10.0.0.6';
+    check(
+        'panel and API resolve the same client IP from $TRUSTED_PROXY_IPS',
+        panel_client_ip() === '1.2.3.4' && api_client_ip() === '1.2.3.4'
+    );
+
+    $GLOBALS['TRUSTED_PROXY_IPS'] = [];
+    putenv('MIRZA_TRUSTED_PROXY_IPS=10.0.0.0/8');
+    check(
+        'panel and API resolve the same client IP from the env config',
+        panel_client_ip() === '1.2.3.4' && api_client_ip() === '1.2.3.4'
+    );
+    putenv('MIRZA_TRUSTED_PROXY_IPS');
+
     unset($_SERVER['HTTP_X_FORWARDED_FOR'], $_SERVER['REMOTE_ADDR']);
     $GLOBALS['TRUSTED_PROXY_IPS'] = [];
 
