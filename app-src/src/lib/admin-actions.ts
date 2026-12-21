@@ -34,6 +34,9 @@ import type {
   AdminManualOrderResult,
   AdminMassBalanceResult,
   AdminPanelCredentials,
+  AdminPanelDeleteResult,
+  AdminPanelDetail,
+  AdminPanelInboundsClearResult,
   AdminPanelMigrateBatch,
   AdminPanelMigrateDryRun,
   AdminPanelMigrateItem,
@@ -2419,6 +2422,157 @@ export async function adminPanelCredentialsSet(
   const response = await action<AdminPanelCredentials>(
     'admin_panel_credentials_set',
     payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminPanelCreateInput {
+  name: string
+  type: string
+  url?: string
+  username?: string
+  password?: string
+  agent?: string
+  status?: 'active' | 'disable'
+  namecustom?: string
+  methodUsername?: string
+  versionPanel?: '0' | '1'
+  importSubStatus?: 'onimportsub' | 'offimportsub'
+}
+
+/**
+ * Create one panel (§D). The server derives the credential shape from the
+ * type and writes the initial credential values once inside its INSERT; they
+ * are never returned, hinted or logged. Only the fields present are sent.
+ */
+export async function adminPanelCreate(input: AdminPanelCreateInput): Promise<AdminPanelSummary> {
+  const name = guardText(input.name, 100)
+  if (!name) fail('Panel name is required.')
+  const type = guardText(input.type, 50)
+  if (!type) fail('Panel type is required.')
+  const payload: Record<string, string> = { name, type }
+  const url = guardText(input.url, 2000)
+  if (url) payload.url = url
+  const username = guardText(input.username, 200)
+  if (username) payload.username = username
+  // A password/token is a credential: never trimmed, only width-bounded.
+  if (typeof input.password === 'string' && input.password !== '') {
+    payload.password = input.password.slice(0, 65535)
+  }
+  const agent = guardText(input.agent, 200)
+  if (agent) payload.agent = agent
+  if (input.status === 'active' || input.status === 'disable') payload.status = input.status
+  const namecustom = guardText(input.namecustom, 100)
+  if (namecustom) payload.namecustom = namecustom
+  const method = guardText(input.methodUsername, 100)
+  if (method) payload.method_username = method
+  if (input.versionPanel === '0' || input.versionPanel === '1') payload.version_panel = input.versionPanel
+  if (input.importSubStatus === 'onimportsub' || input.importSubStatus === 'offimportsub') {
+    payload.import_sub_status = input.importSubStatus
+  }
+  const response = await action<AdminPanelSummary>('admin_panel_create', payload, { method: 'POST' })
+  return response.obj
+}
+
+/** Non-secret panel settings admin_panel_update accepts, keyed by server field. */
+export interface AdminPanelUpdateInput {
+  name?: string
+  status?: string
+  agent?: string
+  display_order?: number
+  Methodextend?: string
+  TestAccount?: string
+  limit_panel?: string
+  sublink?: string
+  config?: string
+  conecton?: string
+  linksubx?: string
+  inboundstatus?: string
+  time_usertest?: number
+  val_usertest?: number
+  status_extend?: string
+  subvip?: string
+  changeloc?: string
+  version_panel?: string
+  on_hold_test?: string
+  extravol_status?: string
+  extratime_status?: string
+  import_sub_status?: string
+}
+
+const PANEL_UPDATE_TEXT_FIELDS = [
+  'status', 'agent', 'Methodextend', 'TestAccount', 'limit_panel', 'sublink', 'config',
+  'conecton', 'linksubx', 'inboundstatus', 'status_extend', 'subvip', 'changeloc',
+  'version_panel', 'on_hold_test', 'extravol_status', 'extratime_status', 'import_sub_status',
+] as const
+const PANEL_UPDATE_INT_FIELDS = ['display_order', 'time_usertest', 'val_usertest'] as const
+
+/**
+ * Edit one panel's non-secret settings (§D); a rename moves invoice and
+ * product locations server-side. Credentials keep their write-only pair.
+ */
+export async function adminPanelUpdate(
+  panelId: unknown,
+  input: AdminPanelUpdateInput,
+): Promise<AdminPanelDetail> {
+  const id = requirePositiveInt(panelId, 'Invalid panel id.')
+  const payload: Record<string, string | number> = { panel_id: id }
+  if (input.name !== undefined) {
+    const name = guardText(input.name, 100)
+    if (!name) fail('Panel name is required.')
+    payload.name = name
+  }
+  for (const field of PANEL_UPDATE_TEXT_FIELDS) {
+    const value = input[field]
+    if (value === undefined) continue
+    payload[field] = guardText(value, field === 'linksubx' ? 1000 : 100)
+  }
+  for (const field of PANEL_UPDATE_INT_FIELDS) {
+    const value = input[field]
+    if (value === undefined) continue
+    if (!Number.isSafeInteger(value) || value < 0) fail('Invalid panel setting.')
+    payload[field] = value
+  }
+  if (Object.keys(payload).length === 1) fail('No panel setting to save.')
+  const response = await action<AdminPanelDetail>('admin_panel_update', payload, { method: 'POST' })
+  return response.obj
+}
+
+/**
+ * Delete one panel after echoing its exact name; keyed for replay (§E).
+ * The server refuses while any invoice references the panel or when it is
+ * the last active one.
+ */
+export async function adminPanelDelete(
+  panelId: unknown,
+  confirmName: unknown,
+  idempotencyKey?: string,
+): Promise<AdminPanelDeleteResult> {
+  const id = requirePositiveInt(panelId, 'Invalid panel id.')
+  const confirm = guardText(confirmName, 100)
+  if (!confirm) fail('Type the panel name to confirm.')
+  const response = await action<AdminPanelDeleteResult>(
+    'admin_panel_delete',
+    {
+      panel_id: id,
+      confirm_name: confirm,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/** Clear one panel's stored inbound selection; keyed for replay (§F). */
+export async function adminPanelInboundsClear(
+  panelName: unknown,
+  idempotencyKey?: string,
+): Promise<AdminPanelInboundsClearResult> {
+  const name = requirePanelName(panelName)
+  const response = await action<AdminPanelInboundsClearResult>(
+    'admin_panel_inbounds_clear',
+    { panel_name: name, idempotency_key: resolveIdempotencyKey(idempotencyKey) },
     { method: 'POST' },
   )
   return response.obj

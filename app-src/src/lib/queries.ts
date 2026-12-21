@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { action, actionBlob, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
@@ -35,6 +35,7 @@ import type {
   AdminMassBalanceMeta,
   AdminPage,
   AdminPanelCredentials,
+  AdminPanelInbounds,
   AdminPanelMigrateStatus,
   AdminPanelsData,
   AdminProductDetail,
@@ -169,6 +170,8 @@ export const queryKeys = {
   adminUserTransferPreview: (fromUserId: string, toUserId: string) => ['admin', 'user-transfer-preview', fromUserId, toUserId] as const,
   adminPanels: () => ['admin', 'panels'] as const,
   adminPanelCredentials: (panelName: string) => ['admin', 'panel-credentials', panelName] as const,
+  adminPanelDetail: (panelId: number) => ['admin', 'panel', panelId] as const,
+  adminPanelInbounds: (panelName: string) => ['admin', 'panel-inbounds', panelName] as const,
   adminGatewayCredentials: (gateway: string) => ['admin', 'gateway-credentials', gateway] as const,
   adminAgentCredentials: () => ['admin', 'agent-credentials'] as const,
   adminAgents: (filters: AdminAgentsFilters) => ['admin', 'agents', filters] as const,
@@ -1487,6 +1490,45 @@ export function useAdminPanelCredentials(panelName: string) {
     enabled: panelName !== '',
     retry: false,
     staleTime: 30_000,
+  })
+}
+
+/**
+ * One panel row addressed by id, resolved from the panels-list cache (the
+ * console has no standalone detail read). Masked credentials come from their
+ * own hook; the §D detail fields arrive with the update response.
+ */
+export function useAdminPanelDetail(enabled: boolean, panelId: number) {
+  const queryClient = useQueryClient()
+  return useQuery({
+    queryKey: queryKeys.adminPanelDetail(panelId),
+    queryFn: async () => {
+      const data = queryClient.getQueryData<AdminPanelsData>(queryKeys.adminPanels())
+      const row = data?.items.find((item) => item.id === panelId)
+      if (!row) throw new Error('Panel not found')
+      return row
+    },
+    enabled: enabled && panelId > 0,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+/** Stored inbound selection plus the live Marzban catalogue of one panel (§F). */
+export function useAdminPanelInbounds(enabled: boolean, panelName: string) {
+  return useQuery({
+    queryKey: queryKeys.adminPanelInbounds(panelName),
+    queryFn: async () =>
+      (
+        await action<AdminPanelInbounds>(
+          'admin_panel_inbounds_get',
+          { panel_name: panelName },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && panelName !== '',
+    retry: false,
+    staleTime: 15_000,
   })
 }
 

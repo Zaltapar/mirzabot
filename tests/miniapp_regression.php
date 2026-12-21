@@ -3227,8 +3227,8 @@ check('Task16 admin-actions.ts imports newIdempotencyKey from ./buying and never
     && strpos($adminActions16, 'crypto.randomUUID') === false
 );
 check('Task16 admin-actions.ts sends idempotency_key in Phase 1 mutations + Phase 2A keyed five and returns response.obj',
-    substr_count($adminActions16, 'idempotency_key:') === 54
-    && substr_count($adminActions16, 'return response.obj') === 97
+    substr_count($adminActions16, 'idempotency_key:') === 56
+    && substr_count($adminActions16, 'return response.obj') === 101
 );
 check('Task16 admin-actions.ts maps hide-panel panel_name and decide result type from Task 15 types',
     strpos($adminActions16, 'panel_name') !== false
@@ -3864,8 +3864,12 @@ $t20PhaseP2cFrontendReads = ['admin_receipt_media'];
 $t20PhaseP3aAdmin = ['admin_agents_list', 'admin_agent_detail', 'admin_agent_update', 'admin_agent_sale_limits_set', 'admin_agent_role_set', 'admin_agent_requests_list', 'admin_agent_request_decide'];
 $t20PhaseP3aFrontendReads = ['admin_agents_list', 'admin_agent_detail', 'admin_agent_requests_list'];
 $t20PhaseP3aFrontendMutations = ['admin_agent_update', 'admin_agent_sale_limits_set', 'admin_agent_role_set', 'admin_agent_request_decide'];
-$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations, $t20Phase2d4bFrontendMutations, $t20Phase2d4cFrontendMutations, $t20Phase2d5FrontendMutations, $t20Phase2e1FrontendMutations, $t20Phase3aFrontendMutations, $t20Phase3bFrontendMutations, $t20Phase3cFrontendMutations, $t20Phase3dFrontendMutations, $t20Phase3eFrontendMutations, $t20Phase3fFrontendMutations, $t20Phase3gFrontendMutations, $t20PhaseP2aFrontendMutations, $t20PhaseP3aFrontendMutations));
-$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads, $t20Phase2e1FrontendReads, $t20Phase3bFrontendReads, $t20Phase3cFrontendReads, $t20Phase3dFrontendReads, $t20Phase3eFrontendReads, $t20Phase3fFrontendReads, $t20Phase3gFrontendReads, $t20PhaseP2aFrontendReads, $t20PhaseP2cFrontendReads, $t20PhaseP3aFrontendReads));
+// The panel detail sheet has no server action: useAdminPanelDetail selects the
+// row from the cached panels list, so only the inbounds read is a literal.
+$t20PhaseP3bFrontendReads = ['admin_panel_inbounds_get'];
+$t20PhaseP3bFrontendMutations = ['admin_panel_create', 'admin_panel_update', 'admin_panel_delete', 'admin_panel_inbounds_clear'];
+$t20FrontendPhase1Mutations = array_values(array_diff($t20FrontendMutations, $t20Phase2aFrontendMutations, $t20Phase2bFrontendMutations, $t20Phase2cFrontendMutations, $t20Phase2c2FrontendMutations, $t20Phase2c3FrontendMutations, $t20Phase2d1FrontendMutations, $t20Phase2d2FrontendMutations, $t20Phase2d3FrontendMutations, $t20Phase2d4FrontendMutations, $t20Phase2d4bFrontendMutations, $t20Phase2d4cFrontendMutations, $t20Phase2d5FrontendMutations, $t20Phase2e1FrontendMutations, $t20Phase3aFrontendMutations, $t20Phase3bFrontendMutations, $t20Phase3cFrontendMutations, $t20Phase3dFrontendMutations, $t20Phase3eFrontendMutations, $t20Phase3fFrontendMutations, $t20Phase3gFrontendMutations, $t20PhaseP2aFrontendMutations, $t20PhaseP3aFrontendMutations, $t20PhaseP3bFrontendMutations));
+$t20FrontendPhase1Reads = array_values(array_diff($t20FrontendReads, $t20Phase2aFrontendReads, $t20Phase2bFrontendReads, $t20Phase2cFrontendReads, $t20Phase2c2FrontendReads, $t20Phase2c3FrontendReads, $t20Phase2d1FrontendReads, $t20Phase2d2FrontendReads, $t20Phase2d3FrontendReads, $t20Phase2d4FrontendReads, $t20Phase2d4bFrontendReads, $t20Phase2d4cFrontendReads, $t20Phase2d5FrontendReads, $t20Phase2e1FrontendReads, $t20Phase3bFrontendReads, $t20Phase3cFrontendReads, $t20Phase3dFrontendReads, $t20Phase3eFrontendReads, $t20Phase3fFrontendReads, $t20Phase3gFrontendReads, $t20PhaseP2aFrontendReads, $t20PhaseP2cFrontendReads, $t20PhaseP3aFrontendReads, $t20PhaseP3bFrontendReads));
 check('Task20 frontend parity: admin-actions.ts Phase 1 literals equal dispatch POST mutation set exactly',
     $t20Sorted($t20FrontendPhase1Mutations) === $t20Sorted($t20MutationActions)
     && $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20Phase2aAdmin))) === $t20Sorted($t20Phase2aFrontendMutations));
@@ -5324,7 +5328,7 @@ foreach (['adminSettingsSet', 'adminBotTextSet', 'adminArticleCreate', 'adminArt
 foreach (['admin_settings_set', 'admin_bot_texts_set', 'admin_article_create', 'admin_article_update', 'admin_article_delete', 'admin_app_button_create', 'admin_app_button_update', 'admin_app_button_delete', 'admin_channel_create', 'admin_channel_delete', 'admin_report_channel_set'] as $actionLiteral2b) {
     check("2B admin-actions: literal {$actionLiteral2b} once", substr_count($adminActions2b, "'{$actionLiteral2b}'") === 1);
 }
-check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
+check('2B admin-actions: keyed deletes send idempotency_key', substr_count($adminActions2b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && strpos($adminActions2b, 'function adminArticleDelete(') !== false && strpos($adminActions2b, 'function adminAppButtonDelete(') !== false && strpos($adminActions2b, 'function adminChannelDelete(') !== false);
 check('2B admin-actions: no raw crypto.randomUUID', strpos($adminActions2b, 'crypto.randomUUID') === false);
 check('2B admin-actions: channel id validation regex', strpos($adminActions2b, '/^-?\\d{1,20}$/') !== false);
 
@@ -5573,7 +5577,7 @@ foreach (['admin_account_create', 'admin_account_update', 'admin_account_delete'
     check("2C admin-actions: literal {$actionLiteral2c} once", substr_count($adminActions2c, "'{$actionLiteral2c}'") === 1);
 }
 check('2C admin-actions: account id regex and rule allow-list', strpos($adminActions2c, '/^[1-9]\\d{0,19}$/') !== false && strpos($adminActions2c, "['administrator', 'Seller', 'support']") !== false);
-check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
+check('2C admin-actions: keyed account delete uses resolveIdempotencyKey', substr_count($adminActions2c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && strpos($adminActions2c, 'function adminAccountDelete(') !== false);
 check('2C admin-actions: shop/deposit guards and returns, no raw crypto.randomUUID', strpos($adminActions2c, 'crypto.randomUUID') === false && strpos($adminActions2c, 'return response.obj') !== false && strpos($adminActions2c, 'adminDepositSettingsSet') !== false);
 
 // --- Phase 2C Task 7: account/shop/deposit admin screens ---
@@ -5758,7 +5762,7 @@ foreach (['admin_card_add', 'admin_card_delete', 'admin_card_settings_set', 'adm
     check("2C2 admin-actions: literal {$actionLiteral2c2} once", substr_count($adminActions2c2, "'{$actionLiteral2c2}'") === 1);
 }
 check('2C2 admin-actions: card number/ref/role/scope guards and no raw crypto.randomUUID', $adminActions2c2 !== '' && strpos($adminActions2c2, '/^\\d{6,32}$/') !== false && strpos($adminActions2c2, '/^[a-f0-9]{64}$/') !== false && strpos($adminActions2c2, "['all', 'non_agents', 'setting_only']") !== false && strpos($adminActions2c2, "['f', 'n', 'n2', 'allusers']") !== false && strpos($adminActions2c2, 'crypto.randomUUID') === false);
-check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
+check('2C2 admin-actions: keyed card mutations use resolveIdempotencyKey', substr_count($adminActions2c2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && strpos($adminActions2c2, 'function adminCardDelete(') !== false && strpos($adminActions2c2, 'function adminCardShowcardSet(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibility(') !== false && strpos($adminActions2c2, 'function adminUserCardVisibilityBatch(') !== false);
 
 // --- Phase 2C2 Task 9: card settings admin screen + i18n ---
 $cardComponentSrc2c2 = src($root . '/app-src/src/components/admin/admin-card-settings.tsx');
@@ -5948,7 +5952,7 @@ foreach (['adminTestLimitsSet', 'adminUserTestLimit', 'adminChangeLocationLimits
 foreach (['admin_test_limits_set', 'admin_user_test_limit', 'admin_change_location_limits_set', 'admin_user_location_limit_reset', 'admin_rewards_settings_set'] as $actionLiteral2c3) {
     check("2C3 admin-actions: literal {$actionLiteral2c3} once", substr_count($adminActions2c3, "'{$actionLiteral2c3}'") === 1);
 }
-check('2C3 admin-actions: keyed mutations resolve idempotency and limits/reward guards enforce bounds', $adminActions2c3 !== '' && substr_count($adminActions2c3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && strpos($adminActions2c3, 'REWARD_SETTING_KEYS') !== false && strpos($adminActions2c3, "'lottery_enabled'") !== false && strpos($adminActions2c3, "'affiliate_banner_text'") !== false && strpos($adminActions2c3, 'requireSettingInt') !== false && strpos($adminActions2c3, 'MAX_SETTING_INT') !== false && strpos($adminActions2c3, 'clean.length >') !== false && strpos($adminActions2c3, '300') !== false && strpos($adminActions2c3, '1024') !== false && strpos($adminActions2c3, 'crypto.randomUUID') === false);
+check('2C3 admin-actions: keyed mutations resolve idempotency and limits/reward guards enforce bounds', $adminActions2c3 !== '' && substr_count($adminActions2c3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && strpos($adminActions2c3, 'REWARD_SETTING_KEYS') !== false && strpos($adminActions2c3, "'lottery_enabled'") !== false && strpos($adminActions2c3, "'affiliate_banner_text'") !== false && strpos($adminActions2c3, 'requireSettingInt') !== false && strpos($adminActions2c3, 'MAX_SETTING_INT') !== false && strpos($adminActions2c3, 'clean.length >') !== false && strpos($adminActions2c3, '300') !== false && strpos($adminActions2c3, '1024') !== false && strpos($adminActions2c3, 'crypto.randomUUID') === false);
 
 // --- Phase 2C3 Task 8: limits settings admin screen + i18n ---
 $limitComponentSrc2c3 = src($root . '/app-src/src/components/admin/admin-limit-settings.tsx');
@@ -6121,7 +6125,7 @@ foreach (['adminSmartRuleCreate', 'adminSmartRuleToggle', 'adminSmartRuleRun', '
     check("2D1 admin-actions: {$mutation2d1} exported once", substr_count($actions2d1, "export async function {$mutation2d1}(") === 1);
 }
 check('2D1 admin-actions: smart allow-lists and guards, no raw uuid', $actions2d1 !== '' && strpos($actions2d1, 'SMART_SEGMENTS') !== false && strpos($actions2d1, 'SMART_BUTTONS') !== false && strpos($actions2d1, 'SMART_FREQUENCIES') !== false && strpos($actions2d1, 'crypto.randomUUID') === false);
-check('2D1 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d1, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && substr_count($actions2d1, 'return response.obj') === 97);
+check('2D1 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d1, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && substr_count($actions2d1, 'return response.obj') === 101);
 
 // --- Phase 2D1 Task 8: smart messaging settings UI ---
 $smartUi2d1 = src($root . '/app-src/src/components/admin/admin-smart-messaging.tsx');
@@ -6260,7 +6264,7 @@ foreach (['adminBroadcastPreview', 'adminBroadcastSend', 'adminBroadcastCancel',
     check("2D2 admin-actions: {$mutation2d2} exported once", substr_count($actions2d2, "export async function {$mutation2d2}(") === 1);
 }
 check('2D2 admin-actions: broadcast allow-lists reuse smart guards, no raw uuid', $actions2d2 !== '' && strpos($actions2d2, 'BROADCAST_TYPES') !== false && strpos($actions2d2, 'BROADCAST_AUDIENCES') !== false && strpos($actions2d2, 'BROADCAST_AGENTS') !== false && strpos($actions2d2, 'requireSmartButton(') !== false && strpos($actions2d2, 'crypto.randomUUID') === false);
-check('2D2 admin-actions: one new keyed mutation resolves stored keys', substr_count($actions2d2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && substr_count($actions2d2, 'return response.obj') === 97);
+check('2D2 admin-actions: one new keyed mutation resolves stored keys', substr_count($actions2d2, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && substr_count($actions2d2, 'return response.obj') === 101);
 
 // --- Phase 2D2 Task 7: broadcast composer UI ---
 $broadcastUi2d2 = src($root . '/app-src/src/components/admin/admin-broadcast.tsx');
@@ -6377,7 +6381,7 @@ foreach (['adminUserChannelExempt', 'adminUsersMassBalance', 'adminReceiptDelete
     check("2D3 admin-actions: {$mutation2d3} exported once", substr_count($actions2d3, "export async function {$mutation2d3}(") === 1);
 }
 check('2D3 admin-actions: mass-balance allow-list guards, receipt token passthrough, no raw uuid', $actions2d3 !== '' && strpos($actions2d3, 'MASS_BALANCE_AGENTS') !== false && strpos($actions2d3, 'MASS_BALANCE_CUSTOMER_TYPES') !== false && strpos($actions2d3, 'requireTokenId(receiptIdValue') !== false && strpos($actions2d3, 'crypto.randomUUID') === false);
-check('2D3 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && substr_count($actions2d3, 'return response.obj') === 97);
+check('2D3 admin-actions: three new keyed mutations resolve stored keys', substr_count($actions2d3, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && substr_count($actions2d3, 'return response.obj') === 101);
 
 // --- Phase 2D3 Task 7: mass balance section ---
 $massBalanceUi2d3 = src($root . '/app-src/src/components/admin/admin-mass-balance.tsx');
@@ -6470,7 +6474,7 @@ check('2D4 queries: import requests key and hook', strpos($queries2d4, "adminImp
 // --- Phase 2D4 Task 4: import decision mutation ---
 $actions2d4 = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4 admin-actions: decision allow-list, positive id, stored key, no raw uuid', $actions2d4 !== '' && substr_count($actions2d4, 'export async function adminImportDecide(') === 1 && strpos($actions2d4, 'IMPORT_DECISIONS') !== false && strpos($actions2d4, 'requirePositiveInt(importId') !== false && strpos($actions2d4, "'admin_import_decide'") !== false && strpos($actions2d4, 'crypto.randomUUID') === false);
-check('2D4 admin-actions: keyed mutation resolves stored keys', substr_count($actions2d4, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && substr_count($actions2d4, 'return response.obj') === 97);
+check('2D4 admin-actions: keyed mutation resolves stored keys', substr_count($actions2d4, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && substr_count($actions2d4, 'return response.obj') === 101);
 
 // --- Phase 2D4 Task 5: import approvals section ---
 $importsUi2d4 = src($root . '/app-src/src/components/admin/admin-imports.tsx');
@@ -6560,7 +6564,7 @@ check('2D4b queries: manual configs key and hook', strpos($queries2d4b, "adminMa
 // --- Phase 2D4b Task 6: manual configs mutations ---
 $actions2d4b = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4b admin-actions: three keyed manual-config mutations with guards', $actions2d4b !== '' && substr_count($actions2d4b, 'export async function adminManualConfigAdd(') === 1 && substr_count($actions2d4b, 'export async function adminManualConfigDelete(') === 1 && substr_count($actions2d4b, 'export async function adminManualConfigUpdate(') === 1 && strpos($actions2d4b, 'requirePanelName(panelName)') !== false && strpos($actions2d4b, 'requireProductCode(productCode)') !== false && strpos($actions2d4b, 'requireConfigsText(configs)') !== false && strpos($actions2d4b, 'requirePositiveInt(configId') !== false && strpos($actions2d4b, 'requireConfigContent(content)') !== false && strpos($actions2d4b, 'crypto.randomUUID') === false);
-check('2D4b admin-actions: keyed mutations resolve stored keys', substr_count($actions2d4b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && substr_count($actions2d4b, 'return response.obj') === 97);
+check('2D4b admin-actions: keyed mutations resolve stored keys', substr_count($actions2d4b, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && substr_count($actions2d4b, 'return response.obj') === 101);
 
 // --- Phase 2D4b Task 7: manual configs catalog section ---
 $manualUi2d4b = src($root . '/app-src/src/components/admin/admin-manual-configs.tsx');
@@ -6659,7 +6663,7 @@ check('2D4c queries: manual order meta key and hook', strpos($queries2d4c, "admi
 // --- Phase 2D4c Task 4: manual order create mutation ---
 $actions2d4c = src($root . '/app-src/src/lib/admin-actions.ts');
 check('2D4c admin-actions: one keyed manual-order create with guards', $actions2d4c !== '' && substr_count($actions2d4c, 'export async function adminManualOrderCreate(') === 1 && strpos($actions2d4c, 'requireTargetUserId(payload.target_user_id)') !== false && strpos($actions2d4c, 'requirePositiveInt(payload.product_id') !== false && strpos($actions2d4c, 'requireServiceUsername(payload.username)') !== false && strpos($actions2d4c, 'requireOrderMode(payload.mode)') !== false && strpos($actions2d4c, 'requireNonNegativeInt(payload.expected_price') !== false && strpos($actions2d4c, 'crypto.randomUUID') === false);
-check('2D4c admin-actions: counts and stored key', substr_count($actions2d4c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 54 && substr_count($actions2d4c, 'return response.obj') === 97);
+check('2D4c admin-actions: counts and stored key', substr_count($actions2d4c, 'idempotency_key: resolveIdempotencyKey(idempotencyKey)') === 56 && substr_count($actions2d4c, 'return response.obj') === 101);
 
 // --- Phase 2D4c Task 5: manual order orders-tab section ---
 $manualOrderUi2d4c = src($root . '/app-src/src/components/admin/admin-manual-order.tsx');
@@ -7083,8 +7087,8 @@ check('2E1 method set: no panel driver, Telegram call or credential literal',
 $types2e1 = src($root . '/app-src/src/lib/types.ts');
 $queries2e1 = src($root . '/app-src/src/lib/queries.ts');
 check('2E1 types: panel summary and panels data allow-lists',
-    strpos($types2e1, 'export interface AdminPanelSummary { name: string; code: string; type: string; agent: string; status: string; method_username: string; namecustom: string }') !== false
-    && strpos($types2e1, 'export interface AdminPanelsData { items: AdminPanelSummary[]; methods: string[]; namecustom_methods: string[] }') !== false);
+    strpos($types2e1, 'export interface AdminPanelSummary { id: number; name: string; code: string; type: string; agent: string; status: string; method_username: string; namecustom: string }') !== false
+    && strpos($types2e1, 'export interface AdminPanelsData { items: AdminPanelSummary[]; methods: string[]; namecustom_methods: string[]; panel_types: string[] }') !== false);
 check('2E1 queries: panels key and hook use the GET action',
     strpos($queries2e1, "adminPanels: () => ['admin', 'panels'] as const") !== false
     && strpos($queries2e1, 'export function useAdminPanels(enabled: boolean)') !== false
@@ -7131,12 +7135,13 @@ check('2E1 panels UI: list, per-row editor, method catalog and error surface',
     && strpos($panelsUi2e1, '/^\w{3,32}$/') !== false);
 check('2E1 panels UI: mirrors the bot menu by hiding the editor for mirza_agent',
     $panelsUi2e1 !== '' && strpos($panelsUi2e1, "panel.type !== 'mirza_agent'") !== false);
-check('2E1 panels UI: unkeyed save, no attempt-key machinery',
+check('2E1 panels UI: method save stays unkeyed',
     $panelsUi2e1 !== ''
-    && strpos($panelsUi2e1, 'persistentIdempotencyKey') === false
-    && strpos($panelsUi2e1, 'crypto.randomUUID') === false
-    && strpos($panelsUi2e1, 'newIdempotencyKey') === false
-    && strpos($panelsUi2e1, 'idempotency') === false);
+    && ($panelMethodSave2e1 = between($panelsUi2e1, 'const savePanel = useMutation', 'return (')) !== ''
+    && strpos($panelMethodSave2e1, 'persistentIdempotencyKey') === false
+    && strpos($panelMethodSave2e1, 'crypto.randomUUID') === false
+    && strpos($panelMethodSave2e1, 'newIdempotencyKey') === false
+    && strpos($panelMethodSave2e1, 'idempotency') === false);
 check('2E1 panels UI: mounted as its own admin tab',
     strpos($adminScreen2e1, "import { AdminPanels } from '../components/admin/admin-panels'") !== false
     && strpos($adminScreen2e1, "{ id: 'panels', labelKey: 'admin.tabPanels', icon: Server }") !== false
@@ -8525,8 +8530,8 @@ check('3F action: structural caps, duplicate guard, POST literal and object retu
 check('3F action mints no idempotency key',
     strpos(between($actions3f, 'adminKeyboardSet', 'EXPORT_KINDS'), 'idempotency_key') === false);
 check('3F admin-actions counts: 88 object returns and 49 idempotency keys',
-    substr_count($actions3f, 'return response.obj') === 97
-    && substr_count($actions3f, 'idempotency_key:') === 54);
+    substr_count($actions3f, 'return response.obj') === 101
+    && substr_count($actions3f, 'idempotency_key:') === 56);
 check('Task20 frontend parity: keyboard get/set literals match allow-list exactly',
     isset($t20Phase3fFrontendReads, $t20Phase3fFrontendMutations)
     && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase3fAdmin))) === $t20Sorted($t20Phase3fFrontendReads)
@@ -8853,8 +8858,8 @@ check('3G actions: four mutations, three keyed',
 check('3G actions: dry run mints no idempotency key',
     strpos(between($actions3g, 'adminPanelMigrateBulkDryRun', 'adminPanelMigrateBulkRun'), 'idempotency_key') === false);
 check('3G admin-actions counts: 92 object returns and 52 idempotency keys',
-    substr_count($actions3g, 'return response.obj') === 97
-    && substr_count($actions3g, 'idempotency_key:') === 54);
+    substr_count($actions3g, 'return response.obj') === 101
+    && substr_count($actions3g, 'idempotency_key:') === 56);
 check('Task20 frontend parity: migrate literals match allow-list exactly',
     isset($t20Phase3gFrontendReads, $t20Phase3gFrontendMutations)
     && $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20Phase3gAdmin))) === $t20Sorted($t20Phase3gFrontendReads)
@@ -8867,6 +8872,10 @@ check('Task20 frontend parity Phase P3a reads',
     $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20PhaseP3aAdmin))) === $t20Sorted($t20PhaseP3aFrontendReads));
 check('Task20 frontend parity Phase P3a mutations',
     $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20PhaseP3aAdmin))) === $t20Sorted($t20PhaseP3aFrontendMutations));
+check('Task20 frontend parity Phase P3b reads',
+    $t20Sorted(array_values(array_intersect($t20FrontendReads, $t20PhaseP3bAdmin))) === $t20Sorted($t20PhaseP3bFrontendReads));
+check('Task20 frontend parity Phase P3b mutations',
+    $t20Sorted(array_values(array_intersect($t20FrontendMutations, $t20PhaseP3bAdmin))) === $t20Sorted($t20PhaseP3bFrontendMutations));
 
 // --- Phase 3G Task 6: System-tab panel migrate card and copy ---
 $pmUi3g = src($root . '/app-src/src/components/admin/admin-panel-migrate.tsx');
@@ -9283,8 +9292,8 @@ check(
 );
 check(
     'P1 nodes UI removal: one keyed mutation fewer, object returns unchanged',
-    substr_count($actionsP1f, 'idempotency_key:') === 54
-    && substr_count($actionsP1f, 'return response.obj') === 97
+    substr_count($actionsP1f, 'idempotency_key:') === 56
+    && substr_count($actionsP1f, 'return response.obj') === 101
 );
 
 // --- P2a Task 1: advanced settings read + browser/runtime writes ---
@@ -9534,8 +9543,8 @@ foreach ($p2aKeys1 as $p2aKey) {
 }
 check(
     'P2a admin-actions counts: one new object return, no new idempotency key',
-    substr_count($actionsP2c, 'return response.obj') === 97
-    && substr_count($actionsP2c, 'idempotency_key:') === 54
+    substr_count($actionsP2c, 'return response.obj') === 101
+    && substr_count($actionsP2c, 'idempotency_key:') === 56
 );
 check(
     'P2a frontend parity lists contain the new read and mutation',
@@ -9965,8 +9974,8 @@ check(
 );
 check(
     'P3a UI: mutations resolve stored keys and return objects',
-    substr_count($p3aActions, 'idempotency_key:') === 54
-    && substr_count($p3aActions, 'return response.obj') === 97
+    substr_count($p3aActions, 'idempotency_key:') === 56
+    && substr_count($p3aActions, 'return response.obj') === 101
 );
 check(
     'P3a UI: hooks and DTOs exist',
@@ -10086,6 +10095,48 @@ check(
     && strpos($p3bInboundsClear, 'logApiRequest(') !== false
     && strpos($p3bInboundsClear, '$_GET') === false
 );
+
+// --- P3b Task 7: panels tab CRUD UI ---
+$p3bActions = src($root . '/app-src/src/lib/admin-actions.ts');
+$p3bPanelsUi = src($root . '/app-src/src/components/admin/admin-panels.tsx');
+$p3bTypes = src($root . '/app-src/src/lib/types.ts');
+$p3bQueries = src($root . '/app-src/src/lib/queries.ts');
+$p3bI18n = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P3b UI: panel create, edit, delete and inbounds controls exist',
+    $p3bPanelsUi !== ''
+    && strpos($p3bPanelsUi, "t('admin.panelCreate')") !== false
+    && strpos($p3bPanelsUi, "t('admin.panelEdit')") !== false
+    && strpos($p3bPanelsUi, "t('admin.panelDelete')") !== false
+    && strpos($p3bPanelsUi, "t('admin.panelInbounds')") !== false
+    && strpos($p3bPanelsUi, 'ConfirmSheet') !== false
+);
+check(
+    'P3b UI: mutations and hooks are wired with stored keys',
+    substr_count($p3bActions, 'idempotency_key:') === 56
+    && substr_count($p3bActions, 'return response.obj') === 101
+    && strpos($p3bActions, 'confirm_name') !== false
+    && strpos($p3bQueries, 'export function useAdminPanelDetail(') !== false
+    && strpos($p3bQueries, 'export function useAdminPanelInbounds(') !== false
+    && strpos($p3bTypes, 'export interface AdminPanelDetail') !== false
+);
+foreach ([
+    'admin.panelCreate', 'admin.panelEdit', 'admin.panelDelete', 'admin.panelDeleteWarning',
+    'admin.panelDeleteConfirm', 'admin.panelInUse', 'admin.panelLastActive', 'admin.panelUrl',
+    'admin.panelUsername', 'admin.panelPassword', 'admin.panelAgentVisibility', 'admin.panelDisplayOrder',
+    'admin.panelEnabled', 'admin.panelInbounds', 'admin.panelInboundsStored', 'admin.panelInboundsLive',
+    'admin.panelInboundsUnsupported', 'admin.panelInboundsClear', 'admin.panelInboundsCleared',
+    'admin.panelCreated', 'admin.panelUpdated', 'admin.panelDeleted', 'admin.panelNameTaken',
+    'admin.panelCredentialsHint', 'admin.panelManualsaleNoCredentials', 'admin.panelTokenHint',
+    'admin.panelFilterAgent', 'admin.panelAgentAll',
+    'admin.panelSublink', 'admin.panelConfig', 'admin.panelConecton', 'admin.panelTestAccount',
+    'admin.panelLimit', 'admin.panelExtendMethod', 'admin.panelStatusExtend', 'admin.panelSubvip',
+    'admin.panelChangeloc', 'admin.panelVersion', 'admin.panelOnHoldTest', 'admin.panelExtraVolume',
+    'admin.panelExtraTime', 'admin.panelImportSub', 'admin.panelInboundStatus', 'admin.panelLinksubx',
+    'admin.panelTestTime', 'admin.panelTestVolume', 'admin.panelNamecustom',
+] as $p3bKey) {
+    check("P3b i18n {$p3bKey} fa+en", substr_count($p3bI18n, "'{$p3bKey}'") === 2);
+}
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
