@@ -18024,6 +18024,345 @@ function mini_admin_agent_sale_limits_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $response]);
 }
 
+/**
+ * admin_agent_role_set: promote a user to representative (n/n2) or remove the
+ * role (f). The target row is locked and its current role re-checked inside the
+ * transaction; removal resets the financial fields and deletes the pending
+ * representative request, while the sales bot row is left untouched. Keyed
+ * because the write changes access and the response must replay.
+ */
+function mini_admin_agent_role_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $target = mini_scalar_int($data, 'target_user_id', 0);
+    $role = strtolower(trim(mini_scalar_str($data, 'role')));
+    if ($target <= 0 || !in_array($role, ['f', 'n', 'n2'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $targetId = (string) $target;
+    if ($role === 'f' && mini_scalar_int($data, 'confirm_user_id', 0) !== $target) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_agent_role_set', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $fail = static function (string $msg, int $code) use ($pdo): void {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        http_response_code($code);
+        echo json_encode(['status' => false, 'msg' => $msg, 'obj' => []]);
+    };
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, agent FROM user WHERE id = :target FOR UPDATE');
+        $stmt->bindValue(':target', $targetId, PDO::PARAM_STR);
+        $stmt->execute();
+        $locked = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($locked)) {
+            $fail('not_found', 404);
+            return;
+        }
+        $currentRole = (string) ($locked['agent'] ?? '');
+        $botExists = false;
+        if ($role === 'f') {
+            $bot = mini_admin_agent_bot_public($pdo, $targetId);
+            $botExists = (bool) ($bot['exists'] ?? false);
+        }
+
+        if ($currentRole === $role) {
+            $pdo->commit();
+            $obj = ['role' => $role, 'changed' => false];
+        } elseif ($role === 'f') {
+            // Full reset: the bot's removeagent_ branch clears four fields; the
+            // sale limits go too so a leftover cap cannot block the next buy.
+            $stmt = $pdo->prepare("UPDATE user SET agent = 'f', pricediscount = '0', maxbuyagent = '0', expire = NULL, minsaleagent = 0, maxsaleagent = 0, saleperiodagent = 'none', salecapagent = 0 WHERE id = ?");
+            $stmt->execute([$targetId]);
+            $stmt = $pdo->prepare('DELETE FROM Requestagent WHERE id = ?');
+            $stmt->execute([$targetId]);
+            $pdo->commit();
+            $obj = [
+                'role' => 'f',
+                'changed' => true,
+                'reset' => ['discount', 'credit_cap', 'expire', 'sale_limits', 'request'],
+                'bot_exists' => $botExists,
+            ];
+        } else {
+            $stmt = $pdo->prepare('UPDATE user SET agent = :role, expire = NULL WHERE id = :target');
+            $stmt->execute([':role' => $role, ':target' => $targetId]);
+            $stmt = $pdo->prepare("UPDATE Requestagent SET status = 'accept', type = :type WHERE id = :target AND status = 'waiting'");
+            $stmt->execute([':type' => $role, ':target' => $targetId]);
+            $requestReviewed = $stmt->rowCount() === 1;
+            $pdo->commit();
+            $obj = ['role' => $role, 'changed' => true, 'request_reviewed' => $requestReviewed];
+        }
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_agent_role_set: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('user');
+    clearSelectCache('Requestagent');
+    $audit = ['target_user_id' => $targetId, 'role' => $role, 'changed' => $obj['changed'], 'actor_id' => $actorId];
+    if ($role === 'f') {
+        $audit['bot_exists'] = $botExists;
+    } else {
+        $audit['request_reviewed'] = $obj['request_reviewed'] ?? false;
+    }
+    logApiRequest($headers, $audit, 'admin_agent_role_set');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $obj]);
+    mini_idempotency_store($pdo, $actorId, 'admin_agent_role_set', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_agent_requests_list: the representative approval queue, paged and
+ * filtered by status. Explicit columns only; the applicant Description is
+ * returned as plain text for the client to render.
+ */
+function mini_admin_agent_requests_list(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $status = trim(mini_scalar_str($data, 'status'));
+    if ($status === '') {
+        $status = 'waiting';
+    }
+    if (!in_array($status, ['waiting', 'accept', 'reject', 'all'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    [$page, $limit] = mini_history_pagination($data, 20, 50);
+    $offset = ($page - 1) * $limit;
+    $whereSql = $status === 'all' ? '' : ' WHERE status = :status';
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM Requestagent' . $whereSql);
+    if ($status !== 'all') {
+        $stmt->bindValue(':status', $status, PDO::PARAM_STR);
+    }
+    $stmt->execute();
+    $total = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare('SELECT id, username, time, Description, status, type FROM Requestagent' . $whereSql . ' ORDER BY time DESC, id DESC LIMIT :limit OFFSET :offset');
+    if ($status !== 'all') {
+        $stmt->bindValue(':status', $status, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $items = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $items[] = [
+            'id' => (string) ($row['id'] ?? ''),
+            'username' => (string) ($row['username'] ?? ''),
+            'time' => (string) ($row['time'] ?? ''),
+            'description' => (string) ($row['Description'] ?? ''),
+            'status' => (string) ($row['status'] ?? ''),
+            'type' => (string) ($row['type'] ?? ''),
+        ];
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'page' => $page,
+            'limit' => $limit,
+            'total' => $total,
+            'total_pages' => $total > 0 ? (int) ceil($total / $limit) : 0,
+            'items' => $items,
+        ],
+    ]);
+}
+
+/**
+ * admin_agent_request_decide: approve or reject one representative request.
+ * The request row is locked and its status re-checked; the conditional UPDATE
+ * is the double-decision guard and the agentreqprice refund runs once, inside
+ * the same transaction, on reject. Keyed because money moves.
+ */
+function mini_admin_agent_request_decide(array $data, string $method): void
+{
+    global $pdo, $headers, $setting;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $requestId = mini_admin_int_field($data, 'request_id', 1, PHP_INT_MAX);
+    $decision = strtolower(trim(mini_scalar_str($data, 'decision')));
+    $type = strtolower(trim(mini_scalar_str($data, 'type')));
+    if (
+        $requestId === null
+        || !in_array($decision, ['accept', 'reject'], true)
+        || ($decision === 'accept' && !in_array($type, ['n', 'n2'], true))
+    ) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    if ($decision === 'reject') {
+        $type = '';
+    }
+    $requestIdStr = (string) $requestId;
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_agent_request_decide', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $fail = static function (string $msg, int $code) use ($pdo): void {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        http_response_code($code);
+        echo json_encode(['status' => false, 'msg' => $msg, 'obj' => []]);
+    };
+
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT id, status FROM Requestagent WHERE id = ? FOR UPDATE');
+        $stmt->execute([$requestIdStr]);
+        $locked = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($locked)) {
+            $fail('not_found', 404);
+            return;
+        }
+        if (in_array((string) ($locked['status'] ?? ''), ['reject', 'accept'], true)) {
+            $fail('already_reviewed', 409);
+            return;
+        }
+
+        if ($decision === 'reject') {
+            $stmt = $pdo->prepare("UPDATE Requestagent SET status = 'reject' WHERE id = ? AND status NOT IN ('reject', 'accept')");
+            $stmt->execute([$requestIdStr]);
+            if ($stmt->rowCount() !== 1) {
+                $fail('already_reviewed', 409);
+                return;
+            }
+            // Refund the applicant once, inside the lock; the balance UPDATE
+            // is itself atomic and a price of 0 is a no-op.
+            $stmt = $pdo->prepare('SELECT id FROM user WHERE id = :target FOR UPDATE');
+            $stmt->bindValue(':target', $requestIdStr, PDO::PARAM_STR);
+            $stmt->execute();
+            $refunded = (int) ($setting['agentreqprice'] ?? 0);
+            addBalance($requestIdStr, $refunded);
+            $pdo->commit();
+            $obj = ['decision' => 'reject', 'refunded' => $refunded];
+        } else {
+            $stmt = $pdo->prepare("UPDATE Requestagent SET status = 'accept', type = :type WHERE id = :request_id AND status NOT IN ('reject', 'accept')");
+            $stmt->execute([':type' => $type, ':request_id' => $requestIdStr]);
+            if ($stmt->rowCount() !== 1) {
+                $fail('already_reviewed', 409);
+                return;
+            }
+            $stmt = $pdo->prepare('UPDATE user SET agent = :type, expire = NULL WHERE id = :target');
+            $stmt->execute([':type' => $type, ':target' => $requestIdStr]);
+            $pdo->commit();
+            $obj = ['decision' => 'accept', 'type' => $type];
+        }
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('admin_agent_request_decide: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+        return;
+    }
+
+    clearSelectCache('Requestagent');
+    clearSelectCache('user');
+    logApiRequest($headers, [
+        'request_id' => $requestIdStr,
+        'decision' => $decision,
+        'type' => $type,
+        'refunded' => $obj['refunded'] ?? 0,
+        'actor_id' => $actorId,
+    ], 'admin_agent_request_decide');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $obj]);
+    mini_idempotency_store($pdo, $actorId, 'admin_agent_request_decide', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
 /** Kinds accepted by admin_export_create (panel/export.php datasets + summary). */
 function mini_admin_export_kinds(): array
 {
@@ -20664,6 +21003,9 @@ match ($action) {
     'admin_agent_detail' => mini_admin_agent_detail($data, $method),
     'admin_agent_update' => mini_admin_agent_update($data, $method),
     'admin_agent_sale_limits_set' => mini_admin_agent_sale_limits_set($data, $method),
+    'admin_agent_role_set' => mini_admin_agent_role_set($data, $method),
+    'admin_agent_requests_list' => mini_admin_agent_requests_list($data, $method),
+    'admin_agent_request_decide' => mini_admin_agent_request_decide($data, $method),
     'admin_keyboard_get' => admin_keyboard_get($data, $method),
     'admin_keyboard_set' => admin_keyboard_set($data, $method),
     'admin_panel_migrate_status' => admin_panel_migrate_status($data, $method),
