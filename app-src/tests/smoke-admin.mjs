@@ -5335,6 +5335,20 @@ async function run() {
       assert.equal(typeof runtimeSave.params.cleanup_days, 'number')
       const securityCard = en.locator('[data-testid="admin-security-settings"]')
       await securityCard.waitFor()
+      // Help mark: opens the explanation sheet, then Escape closes it without
+      // navigating the page away from the settings tab.
+      const helpUrlBefore = en.url()
+      await securityCard.getByRole('button', { name: 'Security', exact: true }).click()
+      const helpSheet = topDialog(en)
+      await helpSheet
+        .getByText(
+          'Changes the administrator password and restricts panel IPs; a list that would lock out your current IP is rejected.',
+        )
+        .waitFor()
+      await waitDialogs(en, 1)
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
+      assert.equal(en.url(), helpUrlBefore, 'help mark must not navigate')
       await securityCard.getByLabel('Panel allowed IPs').fill('203.0.113.9')
       await securityCard.locator('[data-testid="admin-security-ips-save"]').click()
       await en.getByText('This list would lock out your current IP: 198.51.100.7').waitFor()

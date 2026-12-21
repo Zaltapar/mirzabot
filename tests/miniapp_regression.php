@@ -10172,5 +10172,27 @@ check(
     && strpos($p3bDetailBrowser, "'admin_panel_detail'") !== false
 );
 
+// --- P3c Task 8: help marks on settings cards + filters ---
+$helpI18n = src($root . '/app-src/src/lib/i18n.tsx');
+$helpKeys8 = [
+    'help.settings.features', 'help.settings.switches', 'help.settings.browserLogin', 'help.settings.runtime',
+    'help.settings.security', 'help.settings.gateways', 'help.settings.shop', 'help.settings.deposit',
+    'help.settings.card', 'help.settings.limits', 'help.settings.rewards', 'help.filters.users',
+    'help.filters.receipts',
+];
+foreach ($helpKeys8 as $helpKey) {
+    check(
+        "P3c help {$helpKey}: title+body in fa and en",
+        substr_count($helpI18n, "'{$helpKey}.title'") === 2
+        && substr_count($helpI18n, "'{$helpKey}.body'") === 2
+    );
+}
+$helpSettingsUi = src($root . '/app-src/src/components/admin/admin-settings.tsx');
+$helpUsersUi = src($root . '/app-src/src/components/admin/admin-users.tsx');
+$helpReceiptsUi = src($root . '/app-src/src/components/admin/admin-receipts.tsx');
+check('P3c help: settings card mounts its mark', strpos($helpSettingsUi, "t('help.settings.features.title')") !== false && strpos($helpSettingsUi, '<HelpMark') !== false);
+check('P3c help: user filter bar mounts its mark', strpos($helpUsersUi, "t('help.filters.users.title')") !== false);
+check('P3c help: receipt filter bar mounts its mark', strpos($helpReceiptsUi, "t('help.filters.receipts.title')") !== false);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

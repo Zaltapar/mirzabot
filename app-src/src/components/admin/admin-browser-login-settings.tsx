@@ -9,6 +9,7 @@ import { useI18n } from '../../lib/i18n'
 import { queryKeys, useAdminAdvancedSettings } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { ErrorState, ListSkeleton } from '../ui/state'
 import { Switch } from '../ui/switch'
@@ -94,6 +95,12 @@ export function AdminBrowserLoginSettings() {
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
         <Globe className="size-4 text-brand" aria-hidden />
         {t('admin.browserLoginTitle')}
+        <HelpMark
+          label={t('help.settings.browserLogin.title')}
+          title={t('help.settings.browserLogin.title')}
+        >
+          {t('help.settings.browserLogin.body')}
+        </HelpMark>
       </h2>
 
       {settings.isPending ? (

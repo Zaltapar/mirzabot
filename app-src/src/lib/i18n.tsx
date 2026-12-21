@@ -1700,6 +1700,46 @@ const fa = {
   'admin.panelTestTime': 'زمان تست (روز)',
   'admin.panelTestVolume': 'حجم تست',
   'admin.panelNamecustom': 'پیشوند نام کاربری',
+
+  'help.settings.features.title': 'قابلیت‌های مینی‌اپ',
+  'help.settings.features.body':
+    'هر کلید یک قابلیت مینی‌اپ را برای همه کاربران روشن یا خاموش می‌کند؛ خاموش‌کردن یعنی دکمه یا مسیر مربوطه دیگر در مینی‌اپ نمایش داده نمی‌شود.',
+  'help.settings.switches.title': 'کلیدهای ربات',
+  'help.settings.switches.body':
+    'این کلیدها رفتار ربات تلگرام و مینی‌اپ را با هم تغییر می‌دهند؛ تغییر یک کلید می‌تواند روی خرید، تمدید و پیام‌ها اثر بگذارد.',
+  'help.settings.browserLogin.title': 'ورود مرورگر و OIDC',
+  'help.settings.browserLogin.body':
+    'ورود از مرورگر مستقل را فعال می‌کند؛ کلید مخفی OIDC فقط نوشته می‌شود و هرگز کامل نمایش داده نمی‌شود.',
+  'help.settings.runtime.title': 'اجرا و پاک‌سازی',
+  'help.settings.runtime.body':
+    'تسویه PAYG و پاک‌سازی خودکار اشتراک‌های بلااستفاده را کنترل می‌کند؛ پاک‌سازی فقط سرویس‌های قدیمی‌تر از تعداد روز تعیین‌شده را حذف می‌کند.',
+  'help.settings.security.title': 'امنیت',
+  'help.settings.security.body':
+    'رمز مدیر را عوض می‌کند و آی‌پی‌های مجاز پنل را محدود می‌کند؛ اگر فهرست آی‌پی فعلی شما را نگیرد، ذخیره رد می‌شود تا قفل نشوید.',
+  'help.settings.gateways.title': 'درگاه‌های پرداخت',
+  'help.settings.gateways.body':
+    'فعال بودن، حداقل و حداکثر مبلغ و کش‌بک هر درگاه؛ حداکثر صفر یعنی بدون سقف و این مقادیر روی پرداخت‌های مینی‌اپ اثر می‌گذارند.',
+  'help.settings.shop.title': 'تنظیمات فروشگاه',
+  'help.settings.shop.body':
+    'رفتار فروش و نمایش محصولات را تغییر می‌دهد؛ این مقادیر با تنظیمات همان بخش در ربات مشترک‌اند.',
+  'help.settings.deposit.title': 'تنظیمات واریز',
+  'help.settings.deposit.body':
+    'حداقل و حداکثر واریز، پاداش شارژ و شرایط آن را تعیین می‌کند؛ تغییر حداقل و حداکثر روی همه روش‌های پرداخت اعمال می‌شود.',
+  'help.settings.card.title': 'کارت به کارت',
+  'help.settings.card.body':
+    'شماره کارت‌ها و وضعیت نمایش کارت به کاربر را مدیریت می‌کند؛ حذف یک کارت فقط کارت را از فهرست برمی‌دارد و رسیدهای قبلی را تغییر نمی‌دهد.',
+  'help.settings.limits.title': 'محدودیت‌ها',
+  'help.settings.limits.body':
+    'سقف‌های تست، تغییر لوکیشن و خرید را تعیین می‌کند؛ مقدار صفر معمولاً یعنی بدون محدودیت و این سقف‌ها برای هر کاربر اعمال می‌شوند.',
+  'help.settings.rewards.title': 'جوایز و کمپین‌ها',
+  'help.settings.rewards.body':
+    'قرعه‌کشی، گردونه و پورسانت زیرمجموعه را کنترل می‌کند؛ روشن‌کردن هر مورد ممکن است موجودی یا امتیاز کاربران را تغییر دهد.',
+  'help.filters.users.title': 'فیلتر کاربران',
+  'help.filters.users.body':
+    'فیلترها با جستجو ترکیب می‌شوند و صفحه را به ابتدا برمی‌گردانند؛ «مشتری» یعنی کاربری که حداقل یک سفارش دارد.',
+  'help.filters.receipts.title': 'فیلتر رسیدها',
+  'help.filters.receipts.body':
+    'وضعیت و روش پرداخت را محدود می‌کند؛ فقط رسیدهای نمایش‌داده‌شده در همین فیلتر قابل تأیید یا رد هستند.',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -3388,6 +3428,46 @@ const en: Record<TranslationKey, string> = {
   'admin.panelTestTime': 'Test time (days)',
   'admin.panelTestVolume': 'Test volume',
   'admin.panelNamecustom': 'Username prefix',
+
+  'help.settings.features.title': 'Mini-app features',
+  'help.settings.features.body':
+    'Each key enables or disables one mini-app capability for every user; turning it off hides the matching button or route from the mini app.',
+  'help.settings.switches.title': 'Bot switches',
+  'help.settings.switches.body':
+    'These switches change both the Telegram bot and the mini app; one change can affect purchases, renewals and notifications.',
+  'help.settings.browserLogin.title': 'Browser login and OIDC',
+  'help.settings.browserLogin.body':
+    'Enables standalone browser login; the OIDC secret is write-only and is never shown in full.',
+  'help.settings.runtime.title': 'Runtime and cleanup',
+  'help.settings.runtime.body':
+    'Controls PAYG settlement and automatic cleanup of unused subscriptions; cleanup only removes services older than the configured number of days.',
+  'help.settings.security.title': 'Security',
+  'help.settings.security.body':
+    'Changes the administrator password and restricts panel IPs; a list that would lock out your current IP is rejected.',
+  'help.settings.gateways.title': 'Payment gateways',
+  'help.settings.gateways.body':
+    'Enablement, min/max amount and cashback per gateway; a max of zero means no cap, and these values affect mini-app payments.',
+  'help.settings.shop.title': 'Shop settings',
+  'help.settings.shop.body':
+    'Changes how products are sold and displayed; these values are shared with the same section in the bot.',
+  'help.settings.deposit.title': 'Deposit settings',
+  'help.settings.deposit.body':
+    'Sets deposit min/max, top-up bonus and its conditions; min/max apply to every payment method.',
+  'help.settings.card.title': 'Card-to-card',
+  'help.settings.card.body':
+    'Manages card numbers and whether users see them; deleting a card only removes it from the list and leaves past receipts untouched.',
+  'help.settings.limits.title': 'Limits',
+  'help.settings.limits.body':
+    'Sets test, location-change and purchase caps; zero usually means unlimited, and the caps apply per user.',
+  'help.settings.rewards.title': 'Rewards and campaigns',
+  'help.settings.rewards.body':
+    'Controls lottery, wheel and affiliate commission; enabling one can change user balances or points.',
+  'help.filters.users.title': 'User filters',
+  'help.filters.users.body':
+    'Filters combine with search and reset the page; “customer” means a user with at least one order.',
+  'help.filters.receipts.title': 'Receipt filters',
+  'help.filters.receipts.body':
+    'Restricts status and payment method; only receipts shown under this filter can be confirmed or rejected.',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

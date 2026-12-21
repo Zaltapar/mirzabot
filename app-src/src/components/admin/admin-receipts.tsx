@@ -27,6 +27,7 @@ import {
 import { Amount } from '../ui/amount'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { Sheet } from '../ui/sheet'
 import { EmptyState, ErrorState, ListSkeleton } from '../ui/state'
@@ -220,7 +221,7 @@ export function AdminReceipts() {
 
   return (
     <div className="space-y-3" data-testid="admin-receipts">
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           variant={view === 'waiting' ? 'primary' : 'outline'}
           size="sm"
@@ -249,6 +250,9 @@ export function AdminReceipts() {
         >
           {t('admin.heldReceipts')}
         </Button>
+        <HelpMark label={t('help.filters.receipts.title')} title={t('help.filters.receipts.title')}>
+          {t('help.filters.receipts.body')}
+        </HelpMark>
       </div>
       {receipts.isPending ? (
         <ListSkeleton rows={4} />

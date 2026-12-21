@@ -12,6 +12,7 @@ import { useAdminRewardsSettings } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import type { AdminRewardsSettingKey } from '../../lib/types'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { ErrorState, ListSkeleton } from '../ui/state'
 
@@ -321,6 +322,12 @@ export function AdminRewardsSettings() {
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
         <Gift className="size-4 text-brand" aria-hidden />
         {t('admin.rewardsSettingsTitle')}
+        <HelpMark
+          label={t('help.settings.rewards.title')}
+          title={t('help.settings.rewards.title')}
+        >
+          {t('help.settings.rewards.body')}
+        </HelpMark>
       </h2>
 
       {rewards.isPending ? (

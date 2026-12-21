@@ -12,6 +12,7 @@ import { useAdminDepositSettings } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import type { AdminDepositLimitKey, AdminDepositRole } from '../../lib/types'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { ErrorState, ListSkeleton } from '../ui/state'
 
@@ -206,6 +207,12 @@ export function AdminDepositSettings() {
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
         <Wallet className="size-4 text-brand" aria-hidden />
         {t('admin.depositSettingsTitle')}
+        <HelpMark
+          label={t('help.settings.deposit.title')}
+          title={t('help.settings.deposit.title')}
+        >
+          {t('help.settings.deposit.body')}
+        </HelpMark>
       </h2>
 
       {deposit.isPending ? (
