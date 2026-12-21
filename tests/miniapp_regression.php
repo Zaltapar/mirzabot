@@ -1948,7 +1948,7 @@ check(
 check(
     'Task10 block: scalar-presence + FILTER_VALIDATE_BOOLEAN parse, block/Active values, unblock resets description_blocking to single space, prepared UPDATEs, rowCount race guard, clearSelectCache user, {user_status} obj',
     strpos($blockSrc, "is_scalar(\$data['block'] ?? null)") !== false
-    && strpos($blockSrc, "filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($blockSrc, "filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($blockSrc, 'if ($block === null)') !== false
     && strpos($blockSrc, "\$userStatus = \$block ? 'block' : 'Active';") !== false
     && strpos($blockSrc, "UPDATE user SET User_Status = :user_status WHERE id = :target_user_id") !== false
@@ -1961,7 +1961,7 @@ check(
 check(
     'Task10 verify: writes user.verify 1/0 only (never number), returns frozen {number} as the unchanged current number',
     strpos($verifySrc, "is_scalar(\$data['verified'] ?? null)") !== false
-    && strpos($verifySrc, "filter_var(mini_scalar_str(\$data, 'verified'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($verifySrc, "filter_var(mini_scalar_str(\$data, 'verified'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($verifySrc, 'if ($verified === null)') !== false
     && strpos($verifySrc, "\$verifyValue = \$verified ? '1' : '0';") !== false
     && strpos($verifySrc, "UPDATE user SET verify = :verify WHERE id = :target_user_id") !== false
@@ -2001,7 +2001,7 @@ check(
     strpos($hidePanelSrc, "\$panelName = trim(mini_scalar_str(\$data, 'panel_name'));") !== false
     && strpos($hidePanelSrc, "if (\$panelName === '')") !== false
     && strpos($hidePanelSrc, 'SELECT name_panel, hide_user FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1') !== false
-    && strpos($hidePanelSrc, "filter_var(mini_scalar_str(\$data, 'hidden'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($hidePanelSrc, "filter_var(mini_scalar_str(\$data, 'hidden'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($hidePanelSrc, 'if ($hidden === null)') !== false
     && strpos($hidePanelSrc, 'in_array($targetIdStr, $hiddenListNormalized, true)') !== false
     && strpos($hidePanelSrc, 'if ($hiddenListNormalized !== $originalList)') !== false
@@ -2281,7 +2281,7 @@ $t11DisablePreReadPos = strpos($serviceDisableSrc, '$ManagePanel->DataUser($pane
 check(
     'Task11 disable: disabled bool scalar-presence + FILTER_VALIDATE_BOOLEAN parse (422 on garbage), DataUser pre-read guards on_hold/Unsuccessful before panel-first Change_status, removeby* 404',
     strpos($serviceDisableSrc, "is_scalar(\$data['disabled'] ?? null)") !== false
-    && strpos($serviceDisableSrc, "filter_var(mini_scalar_str(\$data, 'disabled'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($serviceDisableSrc, "filter_var(mini_scalar_str(\$data, 'disabled'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($serviceDisableSrc, 'if ($disabled === null)') !== false
     && strpos($serviceDisableSrc, "strpos(\$normalizedStatus, 'removeby') === 0") !== false
     && $t11DisablePreReadPos !== false && $t11DisableFirstChangePos !== false && $t11DisablePreReadPos < $t11DisableFirstChangePos
@@ -2609,7 +2609,7 @@ check(
     && $t13DecisionPos !== false
     && strpos(substr($removeRequestDecideSrc, $t13DecisionPos, 300), 'http_response_code(422)') !== false
     && strpos($removeRequestDecideSrc, "is_scalar(\$data['refund'] ?? null)") !== false
-    && strpos($removeRequestDecideSrc, "filter_var(mini_scalar_str(\$data, 'refund'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE)") !== false
+    && strpos($removeRequestDecideSrc, "filter_var(mini_scalar_str(\$data, 'refund'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)") !== false
     && strpos($removeRequestDecideSrc, 'if ($refund === null)') !== false
     && strpos($removeRequestDecideSrc, "\$manualAmountPresent = \$decision === 'approve' && array_key_exists('amount', \$data) && is_scalar(\$data['amount'] ?? null) && trim(mini_scalar_str(\$data, 'amount')) !== '';") !== false
 );
@@ -10477,6 +10477,16 @@ sort($p4PublicMatches[1]);
 check(
     'P4 sweep: public allow-list is exactly the 7 catalog actions and never admin',
     $p4PublicMatches[1] === ['categories', 'countries', 'custom_price', 'feature_status', 'services', 'terms', 'time_ranges']
+);
+
+// --- P4 fix: boolean request flags must use the filter id, not flags-as-id ---
+check(
+    'P4 fix: no combined flags used as the filter id',
+    strpos($miniapp, 'FILTER_VALIDATE_BOOLEAN |') === false
+);
+check(
+    'P4 fix: admin_user_block parses its block flag with FILTER_NULL_ON_FAILURE',
+    strpos($miniapp, "\$block = filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);") !== false
 );
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";

@@ -4802,7 +4802,7 @@ function mini_admin_user_block(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
     }
-    $block = filter_var(mini_scalar_str($data, 'block'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    $block = filter_var(mini_scalar_str($data, 'block'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
     if ($block === null) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
@@ -4897,7 +4897,7 @@ function mini_admin_user_verify(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
     }
-    $verified = filter_var(mini_scalar_str($data, 'verified'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    $verified = filter_var(mini_scalar_str($data, 'verified'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
     if ($verified === null) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
@@ -5245,7 +5245,7 @@ function mini_admin_user_hide_panel(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
     }
-    $hidden = filter_var(mini_scalar_str($data, 'hidden'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    $hidden = filter_var(mini_scalar_str($data, 'hidden'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
     if ($hidden === null) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
@@ -5763,7 +5763,7 @@ function mini_admin_service_disable(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
     }
-    $disabled = filter_var(mini_scalar_str($data, 'disabled'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+    $disabled = filter_var(mini_scalar_str($data, 'disabled'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
     if ($disabled === null) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
@@ -6386,7 +6386,7 @@ function mini_admin_remove_request_decide(array $data, string $method): void
     }
     $refund = false;
     if ($decision === 'approve' && is_scalar($data['refund'] ?? null)) {
-        $refund = filter_var(mini_scalar_str($data, 'refund'), FILTER_VALIDATE_BOOLEAN | FILTER_NULL_ON_FAILURE);
+        $refund = filter_var(mini_scalar_str($data, 'refund'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
         if ($refund === null) {
             http_response_code(422);
             echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
