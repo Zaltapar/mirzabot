@@ -966,6 +966,10 @@ function receipt_build_fingerprint(array $input): array
         'receipt_text_hash' => null,
         'receipt_text_preview' => null,
         'receipt_ocr_hash' => null,
+        'receipt_ocr_text' => null,
+        'receipt_ocr_preview' => null,
+        'receipt_ocr_meta' => null,
+        'receipt_ocr_status' => null,
     ];
 
     try {
@@ -1016,6 +1020,21 @@ function receipt_build_fingerprint(array $input): array
                     $fp['receipt_phash_algo'] = $config['phash_algo'];
                     $fp['receipt_phash_version'] = $config['phash_version'];
                 }
+                $ocr = receipt_ocr_adapter();
+                if ($ocr->isEnabled()) {
+                    $ocrResult = $ocr->recognize($bytes);
+                    if (is_array($ocrResult) && isset($ocrResult['text'], $ocrResult['hash'])) {
+                        $fp['receipt_ocr_text'] = receipt_ocr_limit_text((string) $ocrResult['text']);
+                        $fp['receipt_ocr_hash'] = (string) $ocrResult['hash'];
+                        $fp['receipt_ocr_preview'] = receipt_ocr_preview($fp['receipt_ocr_text']);
+                        $fp['receipt_ocr_meta'] = json_encode($ocrResult['meta'] ?? [], JSON_UNESCAPED_UNICODE);
+                        $fp['receipt_ocr_status'] = array_filter($ocrResult['meta'] ?? [], static fn ($value) => $value !== null && $value !== '') === [] ? 'partial' : 'ok';
+                    } else {
+                        $fp['receipt_ocr_status'] = 'failed';
+                    }
+                } elseif (receipt_ocr_enabled()) {
+                    $fp['receipt_ocr_status'] = 'unavailable';
+                }
             }
         }
 
@@ -1024,7 +1043,6 @@ function receipt_build_fingerprint(array $input): array
         $hasAny = $fp['receipt_file_unique_id'] !== null || $fp['receipt_file_id'] !== null
             || $fp['receipt_sha256'] !== null || $fp['receipt_text_hash'] !== null || $fp['receipt_phash'] !== null;
         $fp['receipt_fp_status'] = $isOk ? 'ok' : ($hasAny ? 'partial' : 'failed');
-        $fp['receipt_ocr_hash'] = null;
         return $fp;
     } catch (\Throwable $e) {
         error_log('[receipt_dedupe] build stage=build failed: ' . get_class($e));
@@ -1065,7 +1083,8 @@ function receipt_persist_fingerprint(string $orderId, array $fingerprint): bool
         $stmt = $pdo->prepare(
             'UPDATE Payment_report SET receipt_type=?, receipt_fp_status=?, receipt_file_unique_id=?, '
             . 'receipt_file_id=?, receipt_sha256=?, receipt_phash=?, receipt_phash_algo=?, '
-            . 'receipt_phash_version=?, receipt_text_hash=?, receipt_text_preview=?, receipt_ocr_hash=? '
+            . 'receipt_phash_version=?, receipt_text_hash=?, receipt_text_preview=?, receipt_ocr_hash=?, '
+            . 'receipt_ocr_text=?, receipt_ocr_preview=?, receipt_ocr_meta=?, receipt_ocr_status=? '
             . 'WHERE id_order=?'
         );
         $values = [
@@ -1080,6 +1099,10 @@ function receipt_persist_fingerprint(string $orderId, array $fingerprint): bool
             $value($fingerprint, 'receipt_text_hash'),
             $value($fingerprint, 'receipt_text_preview'),
             $value($fingerprint, 'receipt_ocr_hash'),
+            $value($fingerprint, 'receipt_ocr_text'),
+            $value($fingerprint, 'receipt_ocr_preview'),
+            $value($fingerprint, 'receipt_ocr_meta'),
+            $value($fingerprint, 'receipt_ocr_status'),
             $orderId,
         ];
         foreach ($values as $index => $param) {
@@ -1296,6 +1319,10 @@ function receipt_capture_and_flag(string $orderId, array $input, string $ownerBo
         'receipt_text_hash' => null,
         'receipt_text_preview' => null,
         'receipt_ocr_hash' => null,
+        'receipt_ocr_text' => null,
+        'receipt_ocr_preview' => null,
+        'receipt_ocr_meta' => null,
+        'receipt_ocr_status' => null,
     ];
 
     try {
@@ -1326,6 +1353,10 @@ function receipt_capture_and_flag(string $orderId, array $input, string $ownerBo
         }
         $fingerprint['receipt_fp_status'] = $hasAny ? 'partial' : 'failed';
         $fingerprint['receipt_ocr_hash'] = null;
+        $fingerprint['receipt_ocr_text'] = null;
+        $fingerprint['receipt_ocr_preview'] = null;
+        $fingerprint['receipt_ocr_meta'] = null;
+        $fingerprint['receipt_ocr_status'] = null;
         return ['fingerprint' => $fingerprint, 'match' => null, 'flagged' => false];
     }
 }
@@ -1432,7 +1463,7 @@ function receipt_paid_gate(string $orderId, bool $overrideAuthorized = false, st
         return $errorResult;
     }
 
-    $columns = 'id_order,id_user,payment_Status,receipt_type,bottype,receipt_file_unique_id,receipt_file_id,receipt_sha256,receipt_phash,receipt_phash_algo,receipt_phash_version,receipt_text_hash,receipt_text_preview,receipt_ocr_hash,receipt_duplicate_of_order_id,receipt_duplicate_match_type,receipt_duplicate_distance,receipt_duplicate_detected_at';
+    $columns = 'id_order,id_user,payment_Status,receipt_type,bottype,receipt_file_unique_id,receipt_file_id,receipt_sha256,receipt_phash,receipt_phash_algo,receipt_phash_version,receipt_text_hash,receipt_text_preview,receipt_ocr_hash,receipt_ocr_text,receipt_ocr_preview,receipt_ocr_meta,receipt_ocr_status,receipt_duplicate_of_order_id,receipt_duplicate_match_type,receipt_duplicate_distance,receipt_duplicate_detected_at';
 
     $row = null;
     try {

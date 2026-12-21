@@ -99,5 +99,39 @@ check('checks available languages', strpos($ocrSrc, 'availableLanguages()') !== 
 check('no OCR text in error logs', preg_match('/error_log\([^;]*\$text[^;]*\);/', $ocrSrc) !== 1);
 check('prepares images through GD with a dimension cap', strpos($libSrc, 'function receipt_ocr_prepare_image') !== false && strpos($libSrc, 'imagecreatefromstring') !== false);
 
+// --- capture wiring with the fake adapter (no Tesseract) ---
+$GLOBALS['setting'] = ['ocr_enabled' => '1'];
+$GLOBALS['receiptOcrAdapterOverride'] = new FakeReceiptOcrAdapter(true, [
+    'text' => 'واریز 250000 تومان کارت 6037-9911-2233-4455 پیگیری 998877',
+    'hash' => hash('sha256', 'ocr-normalized'),
+    'meta' => ['amount' => 250000, 'card_last4' => '4455', 'ref' => '998877', 'date' => null],
+]);
+// Dummy byte payload: the fake OCR adapter ignores it and phash fails safely.
+$fp = receipt_build_fingerprint(['type' => 'photo', 'file_id' => 'F1', 'file_unique_id' => 'U1', 'photo_bytes' => "\xFF\xD8\xFF\xE0bad"]);
+check('build stores OCR text and hash when enabled', $fp['receipt_ocr_text'] !== null && $fp['receipt_ocr_hash'] === hash('sha256', 'ocr-normalized'));
+check('build stores masked preview and canonical meta', strpos((string) $fp['receipt_ocr_preview'], '4455') !== false && strpos((string) $fp['receipt_ocr_preview'], '6037') === false && json_decode((string) $fp['receipt_ocr_meta'], true)['amount'] === 250000);
+check('build marks OCR ok when tokens exist', $fp['receipt_ocr_status'] === 'ok');
+unset($GLOBALS['receiptOcrAdapterOverride'], $GLOBALS['setting']);
+check('build leaves OCR null when disabled', receipt_build_fingerprint(['type' => 'photo', 'file_id' => 'F1', 'photo_bytes' => "\xFF\xD8\xFF\xE0bad"])['receipt_ocr_hash'] === null);
+
+// --- source pins for persistence and the gate ---
+$persistSrc = between($libSrc, 'function receipt_persist_fingerprint', 'function receipt_find_duplicate');
+check('persist writes every OCR column', strpos($persistSrc, 'receipt_ocr_hash=?') !== false && strpos($persistSrc, 'receipt_ocr_text=?') !== false && strpos($persistSrc, 'receipt_ocr_preview=?') !== false && strpos($persistSrc, 'receipt_ocr_meta=?') !== false && strpos($persistSrc, 'receipt_ocr_status=?') !== false);
+$gateSrc = between($libSrc, 'function receipt_paid_gate', 'function receipt_record_override');
+foreach (['receipt_ocr_hash', 'receipt_ocr_text', 'receipt_ocr_preview', 'receipt_ocr_meta'] as $ocrCol) {
+    check("gate loads {$ocrCol}", strpos($gateSrc, $ocrCol) !== false);
+}
+$captureSrc = between($libSrc, 'function receipt_capture_and_flag', '/*');
+$captureCatch = between($captureSrc, '} catch (\Throwable $e) {', 'return [');
+$p5OcrResets = ['receipt_ocr_hash', 'receipt_ocr_text', 'receipt_ocr_preview', 'receipt_ocr_meta', 'receipt_ocr_status'];
+$p5MissingResets = [];
+foreach ($p5OcrResets as $p5OcrKey) {
+    if (strpos($captureCatch, "\$fingerprint['{$p5OcrKey}'] = null;") === false) {
+        $p5MissingResets[] = $p5OcrKey;
+    }
+}
+check('capture resets every OCR field on the exception path', $captureCatch !== '' && $p5MissingResets === []);
+check('no OCR text is logged anywhere', preg_match('/error_log\([^;]*receipt_ocr_text[^;]*\);/', $libSrc) !== 1);
+
 echo $failures === 0 ? "PASS\n" : "$failures FAILED\n";
 exit($failures === 0 ? 0 : 1);

@@ -473,5 +473,7 @@ foreach ($vpnIndexPaths7 as $labelW => $pathW) {
         && $notifyPosW !== false && $prependPosW < $notifyPosW);
 }
 
+check('text receipts keep OCR fields null', receipt_build_fingerprint(['type' => 'text', 'raw_text' => 'کد 123'])['receipt_ocr_hash'] === null);
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);
