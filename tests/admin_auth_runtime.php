@@ -136,7 +136,7 @@ try {
     seedUser($pdo, '990000106', ['username' => 'p4_normal', 'agent' => 'n2', 'token' => $tokens['normal'], 'token_expires_at' => $now + 3600]);
     seedUser($pdo, '990000107', ['username' => 'p4_target']);
     seedUser($pdo, '990000108', ['username' => 'p4_expired', 'token' => $tokens['expired'], 'token_expires_at' => $now - 60]);
-    seedUser($pdo, '990000109', ['username' => 'p4_revoked']); // token NULL: 'revoked' was cleared
+    seedUser($pdo, '990000109', ['username' => 'p4_revoked', 'token' => $tokens['revoked'], 'token_expires_at' => $now + 3600]);
     seedUser($pdo, '990000110', ['username' => 'p4_demoted', 'token' => $tokens['demoted'], 'token_expires_at' => $now + 3600]);
 
     $adminInsert = $pdo->prepare('INSERT INTO admin (id_admin, username, password, rule) VALUES (?, ?, ?, ?)');
@@ -153,6 +153,10 @@ try {
     ] as $adminId => $rule) {
         $adminInsert->execute([(string) $adminId, 'p4_admin_' . $adminId, $unusableHash, $rule]);
     }
+    // Real revocation for 990000109: its token existed and is cleared with the
+    // same NULL write revoke_miniapp_token() performs, so R is a revoked bearer
+    // rather than a token that was never issued.
+    $pdo->prepare('UPDATE user SET token = NULL, token_expires_at = NULL WHERE id = ?')->execute(['990000109']);
 
     $routerDir = sys_get_temp_dir() . '/mirza_admin_auth_router_' . getmypid();
     @mkdir($routerDir);
@@ -224,33 +228,39 @@ try {
     if (!$booted) {
         $skipReason = '[SKIP] admin auth runtime matrix (php -S did not boot)';
     } else {
+        $logMax = static function () use ($pdo): int {
+            return (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM logs_api')->fetchColumn();
+        };
+        // Poll up to 2s for the first audit row after $afterId with this
+        // action: the row is written at request shutdown, so it can trail the
+        // HTTP response. Never accept a row from an earlier request.
+        $waitAudit = static function (int $afterId, string $action) use ($pdo): ?array {
+            $deadline = microtime(true) + 2.0;
+            do {
+                $stmt = $pdo->prepare('SELECT id, data FROM logs_api WHERE id > :max_id AND actions = :action ORDER BY id ASC LIMIT 1');
+                $stmt->execute([':max_id' => $afterId, ':action' => $action]);
+                $row = $stmt->fetch(PDO::FETCH_ASSOC);
+                if (is_array($row)) {
+                    return $row;
+                }
+                usleep(50000);
+            } while (microtime(true) < $deadline);
+            return null;
+        };
         // Boot probe: the installed config.php must point at the same database
         // the suite seeded, otherwise every identity assertion below is noise.
+        $probeBefore = $logMax();
         $probe = $callMiniapp('admin_stats_overview', $tokens['administrator']);
         if ($probe['status'] !== 200) {
             $skipReason = '[SKIP] admin auth runtime matrix (config.php does not point at the MIRZA_TEST_PDO_DSN database)';
         } else {
+            // Drain the boot probe's shutdown audit row before the first
+            // baseline capture. It has the same action and actor as the admin
+            // GET below, so a late probe row would otherwise be matched by the
+            // first poll and shift every later audit assertion by one request.
+            check('audit: boot probe row is visible before the baseline', $waitAudit($probeBefore, 'admin_stats_overview') !== null);
             $expect = static function (string $name, array $response, int $status, string $msg): void {
                 check($name, ($response['status'] ?? 0) === $status && (($response['json']['msg'] ?? null) === $msg));
-            };
-            $logMax = static function () use ($pdo): int {
-                return (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM logs_api')->fetchColumn();
-            };
-            // Poll up to 2s for the first audit row after $afterId with this
-            // action: the row is written at request shutdown, so it can trail
-            // the HTTP response. Never accept a row from an earlier request.
-            $waitAudit = static function (int $afterId, string $action) use ($pdo): ?array {
-                $deadline = microtime(true) + 2.0;
-                do {
-                    $stmt = $pdo->prepare('SELECT id, data FROM logs_api WHERE id > :max_id AND actions = :action ORDER BY id ASC LIMIT 1');
-                    $stmt->execute([':max_id' => $afterId, ':action' => $action]);
-                    $row = $stmt->fetch(PDO::FETCH_ASSOC);
-                    if (is_array($row)) {
-                        return $row;
-                    }
-                    usleep(50000);
-                } while (microtime(true) < $deadline);
-                return null;
             };
 
             // --- Representative GET admin action: positive baseline + audit ---
@@ -369,8 +379,8 @@ try {
                     $lastLimit = $r;
                 }
             }
-            check('rate limit: request 120 with the administrator token is not 429', ($statuses[120] ?? 0) !== 429);
-            check('rate limit: request 121 -> 429 with retry_after', ($statuses[121] ?? 0) === 429 && isset($lastLimit['json']['retry_after']));
+            check('rate limit: request 120 with the administrator token -> 200', ($statuses[120] ?? 0) === 200);
+            check('rate limit: request 121 -> 429 with a positive retry_after', ($statuses[121] ?? 0) === 429 && (int) ($lastLimit['json']['retry_after'] ?? 0) > 0);
         }
     }
 } catch (AdminAuthRuntimeSkip $e) {
