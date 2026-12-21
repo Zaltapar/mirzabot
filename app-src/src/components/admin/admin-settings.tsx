@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Settings } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
 import { adminSettingsSet } from '../../lib/admin-actions'
@@ -10,6 +10,7 @@ import { useI18n, type TranslationKey } from '../../lib/i18n'
 import { useAdminSettings } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import type { AdminSettingsGroup } from '../../lib/types'
+import { HelpMark } from '../ui/help-mark'
 import { ErrorState, ListSkeleton } from '../ui/state'
 
 interface SettingItem {
@@ -192,6 +193,25 @@ export function AdminSettings() {
   const { t } = useI18n()
   const settings = useAdminSettings(true)
 
+  const sectionHelp: Partial<Record<AdminSettingsGroup, ReactNode>> = {
+    miniapp_features: (
+      <HelpMark
+        label={t('help.settings.features.title')}
+        title={t('help.settings.features.title')}
+      >
+        {t('help.settings.features.body')}
+      </HelpMark>
+    ),
+    feature_switch: (
+      <HelpMark
+        label={t('help.settings.switches.title')}
+        title={t('help.settings.switches.title')}
+      >
+        {t('help.settings.switches.body')}
+      </HelpMark>
+    ),
+  }
+
   return (
     <section className="space-y-3" data-testid="admin-settings">
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
@@ -217,7 +237,10 @@ export function AdminSettings() {
                 key={section.group}
                 className="rounded-2xl border border-border bg-card p-3 shadow-sm"
               >
-                <h3 className="mb-1 text-xs font-semibold">{t(section.titleKey)}</h3>
+                <h3 className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
+                  {t(section.titleKey)}
+                  {sectionHelp[section.group]}
+                </h3>
                 <ul className="divide-y divide-border">
                   {section.items.map((item) => (
                     <SettingToggle

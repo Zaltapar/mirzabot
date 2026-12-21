@@ -18,7 +18,6 @@ import {
 import { useState } from 'react'
 
 import { AdminAccounts } from '../components/admin/admin-accounts'
-import { AdminAgentCredentials } from '../components/admin/admin-agent-credentials'
 import { AdminAppButtons } from '../components/admin/admin-app-buttons'
 import { AdminKeyboard } from '../components/admin/admin-keyboard'
 import { AdminArticles } from '../components/admin/admin-articles'
@@ -46,6 +45,7 @@ import { AdminOverview } from '../components/admin/admin-overview'
 import { AdminPanels } from '../components/admin/admin-panels'
 import { AdminProducts } from '../components/admin/admin-products'
 import { AdminReceipts } from '../components/admin/admin-receipts'
+import { AdminRepresentatives } from '../components/admin/admin-representatives'
 import { AdminRewardsSettings } from '../components/admin/admin-rewards-settings'
 import { AdminRuntimeSettings } from '../components/admin/admin-runtime-settings'
 import { AdminSecuritySettings } from '../components/admin/admin-security-settings'
@@ -158,7 +158,7 @@ export function AdminScreen() {
                 <AdminUsers />
               </div>
             ) : tab === 'agents' ? (
-              <AdminAgentCredentials />
+              <AdminRepresentatives />
             ) : tab === 'orders' ? (
               <div className="space-y-6">
                 <AdminManualOrder />

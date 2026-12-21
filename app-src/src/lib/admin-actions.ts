@@ -5,6 +5,10 @@ import type {
   AdminAdvancedSettingsGroup,
   AdminAdvancedSettingsSetResult,
   AdminAgentCredentials,
+  AdminAgentRequestDecideResult,
+  AdminAgentRoleSetResult,
+  AdminAgentSaleLimits,
+  AdminAgentUpdateResult,
   AdminBotTextLang,
   AdminBroadcastCancelResult,
   AdminBroadcastPreview,
@@ -30,6 +34,9 @@ import type {
   AdminManualOrderResult,
   AdminMassBalanceResult,
   AdminPanelCredentials,
+  AdminPanelDeleteResult,
+  AdminPanelDetail,
+  AdminPanelInboundsClearResult,
   AdminPanelMigrateBatch,
   AdminPanelMigrateDryRun,
   AdminPanelMigrateItem,
@@ -2420,6 +2427,162 @@ export async function adminPanelCredentialsSet(
   return response.obj
 }
 
+export interface AdminPanelCreateInput {
+  name: string
+  type: string
+  url?: string
+  username?: string
+  password?: string
+  agent?: string
+  status?: 'active' | 'disable'
+  namecustom?: string
+  methodUsername?: string
+  versionPanel?: '0' | '1'
+  importSubStatus?: 'onimportsub' | 'offimportsub'
+}
+
+/**
+ * Create one panel (§D). The server derives the credential shape from the
+ * type and writes the initial credential values once inside its INSERT; they
+ * are never returned, hinted or logged. Only the fields present are sent.
+ */
+export async function adminPanelCreate(input: AdminPanelCreateInput): Promise<AdminPanelSummary> {
+  const name = guardText(input.name, 100)
+  if (!name) fail('Panel name is required.')
+  const type = guardText(input.type, 50)
+  if (!type) fail('Panel type is required.')
+  const payload: Record<string, string> = { name, type }
+  const url = guardText(input.url, 2000)
+  if (url) payload.url = url
+  const username = guardText(input.username, 200)
+  if (username) payload.username = username
+  // A password/token is a credential: never trimmed, only width-bounded.
+  if (typeof input.password === 'string' && input.password !== '') {
+    payload.password = input.password.slice(0, 65535)
+  }
+  if (input.agent !== undefined) {
+    // An explicitly chosen representative must never degrade to "all": an
+    // empty/blank id is a caller bug, not "no filter".
+    const agent = guardText(input.agent, 200)
+    if (!agent) fail('Representative id is required.')
+    payload.agent = agent
+  }
+  if (input.status === 'active' || input.status === 'disable') payload.status = input.status
+  const namecustom = guardText(input.namecustom, 100)
+  if (namecustom) payload.namecustom = namecustom
+  const method = guardText(input.methodUsername, 100)
+  if (method) payload.method_username = method
+  if (input.versionPanel === '0' || input.versionPanel === '1') payload.version_panel = input.versionPanel
+  if (input.importSubStatus === 'onimportsub' || input.importSubStatus === 'offimportsub') {
+    payload.import_sub_status = input.importSubStatus
+  }
+  const response = await action<AdminPanelSummary>('admin_panel_create', payload, { method: 'POST' })
+  return response.obj
+}
+
+/** Non-secret panel settings admin_panel_update accepts, keyed by server field. */
+export interface AdminPanelUpdateInput {
+  name?: string
+  status?: string
+  agent?: string
+  display_order?: number
+  Methodextend?: string
+  TestAccount?: string
+  limit_panel?: string
+  sublink?: string
+  config?: string
+  conecton?: string
+  linksubx?: string
+  inboundstatus?: string
+  time_usertest?: number
+  val_usertest?: number
+  status_extend?: string
+  subvip?: string
+  changeloc?: string
+  version_panel?: string
+  on_hold_test?: string
+  extravol_status?: string
+  extratime_status?: string
+  import_sub_status?: string
+}
+
+const PANEL_UPDATE_TEXT_FIELDS = [
+  'status', 'agent', 'Methodextend', 'TestAccount', 'limit_panel', 'sublink', 'config',
+  'conecton', 'linksubx', 'inboundstatus', 'status_extend', 'subvip', 'changeloc',
+  'version_panel', 'on_hold_test', 'extravol_status', 'extratime_status', 'import_sub_status',
+] as const
+const PANEL_UPDATE_INT_FIELDS = ['display_order', 'time_usertest', 'val_usertest'] as const
+
+/**
+ * Edit one panel's non-secret settings (§D); a rename moves invoice and
+ * product locations server-side. Credentials keep their write-only pair.
+ */
+export async function adminPanelUpdate(
+  panelId: unknown,
+  input: AdminPanelUpdateInput,
+): Promise<AdminPanelDetail> {
+  const id = requirePositiveInt(panelId, 'Invalid panel id.')
+  const payload: Record<string, string | number> = { panel_id: id }
+  if (input.name !== undefined) {
+    const name = guardText(input.name, 100)
+    if (!name) fail('Panel name is required.')
+    payload.name = name
+  }
+  for (const field of PANEL_UPDATE_TEXT_FIELDS) {
+    const value = input[field]
+    if (value === undefined) continue
+    payload[field] = guardText(value, field === 'linksubx' ? 1000 : 100)
+  }
+  for (const field of PANEL_UPDATE_INT_FIELDS) {
+    const value = input[field]
+    if (value === undefined) continue
+    if (!Number.isSafeInteger(value) || value < 0) fail('Invalid panel setting.')
+    payload[field] = value
+  }
+  if (Object.keys(payload).length === 1) fail('No panel setting to save.')
+  const response = await action<AdminPanelDetail>('admin_panel_update', payload, { method: 'POST' })
+  return response.obj
+}
+
+/**
+ * Delete one panel after echoing its exact name; keyed for replay (§E).
+ * The server refuses while any invoice references the panel or when it is
+ * the last active one.
+ */
+export async function adminPanelDelete(
+  panelId: unknown,
+  confirmName: unknown,
+  idempotencyKey?: string,
+): Promise<AdminPanelDeleteResult> {
+  const id = requirePositiveInt(panelId, 'Invalid panel id.')
+  const confirm = guardText(confirmName, 100)
+  if (!confirm) fail('Type the panel name to confirm.')
+  const response = await action<AdminPanelDeleteResult>(
+    'admin_panel_delete',
+    {
+      panel_id: id,
+      confirm_name: confirm,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/** Clear one panel's stored inbound selection; keyed for replay (§F). */
+export async function adminPanelInboundsClear(
+  panelName: unknown,
+  idempotencyKey?: string,
+): Promise<AdminPanelInboundsClearResult> {
+  const name = requirePanelName(panelName)
+  const response = await action<AdminPanelInboundsClearResult>(
+    'admin_panel_inbounds_clear',
+    { panel_name: name, idempotency_key: resolveIdempotencyKey(idempotencyKey) },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
 export const GATEWAY_CREDENTIAL_FIELDS = {
   variza: ['variza_api_token', 'variza_webhook_secret'],
 } as const
@@ -2651,6 +2814,177 @@ export async function adminPanelMigrateBulkRetry(
       same_server_confirmed: options.sameServerConfirmed === true,
       idempotency_key: resolveIdempotencyKey(idempotencyKey),
     },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/** Name prefix a representative's bot may generate; mirrors the server pattern. */
+const AGENT_NAMECUSTOM_PATTERN = /^(?!_)[a-z][a-z\d_]{2,32}(?<!_)$/i
+
+export interface AdminAgentUpdateInput {
+  discount?: number
+  creditCap?: number
+  expireDays?: number
+  namecustom?: string
+  botPricevolume?: number
+  botPricetime?: number
+  botMinpricevolume?: number
+  botMinpricetime?: number
+  hiddenPanels?: string[]
+}
+
+/**
+ * One representative's user row and sales-bot settings (§B). Only the fields
+ * present in the input are sent; the server re-validates every one and returns
+ * the changed field names, never the values.
+ */
+export async function adminAgentUpdate(
+  targetUserId: unknown,
+  input: AdminAgentUpdateInput,
+): Promise<AdminAgentUpdateResult> {
+  const target = requireTargetUserId(targetUserId)
+  const payload: Record<string, number | string | string[]> = { target_user_id: target }
+  if (input.discount !== undefined) {
+    payload.discount = requireSettingInt(input.discount, 'Invalid discount.', 100)
+  }
+  if (input.creditCap !== undefined) {
+    payload.credit_cap = requireSettingInt(input.creditCap, 'Invalid credit cap.')
+  }
+  if (input.expireDays !== undefined) {
+    payload.expire_days = requireSettingInt(input.expireDays, 'Invalid expiry.', 36500)
+  }
+  if (input.namecustom !== undefined) {
+    const namecustom = guardText(input.namecustom, 32)
+    if (!AGENT_NAMECUSTOM_PATTERN.test(namecustom) || namecustom.toLowerCase() === 'none') {
+      fail('Invalid username prefix.')
+    }
+    payload.namecustom = namecustom
+  }
+  const botPrices: Array<[keyof AdminAgentUpdateInput, string]> = [
+    ['botPricevolume', 'bot_pricevolume'],
+    ['botPricetime', 'bot_pricetime'],
+    ['botMinpricevolume', 'bot_minpricevolume'],
+    ['botMinpricetime', 'bot_minpricetime'],
+  ]
+  for (const [key, field] of botPrices) {
+    const value = input[key]
+    if (value !== undefined) payload[field] = requireSettingInt(value, 'Invalid bot price.')
+  }
+  if (input.hiddenPanels !== undefined) {
+    if (!Array.isArray(input.hiddenPanels) || input.hiddenPanels.length > 200) {
+      fail('Invalid hidden panels.')
+    }
+    const seen = new Set<string>()
+    for (const panel of input.hiddenPanels) {
+      const name = guardText(panel, 100)
+      if (name === '') fail('Invalid hidden panels.')
+      seen.add(name)
+    }
+    payload.hidden_panels = [...seen]
+  }
+  if (Object.keys(payload).length === 1) fail('No setting to save.')
+  const response = await action<AdminAgentUpdateResult>(
+    'admin_agent_update',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminAgentSaleLimitsInput {
+  min?: number
+  max?: number
+  period?: string
+  cap?: number
+}
+
+export const AGENT_SALE_PERIODS = ['none', 'daily', 'monthly'] as const
+
+/** One representative's sale limits (§B); returns the full merged limits object. */
+export async function adminAgentSaleLimitsSet(
+  targetUserId: unknown,
+  input: AdminAgentSaleLimitsInput,
+): Promise<AdminAgentSaleLimits> {
+  const target = requireTargetUserId(targetUserId)
+  const payload: Record<string, number | string> = { target_user_id: target }
+  if (input.min !== undefined) payload.min = requireSettingInt(input.min, 'Invalid minimum sale.')
+  if (input.max !== undefined) payload.max = requireSettingInt(input.max, 'Invalid maximum sale.')
+  if (input.cap !== undefined) payload.cap = requireSettingInt(input.cap, 'Invalid sale cap.')
+  if (input.period !== undefined) {
+    if (!(AGENT_SALE_PERIODS as readonly string[]).includes(input.period)) {
+      fail('Invalid sale period.')
+    }
+    payload.period = input.period
+  }
+  if (Object.keys(payload).length === 1) fail('No sale limit to save.')
+  const response = await action<AdminAgentSaleLimits>(
+    'admin_agent_sale_limits_set',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminAgentRoleSetOptions {
+  /** Required for role 'f': the typed target id, checked server-side too. */
+  confirmUserId?: string
+}
+
+/** Promote (n/n2) or remove (f) one representative role; keyed for replay. */
+export async function adminAgentRoleSet(
+  targetUserId: unknown,
+  role: 'f' | 'n' | 'n2',
+  options: AdminAgentRoleSetOptions = {},
+  idempotencyKey?: string,
+): Promise<AdminAgentRoleSetResult> {
+  const target = requireTargetUserId(targetUserId)
+  if (!['f', 'n', 'n2'].includes(role)) fail('Invalid role.')
+  const payload: Record<string, string | number> = {
+    target_user_id: target,
+    role,
+    idempotency_key: resolveIdempotencyKey(idempotencyKey),
+  }
+  if (role === 'f') {
+    const confirm = guardText(options.confirmUserId, 20)
+    if (confirm !== String(target)) fail('Type the user id to confirm.')
+    payload.confirm_user_id = target
+  }
+  const response = await action<AdminAgentRoleSetResult>(
+    'admin_agent_role_set',
+    payload,
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+export interface AdminAgentRequestDecideOptions {
+  /** Required when approving: the representative role granted to the applicant. */
+  type?: 'n' | 'n2'
+}
+
+/** Approve or reject one representative request; keyed for replay. */
+export async function adminAgentRequestDecide(
+  requestId: unknown,
+  decision: 'accept' | 'reject',
+  options: AdminAgentRequestDecideOptions = {},
+  idempotencyKey?: string,
+): Promise<AdminAgentRequestDecideResult> {
+  const id = guardText(requestId, 20)
+  if (!/^\d+$/.test(id)) fail('Invalid request id.')
+  if (!['accept', 'reject'].includes(decision)) fail('Invalid decision.')
+  const payload: Record<string, string> = {
+    request_id: id,
+    decision,
+    idempotency_key: resolveIdempotencyKey(idempotencyKey),
+  }
+  if (decision === 'accept') {
+    if (options.type !== 'n' && options.type !== 'n2') fail('Choose the representative role.')
+    payload.type = options.type
+  }
+  const response = await action<AdminAgentRequestDecideResult>(
+    'admin_agent_request_decide',
+    payload,
     { method: 'POST' },
   )
   return response.obj

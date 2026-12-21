@@ -11,6 +11,7 @@ import { queryKeys, useAdminAdvancedSettings } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import type { AdminAdvancedGateway } from '../../lib/types'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { ErrorState, ListSkeleton } from '../ui/state'
 import { Switch } from '../ui/switch'
@@ -123,6 +124,12 @@ export function AdminGatewaySettings() {
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
         <CreditCard className="size-4 text-brand" aria-hidden />
         {t('admin.gatewaysTitle')}
+        <HelpMark
+          label={t('help.settings.gateways.title')}
+          title={t('help.settings.gateways.title')}
+        >
+          {t('help.settings.gateways.body')}
+        </HelpMark>
       </h2>
 
       {settings.isPending ? (

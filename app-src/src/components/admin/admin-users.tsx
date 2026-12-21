@@ -11,6 +11,7 @@ import { useDebouncedValue } from '../../lib/use-debounced-value'
 import { Amount } from '../ui/amount'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { EmptyState, ErrorState, ListSkeleton } from '../ui/state'
 import { AdminUserDetailSheet } from './admin-user-detail'
@@ -86,20 +87,25 @@ export function AdminUsers() {
   return (
     <div className="space-y-3" data-testid="admin-users">
       <div className="space-y-2">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <Input
-            id="admin-user-search"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('admin.searchUsers')}
-            aria-label={t('common.search')}
-            className="h-11 pe-3 ps-9"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+            <Input
+              id="admin-user-search"
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('admin.searchUsers')}
+              aria-label={t('common.search')}
+              className="h-11 pe-3 ps-9"
+            />
+          </div>
+          <HelpMark label={t('help.filters.users.title')} title={t('help.filters.users.title')}>
+            {t('help.filters.users.body')}
+          </HelpMark>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <div className="space-y-1">

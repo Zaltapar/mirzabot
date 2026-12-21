@@ -15,6 +15,7 @@ import { clearIdempotencyKey, persistentIdempotencyKey } from '../../lib/idempot
 import { useAdminChangeLocationLimits, useAdminTestLimits } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { ErrorState, ListSkeleton } from '../ui/state'
 import { ConfirmSheet } from '../service/confirm-sheet'
@@ -237,6 +238,12 @@ export function AdminLimitSettings() {
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
         <Gauge className="size-4 text-brand" aria-hidden />
         {t('admin.limitSettingsTitle')}
+        <HelpMark
+          label={t('help.settings.limits.title')}
+          title={t('help.settings.limits.title')}
+        >
+          {t('help.settings.limits.body')}
+        </HelpMark>
       </h2>
 
       {loading ? (

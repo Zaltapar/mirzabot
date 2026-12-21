@@ -10,6 +10,7 @@ import { useI18n, type TranslationKey } from '../../lib/i18n'
 import { queryKeys, useAdminAdvancedSettings } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { ErrorState, ListSkeleton } from '../ui/state'
 import { Switch } from '../ui/switch'
@@ -148,6 +149,12 @@ export function AdminRuntimeSettings() {
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
         <Timer className="size-4 text-brand" aria-hidden />
         {t('admin.runtimeTitle')}
+        <HelpMark
+          label={t('help.settings.runtime.title')}
+          title={t('help.settings.runtime.title')}
+        >
+          {t('help.settings.runtime.body')}
+        </HelpMark>
       </h2>
 
       {settings.isPending ? (

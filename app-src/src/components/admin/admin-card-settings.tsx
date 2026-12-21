@@ -20,6 +20,7 @@ import { useAdminCardSettings } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import type { AdminCard, AdminCardRole, AdminCardVisibilityScope } from '../../lib/types'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { ErrorState, ListSkeleton } from '../ui/state'
 import { ConfirmSheet } from '../service/confirm-sheet'
@@ -384,6 +385,9 @@ export function AdminCardSettings() {
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
         <CreditCard className="size-4 text-brand" aria-hidden />
         {t('admin.cardSettingsTitle')}
+        <HelpMark label={t('help.settings.card.title')} title={t('help.settings.card.title')}>
+          {t('help.settings.card.body')}
+        </HelpMark>
       </h2>
 
       {cards.isPending ? (

@@ -82,9 +82,14 @@ const DELETE_RECEIPT = { id_order: 'eeee5555eeee5555eeee5555eeee5555', id_user: 
 
 // Catalog + support fixtures (integer row ids, hex ticket trackings).
 const ADMIN_PANELS = [
-  { name: 'panel-a', code: 'PNA', status: 'active', type: 'marzban', agent: 'all', method_username: 'numericIdRandom', namecustom: 'vpn' },
-  { name: 'panel-b', code: 'PNB', status: 'disabled', type: 'marzban', agent: 'all', method_username: 'numericIdRandom', namecustom: 'vpn' },
+  { id: 1, name: 'panel-a', code: 'PNA', status: 'active', type: 'marzban', agent: 'all', method_username: 'numericIdRandom', namecustom: 'vpn' },
+  { id: 2, name: 'panel-b', code: 'PNB', status: 'disabled', type: 'marzban', agent: 'all', method_username: 'numericIdRandom', namecustom: 'vpn' },
 ]
+// Stored inbound selection + live catalogue per panel (§F).
+const ADMIN_PANEL_INBOUNDS = {
+  'panel-a': { stored: [1, 2], available: [{ protocol: 'vless', tag: 'inbound-1' }, { protocol: 'vmess', tag: 'inbound-2' }] },
+  'panel-b': { stored: null, available: [] },
+}
 // Masked credential hints per panel; raw values never leave the server.
 const ADMIN_PANEL_CREDENTIALS = {
   'panel-a': {
@@ -128,6 +133,46 @@ const ADMIN_AGENT_CREDENTIALS = {
       },
     },
   ],
+}
+// P3a representative console fixtures: two representatives (one with a sales
+// bot), their settings, sale limits and one waiting approval request.
+const ADMIN_AGENTS = [
+  {
+    user_id: '7001',
+    username: 'alice',
+    role: 'n',
+    user_status: 'Active',
+    balance: 125000,
+    discount: 5,
+    credit_cap: 0,
+    expire: 1765000000,
+    register: 1700000000,
+    namecustom: 'alice',
+    bot: { exists: true, username: 'agent_seven_bot', webhook_configured: true },
+    affiliates: { referrer_id: null, count: 3 },
+  },
+  {
+    user_id: '7002',
+    username: 'bob',
+    role: 'n2',
+    user_status: 'Active',
+    balance: 80000,
+    discount: 10,
+    credit_cap: 500000,
+    expire: null,
+    register: 1710000000,
+    namecustom: 'bob',
+    bot: { exists: false, username: '', webhook_configured: false },
+    affiliates: { referrer_id: '7001', count: 0 },
+  },
+]
+const ADMIN_AGENT_LIMITS = {
+  '7001': { min: 0, max: 0, period: 'none', cap: 0, current: 45000 },
+  '7002': { min: 0, max: 0, period: 'none', cap: 0, current: 0 },
+}
+const ADMIN_AGENT_PRICES = {
+  '7001': { pricevolume: 4000, pricetime: 4000, minpricevolume: 4000, minpricetime: 4000 },
+  '7002': { pricevolume: 0, pricetime: 0, minpricevolume: 0, minpricetime: 0 },
 }
 const ADMIN_PRODUCTS = [
   { id: 101, code: 'prd101', name: 'Starter 30GB', price: 120000, volume: 30, service_time: 30, location: 'panel-a', agent: 'f', note: '', data_limit_reset: 'no_reset', category: 'General', status: 'active', one_buy: false, limit_ip: 0, display_order: 101 },
@@ -438,6 +483,12 @@ const state = {
   panelCredentials: structuredClone(ADMIN_PANEL_CREDENTIALS),
   panelCredentialFailOnce: true,
   panelCredentialSets: [],
+  panelInbounds: structuredClone(ADMIN_PANEL_INBOUNDS),
+  panelInvoiceRefs: { 'panel-b': 3 },
+  panelCreates: [],
+  panelUpdates: [],
+  panelDeletes: [],
+  panelInboundsClears: [],
   panelMigrate: structuredClone(ADMIN_PANEL_MIGRATE),
   panelMigrateRunFailOnce: true,
   panelMigrateBatches: [],
@@ -447,6 +498,17 @@ const state = {
   agentCredentials: structuredClone(ADMIN_AGENT_CREDENTIALS),
   agentCredentialFailOnce: true,
   agentCredentialSets: [],
+  agents: structuredClone(ADMIN_AGENTS),
+  agentLimits: structuredClone(ADMIN_AGENT_LIMITS),
+  agentPrices: structuredClone(ADMIN_AGENT_PRICES),
+  agentHidden: { '7001': [], '7002': [] },
+  agentRequests: [
+    { id: '7001', username: 'alice', time: '1765000000', description: 'I sell a lot for you', status: 'waiting', type: 'None' },
+  ],
+  agentUpdates: [],
+  agentLimitSets: [],
+  agentRoleSets: [],
+  agentRequestDecisions: [],
   exportFailOnce: true,
   exportRequests: [],
   products: ADMIN_PRODUCTS.map((row) => ({ ...row })),
@@ -528,6 +590,8 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_config_delete',
   'admin_manual_config_update',
   'admin_manual_order_create',
+  'admin_panel_delete',
+  'admin_panel_inbounds_clear',
   'admin_panel_username_method_set',
   'admin_panel_credentials_set',
   'admin_panel_migrate_single',
@@ -640,6 +704,46 @@ function cardSettingsDto() {
     ...state.cardSettings,
     cards: state.cardSettings.cards.map((card) => ({ ...card })),
     card_min: { ...state.cardSettings.card_min },
+  }
+}
+
+/** Detail DTO of one mock panel row (§D names, masked credentials, read-only prices). */
+function panelDetailDto(panel) {
+  return {
+    ...panel,
+    display_order: Number(panel.display_order ?? panel.id),
+    sublink: String(panel.sublink ?? 'onsublink'),
+    config: String(panel.config ?? 'offconfig'),
+    conecton: String(panel.conecton ?? 'offconecton'),
+    TestAccount: String(panel.TestAccount ?? 'ONTestAccount'),
+    limit_panel: String(panel.limit_panel ?? 'unlimited'),
+    Methodextend: String(panel.Methodextend ?? 'resetVolumeTime'),
+    status_extend: String(panel.status_extend ?? 'on_extend'),
+    subvip: String(panel.subvip ?? 'offsubvip'),
+    changeloc: String(panel.changeloc ?? 'offchangeloc'),
+    version_panel: String(panel.version_panel ?? '0'),
+    on_hold_test: String(panel.on_hold_test ?? '1'),
+    import_sub_status: String(panel.import_sub_status ?? 'onimportsub'),
+    extravol_status: String(panel.extravol_status ?? 'offextravol'),
+    extratime_status: String(panel.extratime_status ?? 'offextratime'),
+    time_usertest: String(panel.time_usertest ?? '1'),
+    val_usertest: String(panel.val_usertest ?? '100'),
+    inboundstatus: String(panel.inboundstatus ?? 'offinbounddisable'),
+    linksubx_configured: true,
+    credentials: state.panelCredentials[panel.name]?.fields ?? {},
+    prices: {
+      priceextravolume: 4000,
+      priceextratime: 4000,
+      pricecustomvolume: 4000,
+      pricecustomtime: 4000,
+      mainvolume: 1,
+      maxvolume: 1000,
+      maintime: 1,
+      maxtime: 1000,
+      customvolume: 0,
+    },
+    inbounds: { stored_count: (state.panelInbounds[panel.name]?.stored ?? []).length },
+    proxies_configured: false,
   }
 }
 
@@ -2231,7 +2335,116 @@ function handleAction(action, params) {
         items: state.panels,
         methods: ['usernameSequential', 'numericIdRandom', 'customUsername', 'customUsernameRandom', 'customTextRandom', 'customTextSequential', 'numericIdSequential', 'agentCustomTextSequential'],
         namecustom_methods: ['customTextRandom', 'customTextSequential', 'agentCustomTextSequential', 'usernameSequential'],
+        panel_types: ['marzban', 'marzneshin', 'x-ui_single', 'hiddify', 'Manualsale', 'WGDashboard', 'ibsng', 'mikrotik', 'mirza_agent', 'rebecca', 'nexora', 'wg_mate'],
       })
+    case 'admin_panel_create': {
+      const name = String(params.name ?? '').trim()
+      const type = String(params.type ?? '').trim()
+      if (!name || !type) return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      if (state.panels.some((panel) => panel.name === name)) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_taken', obj: [] } }
+      }
+      const row = {
+        id: Math.max(0, ...state.panels.map((panel) => panel.id)) + 1,
+        name,
+        code: 'PNX',
+        type,
+        agent: String(params.agent ?? 'all'),
+        status: String(params.status ?? 'active'),
+        method_username: String(params.method_username ?? 'numericIdRandom'),
+        namecustom: String(params.namecustom ?? 'vpn'),
+      }
+      state.panels.push(row)
+      state.panelCreates.push({ ...params })
+      state.panelCredentials[name] = {
+        panel_name: name,
+        fields: {
+          url_panel: { configured: Boolean(params.url), hint: params.url ? `••••@${new URL(String(params.url)).host}` : '' },
+          username_panel: { configured: Boolean(params.username), hint: params.username ? `••••${String(params.username).slice(-4)}` : '' },
+          password_panel: { configured: Boolean(params.password), hint: params.password ? `••••${String(params.password).slice(-4)}` : '' },
+          secret_code: { configured: false, hint: '' },
+        },
+      }
+      state.panelInbounds[name] = { stored: [11, 12], available: [{ protocol: 'vless', tag: 'new-inbound-1' }] }
+      return ok({ ...row })
+    }
+    case 'admin_panel_update': {
+      const panelId = Number(params.panel_id)
+      const panel = state.panels.find((item) => item.id === panelId)
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const allowed = ['name', 'status', 'agent', 'display_order', 'Methodextend', 'TestAccount', 'limit_panel', 'sublink', 'config', 'conecton', 'linksubx', 'inboundstatus', 'time_usertest', 'val_usertest', 'status_extend', 'subvip', 'changeloc', 'version_panel', 'on_hold_test', 'extravol_status', 'extratime_status', 'import_sub_status']
+      const fields = Object.keys(params).filter((key) => key !== 'actions' && key !== 'panel_id')
+      if (fields.length === 0 || fields.some((key) => !allowed.includes(key))) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      if (
+        params.name !== undefined &&
+        state.panels.some((item) => item.id !== panelId && item.name === String(params.name))
+      ) {
+        return { __httpStatus: 409, body: { status: false, msg: 'name_taken', obj: [] } }
+      }
+      const oldName = panel.name
+      for (const field of fields) panel[field] = params[field]
+      if (panel.name !== oldName) {
+        state.panelCredentials[panel.name] = state.panelCredentials[oldName]
+        delete state.panelCredentials[oldName]
+        state.panelInbounds[panel.name] = state.panelInbounds[oldName]
+        delete state.panelInbounds[oldName]
+      }
+      state.panelUpdates.push({ ...params })
+      return ok(panelDetailDto(panel))
+    }
+    case 'admin_panel_detail': {
+      const panel = state.panels.find((item) => item.id === Number(params.panel_id))
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      return ok(panelDetailDto(panel))
+    }
+    case 'admin_panel_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return { __httpStatus: 422, body: { status: false, msg: 'idempotency_key_required', obj: [] } }
+      }
+      const panelId = Number(params.panel_id)
+      const panel = state.panels.find((item) => item.id === panelId)
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (String(params.confirm_name) !== panel.name) {
+        return { __httpStatus: 422, body: { status: false, msg: 'confirm_mismatch', obj: [] } }
+      }
+      const invoices = state.panelInvoiceRefs[panel.name] ?? 0
+      if (invoices > 0) {
+        return { __httpStatus: 409, body: { status: false, msg: 'panel_in_use', obj: { invoices } } }
+      }
+      if (panel.status === 'active' && state.panels.filter((item) => item.status === 'active').length === 1) {
+        return { __httpStatus: 409, body: { status: false, msg: 'last_active_panel', obj: [] } }
+      }
+      state.panels = state.panels.filter((item) => item.id !== panelId)
+      state.panelDeletes.push({ ...params })
+      return ok({ deleted: true, products_disabled: 2 })
+    }
+    case 'admin_panel_inbounds_get': {
+      const name = String(params.panel_name)
+      const panel = state.panels.find((item) => item.name === name)
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const entry = state.panelInbounds[name] ?? { stored: null, available: null }
+      const liveSupported = panel.type === 'marzban'
+      return ok({
+        panel_name: name,
+        type: panel.type,
+        inbounds: entry.stored,
+        live_supported: liveSupported,
+        available: liveSupported ? entry.available : null,
+      })
+    }
+    case 'admin_panel_inbounds_clear': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return { __httpStatus: 422, body: { status: false, msg: 'idempotency_key_required', obj: [] } }
+      }
+      const name = String(params.panel_name)
+      const panel = state.panels.find((item) => item.name === name)
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      state.panelInbounds[name] = { ...(state.panelInbounds[name] ?? {}), stored: null }
+      state.panelInboundsClears.push({ ...params })
+      return ok({ cleared: true })
+    }
     case 'admin_panel_username_method_set': {
       const panel = state.panels.find((item) => item.name === String(params.panel_name))
       if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
@@ -2325,6 +2538,198 @@ function handleAction(action, params) {
         item.fields.webhook_secret = { configured: true, hint: `••••${submitted.webhook_secret.slice(-4)}` }
       }
       return ok(structuredClone(state.agentCredentials))
+    }
+
+    case 'admin_agents_list': {
+      const q = String(params.q ?? '').toLowerCase()
+      const agent = String(params.agent ?? '')
+      const status = String(params.status ?? '')
+      const rows = state.agents.filter(
+        (row) =>
+          (!q || row.username.toLowerCase().includes(q) || row.user_id.includes(q)) &&
+          (!agent || agent === 'all' || row.role === agent) &&
+          (!status || status === 'all' || row.user_status === status),
+      )
+      const page = Math.max(1, Number(params.page) || 1)
+      const limit = Math.max(1, Number(params.limit) || 20)
+      return ok({
+        page,
+        limit,
+        total: rows.length,
+        total_pages: rows.length === 0 ? 0 : Math.ceil(rows.length / limit),
+        stats: {
+          total: state.agents.length,
+          normal: state.agents.filter((row) => row.role === 'n').length,
+          senior: state.agents.filter((row) => row.role === 'n2').length,
+          pending_requests: state.agentRequests.filter((row) => row.status === 'waiting').length,
+          total_balance: state.agents.reduce((sum, row) => sum + row.balance, 0),
+        },
+        items: rows.slice((page - 1) * limit, page * limit).map((row) => structuredClone(row)),
+      })
+    }
+    case 'admin_agent_detail': {
+      const row = state.agents.find((item) => item.user_id === String(params.target_user_id))
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const limits = state.agentLimits[row.user_id]
+      const request = state.agentRequests.find((item) => item.id === row.user_id) ?? null
+      return ok({
+        ...structuredClone(row),
+        sale_limits: {
+          ...limits,
+          remaining:
+            limits.period === 'none' || limits.cap === 0
+              ? null
+              : Math.max(0, limits.cap - limits.current),
+        },
+        bot_settings: {
+          exists: row.bot.exists,
+          username: row.bot.username,
+          webhook_configured: row.bot.webhook_configured,
+          prices: { ...state.agentPrices[row.user_id] },
+          hidden_panels: [...state.agentHidden[row.user_id]],
+        },
+        request: request
+          ? {
+              id: request.id,
+              status: request.status,
+              type: request.type,
+              time: request.time,
+              description: request.description,
+            }
+          : null,
+        login_codes: { active: 2 },
+        stats: { customers: 4, orders: 9, paid_sum: 450000 },
+      })
+    }
+    case 'admin_agent_update': {
+      const row = state.agents.find((item) => item.user_id === String(params.target_user_id))
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const changed = []
+      if (params.discount !== undefined) {
+        row.discount = Number(params.discount)
+        changed.push('discount')
+      }
+      if (params.credit_cap !== undefined) {
+        row.credit_cap = Number(params.credit_cap)
+        changed.push('credit_cap')
+      }
+      if (params.expire_days !== undefined) {
+        const days = Number(params.expire_days)
+        row.expire = days > 0 ? Math.floor(Date.now() / 1000) + days * 86400 : null
+        changed.push('expire')
+      }
+      if (params.namecustom !== undefined) {
+        row.namecustom = String(params.namecustom)
+        changed.push('namecustom')
+      }
+      for (const field of ['pricevolume', 'pricetime', 'minpricevolume', 'minpricetime']) {
+        if (params[`bot_${field}`] !== undefined) {
+          state.agentPrices[row.user_id][field] = Number(params[`bot_${field}`])
+          changed.push(`bot_${field}`)
+        }
+      }
+      if (params.hidden_panels !== undefined) {
+        state.agentHidden[row.user_id] = [...params.hidden_panels]
+        changed.push('hidden_panels')
+      }
+      state.agentUpdates.push({ ...params })
+      return ok({ changed })
+    }
+    case 'admin_agent_sale_limits_set': {
+      const row = state.agents.find((item) => item.user_id === String(params.target_user_id))
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const limits = state.agentLimits[row.user_id]
+      const next = {
+        ...limits,
+        min: params.min !== undefined ? Number(params.min) : limits.min,
+        max: params.max !== undefined ? Number(params.max) : limits.max,
+        period: params.period !== undefined ? String(params.period) : limits.period,
+        cap: params.cap !== undefined ? Number(params.cap) : limits.cap,
+      }
+      if (next.max > 0 && next.min > 0 && next.max < next.min) {
+        return { __httpStatus: 422, body: { status: false, msg: 'max_below_min', obj: [] } }
+      }
+      if (next.period !== 'none' && next.cap > 0 && next.cap < next.current) {
+        return {
+          __httpStatus: 422,
+          body: { status: false, msg: 'cap_below_current', obj: { current: next.current } },
+        }
+      }
+      state.agentLimits[row.user_id] = next
+      state.agentLimitSets.push({ ...params })
+      return ok({
+        ...next,
+        remaining:
+          next.period === 'none' || next.cap === 0
+            ? null
+            : Math.max(0, next.cap - next.current),
+      })
+    }
+    case 'admin_agent_role_set': {
+      const target = String(params.target_user_id)
+      const row = state.agents.find((item) => item.user_id === target)
+      if (!row) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      const role = String(params.role)
+      if (role === 'f') {
+        if (String(params.confirm_user_id) !== target) {
+          return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+        }
+        state.agentRoleSets.push({ ...params })
+        state.agents = state.agents.filter((item) => item.user_id !== target)
+        state.agentRequests = state.agentRequests.filter((item) => item.id !== target)
+        return ok({
+          role: 'f',
+          changed: true,
+          reset: ['discount', 'credit_cap', 'expire', 'sale_limits', 'request'],
+          bot_exists: row.bot.exists,
+        })
+      }
+      row.role = role
+      const request = state.agentRequests.find(
+        (item) => item.id === target && item.status === 'waiting',
+      )
+      if (request) request.status = 'accept'
+      state.agentRoleSets.push({ ...params })
+      return ok({ role, changed: true, request_reviewed: !!request })
+    }
+    case 'admin_agent_requests_list': {
+      const status = String(params.status ?? 'waiting')
+      const rows = state.agentRequests.filter(
+        (item) => status === 'all' || item.status === status,
+      )
+      const page = Math.max(1, Number(params.page) || 1)
+      const limit = Math.max(1, Number(params.limit) || 20)
+      return ok({
+        page,
+        limit,
+        total: rows.length,
+        total_pages: rows.length === 0 ? 0 : Math.ceil(rows.length / limit),
+        items: rows.slice((page - 1) * limit, page * limit).map((row) => ({ ...row })),
+      })
+    }
+    case 'admin_agent_request_decide': {
+      const request = state.agentRequests.find(
+        (item) => item.id === String(params.request_id),
+      )
+      if (!request) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (request.status !== 'waiting') {
+        return { __httpStatus: 409, body: { status: false, msg: 'already_reviewed', obj: [] } }
+      }
+      if (params.decision === 'reject') {
+        request.status = 'reject'
+        state.agentRequestDecisions.push({ ...params })
+        return ok({ decision: 'reject', refunded: 50000 })
+      }
+      const type = String(params.type ?? '')
+      if (!['n', 'n2'].includes(type)) {
+        return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+      }
+      request.status = 'accept'
+      request.type = type
+      const row = state.agents.find((item) => item.user_id === request.id)
+      if (row) row.role = type
+      state.agentRequestDecisions.push({ ...params })
+      return ok({ decision: 'accept', type })
     }
 
     case 'admin_export_create': {
@@ -4936,6 +5341,20 @@ async function run() {
       assert.equal(typeof runtimeSave.params.cleanup_days, 'number')
       const securityCard = en.locator('[data-testid="admin-security-settings"]')
       await securityCard.waitFor()
+      // Help mark: opens the explanation sheet, then Escape closes it without
+      // navigating the page away from the settings tab.
+      const helpUrlBefore = en.url()
+      await securityCard.getByRole('button', { name: 'Security', exact: true }).click()
+      const helpSheet = topDialog(en)
+      await helpSheet
+        .getByText(
+          'Changes the administrator password and restricts panel IPs; a list that would lock out your current IP is rejected.',
+        )
+        .waitFor()
+      await waitDialogs(en, 1)
+      await en.keyboard.press('Escape')
+      await waitDialogs(en, 0)
+      assert.equal(en.url(), helpUrlBefore, 'help mark must not navigate')
       await securityCard.getByLabel('Panel allowed IPs').fill('203.0.113.9')
       await securityCard.locator('[data-testid="admin-security-ips-save"]').click()
       await en.getByText('This list would lock out your current IP: 198.51.100.7').waitFor()
@@ -6293,6 +6712,204 @@ async function run() {
     })
 
     // ------------------------------------------------------------------
+    // Panels CRUD (P3b): create -> edit status/agent -> live inbounds ->
+    // clear -> guarded delete (wrong name, right name) and the invoice 409.
+    // ------------------------------------------------------------------
+    await step('panels CRUD: create, edit, inbounds clear and guarded delete', async () => {
+      const savedPanels = state.panels.map((row) => ({ ...row }))
+      const savedCredentials = structuredClone(state.panelCredentials)
+      const savedInbounds = structuredClone(state.panelInbounds)
+      const savedInvoiceRefs = { ...state.panelInvoiceRefs }
+      try {
+        await openAdminTab('Panels')
+        const panels = en.locator('[data-testid="admin-panels"]')
+        await panels.waitFor()
+
+        // Create: a taken name maps to the §G2 message, then the real create.
+        await panels.locator('[data-testid="admin-panel-create-open"]').click()
+        const create = en.locator('[data-testid="admin-panel-create-sheet"]')
+        await create.waitFor()
+        await create.locator('[data-testid="admin-panel-create-name"]').fill('panel-a')
+        await create.locator('[data-testid="admin-panel-create-type"]').selectOption('marzban')
+        await create.locator('[data-testid="admin-panel-create-url"]').fill('https://panel-new.example.com')
+        await create.locator('[data-testid="admin-panel-create-username"]').fill('newadmin')
+        await create.locator('[data-testid="admin-panel-create-password"]').fill('secret-new-pass')
+        await en.locator('[data-testid="admin-panel-create-submit"]').click()
+        const nameTaken = create.locator('[data-testid="admin-panel-create-error"]')
+        await nameTaken.waitFor()
+        assert.equal((await nameTaken.textContent())?.trim(), 'That panel name is already used.')
+        assert.equal(state.panelCreates.length, 0, 'a taken name must not create a row')
+
+        // Custom agent mode with a blank id blocks submit and explains why.
+        await create.locator('[data-testid="admin-panel-create-agent-mode"]').selectOption('custom')
+        const createAgentId = create.locator('[data-testid="admin-panel-create-agent-id"]')
+        await createAgentId.waitFor()
+        assert.equal(
+          await en.locator('[data-testid="admin-panel-create-submit"]').isDisabled(),
+          true,
+          'a blank custom agent id must block submit',
+        )
+        await create
+          .getByText('Enter a user ID for the allowed representative.', { exact: true })
+          .waitFor()
+        await createAgentId.fill('7001')
+        assert.equal(await en.locator('[data-testid="admin-panel-create-submit"]').isDisabled(), false)
+        await create.locator('[data-testid="admin-panel-create-agent-mode"]').selectOption('all')
+
+        // Create: credential shape follows the type; the all-agent default is omitted.
+        await create.locator('[data-testid="admin-panel-create-name"]').fill('panel-new')
+        await en.locator('[data-testid="admin-panel-create-submit"]').click()
+        const createPost = await waitForPost('admin_panel_create', { name: 'panel-new', type: 'marzban' })
+        const createdPayload = payloadOf(createPost)
+        assert.equal(createdPayload.password, 'secret-new-pass')
+        assert.equal(createdPayload.url, 'https://panel-new.example.com')
+        assert.equal(createdPayload.agent, undefined, 'the all-agent default must be omitted')
+        assert.equal(state.panelCreates.length, 1)
+        const newPanel = state.panels.find((row) => row.name === 'panel-new')
+        assert.ok(newPanel, 'the created panel must reach the store')
+        const newRow = en.locator('[data-testid="admin-panel-row"]').filter({ hasText: 'panel-new' })
+        await newRow.waitFor()
+
+        // Edit: the detail read seeds the form and prices before any save.
+        await newRow.locator('[data-testid="admin-panel-detail-open"]').click()
+        const detail = en.locator('[data-testid="admin-panel-detail"]')
+        await detail.waitFor()
+        await waitForGet('admin_panel_detail', { panel_id: String(newPanel.id) })
+        await waitForGet('admin_panel_inbounds_get', { panel_name: 'panel-new' })
+        const sublink = detail.locator('[data-testid="admin-panel-field-sublink"]')
+        assert.equal(await sublink.inputValue(), 'onsublink', 'the detail read must seed the form')
+        await detail
+          .locator('[data-testid="admin-panel-price-priceextravolume"]')
+          .getByText('4000', { exact: true })
+          .waitFor()
+        await detail.locator('[data-testid="admin-panel-field-status"]').selectOption('disable')
+        await detail.locator('[data-testid="admin-panel-field-agent"]').fill('7001')
+        await detail.locator('[data-testid="admin-panel-detail-save"]').click()
+        const updatePost = await waitForPost('admin_panel_update', {
+          panel_id: newPanel.id,
+          status: 'disable',
+          agent: '7001',
+        })
+        assert.deepEqual(Object.keys(payloadOf(updatePost)).sort(), ['agent', 'panel_id', 'status'])
+        await en.getByText('Panel saved.', { exact: true }).first().waitFor()
+        assert.equal(state.panelUpdates.length, 1)
+
+        // A draft survives a background refetch triggered by a sibling section.
+        await sublink.selectOption('offsublink')
+
+        // Inbounds: stored selection, live Marzban catalogue, confirmed clear.
+        const inbounds = detail.locator('[data-testid="admin-panel-inbounds"]')
+        await inbounds.locator('[data-testid="admin-panel-inbounds-stored"]').getByText('11', { exact: true }).waitFor()
+        await inbounds.locator('[data-testid="admin-panel-inbounds-live"]').getByText('vless: new-inbound-1', { exact: true }).waitFor()
+        await inbounds.locator('[data-testid="admin-panel-inbounds-clear"]').click()
+        await waitDialogs(en, 2)
+        const clearConfirm = topDialog(en).getByRole('button', { name: 'Clear inbounds', exact: true })
+        await clearConfirm.click()
+        await assertDisabledWhilePending(clearConfirm, 'inbounds clear must be disabled while pending')
+        await waitForPost('admin_panel_inbounds_clear', { panel_name: 'panel-new' })
+        await en.getByText('Stored inbounds cleared.', { exact: true }).first().waitFor()
+        await waitDialogs(en, 1)
+        await detail.locator('[data-testid="admin-panel-inbounds-stored"]').waitFor({ state: 'detached' })
+        assert.equal(state.panelInboundsClears.length, 1)
+        assert.equal(
+          await sublink.inputValue(),
+          'offsublink',
+          'a refetch must not clobber an in-progress edit',
+        )
+
+        // Rename: a taken name maps to the same §G2 message as create.
+        const detailName = detail.locator('[data-testid="admin-panel-detail-name"]')
+        await detailName.fill('panel-a')
+        await detail.locator('[data-testid="admin-panel-detail-save"]').click()
+        await en.getByText('That panel name is already used.', { exact: true }).first().waitFor()
+        await detailName.fill('panel-new')
+
+        // Delete: a wrong echoed name is refused with the typed-name message.
+        const typed = detail.locator('[data-testid="admin-panel-delete-typed"]')
+        await typed.fill('wrong-name')
+        await detail.locator('[data-testid="admin-panel-delete-open"]').click()
+        await waitDialogs(en, 2)
+        await topDialog(en).getByRole('button', { name: 'Delete panel', exact: true }).click()
+        await waitForPost('admin_panel_delete', { panel_id: newPanel.id, confirm_name: 'wrong-name' })
+        await waitDialogs(en, 1)
+        const mismatchError = detail.locator('[data-testid="admin-panel-delete-error"]')
+        await mismatchError.waitFor()
+        assert.equal(
+          (await mismatchError.textContent())?.trim(),
+          'To confirm, type the panel name: panel-new',
+        )
+        assert.ok(state.panels.some((row) => row.id === newPanel.id), 'a mismatched name must not delete')
+
+        // Delete: the exact echoed name removes the row.
+        await typed.fill('panel-new')
+        await detail.locator('[data-testid="admin-panel-delete-open"]').click()
+        await waitDialogs(en, 2)
+        await topDialog(en).getByRole('button', { name: 'Delete panel', exact: true }).click()
+        await waitForPost('admin_panel_delete', { panel_id: newPanel.id, confirm_name: 'panel-new' })
+        await waitDialogs(en, 0)
+        await newRow.waitFor({ state: 'detached' })
+        assert.equal(state.panelDeletes.length, 1)
+
+        // Delete: a panel referenced by invoices answers 409 and stays.
+        const panelB = state.panels.find((row) => row.name === 'panel-b')
+        const referencedRow = en.locator('[data-testid="admin-panel-row"]').filter({ hasText: 'panel-b' })
+        await referencedRow.locator('[data-testid="admin-panel-detail-open"]').click()
+        const referencedDetail = en.locator('[data-testid="admin-panel-detail"]')
+        await referencedDetail.waitFor()
+        await referencedDetail.locator('[data-testid="admin-panel-delete-typed"]').fill('panel-b')
+        await referencedDetail.locator('[data-testid="admin-panel-delete-open"]').click()
+        await waitDialogs(en, 2)
+        await topDialog(en).getByRole('button', { name: 'Delete panel', exact: true }).click()
+        await waitForPost('admin_panel_delete', { panel_id: panelB.id, confirm_name: 'panel-b' })
+        await waitDialogs(en, 1)
+        await referencedDetail
+          .getByText('This panel is referenced by 3 invoice(s) and was not deleted.', { exact: true })
+          .waitFor()
+        assert.ok(state.panels.some((row) => row.name === 'panel-b'), 'a referenced panel must stay')
+
+        // Delete: the last active panel is protected too.
+        state.panelInvoiceRefs = {}
+        state.panels.find((row) => row.name === 'panel-a').status = 'disabled'
+        panelB.status = 'active'
+        await referencedDetail.locator('[data-testid="admin-panel-delete-open"]').click()
+        await waitDialogs(en, 2)
+        await topDialog(en).getByRole('button', { name: 'Delete panel', exact: true }).click()
+        await waitForPost('admin_panel_delete', { panel_id: panelB.id, confirm_name: 'panel-b' })
+        await waitDialogs(en, 1)
+        await referencedDetail
+          .getByText('The last active panel cannot be deleted.', { exact: true })
+          .waitFor()
+        assert.ok(state.panels.some((row) => row.name === 'panel-b'), 'the last active panel must stay')
+        await topDialog(en).getByRole('button', { name: 'Close', exact: true }).click()
+        await waitDialogs(en, 0)
+
+        // The create secret is written once and must never render or travel again.
+        assert.equal(
+          (await en.content()).includes('secret-new-pass'),
+          false,
+          'the panel secret must never render',
+        )
+        const afterCreate = state.requests.slice(state.requests.indexOf(createPost) + 1)
+        for (const request of afterCreate) {
+          assert.equal(
+            JSON.stringify(request.params).includes('secret-new-pass'),
+            false,
+            `the panel secret leaked into ${request.action}`,
+          )
+        }
+      } finally {
+        state.panels = savedPanels
+        state.panelCredentials = savedCredentials
+        state.panelInbounds = savedInbounds
+        state.panelInvoiceRefs = savedInvoiceRefs
+        state.panelCreates = []
+        state.panelUpdates = []
+        state.panelDeletes = []
+        state.panelInboundsClears = []
+      }
+    })
+
+    // ------------------------------------------------------------------
     // Gateway credentials (Phase 3D): masked hint read, empty inputs, a
     // clear that wins over a typed value, and one 422 retry.
     // ------------------------------------------------------------------
@@ -6343,9 +6960,9 @@ async function run() {
     // ------------------------------------------------------------------
     await step('admin agent credentials: masked read, clear wins, 422 retry', async () => {
       await openAdminTab('Agents')
+      await en.locator('[data-testid="admin-reps-row-7001"]').click()
       const card = en.locator('[data-testid="admin-agent-credential-card-7001"]')
       await card.waitFor()
-      await card.locator('[data-testid="admin-agent-credential-hint-bot_token"]').getByText('••••tk01').waitFor()
       await card.locator('[data-testid="admin-agent-credential-hint-webhook_secret"]').getByText('••••wh01').waitFor()
       const webhook = card.locator('[data-testid="admin-agent-credential-input-webhook_secret"]')
       assert.equal(await webhook.inputValue(), '', 'credential inputs never prefill the hint')
@@ -6376,6 +6993,91 @@ async function run() {
       state.agentCredentialFailOnce = true
       state.agentCredentialSets = []
       state.agentCredentials = structuredClone(ADMIN_AGENT_CREDENTIALS)
+      await topDialog(en).getByRole('button', { name: 'Close', exact: true }).click()
+    })
+
+    // ------------------------------------------------------------------
+    // Representatives console (P3a): stats and rows, detail settings,
+    // sale limits against the current turnover, request approval and the
+    // typed-id role removal that drops the row. No request carries a bot
+    // token or webhook secret.
+    // ------------------------------------------------------------------
+    await step('representatives console: settings, limits, request and role removal', async () => {
+      await openAdminTab('Agents')
+      const section = en.locator('[data-testid="admin-representatives"]')
+      await section.waitFor()
+      await section.locator('[data-testid="admin-reps-stats"]').getByText('Pending review').waitFor()
+      const row = section.locator('[data-testid="admin-reps-row-7001"]')
+      await row.waitFor()
+      await row.getByText('@agent_seven_bot').waitFor()
+      await section.locator('[data-testid="admin-reps-role-filter"]').selectOption('n2')
+      await section.locator('[data-testid="admin-reps-row-7002"]').waitFor()
+      assert.equal(await section.locator('[data-testid="admin-reps-row-7001"]').count(), 0)
+      await section.locator('[data-testid="admin-reps-role-filter"]').selectOption('all')
+      await row.waitFor()
+      await row.click()
+
+      const detail = en.locator('[data-testid="admin-rep-detail"]')
+      await detail.waitFor()
+      const discount = detail.locator('[data-testid="admin-rep-discount"]')
+      await discount.fill('12')
+      await detail.locator('[data-testid="admin-rep-profile-save"]').click()
+      await en.getByText('Saved.', { exact: true }).first().waitFor()
+      assert.equal(state.agents.find((item) => item.user_id === '7001').discount, 12)
+
+      // A cap below the current turnover is refused with the server message;
+      // a cap above it saves.
+      await detail.locator('[data-testid="admin-rep-limit-period"]').selectOption('daily')
+      await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('1000')
+      await detail.locator('[data-testid="admin-rep-limits-save"]').click()
+      await en
+        .getByText('The period cap cannot be below the current period turnover (45000).', {
+          exact: true,
+        })
+        .first()
+        .waitFor()
+      assert.equal(state.agentLimitSets.length, 0, 'the rejected cap is not stored')
+      await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('60000')
+      await detail.locator('[data-testid="admin-rep-limits-save"]').click()
+      await en.getByText('Saved.', { exact: true }).first().waitFor()
+      assert.equal(state.agentLimits['7001'].period, 'daily')
+      assert.equal(state.agentLimits['7001'].cap, 60000)
+
+      await detail.locator('[data-testid="admin-rep-approve-role"]').selectOption('n2')
+      await detail.locator('[data-testid="admin-rep-request-7001-approve"]').click()
+      await en.getByText('Request reviewed.', { exact: true }).first().waitFor()
+      assert.equal(state.agentRequests[0].status, 'accept')
+      assert.equal(state.agentRequests[0].type, 'n2')
+      assert.equal(state.agentRequestDecisions[0].type, 'n2')
+
+      // Removing the role needs the typed id, then a destructive confirm.
+      const remove = detail.locator('[data-testid="admin-rep-remove-typed"]')
+      await detail.locator('[data-testid="admin-rep-remove-open"]').waitFor()
+      assert.equal(await detail.locator('[data-testid="admin-rep-remove-open"]').isDisabled(), true)
+      await remove.fill('7001')
+      await detail.locator('[data-testid="admin-rep-remove-open"]').click()
+      const confirm = topDialog(en)
+      await confirm.getByRole('button', { name: 'Remove representative role', exact: true }).click()
+      await en.locator('[data-testid="admin-reps-row-7001"]').waitFor({ state: 'detached' })
+      assert.equal(state.agentRoleSets.length, 1)
+      assert.equal(state.agentRoleSets[0].confirm_user_id, 7001)
+
+      const repActions = new Set([
+        'admin_agents_list',
+        'admin_agent_detail',
+        'admin_agent_update',
+        'admin_agent_sale_limits_set',
+        'admin_agent_role_set',
+        'admin_agent_requests_list',
+        'admin_agent_request_decide',
+      ])
+      const repRequests = state.requests.filter((request) => repActions.has(request.action))
+      assert.ok(repRequests.length > 0, 'the representatives console posted its actions')
+      for (const request of repRequests) {
+        const serialized = JSON.stringify(request)
+        assert.ok(!serialized.includes('bot_token'), 'no request carries bot_token')
+        assert.ok(!serialized.includes('webhook_secret'), 'no request carries webhook_secret')
+      }
     })
 
     await step('admin exports: failed send retries with the stored idempotency key', async () => {

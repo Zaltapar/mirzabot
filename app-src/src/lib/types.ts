@@ -828,21 +828,63 @@ export type AdminUserTransferMoved = Record<AdminUserTransferTableKey, number>
 export interface AdminUserTransferPreview { from: AdminUserTransferAccount; to: AdminUserTransferAccount; counts: AdminUserTransferCounts; blockers: string[]; warnings: string[]; plan: string; can_transfer: boolean }
 export interface AdminUserTransferResult { from_user_id: string; to_user_id: string; balance_moved: number; balance_after: number; moved: AdminUserTransferMoved }
 
-export interface AdminPanelSummary { name: string; code: string; type: string; agent: string; status: string; method_username: string; namecustom: string }
-export interface AdminPanelsData { items: AdminPanelSummary[]; methods: string[]; namecustom_methods: string[] }
+/** One panel row: the id addresses detail/update/delete, credentials stay masked. */
+export interface AdminPanelSummary { id: number; name: string; code: string; type: string; agent: string; status: string; method_username: string; namecustom: string }
+export interface AdminPanelsData { items: AdminPanelSummary[]; methods: string[]; namecustom_methods: string[]; panel_types: string[] }
 export interface AdminCredentialField {
   configured: boolean
   hint: string
 }
+export interface AdminPanelCredentialFields {
+  url_panel: AdminCredentialField
+  username_panel: AdminCredentialField
+  password_panel: AdminCredentialField
+  secret_code: AdminCredentialField
+}
 export interface AdminPanelCredentials {
   panel_name: string
-  fields: {
-    url_panel: AdminCredentialField
-    username_panel: AdminCredentialField
-    password_panel: AdminCredentialField
-    secret_code: AdminCredentialField
-  }
+  fields: AdminPanelCredentialFields
 }
+/**
+ * Detail DTO returned by admin_panel_update (§D): the summary plus the
+ * operational fields, masked credentials, read-only prices and inbound
+ * counters. Secret values never appear here.
+ */
+export interface AdminPanelDetail extends AdminPanelSummary {
+  display_order: number
+  sublink: string
+  config: string
+  conecton: string
+  TestAccount: string
+  limit_panel: string
+  Methodextend: string
+  status_extend: string
+  subvip: string
+  changeloc: string
+  version_panel: string
+  on_hold_test: string
+  import_sub_status: string
+  extravol_status: string
+  extratime_status: string
+  time_usertest: string
+  val_usertest: string
+  inboundstatus: string
+  linksubx_configured: boolean
+  credentials: AdminPanelCredentialFields
+  prices: Record<string, number | string | null>
+  inbounds: { stored_count: number }
+  proxies_configured: boolean
+}
+/** Stored inbound selection plus the live Marzban catalogue (§F). */
+export interface AdminPanelInbounds {
+  panel_name: string
+  type: string
+  inbounds: unknown[] | null
+  live_supported: boolean
+  available: Array<{ protocol: string; tag: string }> | null
+}
+export interface AdminPanelDeleteResult { deleted: boolean; products_disabled: number }
+export interface AdminPanelInboundsClearResult { cleared: boolean }
 export interface AdminGatewayCredentials {
   gateway: string
   fields: Record<string, AdminCredentialField>
@@ -854,6 +896,104 @@ export interface AdminAgentCredentialItem {
 }
 export interface AdminAgentCredentials {
   items: AdminAgentCredentialItem[]
+}
+export interface AdminAgentBot {
+  exists: boolean
+  username: string
+  webhook_configured: boolean
+}
+export interface AdminAgentAffiliates {
+  referrer_id: string | null
+  count: number
+}
+/** M13 allow-list of one representative row (mini_admin_agent_summary). */
+export interface AdminAgentSummary {
+  user_id: string
+  username: string
+  role: string
+  user_status: string
+  balance: number
+  discount: number
+  credit_cap: number
+  expire: number | null
+  register: number
+  namecustom: string
+  bot: AdminAgentBot
+  affiliates: AdminAgentAffiliates
+}
+export interface AdminAgentSaleLimits {
+  min: number
+  max: number
+  period: string
+  cap: number
+  current: number
+  remaining: number | null
+}
+export interface AdminAgentBotPrices {
+  pricevolume: number
+  pricetime: number
+  minpricevolume: number
+  minpricetime: number
+}
+export interface AdminAgentBotSettings {
+  exists: boolean
+  username: string
+  webhook_configured: boolean
+  prices: AdminAgentBotPrices
+  hidden_panels: string[]
+}
+/** One representative approval-queue item (admin_agent_requests_list). */
+export interface AdminAgentRequest {
+  id: string
+  username: string
+  time: string
+  description: string
+  status: string
+  type: string
+}
+/** The detail DTO's own request card omits the queue-only username field. */
+export interface AdminAgentDetailRequest extends Omit<AdminAgentRequest, 'username'> {}
+export interface AdminAgentDetail extends AdminAgentSummary {
+  sale_limits: AdminAgentSaleLimits
+  bot_settings: AdminAgentBotSettings
+  request: AdminAgentDetailRequest | null
+  login_codes: { active: number }
+  stats: { customers: number; orders: number; paid_sum: number }
+}
+export interface AdminAgentStats {
+  total: number
+  normal: number
+  senior: number
+  pending_requests: number
+  total_balance: number
+}
+export interface AdminAgentPage {
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+  stats: AdminAgentStats
+  items: AdminAgentSummary[]
+}
+export interface AdminAgentRequestsPage {
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+  items: AdminAgentRequest[]
+}
+export interface AdminAgentUpdateResult { changed: string[] }
+export interface AdminAgentRoleSetResult {
+  role: string
+  changed: boolean
+  request_reviewed?: boolean
+  reset?: string[]
+  bot_exists?: boolean
+}
+export interface AdminAgentRequestDecideResult {
+  decision: 'accept' | 'reject'
+  type?: string
+  refunded?: number
 }
 export interface AdminExportResult { sent: boolean; kind: string; rows: number }
 

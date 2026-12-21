@@ -12,6 +12,7 @@ import { useAdminShopSettings } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
 import type { AdminShopSettingKey } from '../../lib/types'
 import { Button } from '../ui/button'
+import { HelpMark } from '../ui/help-mark'
 import { Input, Label } from '../ui/input'
 import { ErrorState, ListSkeleton } from '../ui/state'
 
@@ -199,6 +200,9 @@ export function AdminShopSettings() {
       <h2 className="flex items-center gap-1.5 text-sm font-semibold">
         <Store className="size-4 text-brand" aria-hidden />
         {t('admin.shopSettingsTitle')}
+        <HelpMark label={t('help.settings.shop.title')} title={t('help.settings.shop.title')}>
+          {t('help.settings.shop.body')}
+        </HelpMark>
       </h2>
 
       {shop.isPending ? (
