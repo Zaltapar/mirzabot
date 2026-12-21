@@ -19104,7 +19104,7 @@ function mini_admin_panel_type_credentials(string $type): string
 function mini_admin_panel_detail_dto(array $row): array
 {
     $prices = [];
-    foreach (['priceChangeloc', 'priceextravolume', 'pricecustomvolume', 'pricecustomtime', 'priceextratime', 'mainvolume', 'maxvolume', 'maintime', 'maxtime'] as $priceColumn) {
+    foreach (['priceextravolume', 'pricecustomvolume', 'pricecustomtime', 'priceextratime', 'mainvolume', 'maxvolume', 'maintime', 'maxtime', 'customvolume'] as $priceColumn) {
         $prices[$priceColumn] = json_decode((string) ($row[$priceColumn] ?? ''), true);
     }
     $storedInbounds = json_decode((string) ($row['inbounds'] ?? ''), true);
@@ -19606,7 +19606,7 @@ function mini_admin_panel_update(array $data, string $method): void
     }
 
     clearSelectCache('marzban_panel');
-    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, agent, status, MethodUsername, namecustom, display_order, sublink, config, conecton, TestAccount, limit_panel, Methodextend, status_extend, subvip, changeloc, version_panel, on_hold_test, import_sub_status, extravol_status, extratime_status, time_usertest, val_usertest, inboundstatus, linksubx, url_panel, username_panel, password_panel, secret_code, priceChangeloc, priceextravolume, pricecustomvolume, pricecustomtime, priceextratime, mainvolume, maxvolume, maintime, maxtime, inbounds, proxies FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, agent, status, MethodUsername, namecustom, display_order, sublink, config, conecton, TestAccount, limit_panel, Methodextend, status_extend, subvip, changeloc, version_panel, on_hold_test, import_sub_status, extravol_status, extratime_status, time_usertest, val_usertest, inboundstatus, linksubx, url_panel, username_panel, password_panel, secret_code, priceextravolume, pricecustomvolume, pricecustomtime, priceextratime, mainvolume, maxvolume, maintime, maxtime, customvolume, inbounds, proxies FROM marzban_panel WHERE id = :panel_id LIMIT 1');
     $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
     $stmt->execute();
     $row = $stmt->fetch(PDO::FETCH_ASSOC);

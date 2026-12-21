@@ -10029,6 +10029,18 @@ check(
     && strpos($p3bDetailDto, "\$row['secret_code']") === false
     && strpos($p3bDetailDto, 'bot_token') === false
 );
+$p3bPricesList = '';
+if (preg_match('/foreach \(\[([^\]]+)\] as \$priceColumn\)/', $p3bDetailDto, $p3bPricesMatch)) {
+    $p3bPricesList = $p3bPricesMatch[1];
+}
+$p3bPricesKeys = [];
+if (preg_match_all("/'([A-Za-z_]+)'/", $p3bPricesList, $p3bPricesNames)) {
+    $p3bPricesKeys = $p3bPricesNames[1];
+}
+check(
+    'P3b panel detail DTO: exact nine read-only price keys',
+    $p3bPricesKeys === ['priceextravolume', 'pricecustomvolume', 'pricecustomtime', 'priceextratime', 'mainvolume', 'maxvolume', 'maintime', 'maxtime', 'customvolume']
+);
 check('P3b panel summary DTO carries the row id', $p3bPanelDto !== '' && strpos($p3bPanelDto, "'id' => (int)") !== false);
 check(
     'P3b panels list exposes the driver type catalogue and keeps row ids',
