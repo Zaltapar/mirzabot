@@ -707,6 +707,46 @@ function cardSettingsDto() {
   }
 }
 
+/** Detail DTO of one mock panel row (§D names, masked credentials, read-only prices). */
+function panelDetailDto(panel) {
+  return {
+    ...panel,
+    display_order: Number(panel.display_order ?? panel.id),
+    sublink: String(panel.sublink ?? 'onsublink'),
+    config: String(panel.config ?? 'offconfig'),
+    conecton: String(panel.conecton ?? 'offconecton'),
+    TestAccount: String(panel.TestAccount ?? 'ONTestAccount'),
+    limit_panel: String(panel.limit_panel ?? 'unlimited'),
+    Methodextend: String(panel.Methodextend ?? 'resetVolumeTime'),
+    status_extend: String(panel.status_extend ?? 'on_extend'),
+    subvip: String(panel.subvip ?? 'offsubvip'),
+    changeloc: String(panel.changeloc ?? 'offchangeloc'),
+    version_panel: String(panel.version_panel ?? '0'),
+    on_hold_test: String(panel.on_hold_test ?? '1'),
+    import_sub_status: String(panel.import_sub_status ?? 'onimportsub'),
+    extravol_status: String(panel.extravol_status ?? 'offextravol'),
+    extratime_status: String(panel.extratime_status ?? 'offextratime'),
+    time_usertest: String(panel.time_usertest ?? '1'),
+    val_usertest: String(panel.val_usertest ?? '100'),
+    inboundstatus: String(panel.inboundstatus ?? 'offinbounddisable'),
+    linksubx_configured: true,
+    credentials: state.panelCredentials[panel.name]?.fields ?? {},
+    prices: {
+      priceextravolume: 4000,
+      priceextratime: 4000,
+      pricecustomvolume: 4000,
+      pricecustomtime: 4000,
+      mainvolume: 1,
+      maxvolume: 1000,
+      maintime: 1,
+      maxtime: 1000,
+      customvolume: 0,
+    },
+    inbounds: { stored_count: (state.panelInbounds[panel.name]?.stored ?? []).length },
+    proxies_configured: false,
+  }
+}
+
 function ownServicePayload(username) {
   if (!state.ownUsernames.includes(username)) return null
   const isBeta = username === 'beta'
@@ -2346,32 +2386,12 @@ function handleAction(action, params) {
         delete state.panelInbounds[oldName]
       }
       state.panelUpdates.push({ ...params })
-      return ok({
-        ...panel,
-        display_order: Number(panel.display_order ?? panel.id),
-        sublink: String(panel.sublink ?? 'onsublink'),
-        config: String(panel.config ?? 'offconfig'),
-        conecton: String(panel.conecton ?? 'offconecton'),
-        TestAccount: String(panel.TestAccount ?? 'ONTestAccount'),
-        limit_panel: String(panel.limit_panel ?? 'unlimited'),
-        Methodextend: String(panel.Methodextend ?? 'resetVolumeTime'),
-        status_extend: String(panel.status_extend ?? 'on_extend'),
-        subvip: String(panel.subvip ?? 'offsubvip'),
-        changeloc: String(panel.changeloc ?? 'offchangeloc'),
-        version_panel: String(panel.version_panel ?? '0'),
-        on_hold_test: String(panel.on_hold_test ?? '1'),
-        import_sub_status: String(panel.import_sub_status ?? 'onimportsub'),
-        extravol_status: String(panel.extravol_status ?? 'offextravol'),
-        extratime_status: String(panel.extratime_status ?? 'offextratime'),
-        time_usertest: String(panel.time_usertest ?? '1'),
-        val_usertest: String(panel.val_usertest ?? '100'),
-        inboundstatus: String(panel.inboundstatus ?? 'offinbounddisable'),
-        linksubx_configured: true,
-        credentials: state.panelCredentials[panel.name]?.fields ?? {},
-        prices: { priceextravolume: 4000, priceextratime: 4000, pricecustomvolume: 4000, pricecustomtime: 4000, mainvolume: 1, maxvolume: 1000, maintime: 1, maxtime: 1000, customvolume: 0 },
-        inbounds: { stored_count: (state.panelInbounds[panel.name]?.stored ?? []).length },
-        proxies_configured: false,
-      })
+      return ok(panelDetailDto(panel))
+    }
+    case 'admin_panel_detail': {
+      const panel = state.panels.find((item) => item.id === Number(params.panel_id))
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      return ok(panelDetailDto(panel))
     }
     case 'admin_panel_delete': {
       if (!String(params.idempotency_key ?? '').trim()) {
@@ -6679,20 +6699,29 @@ async function run() {
       const savedPanels = state.panels.map((row) => ({ ...row }))
       const savedCredentials = structuredClone(state.panelCredentials)
       const savedInbounds = structuredClone(state.panelInbounds)
+      const savedInvoiceRefs = { ...state.panelInvoiceRefs }
       try {
         await openAdminTab('Panels')
         const panels = en.locator('[data-testid="admin-panels"]')
         await panels.waitFor()
 
-        // Create: credential shape follows the type; the all-agent default is omitted.
+        // Create: a taken name maps to the §G2 message, then the real create.
         await panels.locator('[data-testid="admin-panel-create-open"]').click()
         const create = en.locator('[data-testid="admin-panel-create-sheet"]')
         await create.waitFor()
-        await create.locator('[data-testid="admin-panel-create-name"]').fill('panel-new')
+        await create.locator('[data-testid="admin-panel-create-name"]').fill('panel-a')
         await create.locator('[data-testid="admin-panel-create-type"]').selectOption('marzban')
         await create.locator('[data-testid="admin-panel-create-url"]').fill('https://panel-new.example.com')
         await create.locator('[data-testid="admin-panel-create-username"]').fill('newadmin')
         await create.locator('[data-testid="admin-panel-create-password"]').fill('secret-new-pass')
+        await en.locator('[data-testid="admin-panel-create-submit"]').click()
+        const nameTaken = create.locator('[data-testid="admin-panel-create-error"]')
+        await nameTaken.waitFor()
+        assert.equal((await nameTaken.textContent())?.trim(), 'That panel name is already used.')
+        assert.equal(state.panelCreates.length, 0, 'a taken name must not create a row')
+
+        // Create: credential shape follows the type; the all-agent default is omitted.
+        await create.locator('[data-testid="admin-panel-create-name"]').fill('panel-new')
         await en.locator('[data-testid="admin-panel-create-submit"]').click()
         const createPost = await waitForPost('admin_panel_create', { name: 'panel-new', type: 'marzban' })
         const createdPayload = payloadOf(createPost)
@@ -6705,11 +6734,18 @@ async function run() {
         const newRow = en.locator('[data-testid="admin-panel-row"]').filter({ hasText: 'panel-new' })
         await newRow.waitFor()
 
-        // Edit: only the touched non-secret fields are sent.
+        // Edit: the detail read seeds the form and prices before any save.
         await newRow.locator('[data-testid="admin-panel-detail-open"]').click()
         const detail = en.locator('[data-testid="admin-panel-detail"]')
         await detail.waitFor()
+        await waitForGet('admin_panel_detail', { panel_id: String(newPanel.id) })
         await waitForGet('admin_panel_inbounds_get', { panel_name: 'panel-new' })
+        const sublink = detail.locator('[data-testid="admin-panel-field-sublink"]')
+        assert.equal(await sublink.inputValue(), 'onsublink', 'the detail read must seed the form')
+        await detail
+          .locator('[data-testid="admin-panel-price-priceextravolume"]')
+          .getByText('4000', { exact: true })
+          .waitFor()
         await detail.locator('[data-testid="admin-panel-field-status"]').selectOption('disable')
         await detail.locator('[data-testid="admin-panel-field-agent"]').fill('7001')
         await detail.locator('[data-testid="admin-panel-detail-save"]').click()
@@ -6721,6 +6757,9 @@ async function run() {
         assert.deepEqual(Object.keys(payloadOf(updatePost)).sort(), ['agent', 'panel_id', 'status'])
         await en.getByText('Panel saved.', { exact: true }).first().waitFor()
         assert.equal(state.panelUpdates.length, 1)
+
+        // A draft survives a background refetch triggered by a sibling section.
+        await sublink.selectOption('offsublink')
 
         // Inbounds: stored selection, live Marzban catalogue, confirmed clear.
         const inbounds = detail.locator('[data-testid="admin-panel-inbounds"]')
@@ -6736,6 +6775,11 @@ async function run() {
         await waitDialogs(en, 1)
         await detail.locator('[data-testid="admin-panel-inbounds-stored"]').waitFor({ state: 'detached' })
         assert.equal(state.panelInboundsClears.length, 1)
+        assert.equal(
+          await sublink.inputValue(),
+          'offsublink',
+          'a refetch must not clobber an in-progress edit',
+        )
 
         // Delete: a wrong echoed name is refused with the typed-name message.
         const typed = detail.locator('[data-testid="admin-panel-delete-typed"]')
@@ -6779,6 +6823,20 @@ async function run() {
           .getByText('This panel is referenced by 3 invoice(s) and was not deleted.', { exact: true })
           .waitFor()
         assert.ok(state.panels.some((row) => row.name === 'panel-b'), 'a referenced panel must stay')
+
+        // Delete: the last active panel is protected too.
+        state.panelInvoiceRefs = {}
+        state.panels.find((row) => row.name === 'panel-a').status = 'disabled'
+        panelB.status = 'active'
+        await referencedDetail.locator('[data-testid="admin-panel-delete-open"]').click()
+        await waitDialogs(en, 2)
+        await topDialog(en).getByRole('button', { name: 'Delete panel', exact: true }).click()
+        await waitForPost('admin_panel_delete', { panel_id: panelB.id, confirm_name: 'panel-b' })
+        await waitDialogs(en, 1)
+        await referencedDetail
+          .getByText('The last active panel cannot be deleted.', { exact: true })
+          .waitFor()
+        assert.ok(state.panels.some((row) => row.name === 'panel-b'), 'the last active panel must stay')
         await topDialog(en).getByRole('button', { name: 'Close', exact: true }).click()
         await waitDialogs(en, 0)
 
@@ -6800,6 +6858,7 @@ async function run() {
         state.panels = savedPanels
         state.panelCredentials = savedCredentials
         state.panelInbounds = savedInbounds
+        state.panelInvoiceRefs = savedInvoiceRefs
         state.panelCreates = []
         state.panelUpdates = []
         state.panelDeletes = []

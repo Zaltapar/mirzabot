@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { action, actionBlob, type ActionParams } from './api'
 import { autoRenewSpecParams } from './service-actions'
@@ -35,6 +35,7 @@ import type {
   AdminMassBalanceMeta,
   AdminPage,
   AdminPanelCredentials,
+  AdminPanelDetail,
   AdminPanelInbounds,
   AdminPanelMigrateStatus,
   AdminPanelsData,
@@ -1494,20 +1495,21 @@ export function useAdminPanelCredentials(panelName: string) {
 }
 
 /**
- * One panel row addressed by id, resolved from the panels-list cache (the
- * console has no standalone detail read). Masked credentials come from their
- * own hook; the §D detail fields arrive with the update response.
+ * One panel's full detail DTO addressed by id (§D): operational fields,
+ * masked credentials, read-only prices and inbound counters. Credential
+ * values never leave the server; the write editors stay separate.
  */
 export function useAdminPanelDetail(enabled: boolean, panelId: number) {
-  const queryClient = useQueryClient()
   return useQuery({
     queryKey: queryKeys.adminPanelDetail(panelId),
-    queryFn: async () => {
-      const data = queryClient.getQueryData<AdminPanelsData>(queryKeys.adminPanels())
-      const row = data?.items.find((item) => item.id === panelId)
-      if (!row) throw new Error('Panel not found')
-      return row
-    },
+    queryFn: async () =>
+      (
+        await action<AdminPanelDetail>(
+          'admin_panel_detail',
+          { panel_id: panelId },
+          { method: 'GET' },
+        )
+      ).obj,
     enabled: enabled && panelId > 0,
     retry: false,
     staleTime: 30_000,

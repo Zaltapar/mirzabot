@@ -45,6 +45,7 @@ if ($method == "GET") {
         'receipt_id' => isset($_GET['receipt_id']) && is_scalar($_GET['receipt_id']) ? (string) $_GET['receipt_id'] : '',
         'id_admin' => isset($_GET['id_admin']) && is_numeric($_GET['id_admin']) ? (int) $_GET['id_admin'] : 0,
         'panel_name' => isset($_GET['panel_name']) && is_string($_GET['panel_name']) ? $_GET['panel_name'] : '',
+        'panel_id' => isset($_GET['panel_id']) && is_numeric($_GET['panel_id']) ? (int) $_GET['panel_id'] : 0,
         'node_id' => isset($_GET['node_id']) && is_numeric($_GET['node_id']) ? (int) $_GET['node_id'] : 0,
         'agent' => isset($_GET['agent']) && is_string($_GET['agent']) ? $_GET['agent'] : '',
         'category' => isset($_GET['category']) && is_string($_GET['category']) ? $_GET['category'] : '',
@@ -19621,6 +19622,51 @@ function mini_admin_panel_update(array $data, string $method): void
 }
 
 /**
+ * admin_panel_detail: read one panel's full detail DTO by id. Read-only: no
+ * writes and no audit, and credentials stay masked through the shared DTO
+ * builder (the explicit SELECT includes the credential columns it masks).
+ */
+function mini_admin_panel_detail(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelId = mini_admin_int_field($data, 'panel_id', 1, 2147483647);
+    if ($panelId === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, agent, status, MethodUsername, namecustom, display_order, sublink, config, conecton, TestAccount, limit_panel, Methodextend, status_extend, subvip, changeloc, version_panel, on_hold_test, import_sub_status, extravol_status, extratime_status, time_usertest, val_usertest, inboundstatus, linksubx, url_panel, username_panel, password_panel, secret_code, priceextravolume, pricecustomvolume, pricecustomtime, priceextratime, mainvolume, maxvolume, maintime, maxtime, customvolume, inbounds, proxies FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_admin_panel_detail_dto($row)]);
+}
+
+/**
  * admin_panel_delete: hard-delete one panel after a typed name confirmation.
  * Invoices keep the panel name as billing history, so a referenced panel is
  * refused with 409 and nothing changes; products are disabled, never deleted;
@@ -21820,6 +21866,7 @@ match ($action) {
     'admin_panel_credentials_set' => mini_admin_panel_credentials_set($data, $method),
     'admin_panel_create' => mini_admin_panel_create($data, $method),
     'admin_panel_update' => mini_admin_panel_update($data, $method),
+    'admin_panel_detail' => mini_admin_panel_detail($data, $method),
     'admin_panel_delete' => mini_admin_panel_delete($data, $method),
     'admin_panel_inbounds_get' => mini_admin_panel_inbounds_get($data, $method),
     'admin_panel_inbounds_clear' => mini_admin_panel_inbounds_clear($data, $method),

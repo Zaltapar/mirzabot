@@ -724,30 +724,29 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
   const [typedName, setTypedName] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const source = localDetail ?? panel ?? null
   const syncedPanelId = useRef<number | null>(null)
   const syncedDetail = useRef<AdminPanelDetail | null>(null)
 
   useEffect(() => {
-    if (!panel) return
-    // A background refetch of the panels list returns a fresh object with the
-    // same content; re-sync only when the panel changes or an update response
-    // arrives, so a refetch never wipes a half-typed form.
-    if (syncedPanelId.current === panel.id && syncedDetail.current === localDetail) return
-    syncedPanelId.current = panel.id
+    if (!source) return
+    // A background refetch returns a fresh object with the same content; only
+    // re-sync on a panel switch or a new update response so a half-typed form
+    // is never clobbered.
+    if (syncedPanelId.current === source.id && syncedDetail.current === localDetail) return
+    syncedPanelId.current = source.id
     syncedDetail.current = localDetail
-    const source: Record<string, unknown> = localDetail
-      ? { ...localDetail }
-      : { ...panel }
+    const row: Record<string, unknown> = { ...source }
     const next: Record<string, string> = {
-      name: String(source.name ?? ''),
+      name: String(row.name ?? ''),
     }
     for (const spec of PANEL_FIELDS) {
-      const value = source[spec.field]
+      const value = row[spec.field]
       next[spec.field] = value === undefined || value === null ? '' : String(value)
     }
     setValues(next)
     setDirty([])
-  }, [panel, localDetail])
+  }, [source, localDetail])
 
   const setField = (field: string, value: string) => {
     setValues((current) => ({ ...current, [field]: value }))
@@ -859,6 +858,11 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
                         dir={spec.kind === 'text' ? undefined : 'ltr'}
                         inputMode={spec.kind === 'number' ? 'numeric' : undefined}
                         autoComplete="off"
+                        placeholder={
+                          spec.field === 'linksubx' && source?.linksubx_configured
+                            ? t('admin.credentialsConfigured')
+                            : undefined
+                        }
                         value={values[spec.field] ?? ''}
                         onChange={(event) => setField(spec.field, event.target.value)}
                         data-testid={`admin-panel-field-${spec.field}`}
@@ -895,7 +899,7 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
                       {key}
                     </dt>
                     <dd dir="ltr" className="truncate font-mono">
-                      {priceText(localDetail?.prices[key])}
+                      {priceText(source?.prices?.[key])}
                     </dd>
                   </div>
                 ))}
