@@ -3055,6 +3055,145 @@ function mini_feature_status(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => $features]);
 }
 
+/** Bot parity: import is on only when the setting and the bot keyboard button are on. */
+function mini_import_enabled(array $setting): bool
+{
+    return ((string) ($setting['import_sub_enabled'] ?? '1') === '1')
+        && check_active_btn((string) ($setting['keyboardmain'] ?? ''), 'text_importsub');
+}
+
+/**
+ * Active panels that accept imports and are visible to this user, in display
+ * order. The bot predicate is kept verbatim; mini_panel_visible adds the
+ * miniapp's hide-user/hide-tier restrictions.
+ */
+function mini_import_panels(PDO $pdo, array $user): array
+{
+    $stmt = $pdo->prepare("SELECT name_panel, status, type, agent, hide_user, hide_tiers FROM marzban_panel WHERE status = 'active' AND (agent = :agent OR agent = 'all') AND COALESCE(import_sub_status, 'onimportsub') = 'onimportsub' ORDER BY display_order, id");
+    $stmt->bindValue(':agent', (string) ($user['agent'] ?? 'f'), PDO::PARAM_STR);
+    $stmt->execute();
+    $panels = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        if (mini_panel_visible($row, $user)) {
+            $panels[] = (string) $row['name_panel'];
+        }
+    }
+    return $panels;
+}
+
+function mini_import_options(array $data, string $method): void
+{
+    global $pdo, $setting, $usercheck;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $enabled = mini_import_enabled($setting);
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'enabled' => $enabled,
+            'panels' => $enabled ? mini_import_panels($pdo, $usercheck) : [],
+        ],
+    ]);
+}
+
+/**
+ * Submit an existing subscription for import approval, mirroring the bot's
+ * importsub flow. Side effects go through the bot helpers only; the request
+ * pipeline's per-user GET_LOCK already serializes POSTs, so no second lock.
+ */
+function mini_import_submit(array $data, string $method): void
+{
+    global $pdo, $setting, $textbotlang, $usercheck;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $userId = (string) ($usercheck['id'] ?? '');
+    if (!mini_import_enabled($setting)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
+        return;
+    }
+    $mode = trim(mini_scalar_str($data, 'mode'));
+    if (!in_array($mode, ['username', 'url'], true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+    $panel = trim(mini_scalar_str($data, 'panel_name'));
+    if ($panel === '' || !in_array($panel, mini_import_panels($pdo, $usercheck), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'panel_invalid', 'obj' => []]);
+        return;
+    }
+    $limit = rate_limit_check($pdo, 'import_submit', 'user:' . $userId, 5, 600);
+    if (!$limit['allowed']) {
+        header('Retry-After: ' . (int) $limit['retry_after']);
+        http_response_code(429);
+        echo json_encode(['status' => false, 'msg' => 'Too many requests', 'obj' => []]);
+        return;
+    }
+
+    if ($mode === 'username') {
+        $username = trim(mini_scalar_str($data, 'username'));
+        if (!preg_match('~(?!_)^[a-zA-Z0-9_]{2,100}(?<!_)$~', $username)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid_username', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare("SELECT id FROM import_request WHERE id_user = :user AND panel_name = :panel AND status = 'pending' AND sub_username = :sub LIMIT 1");
+        $stmt->execute([':user' => $userId, ':panel' => $panel, ':sub' => $username]);
+        if ($stmt->fetchColumn() !== false) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'import_pending', 'obj' => []]);
+            return;
+        }
+        $check = panelUserCached($panel, $username, 30);
+        if (!is_array($check) || ($check['status'] ?? '') === 'Unsuccessful' || empty($check['username'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'user_not_found', 'obj' => []]);
+            return;
+        }
+        $threshold = importSubThresholdCheck($check, $setting, $textbotlang);
+        if (!$threshold['ok']) {
+            http_response_code(422);
+            echo json_encode([
+                'status' => false,
+                'msg' => 'import_threshold',
+                'obj' => [
+                    'traffic_gb' => $threshold['data']['trafficGB'] ?? null,
+                    'days' => $threshold['data']['days'] ?? null,
+                    'min_traffic_gb' => (float) ($setting['import_min_traffic_gb'] ?? 0),
+                    'min_days' => (int) ($setting['import_min_days'] ?? 0),
+                ],
+            ]);
+            return;
+        }
+        importSubSubmitPending((int) $userId, $panel, $username, $threshold, $textbotlang, $setting);
+    } else {
+        $url = trim(mini_scalar_str($data, 'sub_url'));
+        if ($url === '' || strlen($url) > 2000 || !filter_var($url, FILTER_VALIDATE_URL) || stripos($url, 'http') !== 0) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid_url', 'obj' => []]);
+            return;
+        }
+        $stmt = $pdo->prepare("SELECT id FROM import_request WHERE id_user = :user AND panel_name = :panel AND status = 'pending' AND sub_url = :url LIMIT 1");
+        $stmt->execute([':user' => $userId, ':panel' => $panel, ':url' => $url]);
+        if ($stmt->fetchColumn() !== false) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'import_pending', 'obj' => []]);
+            return;
+        }
+        importSubSubmitUrl((int) $userId, $panel, $url, $textbotlang, $setting);
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['state' => 'pending']]);
+}
+
 function mini_ticket_status(array $data, string $method): void
 {
     global $pdo;
@@ -19577,6 +19716,8 @@ match ($action) {
     'delete_service' => mini_delete_service($data, $method),
     'change_link' => mini_change_link($data, $method),
     'feature_status' => mini_feature_status($data, $method),
+    'import_options' => mini_import_options($data, $method),
+    'import_submit' => mini_import_submit($data, $method),
     'ticket_status' => mini_ticket_status($data, $method),
     'channel_check' => mini_channel_check($data, $method),
     'terms' => mini_terms($data, $method),
