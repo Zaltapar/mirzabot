@@ -9404,6 +9404,70 @@ check(
     && strpos($advSetP2b, "!is_string(\$data['allowed_ips'] ?? null)") !== false
     && strpos($advSetP2b, 'str_contains($new, "\0")') !== false
 );
+check(
+    'P2a set: transport-decoded values, passwords never trimmed',
+    $advSetP2b !== ''
+    && strpos($advSetP2b, "mini_transport_str(\$data, 'group')") !== false
+    && strpos($advSetP2b, 'mini_transport_str($data, $field)') !== false
+    && strpos($advSetP2b, "mini_transport_str(\$data, 'current_password')") !== false
+    && strpos($advSetP2b, "mini_transport_str(\$data, 'new_password')") !== false
+    && strpos($advSetP2b, "mini_transport_str(\$data, 'allowed_ips')") !== false
+    && strpos($advSetP2b, "mini_transport_str(\$data, 'gateway')") !== false
+    && strpos($advSetP2b, 'trim($current)') === false
+    && strpos($advSetP2b, 'trim($new)') === false
+);
+check(
+    'P2a set: unknown keys rejected before validation and writes',
+    $advSetP2b !== ''
+    && strpos($advSetP2b, '$allowedKeys = [\'group\' => true];') !== false
+    && strpos($advSetP2b, 'if (!isset($allowedKeys[(string) $key]))') !== false
+    && strpos($advSetP2b, '$allowedKeys[\'allowed_ips\'] = true;') !== false
+    && strpos($advSetP2b, '$allowedKeys[\'current_password\'] = true;') !== false
+    && strpos($advSetP2b, '$allowedKeys[\'new_password\'] = true;') !== false
+    && strpos($advSetP2b, "foreach (['gateway', 'enabled', 'min', 'max', 'cashback'] as \$key)") !== false
+    && strpos($advSetP2b, 'if (!isset($allowedKeys[(string) $key]))') < strpos($advSetP2b, '$changed = [];')
+);
+$allowedKeysP2 = between($advSetP2b, '$allowedKeys = [', 'foreach (array_keys($data) as $key)');
+check(
+    'P2a set: clear_ keys are allow-listed only for secret fields',
+    $allowedKeysP2 !== ''
+    && substr_count($allowedKeysP2, "'clear_' . \$field") === 1
+    && strpos($allowedKeysP2, "if (\$def['kind'] === 'secret')") !== false
+);
+check(
+    'P2a set: null/array/empty toggles are 422 in the group loop and the gateway',
+    $advSetP2b !== ''
+    && strpos($advSetP2b, "if (\$raw === null || is_array(\$raw) || (is_string(\$raw) && trim(\$raw) === ''))") !== false
+    && strpos($advSetP2b, "if (\$rawEnabled === null || is_array(\$rawEnabled) || (is_string(\$rawEnabled) && trim(\$rawEnabled) === ''))") !== false
+);
+check(
+    'P2a browser username: leading @ stripped before the frozen pattern',
+    $advGroupsP2a !== ''
+    && strpos($advGroupsP2a, "'strip_at' => true") !== false
+    && strpos($advSetP2b, "if (!empty(\$def['strip_at']) && str_starts_with(\$value, '@'))") !== false
+);
+
+// Behavioral: transport decoding restores every character sanitize_recursive
+// escaped, including &, quotes and <>, and never trims the value.
+$transportHelperP2 = extractFunction($miniapp, 'mini_transport_str');
+$scalarHelperP2 = extractFunction($miniapp, 'mini_scalar_str');
+if ($transportHelperP2 === '' || $scalarHelperP2 === '') {
+    check('P2a transport decode helper extractable', false);
+} else {
+    if (!function_exists('mini_scalar_str')) {
+        eval($scalarHelperP2);
+    }
+    if (!function_exists('mini_transport_str')) {
+        eval($transportHelperP2);
+    }
+    foreach (['p@ss&word', "q\"uo'te<>", ' leading-and-trailing '] as $transportValueP2) {
+        $escapedP2 = htmlspecialchars($transportValueP2, ENT_QUOTES, 'UTF-8');
+        check(
+            'P2a transport decode round-trips ' . json_encode($transportValueP2),
+            mini_transport_str(['value' => $escapedP2], 'value') === $transportValueP2
+        );
+    }
+}
 
 // --- P2a Task 3: browser/runtime settings cards ---
 $typesP2c = src($root . '/app-src/src/lib/types.ts');
@@ -9479,6 +9543,22 @@ check(
     && strpos($gatewayCardP2d, 'dir="ltr"') !== false
 );
 check(
+    'P2a gateway card: max = 0 (unlimited) is not rejected by the min/max guard',
+    strpos($gatewayCardP2d, 'if (max > 0 && min > max)') !== false
+    && strpos($gatewayCardP2d, 'if (min > max)') === false
+);
+check(
+    'P2a browser card: clearing the OIDC secret sends the clear flag, never an empty value',
+    $browserCardP2c !== ''
+    && strpos($browserCardP2c, 'fields.clear_oidc_client_secret = true') !== false
+    && strpos($browserCardP2c, "fields.oidc_client_secret = ''") === false
+);
+check(
+    'P2a browser card: leading @ stripped from the username before saving',
+    $browserCardP2c !== ''
+    && strpos($browserCardP2c, "username.trim().replace(/^@/, '')") !== false
+);
+check(
     'P2a action guard: five frozen groups only',
     $actionsP2d !== ''
     && strpos($actionsP2d, "const ADVANCED_SETTING_GROUPS = ['browser', 'runtime', 'security_ips', 'security_password', 'gateway'] as const") !== false
@@ -9552,6 +9632,14 @@ check(
     && strpos($importSubmitP2e, 'id_user = :user') !== false
     && strpos($importSubmitP2e, 'INSERT INTO import_request') === false
     && strpos($importSubmitP2e, 'sendmessage(') === false
+);
+check(
+    'P2b import submit: transport-decodes panel, username and URL before validation',
+    $importSubmitP2e !== ''
+    && strpos($importSubmitP2e, "mini_transport_str(\$data, 'mode')") !== false
+    && strpos($importSubmitP2e, "mini_transport_str(\$data, 'panel_name')") !== false
+    && strpos($importSubmitP2e, "mini_transport_str(\$data, 'username')") !== false
+    && strpos($importSubmitP2e, "mini_transport_str(\$data, 'sub_url')") !== false
 );
 
 // --- P2b Task 6: import card ---

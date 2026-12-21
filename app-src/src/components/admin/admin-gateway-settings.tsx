@@ -93,7 +93,9 @@ export function AdminGatewaySettings() {
       setRowErrors((current) => ({ ...current, [item.gateway]: t('admin.invalidNumber') }))
       return
     }
-    if (min > max) {
+    // max = 0 means unlimited on the backend/payment side, so only compare
+    // when a positive cap is set.
+    if (max > 0 && min > max) {
       setRowErrors((current) => ({
         ...current,
         [item.gateway]: t('admin.gatewayMinMaxInvalid'),

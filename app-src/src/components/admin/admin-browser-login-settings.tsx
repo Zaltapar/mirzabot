@@ -73,13 +73,14 @@ export function AdminBrowserLoginSettings() {
     if (!browser) return
     const fields: Record<string, string | number | boolean> = {}
     if (enabled !== browser.enabled) fields.enabled = enabled
-    const cleanUsername = username.trim()
+    const cleanUsername = username.trim().replace(/^@/, '')
     if (cleanUsername !== browser.bot_username) fields.bot_username = cleanUsername
     const cleanClientId = clientId.trim()
     if (cleanClientId !== browser.oidc_client_id) fields.oidc_client_id = cleanClientId
     if (clearSecret) {
-      // Clear wins over anything typed in the secret field.
-      if (browser.oidc_client_secret.configured) fields.oidc_client_secret = ''
+      // Clear wins over anything typed in the secret field: send the clear
+      // flag only, never an empty secret value.
+      if (browser.oidc_client_secret.configured) fields.clear_oidc_client_secret = true
     } else if (secret.trim()) {
       fields.oidc_client_secret = secret.trim()
     }

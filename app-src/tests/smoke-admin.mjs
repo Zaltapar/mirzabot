@@ -1760,6 +1760,9 @@ function handleAction(action, params) {
       if (group === 'browser') {
         if (typeof params.enabled === 'boolean') state.advancedSettings.browser.enabled = params.enabled
         if (typeof params.bot_username === 'string') state.advancedSettings.browser.bot_username = params.bot_username
+        if (params.clear_oidc_client_secret === true) {
+          state.advancedSettings.browser.oidc_client_secret = { configured: false, hint: '' }
+        }
       } else if (group === 'runtime') {
         for (const key of ['payg_enabled', 'cleanup_enabled', 'cleanup_notify', 'card_protect_content']) {
           if (typeof params[key] === 'boolean') state.advancedSettings.runtime[key] = params[key]
@@ -4914,10 +4917,18 @@ async function run() {
       const browserCard = en.locator('[data-testid="admin-browser-login-settings"]')
       await browserCard.waitFor()
       await browserCard.getByRole('switch').first().click()
-      await browserCard.getByLabel('Widget bot username').fill('mirza_bot')
+      await browserCard.getByLabel('Widget bot username').fill('@mirza_bot')
       await browserCard.locator('[data-testid="admin-browser-login-save"]').click()
       const browserSave = await waitForPost('admin_advanced_settings_set', { group: 'browser', bot_username: 'mirza_bot' })
       assert.equal(browserSave.params.enabled, true)
+      // Clearing the stored OIDC secret sends the clear flag, never an empty value.
+      await browserCard.locator('#admin-browser-oidc-secret-clear').check()
+      await browserCard.locator('[data-testid="admin-browser-login-save"]').click()
+      const browserClear = await waitForPost('admin_advanced_settings_set', {
+        group: 'browser',
+        clear_oidc_client_secret: true,
+      })
+      assert.ok(!('oidc_client_secret' in browserClear.params))
       const runtimeCard = en.locator('[data-testid="admin-runtime-settings"]')
       await runtimeCard.getByLabel('Inactivity days before removal').fill('45')
       await runtimeCard.locator('[data-testid="admin-runtime-save"]').click()
@@ -4942,8 +4953,15 @@ async function run() {
       await waitForPost('admin_advanced_settings_set', { group: 'security_password', current_password: 'old-secret', new_password: 'new-secret' })
       const gatewayCard = en.locator('[data-testid="admin-gateway-settings"]')
       await gatewayCard.waitFor()
+      // max = 0 means unlimited and must not trip the min > max guard.
+      await gatewayCard.locator('#admin-gateway-cart_to_offline-max').fill('0')
       await gatewayCard.locator('[data-testid="admin-gateway-save-cart_to_offline"]').click()
-      await waitForPost('admin_advanced_settings_set', { group: 'gateway', gateway: 'cart_to_offline' })
+      const gatewaySave = await waitForPost('admin_advanced_settings_set', {
+        group: 'gateway',
+        gateway: 'cart_to_offline',
+        max: 0,
+      })
+      assert.equal(gatewaySave.params.min, 1000)
       await snap(en, 'task-8-admin-settings-shop-deposit')
     })
 

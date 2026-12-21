@@ -42,55 +42,14 @@ function db_count(PDO $pdo, string $sql, array $params = []): int
 }
 
 // Trusted reverse proxies for this panel. X-Forwarded-For is honored only when
-// REMOTE_ADDR matches one of these IPs/CIDRs. Empty = never trust XFF.
+// REMOTE_ADDR matches one of these IPs/CIDRs. Empty = never trust XFF. The
+// shared resolver in lib/ip_allowlist.php also reads MIRZA_TRUSTED_PROXY_IPS,
+// so the panel and the API always resolve the same client IP.
 $TRUSTED_PROXY_IPS = [];
 
 function panel_client_ip(): string
 {
-    $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
-    global $TRUSTED_PROXY_IPS;
-    $trusted = is_array($TRUSTED_PROXY_IPS ?? null) ? $TRUSTED_PROXY_IPS : [];
-    if ($remote === '' || !$trusted) {
-        return $remote;
-    }
-
-    $isTrusted = false;
-    foreach ($trusted as $proxy) {
-        if (panel_ip_in_cidr($remote, (string) $proxy)) {
-            $isTrusted = true;
-            break;
-        }
-    }
-    if (!$isTrusted) {
-        return $remote;
-    }
-
-    $xff = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
-    if (!is_string($xff) || trim($xff) === '') {
-        return $remote;
-    }
-
-    // Walk right to left: the right-most untrusted hop is the real client.
-    $chain = preg_split('/[\s,]+/', trim($xff), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-    for ($i = count($chain) - 1; $i >= 0; $i--) {
-        $candidate = trim($chain[$i]);
-        if (@inet_pton($candidate) === false) {
-            // A malformed hop means the chain cannot be trusted; never walk
-            // further left into values the client could have supplied.
-            return $remote;
-        }
-        $candidateTrusted = false;
-        foreach ($trusted as $proxy) {
-            if (panel_ip_in_cidr($candidate, (string) $proxy)) {
-                $candidateTrusted = true;
-                break;
-            }
-        }
-        if (!$candidateTrusted) {
-            return $candidate;
-        }
-    }
-    return $remote;
+    return client_ip_from_trusted_proxies();
 }
 
 /* ------------------------------------------------------------------ *

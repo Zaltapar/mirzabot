@@ -249,6 +249,16 @@ function mini_scalar_int(array $data, string $key, int $default = 0): int
     return is_scalar($value) ? (int) $value : $default;
 }
 
+/**
+ * Undo the transport escaping sanitize_recursive() applies to request strings
+ * (htmlspecialchars with ENT_QUOTES). Never trims: passwords and secrets may
+ * legitimately contain leading/trailing spaces.
+ */
+function mini_transport_str(array $data, string $key, string $default = ''): string
+{
+    return htmlspecialchars_decode(mini_scalar_str($data, $key, $default), ENT_QUOTES);
+}
+
 /** Invoice status is the fallback source of truth when no panel snapshot is cached. */
 function mini_invoice_db_status(array $invoice): string
 {
@@ -3119,13 +3129,15 @@ function mini_import_submit(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'feature_disabled', 'obj' => []]);
         return;
     }
-    $mode = trim(mini_scalar_str($data, 'mode'));
+    // POST strings were HTML-escaped in transport by sanitize_recursive():
+    // decode before matching panel names and validating URLs.
+    $mode = trim(mini_transport_str($data, 'mode'));
     if (!in_array($mode, ['username', 'url'], true)) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
     }
-    $panel = trim(mini_scalar_str($data, 'panel_name'));
+    $panel = trim(mini_transport_str($data, 'panel_name'));
     if ($panel === '' || !in_array($panel, mini_import_panels($pdo, $usercheck), true)) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'panel_invalid', 'obj' => []]);
@@ -3140,7 +3152,7 @@ function mini_import_submit(array $data, string $method): void
     }
 
     if ($mode === 'username') {
-        $username = trim(mini_scalar_str($data, 'username'));
+        $username = trim(mini_transport_str($data, 'username'));
         if (!preg_match('~(?!_)^[a-zA-Z0-9_]{2,100}(?<!_)$~', $username)) {
             http_response_code(422);
             echo json_encode(['status' => false, 'msg' => 'invalid_username', 'obj' => []]);
@@ -3176,7 +3188,7 @@ function mini_import_submit(array $data, string $method): void
         }
         importSubSubmitPending((int) $userId, $panel, $username, $threshold, $textbotlang, $setting);
     } else {
-        $url = trim(mini_scalar_str($data, 'sub_url'));
+        $url = trim(mini_transport_str($data, 'sub_url'));
         if ($url === '' || strlen($url) > 2000 || !filter_var($url, FILTER_VALIDATE_URL) || stripos($url, 'http') !== 0) {
             http_response_code(422);
             echo json_encode(['status' => false, 'msg' => 'invalid_url', 'obj' => []]);
@@ -10401,7 +10413,7 @@ function mini_advanced_setting_groups(): array
     return [
         'browser' => [
             'enabled' => ['store' => 'setting', 'column' => 'browser_login_enabled', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
-            'bot_username' => ['store' => 'setting', 'column' => 'browser_login_bot_username', 'kind' => 'string', 'max' => 100, 'pattern' => '/^[A-Za-z0-9_]{0,100}$/'],
+            'bot_username' => ['store' => 'setting', 'column' => 'browser_login_bot_username', 'kind' => 'string', 'max' => 100, 'pattern' => '/^[A-Za-z0-9_]{0,100}$/', 'strip_at' => true],
             'oidc_client_id' => ['store' => 'setting', 'column' => 'oidc_client_id', 'kind' => 'string', 'max' => 20, 'pattern' => '/^\d{0,20}$/'],
             'oidc_client_secret' => ['store' => 'setting', 'column' => 'oidc_client_secret', 'kind' => 'secret', 'max' => 200],
         ],
@@ -10541,13 +10553,41 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     }
 
     $actorId = (string) ($ctx['user']['id'] ?? '');
-    $group = trim(mini_scalar_str($data, 'group'));
+    $group = trim(mini_transport_str($data, 'group'));
     $groups = mini_advanced_setting_groups();
     $specialGroups = ['security_ips', 'security_password', 'gateway'];
     if (!in_array($group, array_keys($groups), true) && !in_array($group, $specialGroups, true)) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
+    }
+
+    // Unknown keys are rejected before any validation or write: the request
+    // may only carry the group selector, allow-listed fields, the gateway
+    // selector and clear_<field> for secret/credential fields (§B).
+    $allowedKeys = ['group' => true];
+    foreach ($groups[$group] ?? [] as $field => $def) {
+        $allowedKeys[$field] = true;
+        if ($def['kind'] === 'secret') {
+            $allowedKeys['clear_' . $field] = true;
+        }
+    }
+    if ($group === 'gateway') {
+        foreach (['gateway', 'enabled', 'min', 'max', 'cashback'] as $key) {
+            $allowedKeys[$key] = true;
+        }
+    } elseif ($group === 'security_ips') {
+        $allowedKeys['allowed_ips'] = true;
+    } elseif ($group === 'security_password') {
+        $allowedKeys['current_password'] = true;
+        $allowedKeys['new_password'] = true;
+    }
+    foreach (array_keys($data) as $key) {
+        if (!isset($allowedKeys[(string) $key])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
     }
 
     $changed = [];
@@ -10560,7 +10600,9 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
         }
         $raw = $data[$field] ?? null;
         if ($def['kind'] === 'secret') {
-            $value = $clear ? '' : trim((string) (is_scalar($raw) ? $raw : ''));
+            // Credentials are stored exactly as sent after transport decoding:
+            // never trim a secret (spaces may be significant).
+            $value = $clear ? '' : mini_transport_str($data, $field);
             if (!$clear && $value === '') {
                 continue;
             }
@@ -10575,6 +10617,13 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
                 return;
             }
         } elseif ($def['kind'] === 'toggle') {
+            // filter_var(null/'') is false, not null: reject non-boolean
+            // payloads (null, arrays, empty strings) explicitly.
+            if ($raw === null || is_array($raw) || (is_string($raw) && trim($raw) === '')) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
             $enabled = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             if ($enabled === null) {
                 http_response_code(422);
@@ -10591,7 +10640,10 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
             }
             $value = (string) $int;
         } else {
-            $value = trim((string) (is_scalar($raw) ? $raw : ''));
+            $value = trim(mini_transport_str($data, $field));
+            if (!empty($def['strip_at']) && str_starts_with($value, '@')) {
+                $value = substr($value, 1);
+            }
             if (strlen($value) > (int) $def['max'] || preg_match((string) $def['pattern'], $value) !== 1) {
                 http_response_code(422);
                 echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
@@ -10608,7 +10660,7 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
             echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
             return;
         }
-        $raw = trim($data['allowed_ips']);
+        $raw = trim(mini_transport_str($data, 'allowed_ips'));
         $entries = preg_split('/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         if (strlen($raw) > 4000 || count($entries) > 100) {
             http_response_code(422);
@@ -10639,8 +10691,10 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     }
 
     if ($group === 'security_password') {
-        $current = is_scalar($data['current_password'] ?? null) ? (string) $data['current_password'] : '';
-        $new = is_scalar($data['new_password'] ?? null) ? (string) $data['new_password'] : '';
+        // Passwords are transport-decoded but never trimmed: whitespace is part
+        // of the credential and must match the web panel's raw POST handling.
+        $current = mini_transport_str($data, 'current_password');
+        $new = mini_transport_str($data, 'new_password');
         if ($current === '' || str_contains($new, "\0") || strlen($new) < 6 || strlen($new) > 72 || str_starts_with($new, '••••')) {
             http_response_code(422);
             echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
@@ -10673,7 +10727,7 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
 
     if ($group === 'gateway') {
         $catalog = mini_advanced_gateway_catalog();
-        $gateway = trim(mini_scalar_str($data, 'gateway'));
+        $gateway = trim(mini_transport_str($data, 'gateway'));
         $invalid = static function (): void {
             http_response_code(422);
             echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
@@ -10685,7 +10739,14 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
         $def = $catalog[$gateway];
         $writes = [];
         if (array_key_exists('enabled', $data)) {
-            $enabled = filter_var($data['enabled'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            // filter_var(null/'') is false, not null: reject non-boolean
+            // payloads (null, arrays, empty strings) explicitly.
+            $rawEnabled = $data['enabled'];
+            if ($rawEnabled === null || is_array($rawEnabled) || (is_string($rawEnabled) && trim($rawEnabled) === '')) {
+                $invalid();
+                return;
+            }
+            $enabled = filter_var($rawEnabled, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             if ($enabled === null) {
                 $invalid();
                 return;
