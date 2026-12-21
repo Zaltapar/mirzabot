@@ -1416,7 +1416,7 @@ $textonebuy
         if (!empty($capture['flagged'])) {
             receipt_send_prior_preview($id_admin, $priorRow, $ApiToken, $ApiToken);
         }
-        sendmessage($id_admin, $textsendrasid, ($photo || $receiptImageSent) ? null : $Confirm_pay, 'HTML');
+        sendmessage($id_admin, $textsendrasid, $receiptImageSent ? null : $Confirm_pay, 'HTML');
         step('home', $id_admin);
     }
     step('home', $from_id);

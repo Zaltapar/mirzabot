@@ -488,7 +488,7 @@ foreach (['crypto' => $p5Crypto, 'card' => $p5Card] as $p5Label => $p5Branch) {
     $p5PhotoPos = strpos($p5Branch, 'if ($photo)');
     $p5ImagePos = strpos($p5Branch, 'receipt_send_text_receipt_image(');
     check("P5 {$p5Label}: text image sent after the photo block", $p5Branch !== '' && $p5PhotoPos !== false && $p5ImagePos !== false && $p5PhotoPos < $p5ImagePos);
-    check("P5 {$p5Label}: exactly one approval keyboard per admin", substr_count($p5Branch, '$Confirm_pay') >= 2 && strpos($p5Branch, "(\$photo || \$receiptImageSent) ? null : \$Confirm_pay") !== false);
+    check("P5 {$p5Label}: exactly one approval keyboard per admin", substr_count($p5Branch, '$Confirm_pay') >= 2 && strpos($p5Branch, "\$receiptImageSent ? null : \$Confirm_pay") !== false);
 }
 foreach (['vpnbot/Default/index.php', 'vpnbot/update/index.php'] as $p5VpnPath) {
     $p5Vpn = file_get_contents(__DIR__ . '/../' . $p5VpnPath);

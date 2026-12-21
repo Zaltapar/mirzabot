@@ -6527,7 +6527,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         if (!empty($capture['flagged'])) {
             receipt_send_prior_preview($notifyAdmin, $priorRow, $APIKEY, '');
         }
-        sendmessage($notifyAdmin, $textsendrasid, ($photo || $receiptImageSent) ? null : $Confirm_pay, 'HTML');
+        sendmessage($notifyAdmin, $textsendrasid, $receiptImageSent ? null : $Confirm_pay, 'HTML');
     }
     if ($get_invoice) {
         sendmessage($from_id, $textbotlang['users']['Balance']['sendReceiptAndConfig'], $keyboard, 'HTML');
@@ -6693,7 +6693,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         if (!empty($capture['flagged'])) {
             receipt_send_prior_preview($notifyAdmin, $priorRow, $APIKEY, '');
         }
-        sendmessage($notifyAdmin, $textsendrasid, ($photo || $receiptImageSent) ? null : $Confirm_pay, 'HTML');
+        sendmessage($notifyAdmin, $textsendrasid, $receiptImageSent ? null : $Confirm_pay, 'HTML');
     }
 } elseif ($datain == "Discount") {
     $bakinfos = json_encode([
