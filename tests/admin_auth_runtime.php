@@ -426,19 +426,31 @@ try {
                         $last = $r;
                     }
                 }
-                $stmt = $pdo->prepare("SELECT MAX(window_start) FROM rate_limits WHERE bucket = 'miniapp_admin' AND identifier_hash = ?");
+                $stmt = $pdo->prepare("SELECT hits, window_start FROM rate_limits WHERE bucket = 'miniapp_admin' AND identifier_hash = ?");
                 $stmt->execute([$adminHash]);
-                $storedWindow = (int) $stmt->fetchColumn();
-                return ['statuses' => $statuses, 'last' => $last, 'straddled' => $storedWindow !== 0 && $storedWindow !== $windowStart];
+                $limitRow = $stmt->fetch(PDO::FETCH_ASSOC) ?: ['hits' => 0, 'window_start' => 0];
+                $storedWindow = (int) $limitRow['window_start'];
+                return [
+                    'statuses' => $statuses,
+                    'last' => $last,
+                    'hits' => (int) $limitRow['hits'],
+                    'straddled' => $storedWindow !== 0 && $storedWindow !== $windowStart,
+                ];
             };
             $limit = $runAdminLimitLoop();
             if ($limit['straddled']) {
                 $limit = $runAdminLimitLoop(); // one retry from a fresh window
             }
             check('rate limit: request 120 with the administrator token -> 200', ($limit['statuses'][120] ?? 0) === 200);
+            // hits >= 121 proves the 429 came from the admin bucket: the auth
+            // bucket (300/60s) is checked first, so an auth rejection would
+            // leave the admin counter at 120. !straddled rules out a window
+            // reset inside the loop.
             check(
-                'rate limit: request 121 -> 429 with positive retry_after and Retry-After header',
+                'rate limit: request 121 -> 429 from the admin bucket with retry_after and Retry-After',
                 ($limit['statuses'][121] ?? 0) === 429
+                && !$limit['straddled']
+                && $limit['hits'] >= 121
                 && (int) ($limit['last']['json']['retry_after'] ?? 0) > 0
                 && (int) $headerValue($limit['last']['headers'] ?? [], 'Retry-After') > 0
             );
