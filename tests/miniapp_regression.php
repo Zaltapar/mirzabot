@@ -10428,5 +10428,56 @@ check(
     && strpos($p4Runtime, "'outcome'") !== false
 );
 
+// --- P4 Task 6: admin authorization sweep ---
+$p4DispatchBlock = between($miniapp, 'match ($action) {', 'default =>');
+preg_match_all("/'(admin_[a-z_0-9]+)' => ([a-zA-Z_0-9]+)\(/", $p4DispatchBlock, $p4DispatchMatches, PREG_SET_ORDER);
+$p4AdminActions = [];
+foreach ($p4DispatchMatches as $p4Match) {
+    $p4AdminActions[$p4Match[1]] = $p4Match[2];
+}
+$p4Post = 0;
+$p4Get = 0;
+$p4GateViolations = [];
+$p4GetWrites = [];
+foreach ($p4AdminActions as $p4Action => $p4Fn) {
+    $p4Body = extractFunction($miniapp, $p4Fn);
+    $p4IsPost = preg_match('/\$method\s*!==?\s*[\'"]POST[\'"]/', $p4Body, $p4MethodMatch, PREG_OFFSET_CAPTURE) === 1;
+    $p4IsGet = !$p4IsPost && preg_match('/\$method\s*!==?\s*[\'"]GET[\'"]/', $p4Body, $p4MethodMatch, PREG_OFFSET_CAPTURE) === 1;
+    if ($p4IsPost) { $p4Post++; } elseif ($p4IsGet) { $p4Get++; }
+    $p4CtxPos = strpos($p4Body, 'mini_admin_context()');
+    $p4GuardPos = strpos($p4Body, 'if (!$ctx)');
+    $p4BlockedPos = strpos($p4Body, "User_Status'] ?? '') == 'block'");
+    if (
+        (!$p4IsPost && !$p4IsGet)
+        || $p4CtxPos === false || $p4GuardPos === false || $p4BlockedPos === false
+        || substr_count($p4Body, 'mini_admin_context()') !== 1
+        || !($p4MethodMatch[0][1] < $p4CtxPos && $p4CtxPos < $p4GuardPos && $p4GuardPos < $p4BlockedPos)
+    ) {
+        $p4GateViolations[] = $p4Action;
+    }
+    $p4Stripped = preg_replace('#/\*.*?\*/#s', '', $p4Body);
+    $p4Stripped = preg_replace('#^\s*//.*$#m', '', $p4Stripped);
+    if ($p4IsGet && preg_match('/\b(UPDATE|INSERT INTO|DELETE FROM)\b|->exec\(/', $p4Stripped)) {
+        $p4GetWrites[] = $p4Action;
+    }
+}
+check(
+    'P4 sweep: 161 admin actions, 104 POST / 57 GET, no duplicate dispatch key',
+    count($p4AdminActions) === 161
+    && $p4Post === 104
+    && $p4Get === 57
+    && count($p4DispatchMatches) === 161
+    && count(array_unique($p4AdminActions)) === 161
+);
+check('P4 sweep: every admin handler is method -> context -> guard -> blocked', $p4GateViolations === []);
+check('P4 sweep: no GET admin handler writes', $p4GetWrites === []);
+$p4PublicBlock = between($miniapp, 'const MINIAPP_PUBLIC_ACTIONS', '];');
+preg_match_all("/'([a-z_0-9]+)'/", $p4PublicBlock, $p4PublicMatches);
+sort($p4PublicMatches[1]);
+check(
+    'P4 sweep: public allow-list is exactly the 7 catalog actions and never admin',
+    $p4PublicMatches[1] === ['categories', 'countries', 'custom_price', 'feature_status', 'services', 'terms', 'time_ranges']
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
