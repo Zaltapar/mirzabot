@@ -10177,6 +10177,198 @@ function mini_admin_settings_set(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => $group, 'key' => $key, 'enabled' => $enabled]]);
 }
 
+/**
+ * Server-side allow-list for admin_advanced_settings_set. Every column name
+ * is a literal from this map - request input never reaches SQL. `store`
+ * selects the table/writer; `kind` selects the validator.
+ */
+function mini_advanced_setting_groups(): array
+{
+    return [
+        'browser' => [
+            'enabled' => ['store' => 'setting', 'column' => 'browser_login_enabled', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
+            'bot_username' => ['store' => 'setting', 'column' => 'browser_login_bot_username', 'kind' => 'string', 'max' => 100, 'pattern' => '/^[A-Za-z0-9_]{0,100}$/'],
+            'oidc_client_id' => ['store' => 'setting', 'column' => 'oidc_client_id', 'kind' => 'string', 'max' => 20, 'pattern' => '/^\d{0,20}$/'],
+            'oidc_client_secret' => ['store' => 'setting', 'column' => 'oidc_client_secret', 'kind' => 'secret', 'max' => 200],
+        ],
+        'runtime' => [
+            'payg_enabled' => ['store' => 'PaySetting', 'column' => 'statuspayg', 'kind' => 'toggle', 'on' => 'onpayg', 'off' => 'offpayg'],
+            'cleanup_enabled' => ['store' => 'shopSetting', 'column' => 'statuscleanup', 'kind' => 'toggle', 'on' => 'oncleanup', 'off' => 'offcleanup'],
+            'cleanup_days' => ['store' => 'shopSetting', 'column' => 'cleanupdays', 'kind' => 'int', 'min' => 1, 'max' => 3650],
+            'cleanup_notify' => ['store' => 'shopSetting', 'column' => 'cleanupnotify', 'kind' => 'toggle', 'on' => 'oncleanupnotify', 'off' => 'offcleanupnotify'],
+            'owner_inactive_days' => ['store' => 'setting', 'column' => 'owner_inactive_days', 'kind' => 'int', 'min' => 0, 'max' => 3650],
+            'card_protect_content' => ['store' => 'setting', 'column' => 'card_protect_content', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
+        ],
+    ];
+}
+
+/**
+ * Explicit allow-list DTO (M13). The OIDC secret is write-only (§B.3): only
+ * configured + hint ever leave this builder. No admin username/password and
+ * no main bot key.
+ */
+function mini_advanced_settings_dto(PDO $pdo): array
+{
+    $stmt = $pdo->prepare('SELECT browser_login_enabled, browser_login_bot_username, oidc_client_id, oidc_client_secret, owner_inactive_days, card_protect_content, panel_allowed_ips FROM setting LIMIT 1');
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        $row = [];
+    }
+    $secret = trim((string) ($row['oidc_client_secret'] ?? ''));
+    return [
+        'browser' => [
+            'enabled' => (string) ($row['browser_login_enabled'] ?? '0') === '1',
+            'bot_username' => (string) ($row['browser_login_bot_username'] ?? ''),
+            'oidc_client_id' => (string) ($row['oidc_client_id'] ?? ''),
+            'oidc_client_secret' => [
+                'configured' => $secret !== '',
+                'hint' => $secret !== '' ? mini_admin_secret_hint($secret) : '',
+            ],
+        ],
+        'runtime' => [
+            'payg_enabled' => (string) getPaySettingValue('statuspayg', 'offpayg') === 'onpayg',
+            'cleanup_enabled' => (string) getShopSettingValue('statuscleanup', 'offcleanup') === 'oncleanup',
+            'cleanup_days' => (int) getShopSettingValue('cleanupdays', 30),
+            'cleanup_notify' => (string) getShopSettingValue('cleanupnotify', 'oncleanupnotify') === 'oncleanupnotify',
+            'owner_inactive_days' => (int) ($row['owner_inactive_days'] ?? 0),
+            'card_protect_content' => (string) ($row['card_protect_content'] ?? '1') === '1',
+        ],
+        'security' => [
+            'allowed_ips' => (string) ($row['panel_allowed_ips'] ?? ''),
+        ],
+    ];
+}
+
+function mini_admin_advanced_settings_get(array $data, string $method): void
+{
+    global $pdo;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => mini_advanced_settings_dto($pdo)]);
+}
+
+function mini_admin_advanced_settings_set(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+    $group = trim(mini_scalar_str($data, 'group'));
+    $groups = mini_advanced_setting_groups();
+    if (!in_array($group, array_keys($groups), true)) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $changed = [];
+    $pending = [];
+    foreach ($groups[$group] ?? [] as $field => $def) {
+        $clearField = 'clear_' . $field;
+        $clear = filter_var($data[$clearField] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if (!$clear && !array_key_exists($field, $data)) {
+            continue;
+        }
+        $raw = $data[$field] ?? null;
+        if ($def['kind'] === 'secret') {
+            $value = $clear ? '' : trim((string) (is_scalar($raw) ? $raw : ''));
+            if (!$clear && $value === '') {
+                continue;
+            }
+            if (!$clear && str_starts_with($value, '••••')) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            if (strlen($value) > (int) $def['max']) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        } elseif ($def['kind'] === 'toggle') {
+            $enabled = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($enabled === null) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            $value = $enabled ? (string) $def['on'] : (string) $def['off'];
+        } elseif ($def['kind'] === 'int') {
+            $int = filter_var($raw, FILTER_VALIDATE_INT, ['options' => ['min_range' => (int) $def['min'], 'max_range' => (int) $def['max']]]);
+            if ($int === false) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+            $value = (string) $int;
+        } else {
+            $value = trim((string) (is_scalar($raw) ? $raw : ''));
+            if (strlen($value) > (int) $def['max'] || preg_match((string) $def['pattern'], $value) !== 1) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $pending[] = ['store' => (string) $def['store'], 'column' => (string) $def['column'], 'value' => $value];
+        $changed[] = $field;
+    }
+
+    if ($changed === []) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    // Validate every field first, then write: a 422 on a later field must not
+    // leave earlier fields half-applied.
+    foreach ($pending as $write) {
+        if ($write['store'] === 'PaySetting') {
+            mini_admin_gateway_credential_write($pdo, $write['column'], $write['value']);
+        } elseif ($write['store'] === 'shopSetting') {
+            mini_admin_shop_setting_write($pdo, $write['column'], $write['value']);
+        } else {
+            $stmt = $pdo->prepare("UPDATE setting SET {$write['column']} = :value");
+            $stmt->bindValue(':value', $write['value'], PDO::PARAM_STR);
+            $stmt->execute();
+        }
+    }
+    clearSelectCache('setting');
+    clearSelectCache('PaySetting');
+    logApiRequest($headers, ['group' => $group, 'fields' => $changed, 'actor_id' => $actorId], 'admin_advanced_settings_set');
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => $group, 'changed' => $changed]]);
+}
+
 function mini_admin_bot_texts_get(array $data, string $method): void
 {
     global $pdo;
@@ -11670,6 +11862,8 @@ function mini_admin_shop_setting_write(PDO $pdo, string $name, string $value): v
     $stmt->bindValue(':namevalue', $name, PDO::PARAM_STR);
     $stmt->execute();
     clearSelectCache('shopSetting');
+    $cache = &getShopSettingCache();
+    $cache[$name] = $value;
 }
 
 function mini_admin_shop_settings_dto(array $settingRow, array $shopValues): array
@@ -19288,6 +19482,8 @@ match ($action) {
     'admin_ticket_close' => mini_admin_ticket_close($data, $method),
     'admin_settings_get' => mini_admin_settings_get($data, $method),
     'admin_settings_set' => mini_admin_settings_set($data, $method),
+    'admin_advanced_settings_get' => mini_admin_advanced_settings_get($data, $method),
+    'admin_advanced_settings_set' => mini_admin_advanced_settings_set($data, $method),
     'admin_bot_texts_get' => mini_admin_bot_texts_get($data, $method),
     'admin_bot_texts_set' => mini_admin_bot_texts_set($data, $method),
     'admin_articles_list' => mini_admin_articles_list($data, $method),
