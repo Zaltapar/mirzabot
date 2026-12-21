@@ -10202,6 +10202,37 @@ function mini_advanced_setting_groups(): array
     ];
 }
 
+/** Fixed gateway catalog: keys and labels come from the shared config; the cashback map is a server literal. */
+function mini_advanced_gateway_catalog(): array
+{
+    $cashback = [
+        'cart_to_offline' => 'chashbackcart',
+        'aqayepardakht' => 'chashbackaqaypardokht',
+        'zarinpal' => 'chashbackzarinpal',
+        'variza' => 'chashbackvariza',
+        'plisio' => 'chashbackplisio',
+        'nowpayment' => 'cashbacknowpayment',
+        'iranpay1' => 'chashbackiranpay1',
+        'iranpay2' => 'chashbackiranpay2',
+        'iranpay3' => 'chashbackiranpay3',
+        'iranpay4' => 'chashbackiranpay4',
+        'startelegrams' => 'chashbackstar',
+    ];
+    $catalog = [];
+    foreach (get_payment_gateways_config() as $key => $config) {
+        $catalog[$key] = [
+            'label' => (string) ($config['label'] ?? $key),
+            'status' => (string) $config['status_key'],
+            'on' => (string) $config['on_value'],
+            'off' => (string) ($config['off_value'] ?? '0'),
+            'min' => (string) $config['min_key'],
+            'max' => (string) $config['max_key'],
+            'cashback' => $cashback[$key] ?? null,
+        ];
+    }
+    return $catalog;
+}
+
 /**
  * Explicit allow-list DTO (M13). The OIDC secret is write-only (§B.3): only
  * configured + hint ever leave this builder. No admin username/password and
@@ -10216,6 +10247,17 @@ function mini_advanced_settings_dto(PDO $pdo): array
         $row = [];
     }
     $secret = trim((string) ($row['oidc_client_secret'] ?? ''));
+    $gateways = [];
+    foreach (mini_advanced_gateway_catalog() as $gateway => $def) {
+        $gateways[] = [
+            'gateway' => $gateway,
+            'label' => $def['label'],
+            'enabled' => (string) getPaySettingValue($def['status'], $def['off']) === $def['on'],
+            'min' => (int) getPaySettingValue($def['min'], 0),
+            'max' => (int) getPaySettingValue($def['max'], 0),
+            'cashback' => $def['cashback'] === null ? null : (int) getPaySettingValue($def['cashback'], 0),
+        ];
+    }
     return [
         'browser' => [
             'enabled' => (string) ($row['browser_login_enabled'] ?? '0') === '1',
@@ -10237,6 +10279,7 @@ function mini_advanced_settings_dto(PDO $pdo): array
         'security' => [
             'allowed_ips' => (string) ($row['panel_allowed_ips'] ?? ''),
         ],
+        'gateways' => $gateways,
     ];
 }
 
@@ -10286,7 +10329,8 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     $actorId = (string) ($ctx['user']['id'] ?? '');
     $group = trim(mini_scalar_str($data, 'group'));
     $groups = mini_advanced_setting_groups();
-    if (!in_array($group, array_keys($groups), true)) {
+    $specialGroups = ['security_ips', 'security_password', 'gateway'];
+    if (!in_array($group, array_keys($groups), true) && !in_array($group, $specialGroups, true)) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
@@ -10342,6 +10386,124 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
         }
         $pending[] = ['store' => (string) $def['store'], 'column' => (string) $def['column'], 'value' => $value];
         $changed[] = $field;
+    }
+
+    if ($group === 'security_ips') {
+        $raw = is_scalar($data['allowed_ips'] ?? null) ? trim((string) $data['allowed_ips']) : '';
+        $entries = preg_split('/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (strlen($raw) > 4000 || count($entries) > 100) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        foreach ($entries as $entry) {
+            if (!panel_valid_ip_entry($entry)) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+                return;
+            }
+        }
+        $normalized = implode(', ', $entries);
+        $currentIp = api_client_ip();
+        if ($entries !== [] && $currentIp !== '' && !panel_ip_allowed($currentIp, $normalized)) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'would_lock_out', 'obj' => ['current_ip' => $currentIp]]);
+            return;
+        }
+        $stmt = $pdo->prepare('UPDATE setting SET panel_allowed_ips = :value');
+        $stmt->bindValue(':value', $normalized, PDO::PARAM_STR);
+        $stmt->execute();
+        clearSelectCache('setting');
+        logApiRequest($headers, ['group' => 'security_ips', 'actor_id' => $actorId], 'admin_advanced_settings_set');
+        echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => 'security_ips', 'changed' => ['allowed_ips']]]);
+        return;
+    }
+
+    if ($group === 'security_password') {
+        $current = is_scalar($data['current_password'] ?? null) ? (string) $data['current_password'] : '';
+        $new = is_scalar($data['new_password'] ?? null) ? (string) $data['new_password'] : '';
+        if ($current === '' || strlen($new) < 6 || strlen($new) > 72 || str_starts_with($new, '••••')) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $limit = rate_limit_check($pdo, 'admin_password_change', 'admin:' . $actorId, 5, 300);
+        if (!$limit['allowed']) {
+            http_response_code(429);
+            header('Retry-After: ' . (int) $limit['retry_after']);
+            echo json_encode(['status' => false, 'msg' => 'Too many requests', 'obj' => []]);
+            return;
+        }
+        $stored = (string) ($ctx['admin']['password'] ?? '');
+        $isHash = str_starts_with($stored, '$2') || str_starts_with($stored, '$argon2');
+        $valid = $isHash ? password_verify($current, $stored) : hash_equals($stored, $current);
+        if (!$valid) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'wrong_password', 'obj' => []]);
+            return;
+        }
+        $hash = password_hash($new, PASSWORD_BCRYPT, ['cost' => 12]);
+        $stmt = $pdo->prepare('UPDATE admin SET password = :hash WHERE id_admin = :id');
+        $stmt->bindValue(':hash', $hash, PDO::PARAM_STR);
+        $stmt->bindValue(':id', (string) ($ctx['admin']['id_admin'] ?? ''), PDO::PARAM_STR);
+        $stmt->execute();
+        logApiRequest($headers, ['group' => 'security_password', 'actor_id' => $actorId], 'admin_advanced_settings_set');
+        echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => 'security_password', 'changed' => ['new_password']]]);
+        return;
+    }
+
+    if ($group === 'gateway') {
+        $catalog = mini_advanced_gateway_catalog();
+        $gateway = trim(mini_scalar_str($data, 'gateway'));
+        $invalid = static function (): void {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        };
+        if (!isset($catalog[$gateway])) {
+            $invalid();
+            return;
+        }
+        $def = $catalog[$gateway];
+        $writes = [];
+        if (array_key_exists('enabled', $data)) {
+            $enabled = filter_var($data['enabled'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($enabled === null) {
+                $invalid();
+                return;
+            }
+            $writes[$def['status']] = $enabled ? $def['on'] : $def['off'];
+        }
+        foreach (['min' => 'min', 'max' => 'max', 'cashback' => 'cashback'] as $field => $key) {
+            if (!array_key_exists($field, $data)) {
+                continue;
+            }
+            if ($key === 'cashback' && $def['cashback'] === null) {
+                $invalid();
+                return;
+            }
+            $int = filter_var($data[$field], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 2147483647]]);
+            if ($int === false) {
+                $invalid();
+                return;
+            }
+            $writes[$key === 'cashback' ? $def['cashback'] : $def[$key]] = (string) $int;
+        }
+        $effectiveMin = array_key_exists($def['min'], $writes) ? (int) $writes[$def['min']] : (int) getPaySettingValue($def['min'], 0);
+        $effectiveMax = array_key_exists($def['max'], $writes) ? (int) $writes[$def['max']] : (int) getPaySettingValue($def['max'], 0);
+        if ($effectiveMax > 0 && $effectiveMin > $effectiveMax) {
+            $invalid();
+            return;
+        }
+        if ($writes === []) {
+            $invalid();
+            return;
+        }
+        foreach ($writes as $name => $value) {
+            mini_admin_gateway_credential_write($pdo, $name, $value);
+        }
+        clearSelectCache('PaySetting');
+        echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => 'gateway', 'changed' => array_keys($writes)]]);
+        return;
     }
 
     if ($changed === []) {

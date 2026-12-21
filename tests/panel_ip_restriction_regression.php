@@ -16,6 +16,7 @@
 
 $root = dirname(__DIR__);
 $configSource = (string) file_get_contents($root . '/panel/inc/config.php');
+$ipLibSource = (string) file_get_contents($root . '/lib/ip_allowlist.php');
 $settingsSource = (string) file_get_contents($root . '/panel/settings.php');
 $loginSource = (string) file_get_contents($root . '/panel/login.php');
 $settingTableSource = (string) file_get_contents($root . '/db/tables/setting.php');
@@ -129,10 +130,12 @@ check('trusted proxy list is declared in the panel config', str_contains($config
 $helperNames = ['panel_ip_in_cidr', 'panel_valid_ip_entry', 'panel_ip_allowed', 'panel_client_ip'];
 $helpers = [];
 foreach ($helperNames as $helperName) {
-    $helpers[$helperName] = extractFunction($configSource, $helperName);
+    // The allow-list helpers live in lib/ip_allowlist.php; client-IP
+    // resolution stays in the panel config with its trusted-proxy global.
+    $helpers[$helperName] = extractFunction($helperName === 'panel_client_ip' ? $configSource : $ipLibSource, $helperName);
 }
 if (in_array('', $helpers, true)) {
-    check('IP allow-list helpers are extractable from panel/inc/config.php', false);
+    check('IP allow-list helpers are extractable from lib/ip_allowlist.php and panel/inc/config.php', false);
 } else {
     foreach ($helpers as $helperSource) {
         eval($helperSource);

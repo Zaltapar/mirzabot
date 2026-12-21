@@ -9330,5 +9330,62 @@ check(
     && substr_count($p2aListMatch[1], "'admin_advanced_settings_set'") === 1
 );
 
+// --- P2a Task 2: security/gateway writes + shared IP helpers ---
+$advSetP2b = between($miniapp, 'function mini_admin_advanced_settings_set', 'function mini_admin_bot_texts_get');
+$gatewayCatalogP2b = between($miniapp, 'function mini_advanced_gateway_catalog', 'function mini_advanced_settings_dto');
+$ipLibP2b = src($root . '/lib/ip_allowlist.php');
+$panelConfigP2b = src($root . '/panel/inc/config.php');
+$functionsP2b = src($root . '/function.php');
+$keyboardP2b = src($root . '/keyboard.php');
+check(
+    'P2a shared IP helpers: one definition in lib, required by function.php and panel config',
+    $ipLibP2b !== ''
+    && substr_count($ipLibP2b, 'function panel_ip_in_cidr(') === 1
+    && substr_count($ipLibP2b, 'function panel_valid_ip_entry(') === 1
+    && substr_count($ipLibP2b, 'function panel_ip_allowed(') === 1
+    && strpos($panelConfigP2b, 'function panel_valid_ip_entry(') === false
+    && strpos($panelConfigP2b, 'function panel_ip_allowed(') === false
+    && strpos($functionsP2b, "require_once __DIR__ . '/lib/ip_allowlist.php'") !== false
+);
+check(
+    'P2a gateway catalog: fixed PaySetting keys, off values from the shared config, no request input',
+    $gatewayCatalogP2b !== ''
+    && strpos($gatewayCatalogP2b, 'get_payment_gateways_config()') !== false
+    && strpos($gatewayCatalogP2b, "'chashbackcart'") !== false
+    && strpos($gatewayCatalogP2b, "'cashbacknowpayment'") !== false
+    && strpos($gatewayCatalogP2b, "\$config['off_value']") !== false
+    && strpos($gatewayCatalogP2b, '$_GET') === false
+    && strpos($gatewayCatalogP2b, '$_POST') === false
+    && substr_count($functionsP2b, "'off_value' =>") === 12
+    && strpos($keyboardP2b, "'off' => \$gatewayMenu['off']") === false
+);
+check(
+    'P2a security writes: password verify/hash/rate limit and IP lock-out guard',
+    $advSetP2b !== ''
+    && strpos($advSetP2b, 'password_verify(') !== false
+    && strpos($advSetP2b, 'hash_equals(') !== false
+    && strpos($advSetP2b, 'PASSWORD_BCRYPT') !== false
+    && strpos($advSetP2b, "'cost' => 12") !== false
+    && strpos($advSetP2b, 'UPDATE admin SET password = :hash WHERE id_admin = :id') !== false
+    && strpos($advSetP2b, "'admin_password_change'") !== false
+    && strpos($advSetP2b, "'current_password'") !== false
+    && strpos($advSetP2b, "'new_password'") !== false
+    && strpos($advSetP2b, 'panel_valid_ip_entry(') !== false
+    && strpos($advSetP2b, 'panel_ip_allowed(') !== false
+    && strpos($advSetP2b, "'would_lock_out'") !== false
+    && strpos($advSetP2b, 'panel_allowed_ips') !== false
+    && strpos(src($root . '/db/tables/setting.php'), "'panel_allowed_ips'") !== false
+);
+check(
+    'P2a gateway writes: catalog-selected keys, min<=max, cashback only when mapped',
+    $advSetP2b !== ''
+    && strpos($advSetP2b, 'mini_advanced_gateway_catalog()') !== false
+    && strpos($advSetP2b, "\$def['status']") !== false
+    && strpos($advSetP2b, "\$def['min']") !== false
+    && strpos($advSetP2b, "\$def['max']") !== false
+    && strpos($advSetP2b, "\$def['cashback']") !== false
+    && strpos($advSetP2b, 'mini_admin_gateway_credential_write(') !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
