@@ -18150,11 +18150,16 @@ function mini_admin_agent_sale_limits_set(array $data, string $method): void
             return;
         }
 
-        if (array_key_exists('floor', $provided) || array_key_exists('period', $provided)) {
-            $markers = agent_sale_floor_markers($limits['period'], $limits['floor']);
-        } else {
-            $markers = agent_sale_floor_next_markers($provided, $locked, $limits['period'], $limits['floor']);
+        // Restart the markers only when the floor or the period really changed:
+        // a client resending unchanged values must not reset them.
+        $markerInput = [];
+        if (array_key_exists('floor', $provided) && (int) $provided['floor'] !== (int) ($stored['floor'] ?? 0)) {
+            $markerInput['floor'] = $provided['floor'];
         }
+        if (array_key_exists('period', $provided) && (string) $provided['period'] !== (string) ($stored['period'] ?? 'none')) {
+            $markerInput['period'] = $provided['period'];
+        }
+        $markers = agent_sale_floor_next_markers($markerInput, $locked, $limits['period'], $limits['floor']);
 
         $stmt = $pdo->prepare('UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ?, minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?');
         $stmt->execute([$limits['min'], $limits['max'], $limits['period'], $limits['cap'], $limits['floor'], $markers['warn'], $markers['check'], $targetId]);

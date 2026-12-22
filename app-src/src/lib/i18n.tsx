@@ -1637,7 +1637,7 @@ const fa = {
   'admin.repsSaleCap': 'سقف دوره',
   'admin.repsSaleCurrent': 'گردش دوره جاری',
   'admin.repsSaleFloor': 'کف فروش دوره',
-  'admin.repsFloorHint': 'اگر گردش دوره زیر این عدد بماند، هشدار و بررسی خودکار برای نماینده فعال می‌شود.',
+  'admin.repsFloorHint': 'اگر فروش دوره از این عدد کمتر باشد، در پایان دوره نقش نماینده حذف می‌شود. ۰ = غیرفعال.',
   'admin.repsPeriodNone': 'بدون دوره',
   'admin.repsPeriodDaily': 'روزانه',
   'admin.repsPeriodMonthly': 'ماهانه',
@@ -1783,6 +1783,7 @@ const fa = {
   'admin.repErrorPriceBelowMin': 'قیمت حداقل نمی‌تواند از قیمت بیشتر باشد.',
   'admin.repErrorMaxBelowMin': 'حداکثر مبلغ فروش نمی‌تواند از حداقل آن کمتر باشد.',
   'admin.repErrorCapBelowCurrent': 'سقف دوره نمی‌تواند از گردش دوره جاری ({current}) کمتر باشد.',
+  'admin.repErrorFloorAboveCap': 'حداقل فروش دوره نمی‌تواند بیشتر از سقف دوره باشد.',
   'admin.repErrorAlreadyReviewed': 'این درخواست قبلاً بررسی شده است.',
 } as const
 
@@ -3409,7 +3410,7 @@ const en: Record<TranslationKey, string> = {
   'admin.repsSaleCap': 'Period cap',
   'admin.repsSaleCurrent': 'Current period turnover',
   'admin.repsSaleFloor': 'Period sales floor',
-  'admin.repsFloorHint': 'While the period turnover stays below this, the representative is warned and checked automatically.',
+  'admin.repsFloorHint': 'If period turnover ends below this number, the representative role is removed at period end. 0 = off.',
   'admin.repsPeriodNone': 'No period',
   'admin.repsPeriodDaily': 'Daily',
   'admin.repsPeriodMonthly': 'Monthly',
@@ -3555,6 +3556,7 @@ const en: Record<TranslationKey, string> = {
   'admin.repErrorPriceBelowMin': 'A minimum price cannot be higher than its price.',
   'admin.repErrorMaxBelowMin': 'The maximum sale amount cannot be lower than the minimum.',
   'admin.repErrorCapBelowCurrent': 'The period cap cannot be below the current period turnover ({current}).',
+  'admin.repErrorFloorAboveCap': 'The period sales floor cannot be above the period cap.',
   'admin.repErrorAlreadyReviewed': 'This request has already been reviewed.',
 }
 
