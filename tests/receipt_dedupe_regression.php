@@ -31,7 +31,7 @@ check('phash corroboration rejects amount-only difference', receipt_phash_corrob
 check('phash corroboration rejects card-only difference', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 100000, 'card_last4' => '5044'])], ['receipt_ocr_meta' => json_encode(['amount' => 100000, 'card_last4' => '6601'])], 0) === false);
 check('phash corroboration requires a shared canonical field', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 100000])], ['receipt_ocr_meta' => json_encode(['ref' => '123456'])], 0) === false);
 check('phash corroboration rejects date-only overlap', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['date' => '1405/08/10'])], ['receipt_ocr_meta' => json_encode(['date' => '1405/08/10'])], 0) === false);
-check('phash corroboration no text conservative', receipt_phash_corroborated([], [], 0) === false && receipt_phash_corroborated([], [], 2) === false && receipt_phash_corroborated([], [], 3) === false);
+check('phash corroboration never flags without canonical data (deliberate phash coverage loss)', receipt_phash_corroborated([], [], 0) === false && receipt_phash_corroborated([], [], 2) === false && receipt_phash_corroborated([], [], 3) === false);
 check('phash corroboration derives canonical data from OCR text', receipt_phash_corroborated(['receipt_ocr_text' => "مبلغ 100,000 ریال\nکارت 6219-8612-3456-5044"], ['receipt_ocr_meta' => $metaA], 0) === true);
 check('phash corroboration one text-less side stays conservative', receipt_phash_corroborated(['receipt_ocr_meta' => $metaA], [], 3) === false);
 // Production false positive (v1.42.0): one side carried a single garbage token
@@ -47,6 +47,14 @@ check('same-layout bank A derives amount/ref/date', $bankReceiptA['amount'] === 
 check('same-layout bank B derives amount/ref/date', $bankReceiptB['amount'] === 1260000 && $bankReceiptB['ref'] === '784344885852' && $bankReceiptB['date'] === '1405/09/30');
 check('same-layout bank pair shares no canonical token', array_intersect(receipt_ocr_meta_tokens($bankReceiptA), receipt_ocr_meta_tokens($bankReceiptB)) === []);
 check('same-layout bank pair rejected by corroboration', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode($bankReceiptA)], ['receipt_ocr_meta' => json_encode($bankReceiptB)], 1) === false);
+// Validated canonical amounts: a stored token is only corroborating when it is
+// backed by the text as a strong amount (money-keyword-adjacent or grouped).
+check('phash corroboration rejects shared bare-year amount', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 1405])], ['receipt_ocr_meta' => json_encode(['amount' => 1405])], 1) === false);
+check('phash corroboration rejects shared unvalidated fragment amount', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 5892])], ['receipt_ocr_meta' => json_encode(['amount' => 5892])], 1) === false);
+check('phash corroboration accepts validated identical grouped amount', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 2100000]), 'receipt_ocr_text' => 'مبلغ 2,100,000 ریال'], ['receipt_ocr_meta' => json_encode(['amount' => 2100000]), 'receipt_ocr_text' => 'مبلغ 2,100,000 ریال'], 1) === true);
+check('phash corroboration prefers text-derived amount over invalid stored one', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 5892]), 'receipt_ocr_text' => 'مبلغ 2,100,000 ریال'], ['receipt_ocr_meta' => json_encode(['amount' => 2100000]), 'receipt_ocr_text' => 'مبلغ 2,100,000 ریال'], 1) === true);
+check('phash corroboration conflicting text amount does not veto matching stored amount', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 2100000, 'card_last4' => '5044']), 'receipt_ocr_text' => 'مبلغ 1,260,000 ریال'], ['receipt_ocr_meta' => json_encode(['amount' => 2100000, 'card_last4' => '5044'])], 1) === true);
+check('phash corroboration rejects equal weak amount when a shared card differs', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 5892, 'card_last4' => '0453'])], ['receipt_ocr_meta' => json_encode(['amount' => 5892, 'card_last4' => '6601'])], 1) === false);
 
 // Real dHash measurement: same layout, different receipt data (needs vendor + GD freetype).
 $phashAutoload = __DIR__ . '/../vendor/autoload.php';
