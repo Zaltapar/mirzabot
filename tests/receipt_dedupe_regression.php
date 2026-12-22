@@ -22,8 +22,73 @@ check('upper invalid', receipt_phash_is_valid('0123456789ABCDEF') === false);
 check('hamming 0', receipt_phash_hamming('0000000000000000', '0000000000000000') === 0);
 check('hamming 4', receipt_phash_hamming('0000000000000000', '000000000000000f') === 4);
 check('hamming invalid null', receipt_phash_hamming('xyz', '0000000000000000') === null);
+// phash corroboration: same bank-app layout must not flag on phash alone.
+$metaA = json_encode(['amount' => 100000, 'card_last4' => '5044', 'ref' => '698487', 'date' => '1405/08/10'], JSON_UNESCAPED_UNICODE);
+$metaB = json_encode(['amount' => 1260000, 'card_last4' => '6601', 'ref' => '784344885852', 'date' => '1405/09/30'], JSON_UNESCAPED_UNICODE);
+check('phash corroboration rejects different amount+card', receipt_phash_corroborated(['receipt_ocr_meta' => $metaA], ['receipt_ocr_meta' => $metaB], 0) === false);
+check('phash corroboration accepts same canonical data', receipt_phash_corroborated(['receipt_ocr_meta' => $metaA], ['receipt_ocr_meta' => $metaA], 4) === true);
+check('phash corroboration rejects amount-only difference', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 100000, 'card_last4' => '5044'])], ['receipt_ocr_meta' => json_encode(['amount' => 200000, 'card_last4' => '5044'])], 0) === false);
+check('phash corroboration rejects card-only difference', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 100000, 'card_last4' => '5044'])], ['receipt_ocr_meta' => json_encode(['amount' => 100000, 'card_last4' => '6601'])], 0) === false);
+check('phash corroboration requires a shared canonical field', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 100000])], ['receipt_ocr_meta' => json_encode(['ref' => '123456'])], 0) === false);
+check('phash corroboration rejects date-only overlap', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['date' => '1405/08/10'])], ['receipt_ocr_meta' => json_encode(['date' => '1405/08/10'])], 0) === false);
+check('phash corroboration no text conservative', receipt_phash_corroborated([], [], 2) === true && receipt_phash_corroborated([], [], 3) === false);
+check('phash corroboration derives canonical data from OCR text', receipt_phash_corroborated(['receipt_ocr_text' => "مبلغ 100,000 ریال\nکارت 6219-8612-3456-5044"], ['receipt_ocr_meta' => $metaA], 0) === true);
+check('phash corroboration one text-less side stays conservative', receipt_phash_corroborated(['receipt_ocr_meta' => $metaA], [], 3) === false);
+
+// Real dHash measurement: same layout, different receipt data (needs vendor + GD freetype).
+$phashAutoload = __DIR__ . '/../vendor/autoload.php';
+$phashFont = __DIR__ . '/../assets/fonts/Vazirmatn-Regular.ttf';
+if (is_file($phashAutoload) && function_exists('imagettftext') && is_file($phashFont)) {
+    require_once $phashAutoload;
+    if (class_exists(\Jenssegers\ImageHash\ImageHash::class)) {
+        $renderReceipt = static function (array $fields) use ($phashFont): string {
+            $im = imagecreatetruecolor(600, 900);
+            $white = imagecolorallocate($im, 255, 255, 255);
+            $blue = imagecolorallocate($im, 21, 101, 192);
+            $dark = imagecolorallocate($im, 40, 40, 40);
+            $grey = imagecolorallocate($im, 120, 120, 120);
+            imagefilledrectangle($im, 0, 0, 600, 900, $white);
+            imagefilledrectangle($im, 0, 0, 600, 180, $blue);
+            imagettftext($im, 30, 0, 40, 90, $white, $phashFont, 'Transfer');
+            imagettftext($im, 18, 0, 40, 140, $white, $phashFont, 'انتقال وجه');
+            $y = 260;
+            foreach ($fields as $label => $value) {
+                imagettftext($im, 16, 0, 40, $y, $grey, $phashFont, $label);
+                imagettftext($im, 22, 0, 240, $y, $dark, $phashFont, $value);
+                imageline($im, 40, $y + 14, 560, $y + 14, imagecolorallocate($im, 220, 220, 220));
+                $y += 70;
+            }
+            imagefilledrectangle($im, 0, 810, 600, 900, imagecolorallocate($im, 235, 240, 250));
+            imagettftext($im, 14, 0, 40, 860, $grey, $phashFont, 'بانک مهر ایران - پشتیبانی ۰۲۱۰');
+            ob_start();
+            imagepng($im);
+            $png = (string) ob_get_clean();
+            imagedestroy($im);
+            return $png;
+        };
+        $receiptHash = static function (string $bytes): string {
+            $hasher = new \Jenssegers\ImageHash\ImageHash(new \Jenssegers\ImageHash\Implementations\DifferenceHash());
+            return str_pad(strtolower((string) $hasher->hash($bytes)), 16, '0', STR_PAD_LEFT);
+        };
+        $layoutA = $renderReceipt(['مبلغ' => '100,000 ریال', 'فرستنده' => 'مهدی فلاح نژادمجرشین', 'کارت مقصد' => '6219 86** **** 5044', 'شماره پیگیری' => '698487', 'تاریخ' => '1405/08/10 23:00']);
+        $layoutB = $renderReceipt(['مبلغ' => '1,260,000 ریال', 'فرستنده' => 'امیررضا شهابی', 'کارت مقصد' => '6219 86** **** 6601', 'شماره پیگیری' => '784344885852', 'تاریخ' => '1405/09/30 14:11']);
+        $measuredDistance = receipt_phash_hamming($receiptHash($layoutA), $receiptHash($layoutB));
+        check('layout-only receipts measure within the old phash threshold', $measuredDistance !== null && $measuredDistance <= 4);
+        check('layout-only receipts are rejected by corroboration', receipt_phash_corroborated(['receipt_ocr_meta' => $metaA], ['receipt_ocr_meta' => $metaB], (int) $measuredDistance) === false);
+        $jpegA = static function (string $png): string {
+            $im = imagecreatefromstring($png);
+            ob_start();
+            imagejpeg($im, null, 85);
+            $bytes = (string) ob_get_clean();
+            imagedestroy($im);
+            return $bytes;
+        };
+        $sameDistance = receipt_phash_hamming($receiptHash($layoutA), $receiptHash($jpegA($layoutA)));
+        check('identical receipt re-encoded keeps distance 0 and corroborates', $sameDistance === 0 && receipt_phash_corroborated(['receipt_ocr_meta' => $metaA], ['receipt_ocr_meta' => $metaA], (int) $sameDistance) === true);
+    }
+}
 check('ocr null adapter', receipt_ocr_adapter()->isEnabled() === false && receipt_ocr_adapter()->hashBytes('x') === null);
-check('config defaults', receipt_dedupe_config()['phash_max_distance'] === 4 && receipt_dedupe_config()['ocr_enabled'] === false);
+check('config defaults', receipt_dedupe_config()['phash_max_distance'] === 4 && receipt_dedupe_config()['phash_max_distance_no_text'] === 2 && receipt_dedupe_config()['ocr_enabled'] === false);
 check('config OCR defaults off and bounded', receipt_dedupe_config()['ocr_min_similarity'] === 75
     && receipt_dedupe_config()['ocr_candidate_limit'] === 50
     && receipt_dedupe_config()['ocr_min_text_len'] === 20
