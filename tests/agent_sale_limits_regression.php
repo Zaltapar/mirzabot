@@ -94,5 +94,29 @@ check(
     && strpos($source, '$capActive ? max(0, $cap - $current) : null') !== false
 );
 
+echo "\n== period sales floor ==\n";
+$result = agent_sale_evaluate([
+    'is_agent' => true, 'min' => 0, 'max' => 0, 'period' => 'daily',
+    'cap' => 0, 'floor' => 100000, 'current' => 1000,
+], 50000);
+check('the floor is not a per-sale block', $result['code'] === 'ok', var_export($result, true));
+$markers = agent_sale_floor_markers('monthly', 100000);
+check('markers start the check at the already-ended window', $markers['warn'] === '' && strpos($markers['check'], 'monthly:') === 0);
+check('a zero floor clears the markers', agent_sale_floor_markers('monthly', 0) === ['warn' => '', 'check' => '']);
+check('no period clears the markers', agent_sale_floor_markers('none', 100000) === ['warn' => '', 'check' => '']);
+$lockedMarkers = ['minperiodwarn' => 'daily:2026-12-22', 'minperiodcheck' => 'daily:2026-12-21'];
+check(
+    'a cap-only edit preserves the locked markers',
+    agent_sale_floor_next_markers(['cap' => 5], $lockedMarkers, 'daily', 1000)
+        === ['warn' => 'daily:2026-12-22', 'check' => 'daily:2026-12-21']
+);
+$freshMarkers = agent_sale_floor_next_markers(['floor' => 1000], $lockedMarkers, 'daily', 1000);
+check('a floor edit restarts the markers', $freshMarkers['warn'] === '' && strpos($freshMarkers['check'], 'daily:') === 0);
+$floorSource = file_get_contents(__DIR__ . '/../agent_sale_limits.php') ?: '';
+check('helper reads the floor column', strpos($floorSource, 'minperiodagent') !== false);
+check('helper selects only the floor column, never the markers', strpos($floorSource, 'SELECT id, agent, minsaleagent, maxsaleagent, saleperiodagent, salecapagent, minperiodagent FROM user WHERE id = ?') !== false);
+check('helper computes turnover for an active floor without a cap', strpos($floorSource, '($capActive || $floorActive)') !== false);
+check('helper reports below-floor state', strpos($floorSource, "'below_floor' => \$belowFloor") !== false && strpos($floorSource, "'floor_active' => \$floorActive") !== false);
+
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);
