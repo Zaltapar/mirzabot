@@ -140,8 +140,8 @@ check(
     && strpos($periodSet, "agentSaleText('capBelowCurrent')") !== false
 );
 check(
-    'period change persists saleperiodagent only after validation',
-    strpos($periodSet, 'update("user", "saleperiodagent", $period, "id", $id_user)') !== false
+    'period change persists saleperiodagent and resets the floor markers after validation',
+    strpos($periodSet, 'UPDATE user SET saleperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?') !== false
 );
 
 echo "\n== summary and validation ==\n";
@@ -250,6 +250,40 @@ check(
     'en.php defines the sale-limit label group',
     strpos($en, "'agentSale' =>") !== false
 );
+
+echo "\n== period sales floor ==\n";
+check('admin.php contains the floor callback', strpos($admin, 'setminfloor_') !== false);
+$floorPrompt = branch_after($admin, "preg_match('/setminfloor_(\\w+)/'", 1200);
+check('floor prompt uses the fallback askFloor text', strpos($floorPrompt, "agentSaleText('askFloor')") !== false);
+check('floor prompt sets the getminflooragent step', strpos($floorPrompt, "step('getminflooragent', \$from_id)") !== false);
+$floorStep = branch_after($admin, '$user[\'step\'] == "getminflooragent"', 2200);
+check('floor step rejects invalid amounts', strpos($floorStep, "agentSaleText('invalidAmount')") !== false);
+check('floor step rejects a floor above the cap', strpos($floorStep, "agentSaleText('floorAboveCap')") !== false);
+check(
+    'floor step persists the floor and both markers',
+    strpos($floorStep, 'minperiodagent = ?') !== false
+    && strpos($floorStep, 'minperiodwarn = ?') !== false
+    && strpos($floorStep, 'minperiodcheck = ?') !== false
+);
+check('keyboard.php exposes the floor button', strpos($keyboard, "'setFloor'") !== false && strpos($keyboard, 'setminfloor_') !== false);
+check('summary renders the floor line', strpos($admin, "agentSaleText('setFloor')") !== false || strpos($admin, "\$floor > 0") !== false);
+check(
+    'removeagent_ clears the floor and both markers',
+    (static function () use ($admin): bool {
+        $branch = branch_after($admin, "preg_match('/removeagent_(\\w+)/'", 2200);
+        return strpos($branch, 'minperiodagent = 0') !== false
+            && strpos($branch, "minperiodwarn = ''") !== false
+            && strpos($branch, "minperiodcheck = ''") !== false;
+    })()
+);
+$periodSet = branch_after($admin, "preg_match('/saleperiod_set_(none|daily|monthly)_(\\w+)/'", 2600);
+check(
+    'period change resets the floor markers',
+    strpos($periodSet, 'minperiodwarn = ?') !== false
+    && strpos($periodSet, 'minperiodcheck = ?') !== false
+);
+$capStepFloor = branch_after($admin, '$user[\'step\'] == "getsalecapagent"', 1800);
+check('cap step rejects a cap below the floor', strpos($capStepFloor, "agentSaleText('floorAboveCap')") !== false);
 
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);
