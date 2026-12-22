@@ -5033,10 +5033,10 @@ checkAdminGate($miniapp, 'mini_admin_settings_get', 'GET');
 checkAdminGate($miniapp, 'mini_admin_settings_set', 'POST');
 check('2B settings get: explicit-row DTO + mini_feature_defaults reuse', $settingsGet !== '' && strpos($settingsGet, 'mini_admin_settings_dto(') !== false && strpos($settingsGet, 'SELECT ') !== false && strpos($settingsGet, 'SELECT *') === false);
 check('2B settings DTO: three allow-listed groups only and no secrets', $settingsDto !== '' && strpos($settingsDto, "'miniapp_features' =>") !== false && strpos($settingsDto, "'feature_switches' =>") !== false && strpos($settingsDto, "'cron_features' =>") !== false && strpos($settingsDto, 'mini_feature_defaults()') !== false && strpos($settingsDto, 'SELECT *') === false && strpos($settingsDto, 'token') === false && strpos($settingsDto, 'password') === false && strpos($settingsDto, 'secret') === false);
-check('2B settings switch map: 24 explicit column/on/off entries', $switchMap !== '' && substr_count($switchMap, "['column' =>") === 24 && strpos($switchMap, "'statusbot' => ['column' => 'Bot_Status', 'on' => 'botstatuson', 'off' => 'botstatusoff']") !== false && strpos($switchMap, "'customtime_zero_approval' => ['column' => 'customtime_zero_approval', 'on' => '1', 'off' => '0']") !== false);
+check('2B settings switch map: 25 explicit column/on/off entries', $switchMap !== '' && substr_count($switchMap, "['column' =>") === 25 && strpos($switchMap, "'statusbot' => ['column' => 'Bot_Status', 'on' => 'botstatuson', 'off' => 'botstatusoff']") !== false && strpos($switchMap, "'customtime_zero_approval' => ['column' => 'customtime_zero_approval', 'on' => '1', 'off' => '0']") !== false);
 $settingSchema2b = src($root . '/db/tables/setting.php');
 check('2B settings schema has miniapp_features/cron_status columns', strpos($settingSchema2b, "'miniapp_features'") !== false && strpos($settingSchema2b, "'cron_status'") !== false);
-$switchColumns2b = ['Bot_Status','roll_Status','statusnewuser','NotUser','inlinebtnmain','modern_buttons','rich_messages','status_keyboard_config','statussupportpv','categoryhelp','linkappstatus','get_number','iran_number','verifystart','verifybucodeuser','bulkbuy','statuscopycart','cardprotect','Debtsettlement','alert_balance','statuslimitchangeloc','statusnamecustom','statusnoteforf','customtime_zero_approval'];
+$switchColumns2b = ['Bot_Status','roll_Status','statusnewuser','NotUser','inlinebtnmain','modern_buttons','rich_messages','status_keyboard_config','statussupportpv','categoryhelp','linkappstatus','get_number','iran_number','verifystart','verifybucodeuser','bulkbuy','statuscopycart','cardprotect','Debtsettlement','alert_balance','statuslimitchangeloc','statusnamecustom','statusnoteforf','customtime_zero_approval','ocr_enabled'];
 foreach ($switchColumns2b as $switchColumn2b) {
     check("2B settings switch column is a setting schema subset: {$switchColumn2b}", strpos($settingSchema2b, $switchColumn2b) !== false && strpos($switchMap, "'{$switchColumn2b}'") !== false);
 }
@@ -10507,6 +10507,19 @@ check('P5 UI opens media for text receipts too', strpos($p5ReceiptsUi, "item.has
 check('P5 UI shows the duplicate hint', strpos($p5ReceiptsUi, 'receiptDuplicateHint') !== false);
 $p5I18n = src($root . '/app-src/src/lib/i18n.tsx');
 check('P5 duplicate hint translated fa+en', substr_count($p5I18n, "'admin.receiptDuplicateHint'") === 2);
+
+// --- P5: OCR settings surfaces ---
+$p5SwitchMap = fnSlice($miniapp, 'mini_admin_feature_switch_map');
+check('P5 OCR switch mapped in the miniapp', strpos($p5SwitchMap, "'ocr_enabled' => ['column' => 'ocr_enabled', 'on' => '1', 'off' => '0']") !== false);
+$p5SettingsUi = src($root . '/app-src/src/components/admin/admin-settings.tsx');
+check('P5 OCR switch rendered in the miniapp settings', strpos($p5SettingsUi, "key: 'ocr_enabled'") !== false);
+$p5I18nOcr = src($root . '/app-src/src/lib/i18n.tsx');
+check('P5 OCR switch label fa+en', substr_count($p5I18nOcr, "'admin.featureSwitch.ocr_enabled'") === 2);
+$p5PanelSettings = src($root . '/panel/settings.php');
+check('P5 panel OCR card saves the setting', strpos($p5PanelSettings, "save_receipt_ocr") !== false && strpos($p5PanelSettings, "UPDATE setting SET ocr_enabled") !== false);
+check('P5 panel OCR card warns it is off by default', strpos($p5PanelSettings, 'Off by default') !== false);
+$p5Readme = src($root . '/README.md');
+check('P5 README documents the Tesseract install', strpos($p5Readme, 'tesseract-ocr-fas') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

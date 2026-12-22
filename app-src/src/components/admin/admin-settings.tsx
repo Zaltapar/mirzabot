@@ -63,6 +63,7 @@ const FEATURE_SWITCHES: readonly SettingItem[] = [
   { key: 'statusnamecustom', labelKey: 'admin.featureSwitch.statusnamecustom' },
   { key: 'statusnamecustomf', labelKey: 'admin.featureSwitch.statusnamecustomf' },
   { key: 'customtime_zero_approval', labelKey: 'admin.featureSwitch.customtime_zero_approval' },
+  { key: 'ocr_enabled', labelKey: 'admin.featureSwitch.ocr_enabled' },
 ]
 
 const CRON_FEATURES: readonly SettingItem[] = [

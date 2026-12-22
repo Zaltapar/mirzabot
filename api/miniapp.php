@@ -10320,6 +10320,7 @@ function mini_admin_feature_switch_map(): array
         'statusnamecustom' => ['column' => 'statusnamecustom', 'on' => 'onnamecustom', 'off' => 'offnamecustom'],
         'statusnamecustomf' => ['column' => 'statusnoteforf', 'on' => '1', 'off' => '0'],
         'customtime_zero_approval' => ['column' => 'customtime_zero_approval', 'on' => '1', 'off' => '0'],
+        'ocr_enabled' => ['column' => 'ocr_enabled', 'on' => '1', 'off' => '0'],
     ];
 }
 
