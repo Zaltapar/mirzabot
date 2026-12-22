@@ -167,8 +167,8 @@ const ADMIN_AGENTS = [
   },
 ]
 const ADMIN_AGENT_LIMITS = {
-  '7001': { min: 0, max: 0, period: 'none', cap: 0, current: 45000 },
-  '7002': { min: 0, max: 0, period: 'none', cap: 0, current: 0 },
+  '7001': { min: 0, max: 0, period: 'none', cap: 0, floor: 0, current: 45000 },
+  '7002': { min: 0, max: 0, period: 'none', cap: 0, floor: 0, current: 0 },
 }
 const ADMIN_AGENT_PRICES = {
   '7001': { pricevolume: 4000, pricetime: 4000, minpricevolume: 4000, minpricetime: 4000 },
@@ -2645,6 +2645,7 @@ function handleAction(action, params) {
         max: params.max !== undefined ? Number(params.max) : limits.max,
         period: params.period !== undefined ? String(params.period) : limits.period,
         cap: params.cap !== undefined ? Number(params.cap) : limits.cap,
+        floor: params.floor !== undefined ? Number(params.floor) : limits.floor,
       }
       if (next.max > 0 && next.min > 0 && next.max < next.min) {
         return { __httpStatus: 422, body: { status: false, msg: 'max_below_min', obj: [] } }
@@ -2654,6 +2655,9 @@ function handleAction(action, params) {
           __httpStatus: 422,
           body: { status: false, msg: 'cap_below_current', obj: { current: next.current } },
         }
+      }
+      if (next.floor > 0 && next.cap > 0 && next.floor > next.cap) {
+        return { __httpStatus: 422, body: { status: false, msg: 'floor_above_cap', obj: [] } }
       }
       state.agentLimits[row.user_id] = next
       state.agentLimitSets.push({ ...params })
@@ -7043,6 +7047,12 @@ async function run() {
       assert.equal(state.agentLimits['7001'].period, 'daily')
       assert.equal(state.agentLimits['7001'].cap, 60000)
 
+      // The period floor rides the same save and is stored on the row.
+      await detail.locator('[data-testid="admin-rep-limit-floor"]').fill('30000')
+      await detail.locator('[data-testid="admin-rep-limits-save"]').click()
+      await en.getByText('Saved.', { exact: true }).first().waitFor()
+      assert.equal(state.agentLimits['7001'].floor, 30000)
+
       await detail.locator('[data-testid="admin-rep-approve-role"]').selectOption('n2')
       await detail.locator('[data-testid="admin-rep-request-7001-approve"]').click()
       await en.getByText('Request reviewed.', { exact: true }).first().waitFor()
@@ -7077,6 +7087,10 @@ async function run() {
         const serialized = JSON.stringify(request)
         assert.ok(!serialized.includes('bot_token'), 'no request carries bot_token')
         assert.ok(!serialized.includes('webhook_secret'), 'no request carries webhook_secret')
+        if (request.action === 'admin_agent_sale_limits_set') {
+          assert.ok(!('minperiodwarn' in request.params), 'no sale-limit request carries the warn marker')
+          assert.ok(!('minperiodcheck' in request.params), 'no sale-limit request carries the check marker')
+        }
       }
     })
 

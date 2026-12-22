@@ -2897,6 +2897,7 @@ export interface AdminAgentSaleLimitsInput {
   max?: number
   period?: string
   cap?: number
+  floor?: number
 }
 
 export const AGENT_SALE_PERIODS = ['none', 'daily', 'monthly'] as const
@@ -2911,6 +2912,7 @@ export async function adminAgentSaleLimitsSet(
   if (input.min !== undefined) payload.min = requireSettingInt(input.min, 'Invalid minimum sale.')
   if (input.max !== undefined) payload.max = requireSettingInt(input.max, 'Invalid maximum sale.')
   if (input.cap !== undefined) payload.cap = requireSettingInt(input.cap, 'Invalid sale cap.')
+  if (input.floor !== undefined) payload.floor = requireSettingInt(input.floor, 'Invalid sale floor.')
   if (input.period !== undefined) {
     if (!(AGENT_SALE_PERIODS as readonly string[]).includes(input.period)) {
       fail('Invalid sale period.')

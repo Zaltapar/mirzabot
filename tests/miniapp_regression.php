@@ -10591,5 +10591,34 @@ check(
     && strpos($pf2Response, 'minperiodcheck') === false
 );
 
+// --- P-F2 Task 6: floor field in the representatives sheet ---
+$pf2DetailUi = src($root . '/app-src/src/components/admin/admin-representative-detail.tsx');
+$pf2Types = src($root . '/app-src/src/lib/types.ts');
+$pf2Actions = src($root . '/app-src/src/lib/admin-actions.ts');
+$pf2I18n = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P-F2 UI: floor state, hydration, dirty check, payload and input',
+    $pf2DetailUi !== ''
+    && strpos($pf2DetailUi, 'const [saleFloor, setSaleFloor]') !== false
+    && strpos($pf2DetailUi, 'setSaleFloor(String(data.sale_limits.floor))') !== false
+    && strpos($pf2DetailUi, 'intText(saleFloor) !== data.sale_limits.floor') !== false
+    && strpos($pf2DetailUi, 'floor: intText(saleFloor)') !== false
+    && strpos($pf2DetailUi, 'data-testid="admin-rep-limit-floor"') !== false
+);
+check(
+    'P-F2 UI: the DTO and the mutation input carry the floor',
+    strpos($pf2Types, 'floor: number') !== false
+    && strpos($pf2Actions, 'floor?: number') !== false
+    && strpos($pf2Actions, 'payload.floor = requireSettingInt(input.floor') !== false
+);
+check(
+    'P-F2 UI: keyed-action counts stay stable',
+    substr_count($pf2Actions, 'idempotency_key:') === 56
+    && substr_count($pf2Actions, 'return response.obj') === 101
+);
+foreach (['admin.repsSaleFloor', 'admin.repsFloorHint'] as $pf2Key) {
+    check("P-F2 i18n {$pf2Key} fa+en", substr_count($pf2I18n, "'{$pf2Key}'") === 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
