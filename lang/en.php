@@ -640,6 +640,8 @@ Description: %s',
                         'requestRejected' => '❌ Dear user, your agency request was rejected.',
                         'requestApproved' => '✅ Dear user, your agency request was approved and you have become an agent.',
                         'expiredNotice' => '📌 Dear agent, your agency period has ended and your account was removed from agency status. To reactivate your agency, you can contact support.',
+                        'floorWarningNotice' => '⚠️ Dear agent, your sales in the current period are %s Toman, below the configured floor of %s Toman. If this continues, your representative access will be disabled at the end of the period.',
+                        'floorDemotedNotice' => '📉 Dear agent, your sales in the last period were %s Toman, below the configured floor of %s Toman; your representative access was disabled. Contact support to reactivate it.',
                         'paygSettled' => '💳 %s Toman was moved from your customer wallets to settle your debt in your main wallet.
 Wallets touched: %s',
                 ],
@@ -1746,22 +1748,25 @@ Number of products sold: %s
                         'setMax' => '⬆️ Maximum sale amount',
                         'setPeriod' => '🗓️ Sale period',
                         'setCap' => '🎯 Period sale cap',
+                        'setFloor' => '📉 Period sales floor',
                         'stats' => '📈 Period sales stats',
                         'askMin' => '📌 Send the minimum sale amount for this representative. (0 = unlimited)',
                         'askMax' => '📌 Send the maximum sale amount for this representative. (0 = unlimited)',
                         'askPeriod' => '📌 Choose the sale calculation period for this representative.',
                         'askCap' => '📌 Send the period sale cap for this representative. (0 = unlimited)',
+                        'askFloor' => '📌 Send this representative\'s period sales floor. (0 = no floor)',
                         'invalidAmount' => '❌ Invalid value. Send a whole number of zero or greater.',
                         'notAgent' => '❌ This user is not a representative.',
                         'maxBelowMin' => '❌ The maximum sale amount cannot be lower than the minimum sale amount.',
                         'capBelowCurrent' => '❌ The cap cannot be lower than the current period sales (%s Tomans).',
+                        'floorAboveCap' => '❌ The period sales floor cannot be above the period cap.',
                         'periodSaved' => '✅ The sale calculation period was saved.',
                         'periodNone' => 'None',
                         'periodDaily' => 'Daily',
                         'periodMonthly' => 'Monthly',
                         'unlimited' => 'Unlimited',
                         'toman' => 'Tomans',
-                        'summary' => "📊 <b>Representative sale limits</b>\n\n• Minimum per sale: %s\n• Maximum per sale: %s\n• Period: %s\n• Period cap: %s\n• Current period sales: %s Tomans\n• Remaining cap: %s\n\n📌 Enforcement in the sales bot: next phase",
+                        'summary' => "📊 <b>Representative sale limits</b>\n\n• Minimum per sale: %s\n• Maximum per sale: %s\n• Period: %s\n• Period cap: %s\n• Period sales floor: %s\n• Current period sales: %s Tomans\n• Remaining cap: %s\n\n📌 Enforcement in the sales bot: next phase",
                 ],
                 'depositSettings' => [
                         'dailyLimit' => '⏳ Daily deposit limit',
@@ -3002,6 +3007,12 @@ Time : %s',
                         'commissionPaidMiniapp2' => '
 An amount of %s was credited to user %s as commission from user %s 
 Time : %s',
+                        'agentFloorGroupChanged' => '📌 The user\'s user group was changed to f because the period sales floor was missed
+
+User numeric ID : %s
+User username : %s
+Period sales floor : %s Toman
+Previous period sales : %s Toman',
                         'agentExpiredGroupChanged' => '📌 The user\'s user group was changed to f due to agency expiry
 
 User numeric ID :  %s
@@ -4817,6 +4828,9 @@ We hope you had a good experience with the ease and speed of your service. If yo
                 'agentLimitCap' => 'Period cap',
                 'agentLimitCurrent' => 'Current period sales',
                 'agentLimitRemaining' => 'Remaining cap',
+                'agentLimitFloor' => 'Period sales floor',
+                'agentFloorBelow' => 'Below floor',
+                'agentFloorInactive' => 'Inactive',
                 'agentPeriodNone' => 'No period',
                 'agentPeriodDaily' => 'Daily',
                 'agentPeriodMonthly' => 'Monthly',

@@ -931,6 +931,7 @@ export interface AdminAgentSaleLimits {
   max: number
   period: string
   cap: number
+  floor: number
   current: number
   remaining: number | null
 }

@@ -76,6 +76,9 @@ return [
         ['maxsaleagent', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
         ['saleperiodagent', 'none', "VARCHAR(10) NOT NULL DEFAULT 'none'"],
         ['salecapagent', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
+        ['minperiodagent', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
+        ['minperiodwarn', '', "VARCHAR(20) NOT NULL DEFAULT ''"],
+        ['minperiodcheck', '', "VARCHAR(20) NOT NULL DEFAULT ''"],
         ['token_expires_at', null, 'BIGINT NULL'],
     ],
 ];

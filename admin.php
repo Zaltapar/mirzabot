@@ -248,6 +248,7 @@ function admin_agent_sale_summary(string $repId, array $limits, ?PDO $pdo = null
     $min = (int) ($limits['min'] ?? 0);
     $max = (int) ($limits['max'] ?? 0);
     $cap = (int) ($limits['cap'] ?? 0);
+    $floor = (int) ($limits['floor'] ?? 0);
     $current = (int) ($limits['current'] ?? 0);
     if ($cap === 0 && $period !== 'none') {
         $current = agent_sale_current_total($repId, $period, $pdo);
@@ -260,6 +261,7 @@ function admin_agent_sale_summary(string $repId, array $limits, ?PDO $pdo = null
         $max > 0 ? number_format($max) . ' ' . $labels['toman'] : $labels['unlimited'],
         $periodLabels[$period] ?? $labels['periodNone'],
         $cap > 0 ? number_format($cap) . ' ' . $labels['toman'] : $labels['unlimited'],
+        $floor > 0 ? number_format($floor) . ' ' . $labels['toman'] : $labels['unlimited'],
         number_format($current),
         $capActive ? number_format(max(0, $cap - $current)) . ' ' . $labels['toman'] : $labels['unlimited']
     );
@@ -5518,6 +5520,8 @@ elseif ($datain == "systemsms") {
     update("user", "pricediscount", "0", "id", $id_user);
     update("user", "maxbuyagent", "0", "id", $id_user);
     update("user", "expire", null, "id", $id_user);
+    $stmt = $pdo->prepare("UPDATE user SET minperiodagent = 0, minperiodwarn = '', minperiodcheck = '' WHERE id = :mp8");
+    $stmt->execute([':mp8' => $id_user]);
     $stmt = $pdo->prepare("DELETE FROM Requestagent WHERE id = :mp7");
     $stmt->execute([':mp7' => $id_user]);
     step('home', $from_id);
@@ -5667,7 +5671,9 @@ elseif ($datain == "systemsms") {
             return;
         }
     }
-    update("user", "saleperiodagent", $period, "id", $id_user);
+    $markers = agent_sale_floor_markers($period, (int) ($limits['floor'] ?? 0));
+    $stmt = $pdo->prepare('UPDATE user SET saleperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?');
+    $stmt->execute([$period, $markers['warn'], $markers['check'], $id_user]);
     $limits = agent_sale_limits_get((string) $id_user, $pdo);
     sendmessage(
         $from_id,
@@ -5710,6 +5716,11 @@ elseif ($datain == "systemsms") {
         step('home', $from_id);
         return;
     }
+    $floor = (int) ($limits['floor'] ?? 0);
+    if ($newCap > 0 && $floor > 0 && $newCap < $floor) {
+        sendmessage($from_id, agentSaleText('floorAboveCap'), $backadmin, 'HTML');
+        return;
+    }
     $current = $limits['period'] !== 'none'
         ? agent_sale_current_total((string) $user['Processing_value'], $limits['period'], $pdo)
         : 0;
@@ -5718,6 +5729,45 @@ elseif ($datain == "systemsms") {
         return;
     }
     update("user", "salecapagent", $newCap, "id", $user['Processing_value']);
+    sendmessage($from_id, $textbotlang['Admin']['changesSaved'], $keyboardadmin, 'HTML');
+    step('home', $from_id);
+} elseif (preg_match('/setminfloor_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+    $id_user = $dataget[1];
+    $limits = agent_sale_limits_get((string) $id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, agentSaleText('notAgent'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    update("user", "Processing_value", $id_user, "id", $from_id);
+    sendmessage($from_id, agentSaleText('askFloor'), $backadmin, 'HTML');
+    step('getminflooragent', $from_id);
+} elseif ($user['step'] == "getminflooragent" && $adminrulecheck['rule'] == "administrator") {
+    $newFloor = normalize_non_negative_amount($text);
+    if ($newFloor === null) {
+        sendmessage($from_id, agentSaleText('invalidAmount'), $backadmin, 'HTML');
+        return;
+    }
+    $id_user = (string) $user['Processing_value'];
+    $limits = agent_sale_limits_get($id_user, $pdo);
+    if (empty($limits['is_agent'])) {
+        sendmessage($from_id, agentSaleText('notAgent'), $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    $cap = (int) ($limits['cap'] ?? 0);
+    if ($newFloor > 0 && $cap > 0 && $newFloor > $cap) {
+        sendmessage($from_id, agentSaleText('floorAboveCap'), $backadmin, 'HTML');
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT minperiodwarn, minperiodcheck FROM user WHERE id = ?');
+    $stmt->execute([$id_user]);
+    $locked = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    // Re-saving the identical floor must not restart the period markers.
+    $floorChange = $newFloor !== (int) ($limits['floor'] ?? 0) ? ['floor' => $newFloor] : [];
+    $markers = agent_sale_floor_next_markers($floorChange, $locked, (string) $limits['period'], $newFloor);
+    $stmt = $pdo->prepare('UPDATE user SET minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?');
+    $stmt->execute([$newFloor, $markers['warn'], $markers['check'], $id_user]);
     sendmessage($from_id, $textbotlang['Admin']['changesSaved'], $keyboardadmin, 'HTML');
     step('home', $from_id);
 } elseif (preg_match('/agentsalestats_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {

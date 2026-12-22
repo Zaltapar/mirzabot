@@ -301,6 +301,9 @@ check(
     strpos($expireagent, "minsaleagent = '0'") !== false
     && strpos($expireagent, "maxsaleagent = '0'") !== false
     && strpos($expireagent, "salecapagent = '0'") !== false
+    && strpos($expireagent, 'minperiodagent = 0') !== false
+    && strpos($expireagent, "minperiodwarn = ''") !== false
+    && strpos($expireagent, "minperiodcheck = ''") !== false
 );
 $admin = src('admin.php');
 $removeAgentBranch = segment(
@@ -358,7 +361,7 @@ check(
     && strpos(functionBody($api, 'usr_set_limit_test'), "intval(\$data['chat_id'])") === false
 );
 
-$repFields = ['minsaleagent', 'maxsaleagent', 'saleperiodagent', 'salecapagent'];
+$repFields = ['minsaleagent', 'maxsaleagent', 'saleperiodagent', 'salecapagent', 'minperiodagent'];
 $apiUser = functionBody($api, 'usr_user');
 $apiUsers = functionBody($api, 'usr_users');
 $apiSetLimits = functionBody($api, 'usr_set_agent_limits');
@@ -382,6 +385,14 @@ check(
     strpos($apiSetLimits, 'beginTransaction') !== false
     && strpos($apiSetLimits, 'FOR UPDATE') !== false
     && strpos($apiSetLimits, '$pdo->commit()') !== false
+);
+check(
+    'api agent-limit setter resets the floor markers on a floor/period change',
+    strpos($apiSetLimits, 'agent_sale_floor_next_markers(') !== false
+);
+check(
+    'api agent-limit setter rejects a floor above the cap',
+    strpos($apiSetLimits, 'floor_above_cap') !== false
 );
 check(
     'api dispatches the agent-limit setter',

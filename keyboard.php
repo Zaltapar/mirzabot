@@ -1790,6 +1790,7 @@ function agentSaleLimitsKeyboard(string $id_user): string
             [['text' => $labels['setMax'], 'callback_data' => "setmaxsale_" . $id_user]],
             [['text' => $labels['setPeriod'], 'callback_data' => "saleperiod_" . $id_user]],
             [['text' => $labels['setCap'], 'callback_data' => "setsalecap_" . $id_user]],
+            [['text' => $labels['setFloor'], 'callback_data' => "setminfloor_" . $id_user]],
             [['text' => $labels['stats'], 'callback_data' => "agentsalestats_" . $id_user]],
             [['text' => $textbotlang['Admin']['manageUser']['manageUserBtn'], 'callback_data' => "manageuser_" . $id_user]],
         ],

@@ -17603,6 +17603,7 @@ function mini_admin_agent_detail_dto(PDO $pdo, array $row): array
         'max' => (int) ($limits['max'] ?? 0),
         'period' => (string) ($limits['period'] ?? 'none'),
         'cap' => (int) ($limits['cap'] ?? 0),
+        'floor' => (int) ($limits['floor'] ?? 0),
         'current' => (int) ($limits['current'] ?? 0),
         'remaining' => ($limits['remaining'] ?? null) === null ? null : (int) $limits['remaining'],
     ];
@@ -18069,7 +18070,7 @@ function mini_admin_agent_sale_limits_set(array $data, string $method): void
     }
 
     $provided = [];
-    foreach (['min', 'max', 'cap'] as $field) {
+    foreach (['min', 'max', 'cap', 'floor'] as $field) {
         if (!array_key_exists($field, $data)) {
             continue;
         }
@@ -18099,7 +18100,7 @@ function mini_admin_agent_sale_limits_set(array $data, string $method): void
     $targetId = (string) $target;
     try {
         $pdo->beginTransaction();
-        $stmt = $pdo->prepare('SELECT id, agent FROM user WHERE id = ? FOR UPDATE');
+        $stmt = $pdo->prepare('SELECT id, agent, minperiodwarn, minperiodcheck FROM user WHERE id = ? FOR UPDATE');
         $stmt->execute([$targetId]);
         $locked = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!is_array($locked)) {
@@ -18121,6 +18122,7 @@ function mini_admin_agent_sale_limits_set(array $data, string $method): void
             'max' => (int) ($stored['max'] ?? 0),
             'period' => (string) ($stored['period'] ?? 'none'),
             'cap' => (int) ($stored['cap'] ?? 0),
+            'floor' => (int) ($stored['floor'] ?? 0),
         ];
         foreach ($provided as $field => $value) {
             $limits[$field] = $value;
@@ -18141,9 +18143,26 @@ function mini_admin_agent_sale_limits_set(array $data, string $method): void
                 return;
             }
         }
+        if ($limits['floor'] > 0 && $limits['cap'] > 0 && $limits['floor'] > $limits['cap']) {
+            $pdo->rollBack();
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'floor_above_cap', 'obj' => []]);
+            return;
+        }
 
-        $stmt = $pdo->prepare('UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ? WHERE id = ?');
-        $stmt->execute([$limits['min'], $limits['max'], $limits['period'], $limits['cap'], $targetId]);
+        // Restart the markers only when the floor or the period really changed:
+        // a client resending unchanged values must not reset them.
+        $markerInput = [];
+        if (array_key_exists('floor', $provided) && (int) $provided['floor'] !== (int) ($stored['floor'] ?? 0)) {
+            $markerInput['floor'] = $provided['floor'];
+        }
+        if (array_key_exists('period', $provided) && (string) $provided['period'] !== (string) ($stored['period'] ?? 'none')) {
+            $markerInput['period'] = $provided['period'];
+        }
+        $markers = agent_sale_floor_next_markers($markerInput, $locked, $limits['period'], $limits['floor']);
+
+        $stmt = $pdo->prepare('UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ?, minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?');
+        $stmt->execute([$limits['min'], $limits['max'], $limits['period'], $limits['cap'], $limits['floor'], $markers['warn'], $markers['check'], $targetId]);
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -18162,10 +18181,11 @@ function mini_admin_agent_sale_limits_set(array $data, string $method): void
         'max' => (int) ($saved['max'] ?? 0),
         'period' => (string) ($saved['period'] ?? 'none'),
         'cap' => (int) ($saved['cap'] ?? 0),
+        'floor' => (int) ($saved['floor'] ?? 0),
         'current' => (int) ($saved['current'] ?? 0),
         'remaining' => ($saved['remaining'] ?? null) === null ? null : (int) $saved['remaining'],
     ];
-    logApiRequest($headers, ['target_user_id' => $targetId, 'min' => $response['min'], 'max' => $response['max'], 'period' => $response['period'], 'cap' => $response['cap'], 'actor_id' => $actorId], 'admin_agent_sale_limits_set');
+    logApiRequest($headers, ['target_user_id' => $targetId, 'min' => $response['min'], 'max' => $response['max'], 'period' => $response['period'], 'cap' => $response['cap'], 'floor' => $response['floor'], 'actor_id' => $actorId], 'admin_agent_sale_limits_set');
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $response]);
 }
 
@@ -18255,7 +18275,7 @@ function mini_admin_agent_role_set(array $data, string $method): void
         } elseif ($role === 'f') {
             // Full reset: the bot's removeagent_ branch clears four fields; the
             // sale limits go too so a leftover cap cannot block the next buy.
-            $stmt = $pdo->prepare("UPDATE user SET agent = 'f', pricediscount = '0', maxbuyagent = '0', expire = NULL, minsaleagent = 0, maxsaleagent = 0, saleperiodagent = 'none', salecapagent = 0 WHERE id = ?");
+            $stmt = $pdo->prepare("UPDATE user SET agent = 'f', pricediscount = '0', maxbuyagent = '0', expire = NULL, minsaleagent = 0, maxsaleagent = 0, saleperiodagent = 'none', salecapagent = 0, minperiodagent = 0, minperiodwarn = '', minperiodcheck = '' WHERE id = ?");
             $stmt->execute([$targetId]);
             $stmt = $pdo->prepare('DELETE FROM Requestagent WHERE id = ?');
             $stmt->execute([$targetId]);

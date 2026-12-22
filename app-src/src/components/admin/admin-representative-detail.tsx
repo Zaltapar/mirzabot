@@ -68,6 +68,8 @@ function representativeErrorMessage(error: unknown, t: TFunction): string {
           current: current === undefined || current === null ? '0' : String(current),
         })
       }
+      case 'floor_above_cap':
+        return t('admin.repErrorFloorAboveCap')
       case 'already_reviewed':
         return t('admin.repErrorAlreadyReviewed')
       case 'invalid':
@@ -115,6 +117,7 @@ export function AdminRepresentativeDetail({
   const [saleMax, setSaleMax] = useState('')
   const [salePeriod, setSalePeriod] = useState('none')
   const [saleCap, setSaleCap] = useState('')
+  const [saleFloor, setSaleFloor] = useState('')
   const [approveRole, setApproveRole] = useState<'n' | 'n2'>('n')
   const [removeTyped, setRemoveTyped] = useState('')
   const [removeConfirm, setRemoveConfirm] = useState(false)
@@ -147,6 +150,7 @@ export function AdminRepresentativeDetail({
     setSaleMax(String(data.sale_limits.max))
     setSalePeriod(data.sale_limits.period)
     setSaleCap(String(data.sale_limits.cap))
+    setSaleFloor(String(data.sale_limits.floor))
   }, [data])
 
   const invalidate = () => {
@@ -244,7 +248,8 @@ export function AdminRepresentativeDetail({
     (intText(saleMin) !== data.sale_limits.min ||
       intText(saleMax) !== data.sale_limits.max ||
       salePeriod !== data.sale_limits.period ||
-      intText(saleCap) !== data.sale_limits.cap)
+      intText(saleCap) !== data.sale_limits.cap ||
+      intText(saleFloor) !== data.sale_limits.floor)
 
   const saveProfile = () => {
     if (!data) return
@@ -446,6 +451,18 @@ export function AdminRepresentativeDetail({
                     data-testid="admin-rep-limit-cap"
                   />
                 </div>
+                <div className="col-span-2 space-y-1">
+                  <Label htmlFor="admin-rep-limit-floor">{t('admin.repsSaleFloor')}</Label>
+                  <Input
+                    id="admin-rep-limit-floor"
+                    dir="ltr"
+                    inputMode="numeric"
+                    value={saleFloor}
+                    onChange={(event) => setSaleFloor(event.target.value)}
+                    data-testid="admin-rep-limit-floor"
+                  />
+                  <p className="text-[11px] text-muted-foreground">{t('admin.repsFloorHint')}</p>
+                </div>
               </div>
               <p className="text-[11px] text-muted-foreground" data-testid="admin-rep-limit-current">
                 {t('admin.repsSaleCurrent')}: {formatNumber(data.sale_limits.current, lang)}
@@ -457,14 +474,19 @@ export function AdminRepresentativeDetail({
                 className="w-full"
                 data-testid="admin-rep-limits-save"
                 disabled={saveLimits.isPending || !limitsChanged}
-                onClick={() =>
-                  saveLimits.mutate({
-                    min: intText(saleMin),
-                    max: intText(saleMax),
-                    period: salePeriod,
-                    cap: intText(saleCap),
-                  })
-                }
+                onClick={() => {
+                  if (!data) return
+                  // Send only the edited fields: the API restarts the period
+                  // markers whenever floor or period is present, so resending
+                  // an unchanged value would reset them on a cap-only edit.
+                  const input: AdminAgentSaleLimitsInput = {}
+                  if (intText(saleMin) !== data.sale_limits.min) input.min = intText(saleMin)
+                  if (intText(saleMax) !== data.sale_limits.max) input.max = intText(saleMax)
+                  if (salePeriod !== data.sale_limits.period) input.period = salePeriod
+                  if (intText(saleCap) !== data.sale_limits.cap) input.cap = intText(saleCap)
+                  if (intText(saleFloor) !== data.sale_limits.floor) input.floor = intText(saleFloor)
+                  saveLimits.mutate(input)
+                }}
               >
                 {saveLimits.isPending ? t('common.loading') : t('common.save')}
               </Button>

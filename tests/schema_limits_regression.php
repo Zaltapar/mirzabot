@@ -48,6 +48,9 @@ foreach ([
     'maxsaleagent' => 'BIGINT UNSIGNED NOT NULL DEFAULT 0',
     'salecapagent' => 'BIGINT UNSIGNED NOT NULL DEFAULT 0',
     'saleperiodagent' => "VARCHAR(10) NOT NULL DEFAULT 'none'",
+    'minperiodagent' => 'BIGINT UNSIGNED NOT NULL DEFAULT 0',
+    'minperiodwarn' => "VARCHAR(20) NOT NULL DEFAULT ''",
+    'minperiodcheck' => "VARCHAR(20) NOT NULL DEFAULT ''",
 ] as $column => $type) {
     $declaration = columnDeclaration($user, $column);
     check("user.php declares {$column}", $declaration !== '');
@@ -121,6 +124,19 @@ foreach ([
     check("migration 020 mentions {$needle}", strpos($migration, $needle) !== false);
 }
 check('duplicate id_order scan uses prepare/execute', strpos($migration, '$stmt = $pdo->prepare("SELECT COUNT(*) FROM (SELECT `id_order`') !== false);
+
+echo "\n== migration 031 period sales floor ==\n";
+$migration031 = src('db/migrations/031_agent_period_sale_floor.php');
+check('migration 031 exists', $migration031 !== '');
+foreach ([
+    'minperiodagent',
+    'minperiodwarn',
+    'minperiodcheck',
+    'ALTER TABLE',
+    'BIGINT UNSIGNED NOT NULL DEFAULT 0',
+] as $needle) {
+    check("migration 031 mentions {$needle}", strpos($migration031, $needle) !== false);
+}
 
 echo "\n== migration 005 PaySetting normalization ==\n";
 $migration005 = src('db/migrations/005_paysetting_defaults.php');

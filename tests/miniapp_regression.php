@@ -9925,7 +9925,7 @@ check(
     && strpos($p3aLimits, "['none', 'daily', 'monthly']") !== false
     && strpos($p3aLimits, 'agent_sale_current_total(') !== false
     && strpos($p3aLimits, "'cap_below_current'") !== false
-    && strpos($p3aLimits, 'UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ? WHERE id = ?') !== false
+    && strpos($p3aLimits, 'UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ?, minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?') !== false
     && strpos($p3aLimits, 'beginTransaction()') !== false
     && strpos($p3aLimits, 'commit()') !== false
 );
@@ -9944,6 +9944,9 @@ check(
     && strpos($p3aRole, "UPDATE user SET agent = 'f'") !== false
     && strpos($p3aRole, 'minsaleagent = 0') !== false
     && strpos($p3aRole, 'saleperiodagent = \'none\'') !== false
+    && strpos($p3aRole, 'minperiodagent = 0') !== false
+    && strpos($p3aRole, "minperiodwarn = ''") !== false
+    && strpos($p3aRole, "minperiodcheck = ''") !== false
     && strpos($p3aRole, 'DELETE FROM Requestagent WHERE id') !== false
     && strpos($p3aRole, 'DELETE FROM botsaz') === false
 );
@@ -10558,6 +10561,82 @@ check('P5 panel OCR card saves the setting', strpos($p5PanelSettings, "save_rece
 check('P5 panel OCR card warns it is off by default', strpos($p5PanelSettings, 'Off by default') !== false);
 $p5Readme = src($root . '/README.md');
 check('P5 README documents the Tesseract install', strpos($p5Readme, 'tesseract-ocr-fas') !== false);
+
+// --- P-F2 Task 5: period sales floor in the representative API ---
+$pf2Limits = extractFunction($miniapp, 'mini_admin_agent_sale_limits_set');
+$pf2DetailDto = extractFunction($miniapp, 'mini_admin_agent_detail_dto');
+check(
+    'P-F2 sale limits: floor is validated, merged, guarded and marked',
+    $pf2Limits !== ''
+    && strpos($pf2Limits, "['min', 'max', 'cap', 'floor']") !== false
+    && strpos($pf2Limits, "'floor_above_cap'") !== false
+    && strpos($pf2Limits, 'agent_sale_floor_next_markers(') !== false
+    && strpos($pf2Limits, "'floor' =>") !== false
+    && strpos($pf2Limits, 'minperiodwarn') !== false
+    && strpos($pf2Limits, 'minperiodcheck') !== false
+    && strpos($pf2Limits, "\$markerInput['floor'] = \$provided['floor']") !== false
+    && strpos($pf2Limits, "\$markerInput['period'] = \$provided['period']") !== false
+    && strpos($pf2Limits, "!== (int) (\$stored['floor'] ?? 0)") !== false
+    && strpos($pf2Limits, "!== (string) (\$stored['period'] ?? 'none')") !== false
+);
+check(
+    'P-F2 sale limits: the exact 7-column write is pinned',
+    strpos($pf2Limits, 'UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ?, minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?') !== false
+);
+check(
+    'P-F2 representative detail: DTO exposes the floor inside the allow-list',
+    $pf2DetailDto !== ''
+    && strpos($pf2DetailDto, "'floor' => (int) (\$limits['floor'] ?? 0),") !== false
+);
+$pf2Response = between($pf2Limits, '$response = [', 'logApiRequest(');
+check(
+    'P-F2 sale limits: the response is the allow-list, never a marker',
+    $pf2Response !== ''
+    && strpos($pf2Response, "'floor' =>") !== false
+    && strpos($pf2Response, 'minperiodwarn') === false
+    && strpos($pf2Response, 'minperiodcheck') === false
+);
+
+// --- P-F2 Task 6: floor field in the representatives sheet ---
+$pf2DetailUi = src($root . '/app-src/src/components/admin/admin-representative-detail.tsx');
+$pf2Types = src($root . '/app-src/src/lib/types.ts');
+$pf2Actions = src($root . '/app-src/src/lib/admin-actions.ts');
+$pf2I18n = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P-F2 UI: floor state, hydration, dirty check, payload and input',
+    $pf2DetailUi !== ''
+    && strpos($pf2DetailUi, 'const [saleFloor, setSaleFloor]') !== false
+    && strpos($pf2DetailUi, 'setSaleFloor(String(data.sale_limits.floor))') !== false
+    && strpos($pf2DetailUi, 'intText(saleFloor) !== data.sale_limits.floor') !== false
+    && strpos($pf2DetailUi, 'if (intText(saleFloor) !== data.sale_limits.floor) input.floor = intText(saleFloor)') !== false
+    && strpos($pf2DetailUi, 'if (salePeriod !== data.sale_limits.period) input.period = salePeriod') !== false
+    && strpos($pf2DetailUi, 'data-testid="admin-rep-limit-floor"') !== false
+);
+check(
+    'P-F2 UI: the DTO and the mutation input carry the floor',
+    strpos($pf2Types, 'floor: number') !== false
+    && strpos($pf2Actions, 'floor?: number') !== false
+    && strpos($pf2Actions, 'payload.floor = requireSettingInt(input.floor') !== false
+);
+check(
+    'P-F2 UI: keyed-action counts stay stable',
+    substr_count($pf2Actions, 'idempotency_key:') === 56
+    && substr_count($pf2Actions, 'return response.obj') === 101
+);
+foreach (['admin.repsSaleFloor', 'admin.repsFloorHint'] as $pf2Key) {
+    check("P-F2 i18n {$pf2Key} fa+en", substr_count($pf2I18n, "'{$pf2Key}'") === 2);
+}
+check(
+    'P-F2 i18n: the floor hint states the end-of-period removal and 0 = off',
+    strpos($pf2I18n, 'اگر فروش دوره از این عدد کمتر باشد، در پایان دوره نقش نماینده حذف می‌شود. ۰ = غیرفعال.') !== false
+    && strpos($pf2I18n, 'If period turnover ends below this number, the representative role is removed at period end. 0 = off.') !== false
+);
+check(
+    'P-F2 error copy: floor_above_cap is translated instead of leaking the token',
+    substr_count($pf2I18n, "'admin.repErrorFloorAboveCap'") === 2
+    && strpos($pf2DetailUi, "case 'floor_above_cap':") !== false
+    && strpos($pf2DetailUi, "t('admin.repErrorFloorAboveCap')") !== false
+);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

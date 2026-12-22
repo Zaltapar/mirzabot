@@ -24,7 +24,7 @@ function agent_sale_limits_get(string $repId, ?PDO $pdo = null): array
     }
 
     $stmt = $pdo->prepare(
-        'SELECT id, agent, minsaleagent, maxsaleagent, saleperiodagent, salecapagent FROM user WHERE id = ?'
+        'SELECT id, agent, minsaleagent, maxsaleagent, saleperiodagent, salecapagent, minperiodagent FROM user WHERE id = ?'
     );
     $stmt->execute([$repId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -36,8 +36,11 @@ function agent_sale_limits_get(string $repId, ?PDO $pdo = null): array
             'max' => 0,
             'period' => 'none',
             'cap' => 0,
+            'floor' => 0,
             'current' => 0,
             'remaining' => null,
+            'floor_active' => false,
+            'below_floor' => false,
         ];
     }
 
@@ -49,8 +52,11 @@ function agent_sale_limits_get(string $repId, ?PDO $pdo = null): array
     $min = (int) ($row['minsaleagent'] ?? 0);
     $max = (int) ($row['maxsaleagent'] ?? 0);
     $cap = (int) ($row['salecapagent'] ?? 0);
+    $floor = (int) ($row['minperiodagent'] ?? 0);
     $capActive = $period !== 'none' && $cap > 0;
-    $current = $capActive ? agent_sale_current_total($repId, $period, $pdo) : 0;
+    $floorActive = $period !== 'none' && $floor > 0;
+    $current = ($capActive || $floorActive) ? agent_sale_current_total($repId, $period, $pdo) : 0;
+    $belowFloor = $floorActive && $current < $floor;
 
     return [
         'is_agent' => true,
@@ -58,28 +64,27 @@ function agent_sale_limits_get(string $repId, ?PDO $pdo = null): array
         'max' => $max,
         'period' => $period,
         'cap' => $cap,
+        'floor' => $floor,
         'current' => $current,
         // Match agent_sale_evaluate: a dormant cap reports no remaining budget.
         'remaining' => $capActive ? max(0, $cap - $current) : null,
+        'floor_active' => $floorActive,
+        'below_floor' => $belowFloor,
     ];
 }
 
 /**
- * Sum the representative's invoices inside the current reporting period.
+ * Sum the representative's invoices between two Unix timestamps (inclusive).
  *
  * invoice.time_sell is a VARCHAR; new rows store a numeric 10-digit timestamp.
  * Bounds are bound as strings and compared with a plain BETWEEN so MySQL can
  * use the (bottype, time_sell) index. Do not add CAST here.
  */
-function agent_sale_current_total(string $repId, string $period, ?PDO $pdo = null): int
+function agent_sale_total_between(string $repId, int $start, int $end, ?PDO $pdo = null): int
 {
-    if (strtolower(trim($period)) === 'none') {
-        return 0;
-    }
-
     $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null);
     if (!$pdo instanceof PDO) {
-        throw new RuntimeException('agent_sale_current_total: PDO connection is not available.');
+        throw new RuntimeException('agent_sale_total_between: PDO connection is not available.');
     }
 
     $stmt = $pdo->prepare('SELECT bot_token FROM botsaz WHERE id_user = ? LIMIT 1');
@@ -89,8 +94,6 @@ function agent_sale_current_total(string $repId, string $period, ?PDO $pdo = nul
     if ($botToken === false || (string) $botToken === '') {
         return 0;
     }
-
-    [$start, $end] = sale_period_bounds($period);
 
     $stmt = $pdo->prepare(
         "SELECT COALESCE(SUM(price_product), 0)
@@ -105,6 +108,53 @@ function agent_sale_current_total(string $repId, string $period, ?PDO $pdo = nul
     $stmt->execute();
 
     return (int) $stmt->fetchColumn();
+}
+
+/**
+ * Sum the representative's invoices inside the current reporting period.
+ */
+function agent_sale_current_total(string $repId, string $period, ?PDO $pdo = null): int
+{
+    if (strtolower(trim($period)) === 'none') {
+        return 0;
+    }
+
+    [$start, $end] = sale_period_bounds($period);
+
+    return agent_sale_total_between($repId, $start, $end, $pdo);
+}
+
+/**
+ * Markers for a floor/period change: the check marker names the window that
+ * already ended, so the cron never demotes for a period that predates the
+ * floor being saved. Both markers stay empty while the floor is inactive.
+ */
+function agent_sale_floor_markers(string $period, int $floor): array
+{
+    $period = strtolower(trim($period));
+    if ($floor <= 0 || !in_array($period, ['daily', 'monthly'], true)) {
+        return ['warn' => '', 'check' => ''];
+    }
+
+    [$previousStart] = sale_previous_period_bounds($period);
+
+    return ['warn' => '', 'check' => sale_period_key($period, $previousStart)];
+}
+
+/**
+ * Resolve the markers after an edit: a floor or period change restarts them,
+ * any other edit (for example cap-only) preserves the locked row's markers.
+ */
+function agent_sale_floor_next_markers(array $provided, array $locked, string $period, int $floor): array
+{
+    if (array_key_exists('floor', $provided) || array_key_exists('period', $provided)) {
+        return agent_sale_floor_markers($period, $floor);
+    }
+
+    return [
+        'warn' => (string) ($locked['minperiodwarn'] ?? ''),
+        'check' => (string) ($locked['minperiodcheck'] ?? ''),
+    ];
 }
 
 /**

@@ -227,9 +227,10 @@ function resolve_group_limit($rawValue, string $role, ?int $default = null): ?in
  * Return the current deposit reporting window as [start, end] in
  * Y/m/d H:i:s format. Unknown periods fall back to daily.
  */
-function deposit_period_bounds(string $period, string $timezone = 'Asia/Tehran'): array
+function deposit_period_bounds(string $period, string $timezone = 'Asia/Tehran', ?DateTimeImmutable $now = null): array
 {
-    $now = new DateTimeImmutable('now', new DateTimeZone($timezone));
+    $tz = new DateTimeZone($timezone);
+    $now = $now === null ? new DateTimeImmutable('now', $tz) : $now->setTimezone($tz);
 
     if (strtolower(trim($period)) === 'monthly') {
         return [
@@ -249,13 +250,46 @@ function deposit_period_bounds(string $period, string $timezone = 'Asia/Tehran')
 /**
  * Return the current reporting window as Unix timestamps [start, end].
  */
-function sale_period_bounds(string $period, string $timezone = 'Asia/Tehran'): array
+function sale_period_bounds(string $period, string $timezone = 'Asia/Tehran', ?DateTimeImmutable $now = null): array
 {
     $tz = new DateTimeZone($timezone);
-    [$start, $end] = deposit_period_bounds($period, $timezone);
+    [$start, $end] = deposit_period_bounds($period, $timezone, $now);
 
     return [
         (new DateTimeImmutable($start, $tz))->getTimestamp(),
         (new DateTimeImmutable($end, $tz))->getTimestamp(),
     ];
+}
+
+/**
+ * Return the reporting window that ended just before the current one as
+ * Unix timestamps [start, end].
+ *
+ * The anchor is one second before the current window start, so the existing
+ * day/month math in deposit_period_bounds() resolves the previous window
+ * without duplicating calendar logic.
+ */
+function sale_previous_period_bounds(string $period, string $timezone = 'Asia/Tehran', ?DateTimeImmutable $now = null): array
+{
+    $tz = new DateTimeZone($timezone);
+    [$currentStart] = sale_period_bounds($period, $timezone, $now);
+    $anchor = (new DateTimeImmutable('@' . ($currentStart - 1)))->setTimezone($tz);
+
+    return sale_period_bounds($period, $timezone, $anchor);
+}
+
+/**
+ * Name the reporting window containing $timestamp, e.g. "daily:2026-12-22" or
+ * "monthly:2026-12". Returns an empty string for an inactive/unknown period.
+ */
+function sale_period_key(string $period, int $timestamp, string $timezone = 'Asia/Tehran'): string
+{
+    $period = strtolower(trim($period));
+    if (!in_array($period, ['daily', 'monthly'], true)) {
+        return '';
+    }
+
+    $date = (new DateTimeImmutable('@' . $timestamp))->setTimezone(new DateTimeZone($timezone));
+
+    return $period . ':' . $date->format($period === 'monthly' ? 'Y-m' : 'Y-m-d');
 }

@@ -34,5 +34,21 @@ check('sale daily length', $range[1] - $range[0] === 86399);
 $mrange = sale_period_bounds('monthly');
 check('sale monthly range', $mrange[1] > $mrange[0]);
 
+$tz = 'Asia/Tehran';
+$at = new DateTimeImmutable('2027-03-01 00:00:00', new DateTimeZone($tz));
+$fmt = static fn(int $ts, string $format): string =>
+    (new DateTimeImmutable('@' . $ts))->setTimezone(new DateTimeZone('Asia/Tehran'))->format($format);
+[$ps, $pe] = sale_previous_period_bounds('monthly', $tz, $at);
+check('previous monthly start', $fmt($ps, 'Y-m-d H:i:s') === '2027-02-01 00:00:00');
+check('previous monthly end', $fmt($pe, 'Y-m-d H:i:s') === '2027-02-28 23:59:59');
+[$ds, $de] = sale_previous_period_bounds('daily', $tz, $at);
+check('previous daily is yesterday', $fmt($ds, 'Y-m-d') === '2027-02-28' && $fmt($de, 'H:i:s') === '23:59:59');
+$leap = new DateTimeImmutable('2028-03-01 00:00:00', new DateTimeZone($tz));
+[$ls] = sale_previous_period_bounds('monthly', $tz, $leap);
+check('previous monthly handles February 29', $fmt($ls, 'Y-m-d') === '2028-02-01');
+check('period key names the daily window', sale_period_key('daily', $ds, $tz) === 'daily:2027-02-28');
+check('period key names the monthly window', sale_period_key('monthly', $ps, $tz) === 'monthly:2027-02');
+check('period key is empty without a period', sale_period_key('none', $ds, $tz) === '');
+
 echo $failures === 0 ? "PASS\n" : "FAILURES: $failures\n";
 exit($failures === 0 ? 0 : 1);
