@@ -1,5 +1,5 @@
 # Dependencies
-node_modules/
+node_modules
 
 # Build output is committed to ../app-next, so ignore any local dist copies.
 dist/

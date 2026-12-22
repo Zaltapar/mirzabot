@@ -746,8 +746,40 @@ async function run() {
       assert.ok(topUp.idempotencyKey, 'wallet_topup must send an Idempotency-Key')
       assert.equal(topUp.params.method, 'cart_to_offline')
       await en.getByRole('button', { name: 'Send receipt in bot' }).waitFor()
+    })
+
+    await step('sending the top-up receipt closes the miniapp', async () => {
+      await en.evaluate(() => {
+        window.__test.closed = false
+      })
+      const openedBefore = await en.evaluate(() => window.__test.openedLinks.length)
+      await en.getByRole('button', { name: 'Send receipt in bot' }).click()
+      assert.equal(
+        await en.evaluate(() => window.__test.closed),
+        true,
+        'close() must run when the top-up receipt is sent',
+      )
+      assert.equal(
+        await en.evaluate(() => window.__test.openedLinks.length),
+        openedBefore,
+        'the receipt link must not open when close() works',
+      )
+      // Browser / old client without WebApp.close: fall back to the bot chat.
+      await en.evaluate(() => {
+        window.__test.savedClose = window.Telegram.WebApp.close
+        delete window.Telegram.WebApp.close
+      })
+      await en.getByRole('button', { name: 'Send receipt in bot' }).click()
+      const opened = await en.evaluate(() => window.__test.openedLinks)
+      assert.ok(
+        opened.includes('https://t.me/mirzabot_test'),
+        'the receipt chat must open when the host cannot close',
+      )
+      await en.evaluate(() => {
+        window.Telegram.WebApp.close = window.__test.savedClose
+      })
       await en.keyboard.press('Escape')
-      await dialog.waitFor({ state: 'detached' })
+      await en.getByRole('dialog').waitFor({ state: 'detached' })
     })
 
     await step('check status reconciles a pending payment through the API', async () => {
