@@ -53,7 +53,7 @@ function receipt_ocr_enabled(): bool
 }
 
 /**
- * @return array{phash_max_distance:int,match_statuses:array,phash_algo:string,phash_version:string,preview_len:int,download_timeout:int,ocr_enabled:bool,ocr_binary:string,ocr_langs:array,ocr_timeout:int,ocr_min_similarity:int,ocr_candidate_limit:int,ocr_min_text_len:int}
+ * @return array{phash_max_distance:int,phash_max_distance_no_text:int,match_statuses:array,phash_algo:string,phash_version:string,preview_len:int,download_timeout:int,ocr_enabled:bool,ocr_binary:string,ocr_langs:array,ocr_timeout:int,ocr_min_similarity:int,ocr_candidate_limit:int,ocr_min_text_len:int}
  */
 function receipt_dedupe_config(): array
 {
@@ -87,6 +87,10 @@ function receipt_dedupe_config(): array
 
     $phashMaxDistance = $intOverride('RECEIPT_PHASH_MAX_DISTANCE', 4);
     $phashMaxDistance = max(0, min(64, $phashMaxDistance));
+    // Layout-dominated screenshots can hash identically, so without canonical
+    // text data a phash match must be much closer to count as a duplicate.
+    $phashMaxDistanceNoText = $intOverride('RECEIPT_PHASH_MAX_DISTANCE_NO_TEXT', 2);
+    $phashMaxDistanceNoText = max(0, min(64, $phashMaxDistanceNoText));
     $previewLen = max(0, $intOverride('RECEIPT_PREVIEW_LEN', 500));
     $downloadTimeout = max(1, $intOverride('RECEIPT_DOWNLOAD_TIMEOUT', 5));
 
@@ -97,6 +101,7 @@ function receipt_dedupe_config(): array
 
     return [
         'phash_max_distance' => $phashMaxDistance,
+        'phash_max_distance_no_text' => $phashMaxDistanceNoText,
         'match_statuses' => ['paid', 'waiting'],
         'phash_algo' => 'dhash64',
         'phash_version' => '1',
@@ -915,6 +920,69 @@ function receipt_ocr_match_candidate(string $incomingText, array $incomingMeta, 
     return receipt_ocr_similarity($incomingText, $candidateText) >= $required;
 }
 
+/**
+ * Corroborate a perceptual-hash candidate (phash-only tier). Bank-app
+ * screenshots that share a layout can hash identically even when the
+ * amounts, cards and text differ, so a close phash alone is not enough
+ * once canonical OCR data exists.
+ *
+ * Canonical fields (amount, card_last4, ref, date) are read from the stored
+ * OCR meta, or re-derived from stored OCR text when the meta lacks them.
+ * - Both sides have canonical data: every field present on both sides must
+ *   be equal and at least one non-date field must be shared (a matching date
+ *   alone is too weak); any disagreement rejects.
+ * - At least one side lacks canonical data: accept only within the tighter
+ *   no-text distance (default 2), keeping layout-only matches conservative.
+ */
+function receipt_phash_corroborated(array $incoming, array $candidate, int $distance, ?array $config = null): bool
+{
+    $config = $config ?? receipt_dedupe_config();
+    $canonicalKeys = ['amount', 'card_last4', 'ref', 'date'];
+
+    $canonicalFor = static function (array $row) use ($canonicalKeys): array {
+        $meta = receipt_ocr_meta_decode($row['receipt_ocr_meta'] ?? null);
+        $text = isset($row['receipt_ocr_text']) && is_string($row['receipt_ocr_text']) ? $row['receipt_ocr_text'] : null;
+        if ($text !== null && trim($text) !== '') {
+            $fromText = receipt_ocr_canonicalize($text);
+            foreach ($canonicalKeys as $key) {
+                if ((!isset($meta[$key]) || $meta[$key] === null || $meta[$key] === '')
+                    && isset($fromText[$key]) && $fromText[$key] !== null && $fromText[$key] !== '') {
+                    $meta[$key] = $fromText[$key];
+                }
+            }
+        }
+        return array_intersect_key($meta, array_flip($canonicalKeys));
+    };
+
+    $hasValue = static fn ($value): bool => $value !== null && $value !== '';
+    $incomingMeta = $canonicalFor($incoming);
+    $candidateMeta = $canonicalFor($candidate);
+    $incomingHas = array_filter($incomingMeta, $hasValue) !== [];
+    $candidateHas = array_filter($candidateMeta, $hasValue) !== [];
+
+    if ($incomingHas && $candidateHas) {
+        $shared = 0;
+        foreach ($canonicalKeys as $key) {
+            $a = $incomingMeta[$key] ?? null;
+            $b = $candidateMeta[$key] ?? null;
+            if (!$hasValue($a) || !$hasValue($b)) {
+                continue;
+            }
+            if ((string) $a !== (string) $b) {
+                return false;
+            }
+            // A shared date alone is not corroboration: many unrelated
+            // receipts are dated the same day.
+            if ($key !== 'date') {
+                $shared++;
+            }
+        }
+        return $shared > 0;
+    }
+
+    return $distance <= max(0, min((int) $config['phash_max_distance'], (int) $config['phash_max_distance_no_text']));
+}
+
 function receipt_row_has_fingerprint(array $row): bool
 {
     foreach (['receipt_file_unique_id', 'receipt_file_id', 'receipt_sha256', 'receipt_phash', 'receipt_text_hash', 'receipt_ocr_hash'] as $key) {
@@ -1324,7 +1392,7 @@ function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, stri
             $incomingVersion = $nonEmpty($fingerprint, 'receipt_phash_version');
             if (($incomingAlgo === null || $incomingAlgo === $config['phash_algo'])
                 && ($incomingVersion === null || $incomingVersion === $config['phash_version'])) {
-                $candidateSelectSql = "SELECT id_order,id_user,payment_Status,receipt_type,receipt_phash,receipt_phash_algo,receipt_phash_version,bottype FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_phash IS NOT NULL AND receipt_phash_algo=? AND receipt_phash_version=?";
+                $candidateSelectSql = "SELECT id_order,id_user,payment_Status,receipt_type,receipt_phash,receipt_phash_algo,receipt_phash_version,receipt_ocr_meta,receipt_ocr_text,bottype FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_phash IS NOT NULL AND receipt_phash_algo=? AND receipt_phash_version=?";
                 $stmt = $pdo->prepare($candidateSelectSql);
                 $stmt->execute([$excludeOrderId, $config['phash_algo'], $config['phash_version']]);
 
@@ -1337,6 +1405,11 @@ function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, stri
                     }
                     $distance = receipt_phash_hamming($incomingPhash, $candidatePhash);
                     if ($distance === null || $distance > (int) $config['phash_max_distance']) {
+                        continue;
+                    }
+                    // A layout-only hash match must be corroborated by the
+                    // canonical receipt data before it can flag a duplicate.
+                    if (!receipt_phash_corroborated($fingerprint, $row, $distance, $config)) {
                         continue;
                     }
                     if ($bestDistance === null || $distance < $bestDistance) {
