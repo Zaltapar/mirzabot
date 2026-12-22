@@ -21,6 +21,9 @@ if (!in_array($period, ['daily', 'monthly'], true)) {
     $period = 'none';
 }
 $turnover = (int) ($limits['current'] ?? 0);
+$floor = (int) $limits['floor'];
+$floorActive = (bool) $limits['floor_active'];
+$belowFloor = (bool) $limits['below_floor'];
 
 $orders = 0;
 if ($period !== 'none') {
@@ -140,6 +143,17 @@ agent_layout_head(agent_t('agentOverviewTitle'), 'overview', $context);
                     <td><?= number_format((int) $limits['current']) ?></td>
                     <th><?= agent_h(agent_t('agentLimitRemaining')) ?></th>
                     <td><?= $remaining === null ? '—' : number_format((int) $remaining) ?></td>
+                </tr>
+                <tr>
+                    <th><?= agent_h(agent_t('agentLimitFloor')) ?></th>
+                    <td><?= $floor > 0 ? number_format($floor) : '—' ?></td>
+                    <td colspan="2">
+                        <?php if ($belowFloor): ?>
+                            <span class="tag tag-warn"><?= agent_h(agent_t('agentFloorBelow')) ?></span>
+                        <?php elseif (!$floorActive && $period === 'none'): ?>
+                            <span class="tag tag-no"><?= agent_h(agent_t('agentFloorInactive')) ?></span>
+                        <?php endif; ?>
+                    </td>
                 </tr>
             </tbody>
         </table>

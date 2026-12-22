@@ -426,5 +426,10 @@ check(
     strpos($login, "require_once __DIR__ . '/inc/config.php';") !== false
 );
 
+$agentOverview = src($root . '/panel/agent/index.php');
+check('overview renders the period sales floor', strpos($agentOverview, 'agentLimitFloor') !== false && strpos($agentOverview, "\$limits['floor']") !== false);
+check('overview flags a representative below the floor', strpos($agentOverview, 'below_floor') !== false && strpos($agentOverview, 'agentFloorBelow') !== false);
+check('overview shows an inactive floor without a period', strpos($agentOverview, 'agentFloorInactive') !== false);
+
 echo "\n" . ($failures ? count($failures) . ' FAILURE(S)' : 'ALL CHECKS PASSED') . "\n";
 exit($failures ? 1 : 0);
