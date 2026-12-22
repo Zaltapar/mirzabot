@@ -9925,7 +9925,7 @@ check(
     && strpos($p3aLimits, "['none', 'daily', 'monthly']") !== false
     && strpos($p3aLimits, 'agent_sale_current_total(') !== false
     && strpos($p3aLimits, "'cap_below_current'") !== false
-    && strpos($p3aLimits, 'UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ? WHERE id = ?') !== false
+    && strpos($p3aLimits, 'UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ?, minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?') !== false
     && strpos($p3aLimits, 'beginTransaction()') !== false
     && strpos($p3aLimits, 'commit()') !== false
 );
@@ -10558,6 +10558,38 @@ check('P5 panel OCR card saves the setting', strpos($p5PanelSettings, "save_rece
 check('P5 panel OCR card warns it is off by default', strpos($p5PanelSettings, 'Off by default') !== false);
 $p5Readme = src($root . '/README.md');
 check('P5 README documents the Tesseract install', strpos($p5Readme, 'tesseract-ocr-fas') !== false);
+
+// --- P-F2 Task 5: period sales floor in the representative API ---
+$pf2Limits = extractFunction($miniapp, 'mini_admin_agent_sale_limits_set');
+$pf2DetailDto = extractFunction($miniapp, 'mini_admin_agent_detail_dto');
+check(
+    'P-F2 sale limits: floor is validated, merged, guarded and marked',
+    $pf2Limits !== ''
+    && strpos($pf2Limits, "['min', 'max', 'cap', 'floor']") !== false
+    && strpos($pf2Limits, "'floor_above_cap'") !== false
+    && strpos($pf2Limits, 'agent_sale_floor_next_markers(') !== false
+    && strpos($pf2Limits, "'floor' =>") !== false
+    && strpos($pf2Limits, 'minperiodwarn') !== false
+    && strpos($pf2Limits, 'minperiodcheck') !== false
+    && strpos($pf2Limits, "array_key_exists('floor', \$provided) || array_key_exists('period', \$provided)") !== false
+);
+check(
+    'P-F2 sale limits: the exact 7-column write is pinned',
+    strpos($pf2Limits, 'UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ?, minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?') !== false
+);
+check(
+    'P-F2 representative detail: DTO exposes the floor inside the allow-list',
+    $pf2DetailDto !== ''
+    && strpos($pf2DetailDto, "'floor' => (int) (\$limits['floor'] ?? 0),") !== false
+);
+$pf2Response = between($pf2Limits, '$response = [', 'logApiRequest(');
+check(
+    'P-F2 sale limits: the response is the allow-list, never a marker',
+    $pf2Response !== ''
+    && strpos($pf2Response, "'floor' =>") !== false
+    && strpos($pf2Response, 'minperiodwarn') === false
+    && strpos($pf2Response, 'minperiodcheck') === false
+);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
