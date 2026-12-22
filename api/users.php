@@ -53,7 +53,7 @@ function usr_users(array $data, string $method): void
         $stmt->execute([':id_user' => $search, ':username' => $search] + $agentParams);
         $totalUsers = (int) $stmt->fetchColumn();
         $totalPages = (int) ceil($totalUsers / $limit);
-        $query = "SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent,minsaleagent,maxsaleagent,saleperiodagent,salecapagent FROM user WHERE (id  LIKE CONCAT('%', :user_id, '%') OR username  LIKE CONCAT('%', :username, '%')) $agent_type ORDER BY register DESC,Balance DESC LIMIT :limit OFFSET :offset";
+        $query = "SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent,minsaleagent,maxsaleagent,saleperiodagent,salecapagent,minperiodagent FROM user WHERE (id  LIKE CONCAT('%', :user_id, '%') OR username  LIKE CONCAT('%', :username, '%')) $agent_type ORDER BY register DESC,Balance DESC LIMIT :limit OFFSET :offset";
         $stmt = $pdo->prepare($query);
         $stmt->bindValue(':username', $q, PDO::PARAM_STR);
         $stmt->bindValue(':user_id', $q, PDO::PARAM_STR);
@@ -92,7 +92,7 @@ function usr_user(array $data, string $method): void
     $userId = api_user_string_id($data);
 
     try {
-        $stmt = $pdo->prepare("SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent,limitchangeloc,description_blocking,minsaleagent,maxsaleagent,saleperiodagent,salecapagent FROM user WHERE id = :user_id");
+        $stmt = $pdo->prepare("SELECT id as user_id,username,limit_usertest,roll_Status,number,Balance,User_Status,agent,affiliatescount,affiliates,cardpayment,register as time_join,verify,pricediscount,last_message_time,limit_usertest,score,joinchannel,status_cron,expire,maxbuyagent,limitchangeloc,description_blocking,minsaleagent,maxsaleagent,saleperiodagent,salecapagent,minperiodagent FROM user WHERE id = :user_id");
         $stmt->bindValue(':user_id', $userId, PDO::PARAM_STR);
         $stmt->execute();
         $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -797,7 +797,7 @@ function usr_set_agent_limits(array $data, string $method): void
     $userId = api_user_string_id($data);
 
     $provided = [];
-    foreach (['minsaleagent', 'maxsaleagent', 'saleperiodagent', 'salecapagent'] as $field) {
+    foreach (['minsaleagent', 'maxsaleagent', 'saleperiodagent', 'salecapagent', 'minperiodagent'] as $field) {
         if (!array_key_exists($field, $data)) {
             continue;
         }
@@ -831,7 +831,7 @@ function usr_set_agent_limits(array $data, string $method): void
 
     try {
         $pdo->beginTransaction();
-        $lock = $pdo->prepare("SELECT id, agent FROM user WHERE id = ? FOR UPDATE");
+        $lock = $pdo->prepare("SELECT id, agent, minperiodwarn, minperiodcheck FROM user WHERE id = ? FOR UPDATE");
         $lock->execute([$userId]);
         $lockedUser = $lock->fetch(PDO::FETCH_ASSOC);
         if (!is_array($lockedUser)) {
@@ -847,9 +847,10 @@ function usr_set_agent_limits(array $data, string $method): void
             'maxsaleagent' => (int) ($current['max'] ?? 0),
             'saleperiodagent' => (string) ($current['period'] ?? 'none'),
             'salecapagent' => (int) ($current['cap'] ?? 0),
+            'floor' => (int) ($current['floor'] ?? 0),
         ];
         foreach ($provided as $field => $value) {
-            $limits[$field] = $value;
+            $limits[$field === 'minperiodagent' ? 'floor' : $field] = $value;
         }
 
         if ($limits['minsaleagent'] > 0 && $limits['maxsaleagent'] > 0 && $limits['maxsaleagent'] < $limits['minsaleagent']) {
@@ -861,15 +862,30 @@ function usr_set_agent_limits(array $data, string $method): void
                 $fail("salecapagent is below the current period turnover");
             }
         }
+        if ($limits['floor'] > 0 && $limits['salecapagent'] > 0 && $limits['floor'] > $limits['salecapagent']) {
+            $fail("floor_above_cap");
+        }
+
+        $floorChange = [];
+        if (array_key_exists('minperiodagent', $provided)) {
+            $floorChange['floor'] = $provided['minperiodagent'];
+        }
+        if (array_key_exists('saleperiodagent', $provided)) {
+            $floorChange['period'] = $provided['saleperiodagent'];
+        }
+        $markers = agent_sale_floor_next_markers($floorChange, $lockedUser, $limits['saleperiodagent'], $limits['floor']);
 
         $stmt = $pdo->prepare(
-            "UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ? WHERE id = ?"
+            "UPDATE user SET minsaleagent = ?, maxsaleagent = ?, saleperiodagent = ?, salecapagent = ?, minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?"
         );
         $stmt->execute([
             $limits['minsaleagent'],
             $limits['maxsaleagent'],
             $limits['saleperiodagent'],
             $limits['salecapagent'],
+            $limits['floor'],
+            $markers['warn'],
+            $markers['check'],
             $userId,
         ]);
         $pdo->commit();
