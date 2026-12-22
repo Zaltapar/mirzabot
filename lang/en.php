@@ -640,6 +640,7 @@ Description: %s',
                         'requestRejected' => '❌ Dear user, your agency request was rejected.',
                         'requestApproved' => '✅ Dear user, your agency request was approved and you have become an agent.',
                         'expiredNotice' => '📌 Dear agent, your agency period has ended and your account was removed from agency status. To reactivate your agency, you can contact support.',
+                        'floorDemotedNotice' => '📉 Dear agent, your sales in the last period were %s Toman, below the configured floor of %s Toman; your representative access was disabled. Contact support to reactivate it.',
                         'paygSettled' => '💳 %s Toman was moved from your customer wallets to settle your debt in your main wallet.
 Wallets touched: %s',
                 ],
@@ -3002,6 +3003,12 @@ Time : %s',
                         'commissionPaidMiniapp2' => '
 An amount of %s was credited to user %s as commission from user %s 
 Time : %s',
+                        'agentFloorGroupChanged' => '📌 The user\'s user group was changed to f because the period sales floor was missed
+
+User numeric ID : %s
+User username : %s
+Period sales floor : %s Toman
+Previous period sales : %s Toman',
                         'agentExpiredGroupChanged' => '📌 The user\'s user group was changed to f due to agency expiry
 
 User numeric ID :  %s

@@ -18255,7 +18255,7 @@ function mini_admin_agent_role_set(array $data, string $method): void
         } elseif ($role === 'f') {
             // Full reset: the bot's removeagent_ branch clears four fields; the
             // sale limits go too so a leftover cap cannot block the next buy.
-            $stmt = $pdo->prepare("UPDATE user SET agent = 'f', pricediscount = '0', maxbuyagent = '0', expire = NULL, minsaleagent = 0, maxsaleagent = 0, saleperiodagent = 'none', salecapagent = 0 WHERE id = ?");
+            $stmt = $pdo->prepare("UPDATE user SET agent = 'f', pricediscount = '0', maxbuyagent = '0', expire = NULL, minsaleagent = 0, maxsaleagent = 0, saleperiodagent = 'none', salecapagent = 0, minperiodagent = 0, minperiodwarn = '', minperiodcheck = '' WHERE id = ?");
             $stmt->execute([$targetId]);
             $stmt = $pdo->prepare('DELETE FROM Requestagent WHERE id = ?');
             $stmt->execute([$targetId]);

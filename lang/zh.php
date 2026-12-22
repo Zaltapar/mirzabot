@@ -621,6 +621,7 @@ https://t.me/%s?start=%s',
                         'requestRejected' => '❌ 尊敬的用户，您的代理申请已被拒绝。',
                         'requestApproved' => '✅ 尊敬的用户，您的代理申请已获批准，您已成为代理。',
                         'expiredNotice' => '📌 尊敬的代理，您的代理期限已结束，您的账户已退出代理状态。要重新激活代理，您可以联系客服。',
+                        'floorDemotedNotice' => '📉 尊敬的代理，您上周期的销售额为 %s 托曼，低于设定的最低销售额（%s 托曼），代理权限已停用。如需重新激活，请联系客服。',
                 ],
                 'app' => [
                         'appempty' => '❌ 没有可供下载的应用程序。',
@@ -2897,6 +2898,12 @@ f,n.n2',
                         'commissionPaidMiniapp2' => '
 金额 %s 已作为来自用户 %s 的佣金充值给用户 %s 
 时间：%s',
+                        'agentFloorGroupChanged' => '📌 由于未达到周期最低销售额，用户组已更改为 f
+
+用户数字 ID：%s
+用户名：%s
+周期最低销售额：%s 托曼
+上周期销售额：%s 托曼',
                         'agentExpiredGroupChanged' => '📌 由于代理到期，用户的用户组已更改为 f
 
 用户数字 ID：%s

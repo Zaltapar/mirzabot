@@ -30,6 +30,7 @@ function mirza_cron_jobs(): array
         ['job' => 'uptime_panel', 'schedule' => '*/15 * * * *', 'title' => 'پایش وضعیت پنل‌ها'],
         ['job' => 'expireagent', 'schedule' => '*/30 * * * *', 'title' => 'انقضای اشتراک نمایندگان'],
         ['job' => 'agent_payg', 'schedule' => '*/10 * * * *', 'title' => 'تسویه PAYG نمایندگان'],
+        ['job' => 'agentfloor', 'schedule' => '*/10 * * * *', 'title' => 'حداقل فروش دوره نمایندگان'],
         ['job' => 'backupbot', 'schedule' => '0 */5 * * *', 'title' => 'پشتیبان‌گیری ربات‌ساز'],
         ['job' => 'lottery', 'schedule' => '*/1 * * * *', 'title' => 'قرعه‌کشی و امتیازات'],
         ['job' => 'owner_inactive', 'schedule' => '0 4 * * *', 'title' => 'غیرفعال‌سازی ربات در صورت عدم فعالیت مدیر'],
