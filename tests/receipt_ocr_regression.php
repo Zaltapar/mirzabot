@@ -38,6 +38,7 @@ foreach ([
 }
 check('a bare zero fragment next to a keyword is not an amount', receipt_ocr_canonicalize('مبلغ 000 تومان')['amount'] === null);
 check('a zero fragment does not shadow a real amount', receipt_ocr_canonicalize('مبلغ 000 تومان 125000')['amount'] === 125000);
+check('a bare year is never a canonical amount', receipt_ocr_canonicalize('سال 1405 انتقال وجه')['amount'] === null);
 
 // --- masking and preview ---
 $masked = receipt_mask_card_numbers('card 6037 9911 2233 4455 ok');

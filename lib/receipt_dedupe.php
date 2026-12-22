@@ -637,14 +637,41 @@ function receipt_ocr_prepare_image(string $bytes): ?string
  * Canonical receipt tokens (F3): amount, card last four, reference and date.
  * Runs on the normalized text, so digits are already ASCII.
  *
+ * The amount fallback (largest number when no money keyword is near) is kept
+ * for display, but only strong amounts - thousands-grouped or next to a money
+ * keyword - may corroborate a duplicate; see receipt_ocr_canonicalize_detailed.
+ *
  * @return array{amount:?int,card_last4:?string,ref:?string,date:?string}
  */
 function receipt_ocr_canonicalize(string $text): array
 {
+    return receipt_ocr_canonicalize_detailed($text)['meta'];
+}
+
+/**
+ * Whether a value is a bare Persian/Gregorian year artifact (13xx/14xx/20xx).
+ * Four-digit only: 14,050,000 is a legitimate amount.
+ */
+function receipt_amount_is_year_like($value): bool
+{
+    if (!is_int($value) && !(is_string($value) && ctype_digit($value))) {
+        return false;
+    }
+    return preg_match('/^(?:13|14|20)\d\d$/D', (string) (int) $value) === 1;
+}
+
+/**
+ * Canonical tokens plus the amounts strong enough to corroborate a match
+ * (money-keyword-adjacent or thousands-grouped, never a bare year).
+ *
+ * @return array{meta:array{amount:?int,card_last4:?string,ref:?string,date:?string},strong_amounts:array<int,true>}
+ */
+function receipt_ocr_canonicalize_detailed(string $text): array
+{
     $meta = ['amount' => null, 'card_last4' => null, 'ref' => null, 'date' => null];
     $normalized = receipt_normalize_text($text);
     if ($normalized === null) {
-        return $meta;
+        return ['meta' => $meta, 'strong_amounts' => []];
     }
 
     $distance = static function (array $a, array $b): int {
@@ -753,7 +780,30 @@ function receipt_ocr_canonicalize(string $text): array
                 // A bare 000 fragment next to a keyword is not an amount.
                 continue;
             }
-            $amounts[] = ['value' => $value, 'start' => $startChar, 'end' => $endChar];
+            if (receipt_amount_is_year_like($value)) {
+                // A bare year is a layout artifact, never a transfer amount.
+                continue;
+            }
+            $amounts[] = [
+                'value' => $value,
+                'start' => $startChar,
+                'end' => $endChar,
+                'grouped' => preg_match('/[,٬،.]/', $raw) === 1,
+            ];
+        }
+    }
+
+    $strongAmounts = [];
+    foreach ($amounts as $amount) {
+        $nearKeyword = false;
+        foreach ($keywords as $keyword) {
+            if ($distance($amount, $keyword) <= 15) {
+                $nearKeyword = true;
+                break;
+            }
+        }
+        if ($amount['grouped'] || $nearKeyword) {
+            $strongAmounts[$amount['value']] = true;
         }
     }
 
@@ -775,7 +825,7 @@ function receipt_ocr_canonicalize(string $text): array
         $meta['amount'] = $best;
     }
 
-    return $meta;
+    return ['meta' => $meta, 'strong_amounts' => $strongAmounts];
 }
 
 /**
@@ -922,28 +972,36 @@ function receipt_ocr_match_candidate(string $incomingText, array $incomingMeta, 
 
 /**
  * Corroborate a perceptual-hash candidate (phash-only tier). Bank-app
- * screenshots that share a layout can hash identically even when the
- * amounts, cards and text differ, so a close phash alone is not enough
- * once canonical OCR data exists.
+ * screenshots that share a layout can hash within a couple of bits of each
+ * other even when the amounts, cards and text differ, so a close phash alone
+ * is never enough without canonical receipt data.
  *
  * Canonical fields (amount, card_last4, ref, date) are read from the stored
  * OCR meta, or re-derived from stored OCR text when the meta lacks them.
  * - Both sides have canonical data: every field present on both sides must
  *   be equal and at least one non-date field must be shared (a matching date
  *   alone is too weak); any disagreement rejects.
- * - At least one side lacks canonical data: accept only within the tighter
- *   no-text distance (default 2), keeping layout-only matches conservative.
+ * - Either side lacks canonical data: reject. The caller keeps such a close
+ *   phash as a weak signal only; a layout-only match must never flag.
+ * - A shared amount counts only when both sides validate it against their
+ *   text (money-keyword-adjacent or thousands-grouped, never a bare year).
+ *
+ * @return array{ok:bool,reason:string} reason is one of ok, no_data,
+ *   disagreement, no_shared_field
  */
-function receipt_phash_corroborated(array $incoming, array $candidate, int $distance, ?array $config = null): bool
+function receipt_phash_corroboration_verdict(array $incoming, array $candidate): array
 {
-    $config = $config ?? receipt_dedupe_config();
     $canonicalKeys = ['amount', 'card_last4', 'ref', 'date'];
 
     $canonicalFor = static function (array $row) use ($canonicalKeys): array {
         $meta = receipt_ocr_meta_decode($row['receipt_ocr_meta'] ?? null);
         $text = isset($row['receipt_ocr_text']) && is_string($row['receipt_ocr_text']) ? $row['receipt_ocr_text'] : null;
+        $fromText = [];
+        $strongAmounts = [];
         if ($text !== null && trim($text) !== '') {
-            $fromText = receipt_ocr_canonicalize($text);
+            $detailed = receipt_ocr_canonicalize_detailed($text);
+            $fromText = $detailed['meta'];
+            $strongAmounts = $detailed['strong_amounts'];
             foreach ($canonicalKeys as $key) {
                 if ((!isset($meta[$key]) || $meta[$key] === null || $meta[$key] === '')
                     && isset($fromText[$key]) && $fromText[$key] !== null && $fromText[$key] !== '') {
@@ -951,36 +1009,91 @@ function receipt_phash_corroborated(array $incoming, array $candidate, int $dist
                 }
             }
         }
-        return array_intersect_key($meta, array_flip($canonicalKeys));
+        // Amount alternatives: the stored value keeps its role for
+        // disagreement, while text-validated values can corroborate. A noisy
+        // text amount must not veto a matching stored amount.
+        $amounts = [];
+        $storedAmount = $meta['amount'] ?? null;
+        if (is_scalar($storedAmount) && $storedAmount !== '' && (int) $storedAmount > 0) {
+            $amounts[(int) $storedAmount] = true;
+        }
+        foreach ($strongAmounts as $value => $_) {
+            $amounts[(int) $value] = true;
+        }
+        return [
+            'fields' => array_intersect_key($meta, array_flip($canonicalKeys)),
+            'amounts' => array_keys($amounts),
+            'strong_amounts' => $strongAmounts,
+        ];
     };
 
     $hasValue = static fn ($value): bool => $value !== null && $value !== '';
-    $incomingMeta = $canonicalFor($incoming);
-    $candidateMeta = $canonicalFor($candidate);
+    $incomingCanonical = $canonicalFor($incoming);
+    $candidateCanonical = $canonicalFor($candidate);
+    $incomingMeta = $incomingCanonical['fields'];
+    $candidateMeta = $candidateCanonical['fields'];
     $incomingHas = array_filter($incomingMeta, $hasValue) !== [];
     $candidateHas = array_filter($candidateMeta, $hasValue) !== [];
 
-    if ($incomingHas && $candidateHas) {
-        $shared = 0;
-        foreach ($canonicalKeys as $key) {
-            $a = $incomingMeta[$key] ?? null;
-            $b = $candidateMeta[$key] ?? null;
-            if (!$hasValue($a) || !$hasValue($b)) {
-                continue;
-            }
-            if ((string) $a !== (string) $b) {
-                return false;
-            }
-            // A shared date alone is not corroboration: many unrelated
-            // receipts are dated the same day.
-            if ($key !== 'date') {
-                $shared++;
-            }
-        }
-        return $shared > 0;
+    if (!$incomingHas || !$candidateHas) {
+        // No canonical data to corroborate with on one side: a phash match is
+        // only a weak signal. Layout-dominated screenshots can be a couple of
+        // bits apart regardless of their content, so never flag here.
+        return ['ok' => false, 'reason' => 'no_data'];
     }
 
-    return $distance <= max(0, min((int) $config['phash_max_distance'], (int) $config['phash_max_distance_no_text']));
+    $shared = 0;
+    foreach ($canonicalKeys as $key) {
+        if ($key === 'amount') {
+            $aAmounts = $incomingCanonical['amounts'];
+            $bAmounts = $candidateCanonical['amounts'];
+            if ($aAmounts === [] || $bAmounts === []) {
+                continue;
+            }
+            $common = array_intersect($aAmounts, $bAmounts);
+            if ($common === []) {
+                return ['ok' => false, 'reason' => 'disagreement'];
+            }
+            // An amount corroborates only when both sides validate it: a
+            // coinciding bare year or layout fragment proves nothing.
+            $strongCommon = array_intersect(
+                $common,
+                array_keys($incomingCanonical['strong_amounts']),
+                array_keys($candidateCanonical['strong_amounts'])
+            );
+            if ($strongCommon !== []) {
+                $shared++;
+            }
+            continue;
+        }
+        $a = $incomingMeta[$key] ?? null;
+        $b = $candidateMeta[$key] ?? null;
+        if (!$hasValue($a) || !$hasValue($b)) {
+            continue;
+        }
+        if ((string) $a !== (string) $b) {
+            return ['ok' => false, 'reason' => 'disagreement'];
+        }
+        // A shared date alone is not corroboration: many unrelated receipts
+        // are dated the same day.
+        if ($key !== 'date') {
+            $shared++;
+        }
+    }
+
+    return $shared > 0
+        ? ['ok' => true, 'reason' => 'ok']
+        : ['ok' => false, 'reason' => 'no_shared_field'];
+}
+
+/**
+ * Boolean form of receipt_phash_corroboration_verdict(). $distance and
+ * $config are retained for API compatibility: a phash distance alone never
+ * corroborates a match.
+ */
+function receipt_phash_corroborated(array $incoming, array $candidate, int $distance, ?array $config = null): bool
+{
+    return receipt_phash_corroboration_verdict($incoming, $candidate)['ok'];
 }
 
 function receipt_row_has_fingerprint(array $row): bool
@@ -1398,6 +1511,7 @@ function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, stri
 
                 $bestRow = null;
                 $bestDistance = null;
+                $weakSignal = null;
                 while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
                     $candidatePhash = isset($row['receipt_phash']) && is_string($row['receipt_phash']) ? $row['receipt_phash'] : null;
                     if ($candidatePhash === null || !receipt_phash_is_valid($candidatePhash)) {
@@ -1409,13 +1523,32 @@ function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, stri
                     }
                     // A layout-only hash match must be corroborated by the
                     // canonical receipt data before it can flag a duplicate.
-                    if (!receipt_phash_corroborated($fingerprint, $row, $distance, $config)) {
+                    $verdict = receipt_phash_corroboration_verdict($fingerprint, $row);
+                    if (!$verdict['ok']) {
+                        // Keep a within-no-text-distance near miss as a weak
+                        // signal (logged, never flagged): the phash alone
+                        // proves nothing without corroborating canonical data.
+                        if ($distance <= (int) $config['phash_max_distance_no_text']
+                            && ($weakSignal === null || $distance < $weakSignal['distance'])) {
+                            $weakSignal = [
+                                'distance' => $distance,
+                                'order_id' => isset($row['id_order']) && is_scalar($row['id_order']) ? (string) $row['id_order'] : '-',
+                                'reason' => $verdict['reason'],
+                            ];
+                        }
                         continue;
                     }
                     if ($bestDistance === null || $distance < $bestDistance) {
                         $bestDistance = $distance;
                         $bestRow = $row;
                     }
+                }
+
+                if (!is_array($bestRow) && $weakSignal !== null) {
+                    error_log('[receipt_dedupe] phash weak signal order_id=' . $excludeOrderId
+                        . ' candidate=' . $weakSignal['order_id']
+                        . ' distance=' . $weakSignal['distance']
+                        . ' reason=' . $weakSignal['reason']);
                 }
 
                 if (is_array($bestRow) && $bestDistance !== null) {
