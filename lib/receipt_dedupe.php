@@ -922,21 +922,20 @@ function receipt_ocr_match_candidate(string $incomingText, array $incomingMeta, 
 
 /**
  * Corroborate a perceptual-hash candidate (phash-only tier). Bank-app
- * screenshots that share a layout can hash identically even when the
- * amounts, cards and text differ, so a close phash alone is not enough
- * once canonical OCR data exists.
+ * screenshots that share a layout can hash within a couple of bits of each
+ * other even when the amounts, cards and text differ, so a close phash alone
+ * is never enough without canonical receipt data.
  *
  * Canonical fields (amount, card_last4, ref, date) are read from the stored
  * OCR meta, or re-derived from stored OCR text when the meta lacks them.
  * - Both sides have canonical data: every field present on both sides must
  *   be equal and at least one non-date field must be shared (a matching date
  *   alone is too weak); any disagreement rejects.
- * - At least one side lacks canonical data: accept only within the tighter
- *   no-text distance (default 2), keeping layout-only matches conservative.
+ * - Either side lacks canonical data: reject. The caller keeps such a close
+ *   phash as a weak signal only; a layout-only match must never flag.
  */
 function receipt_phash_corroborated(array $incoming, array $candidate, int $distance, ?array $config = null): bool
 {
-    $config = $config ?? receipt_dedupe_config();
     $canonicalKeys = ['amount', 'card_last4', 'ref', 'date'];
 
     $canonicalFor = static function (array $row) use ($canonicalKeys): array {
@@ -960,27 +959,30 @@ function receipt_phash_corroborated(array $incoming, array $candidate, int $dist
     $incomingHas = array_filter($incomingMeta, $hasValue) !== [];
     $candidateHas = array_filter($candidateMeta, $hasValue) !== [];
 
-    if ($incomingHas && $candidateHas) {
-        $shared = 0;
-        foreach ($canonicalKeys as $key) {
-            $a = $incomingMeta[$key] ?? null;
-            $b = $candidateMeta[$key] ?? null;
-            if (!$hasValue($a) || !$hasValue($b)) {
-                continue;
-            }
-            if ((string) $a !== (string) $b) {
-                return false;
-            }
-            // A shared date alone is not corroboration: many unrelated
-            // receipts are dated the same day.
-            if ($key !== 'date') {
-                $shared++;
-            }
-        }
-        return $shared > 0;
+    if (!$incomingHas || !$candidateHas) {
+        // No canonical data to corroborate with on one side: a phash match is
+        // only a weak signal. Layout-dominated screenshots can be a couple of
+        // bits apart regardless of their content, so never flag here.
+        return false;
     }
 
-    return $distance <= max(0, min((int) $config['phash_max_distance'], (int) $config['phash_max_distance_no_text']));
+    $shared = 0;
+    foreach ($canonicalKeys as $key) {
+        $a = $incomingMeta[$key] ?? null;
+        $b = $candidateMeta[$key] ?? null;
+        if (!$hasValue($a) || !$hasValue($b)) {
+            continue;
+        }
+        if ((string) $a !== (string) $b) {
+            return false;
+        }
+        // A shared date alone is not corroboration: many unrelated
+        // receipts are dated the same day.
+        if ($key !== 'date') {
+            $shared++;
+        }
+    }
+    return $shared > 0;
 }
 
 function receipt_row_has_fingerprint(array $row): bool
@@ -1398,6 +1400,7 @@ function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, stri
 
                 $bestRow = null;
                 $bestDistance = null;
+                $weakDistance = null;
                 while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
                     $candidatePhash = isset($row['receipt_phash']) && is_string($row['receipt_phash']) ? $row['receipt_phash'] : null;
                     if ($candidatePhash === null || !receipt_phash_is_valid($candidatePhash)) {
@@ -1410,12 +1413,22 @@ function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, stri
                     // A layout-only hash match must be corroborated by the
                     // canonical receipt data before it can flag a duplicate.
                     if (!receipt_phash_corroborated($fingerprint, $row, $distance, $config)) {
+                        // Keep a within-no-text-distance near miss as a weak
+                        // signal (logged, never flagged): no shared canonical
+                        // field means the phash alone proves nothing.
+                        if ($distance <= (int) $config['phash_max_distance_no_text']) {
+                            $weakDistance = $weakDistance === null ? $distance : min($weakDistance, $distance);
+                        }
                         continue;
                     }
                     if ($bestDistance === null || $distance < $bestDistance) {
                         $bestDistance = $distance;
                         $bestRow = $row;
                     }
+                }
+
+                if (!is_array($bestRow) && $weakDistance !== null) {
+                    error_log('[receipt_dedupe] phash weak signal order_id=' . $excludeOrderId . ' distance=' . $weakDistance . ': no shared canonical data');
                 }
 
                 if (is_array($bestRow) && $bestDistance !== null) {

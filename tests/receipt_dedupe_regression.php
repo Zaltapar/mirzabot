@@ -31,9 +31,22 @@ check('phash corroboration rejects amount-only difference', receipt_phash_corrob
 check('phash corroboration rejects card-only difference', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 100000, 'card_last4' => '5044'])], ['receipt_ocr_meta' => json_encode(['amount' => 100000, 'card_last4' => '6601'])], 0) === false);
 check('phash corroboration requires a shared canonical field', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 100000])], ['receipt_ocr_meta' => json_encode(['ref' => '123456'])], 0) === false);
 check('phash corroboration rejects date-only overlap', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['date' => '1405/08/10'])], ['receipt_ocr_meta' => json_encode(['date' => '1405/08/10'])], 0) === false);
-check('phash corroboration no text conservative', receipt_phash_corroborated([], [], 2) === true && receipt_phash_corroborated([], [], 3) === false);
+check('phash corroboration no text conservative', receipt_phash_corroborated([], [], 0) === false && receipt_phash_corroborated([], [], 2) === false && receipt_phash_corroborated([], [], 3) === false);
 check('phash corroboration derives canonical data from OCR text', receipt_phash_corroborated(['receipt_ocr_text' => "مبلغ 100,000 ریال\nکارت 6219-8612-3456-5044"], ['receipt_ocr_meta' => $metaA], 0) === true);
 check('phash corroboration one text-less side stays conservative', receipt_phash_corroborated(['receipt_ocr_meta' => $metaA], [], 3) === false);
+// Production false positive (v1.42.0): one side carried a single garbage token
+// (an amount misread from the layout) and the other had no OCR data at all; the
+// pair was flagged at dHash distance 1 on layout alone.
+check('phash corroboration rejects one-sided token-only match', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode(['amount' => 5892, 'card_last4' => null, 'ref' => null, 'date' => null])], [], 1) === false);
+
+// Same bank-app layout, different transfer content: canonicalization must keep
+// the two receipts apart (masked origin cards yield no card token on either).
+$bankReceiptA = receipt_ocr_canonicalize('بانک مهر ایران انتقال وجه مبلغ 2,100,000 ریال کارت مبدأ 6219 86** **** 0453 شماره پیگیری 794636610981 تاریخ 1405/12/01 17:02');
+$bankReceiptB = receipt_ocr_canonicalize('بانک مهر ایران انتقال وجه مبلغ 1,260,000 ریال کارت مبدأ 6219 86** **** 6601 شماره پیگیری 784344885852 تاریخ 1405/09/30 14:11');
+check('same-layout bank A derives amount/ref/date', $bankReceiptA['amount'] === 2100000 && $bankReceiptA['ref'] === '794636610981' && $bankReceiptA['date'] === '1405/12/01');
+check('same-layout bank B derives amount/ref/date', $bankReceiptB['amount'] === 1260000 && $bankReceiptB['ref'] === '784344885852' && $bankReceiptB['date'] === '1405/09/30');
+check('same-layout bank pair shares no canonical token', array_intersect(receipt_ocr_meta_tokens($bankReceiptA), receipt_ocr_meta_tokens($bankReceiptB)) === []);
+check('same-layout bank pair rejected by corroboration', receipt_phash_corroborated(['receipt_ocr_meta' => json_encode($bankReceiptA)], ['receipt_ocr_meta' => json_encode($bankReceiptB)], 1) === false);
 
 // Real dHash measurement: same layout, different receipt data (needs vendor + GD freetype).
 $phashAutoload = __DIR__ . '/../vendor/autoload.php';
@@ -75,6 +88,7 @@ if (is_file($phashAutoload) && function_exists('imagettftext') && is_file($phash
         $measuredDistance = receipt_phash_hamming($receiptHash($layoutA), $receiptHash($layoutB));
         check('layout-only receipts measure within the old phash threshold', $measuredDistance !== null && $measuredDistance <= 4);
         check('layout-only receipts are rejected by corroboration', receipt_phash_corroborated(['receipt_ocr_meta' => $metaA], ['receipt_ocr_meta' => $metaB], (int) $measuredDistance) === false);
+        check('layout-only receipts without canonical data are rejected', receipt_phash_corroborated([], [], (int) $measuredDistance) === false);
         $jpegA = static function (string $png): string {
             $im = imagecreatefromstring($png);
             ob_start();
