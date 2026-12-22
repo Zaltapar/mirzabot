@@ -265,6 +265,11 @@ check(
     && strpos($floorStep, 'minperiodwarn = ?') !== false
     && strpos($floorStep, 'minperiodcheck = ?') !== false
 );
+check(
+    'floor step restarts the markers only for a changed floor',
+    strpos($floorStep, "\$floorChange = \$newFloor !== (int) (\$limits['floor'] ?? 0) ? ['floor' => \$newFloor] : [];") !== false
+    && strpos($floorStep, 'agent_sale_floor_next_markers($floorChange,') !== false
+);
 check('keyboard.php exposes the floor button', strpos($keyboard, "'setFloor'") !== false && strpos($keyboard, 'setminfloor_') !== false);
 check('summary renders the floor line', strpos($admin, "agentSaleText('setFloor')") !== false || strpos($admin, "\$floor > 0") !== false);
 check(

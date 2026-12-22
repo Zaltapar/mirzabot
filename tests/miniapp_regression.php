@@ -9944,6 +9944,9 @@ check(
     && strpos($p3aRole, "UPDATE user SET agent = 'f'") !== false
     && strpos($p3aRole, 'minsaleagent = 0') !== false
     && strpos($p3aRole, 'saleperiodagent = \'none\'') !== false
+    && strpos($p3aRole, 'minperiodagent = 0') !== false
+    && strpos($p3aRole, "minperiodwarn = ''") !== false
+    && strpos($p3aRole, "minperiodcheck = ''") !== false
     && strpos($p3aRole, 'DELETE FROM Requestagent WHERE id') !== false
     && strpos($p3aRole, 'DELETE FROM botsaz') === false
 );
@@ -10571,7 +10574,10 @@ check(
     && strpos($pf2Limits, "'floor' =>") !== false
     && strpos($pf2Limits, 'minperiodwarn') !== false
     && strpos($pf2Limits, 'minperiodcheck') !== false
-    && strpos($pf2Limits, "array_key_exists('floor', \$provided) || array_key_exists('period', \$provided)") !== false
+    && strpos($pf2Limits, "\$markerInput['floor'] = \$provided['floor']") !== false
+    && strpos($pf2Limits, "\$markerInput['period'] = \$provided['period']") !== false
+    && strpos($pf2Limits, "!== (int) (\$stored['floor'] ?? 0)") !== false
+    && strpos($pf2Limits, "!== (string) (\$stored['period'] ?? 'none')") !== false
 );
 check(
     'P-F2 sale limits: the exact 7-column write is pinned',
@@ -10602,7 +10608,8 @@ check(
     && strpos($pf2DetailUi, 'const [saleFloor, setSaleFloor]') !== false
     && strpos($pf2DetailUi, 'setSaleFloor(String(data.sale_limits.floor))') !== false
     && strpos($pf2DetailUi, 'intText(saleFloor) !== data.sale_limits.floor') !== false
-    && strpos($pf2DetailUi, 'floor: intText(saleFloor)') !== false
+    && strpos($pf2DetailUi, 'if (intText(saleFloor) !== data.sale_limits.floor) input.floor = intText(saleFloor)') !== false
+    && strpos($pf2DetailUi, 'if (salePeriod !== data.sale_limits.period) input.period = salePeriod') !== false
     && strpos($pf2DetailUi, 'data-testid="admin-rep-limit-floor"') !== false
 );
 check(
@@ -10619,6 +10626,17 @@ check(
 foreach (['admin.repsSaleFloor', 'admin.repsFloorHint'] as $pf2Key) {
     check("P-F2 i18n {$pf2Key} fa+en", substr_count($pf2I18n, "'{$pf2Key}'") === 2);
 }
+check(
+    'P-F2 i18n: the floor hint states the end-of-period removal and 0 = off',
+    strpos($pf2I18n, 'اگر فروش دوره از این عدد کمتر باشد، در پایان دوره نقش نماینده حذف می‌شود. ۰ = غیرفعال.') !== false
+    && strpos($pf2I18n, 'If period turnover ends below this number, the representative role is removed at period end. 0 = off.') !== false
+);
+check(
+    'P-F2 error copy: floor_above_cap is translated instead of leaking the token',
+    substr_count($pf2I18n, "'admin.repErrorFloorAboveCap'") === 2
+    && strpos($pf2DetailUi, "case 'floor_above_cap':") !== false
+    && strpos($pf2DetailUi, "t('admin.repErrorFloorAboveCap')") !== false
+);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

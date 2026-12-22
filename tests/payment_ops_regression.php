@@ -301,6 +301,9 @@ check(
     strpos($expireagent, "minsaleagent = '0'") !== false
     && strpos($expireagent, "maxsaleagent = '0'") !== false
     && strpos($expireagent, "salecapagent = '0'") !== false
+    && strpos($expireagent, 'minperiodagent = 0') !== false
+    && strpos($expireagent, "minperiodwarn = ''") !== false
+    && strpos($expireagent, "minperiodcheck = ''") !== false
 );
 $admin = src('admin.php');
 $removeAgentBranch = segment(

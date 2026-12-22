@@ -7047,6 +7047,14 @@ async function run() {
       assert.equal(state.agentLimits['7001'].period, 'daily')
       assert.equal(state.agentLimits['7001'].cap, 60000)
 
+      // A cap-only edit resends neither the period nor the floor: the API
+      // restarts the period markers whenever either field is present.
+      await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('55000')
+      await detail.locator('[data-testid="admin-rep-limits-save"]').click()
+      const capOnly = await waitForPost('admin_agent_sale_limits_set', { cap: 55000 })
+      assert.ok(!('floor' in capOnly.params), 'a cap-only save omits floor')
+      assert.ok(!('period' in capOnly.params), 'a cap-only save omits period')
+
       // The period floor rides the same save and is stored on the row.
       await detail.locator('[data-testid="admin-rep-limit-floor"]').fill('30000')
       await detail.locator('[data-testid="admin-rep-limits-save"]').click()
