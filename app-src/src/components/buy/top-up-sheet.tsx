@@ -20,7 +20,7 @@ import { rememberBotLink } from '../../lib/bot-link'
 import { cardDigits, formatCardNumber, formatToman, parseAmount } from '../../lib/format'
 import { useI18n, type TFunction, type TranslationKey } from '../../lib/i18n'
 import { queryKeys } from '../../lib/queries'
-import { haptic, onResume, openPaymentUrl, openTelegramLink } from '../../lib/telegram'
+import { closeApp, haptic, onResume, openPaymentUrl, openTelegramLink } from '../../lib/telegram'
 import type {
   PaymentHistoryItem,
   TopUpMethod,
@@ -198,6 +198,17 @@ export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
     else toast.error(t('service.copyFailed'))
   }, [result, t])
 
+  const sendReceipt = useCallback(() => {
+    const url = result?.receipt_url
+    if (!url) return
+    // The backend armed the receipt step and already sent the card guide to
+    // the chat: point the user there, then leave the mini app. In a browser or
+    // an old client close() is unavailable: open the bot chat directly.
+    toast.success(t('topup.receiptToast'))
+    if (closeApp()) return
+    openTelegramLink(url)
+  }, [result, t])
+
   return (
     <Sheet
       open
@@ -328,7 +339,7 @@ export function TopUpSheet({ needed, onClose, onCredited }: TopUpSheetProps) {
                   </div>
                 ) : null}
                 {result.receipt_url ? (
-                  <Button className="w-full" onClick={() => openTelegramLink(result.receipt_url!)}>
+                  <Button className="w-full" onClick={sendReceipt}>
                     <Send className="size-4" aria-hidden />
                     {t('topup.sendReceipt')}
                   </Button>

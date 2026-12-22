@@ -4493,6 +4493,41 @@ check(
     && strpos($receiptLinkLine, '?start') === false
 );
 
+// --- Wallet top-up: the receipt button must also leave the mini app ---
+// Same contract as the card checkout: the backend armed the receipt step and
+// sent the guide, so tapping "send receipt" toasts, closes the mini app and
+// falls back to the bot chat link (never a ?start deep link).
+$topUpSheetSrc = src($root . '/app-src/src/components/buy/top-up-sheet.tsx');
+$topUpReceiptSrc = between($topUpSheetSrc, 'const sendReceipt', 'return (');
+check(
+    'top-up sheet imports the close helper',
+    strpos($topUpSheetSrc, 'closeApp') !== false
+    && strpos($topUpSheetSrc, "from '../../lib/telegram'") !== false
+);
+$topUpToastPos = strpos($topUpReceiptSrc, 'toast.success(');
+$topUpClosePos = strpos($topUpReceiptSrc, 'closeApp()');
+check(
+    'top-up receipt toasts the next step before closing',
+    $topUpToastPos !== false && $topUpClosePos !== false && $topUpToastPos < $topUpClosePos
+);
+check(
+    'top-up receipt falls back to the bot receipt link when close is unavailable',
+    $topUpClosePos !== false
+    && strpos($topUpReceiptSrc, 'openTelegramLink(') !== false
+    && strpos($topUpReceiptSrc, 'receipt_url') !== false
+    && strpos($topUpReceiptSrc, 'openTelegramLink(') > $topUpClosePos
+    && strpos($topUpReceiptSrc, '?start') === false
+);
+check(
+    'top-up receipt button uses the closing handler',
+    strpos($topUpSheetSrc, 'onClick={sendReceipt}') !== false
+    && strpos($topUpSheetSrc, 'onClick={() => openTelegramLink(result.receipt_url!)}') === false
+);
+check(
+    'top-up receipt toast key is translated in fa and en',
+    substr_count($i18nCard, "'topup.receiptToast'") === 2
+);
+
 // --- Plan 2 Task 14: cron safety ---
 $notifSrc = src($root . '/cronbot/NoticationsService.php');
 $cronAutoextendSrc = src($root . '/cronbot/autoextend.php');
