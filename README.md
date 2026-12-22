@@ -232,6 +232,10 @@ the bot integrates with the most popular VPN and network management panels:
 | 🌐 **Domain** | A domain name pointed to your server's IP |
 | ⚙️ **Stack** | PHP 8.2, Apache, MySQL, SSL |
 
+Optional: receipt OCR (off by default) needs the Tesseract binary and Persian/English language data:
+`sudo apt install tesseract-ocr tesseract-ocr-fas`. Enable it in Panel -> Settings -> Automation.
+Without it the bot keeps working and only the existing image/text fingerprint matching runs.
+
 ### Migrate a running install to this version
 
 The main path: you already run the bot on the server and want to move it to

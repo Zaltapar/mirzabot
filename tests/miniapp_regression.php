@@ -5033,10 +5033,10 @@ checkAdminGate($miniapp, 'mini_admin_settings_get', 'GET');
 checkAdminGate($miniapp, 'mini_admin_settings_set', 'POST');
 check('2B settings get: explicit-row DTO + mini_feature_defaults reuse', $settingsGet !== '' && strpos($settingsGet, 'mini_admin_settings_dto(') !== false && strpos($settingsGet, 'SELECT ') !== false && strpos($settingsGet, 'SELECT *') === false);
 check('2B settings DTO: three allow-listed groups only and no secrets', $settingsDto !== '' && strpos($settingsDto, "'miniapp_features' =>") !== false && strpos($settingsDto, "'feature_switches' =>") !== false && strpos($settingsDto, "'cron_features' =>") !== false && strpos($settingsDto, 'mini_feature_defaults()') !== false && strpos($settingsDto, 'SELECT *') === false && strpos($settingsDto, 'token') === false && strpos($settingsDto, 'password') === false && strpos($settingsDto, 'secret') === false);
-check('2B settings switch map: 24 explicit column/on/off entries', $switchMap !== '' && substr_count($switchMap, "['column' =>") === 24 && strpos($switchMap, "'statusbot' => ['column' => 'Bot_Status', 'on' => 'botstatuson', 'off' => 'botstatusoff']") !== false && strpos($switchMap, "'customtime_zero_approval' => ['column' => 'customtime_zero_approval', 'on' => '1', 'off' => '0']") !== false);
+check('2B settings switch map: 25 explicit column/on/off entries', $switchMap !== '' && substr_count($switchMap, "['column' =>") === 25 && strpos($switchMap, "'statusbot' => ['column' => 'Bot_Status', 'on' => 'botstatuson', 'off' => 'botstatusoff']") !== false && strpos($switchMap, "'customtime_zero_approval' => ['column' => 'customtime_zero_approval', 'on' => '1', 'off' => '0']") !== false);
 $settingSchema2b = src($root . '/db/tables/setting.php');
 check('2B settings schema has miniapp_features/cron_status columns', strpos($settingSchema2b, "'miniapp_features'") !== false && strpos($settingSchema2b, "'cron_status'") !== false);
-$switchColumns2b = ['Bot_Status','roll_Status','statusnewuser','NotUser','inlinebtnmain','modern_buttons','rich_messages','status_keyboard_config','statussupportpv','categoryhelp','linkappstatus','get_number','iran_number','verifystart','verifybucodeuser','bulkbuy','statuscopycart','cardprotect','Debtsettlement','alert_balance','statuslimitchangeloc','statusnamecustom','statusnoteforf','customtime_zero_approval'];
+$switchColumns2b = ['Bot_Status','roll_Status','statusnewuser','NotUser','inlinebtnmain','modern_buttons','rich_messages','status_keyboard_config','statussupportpv','categoryhelp','linkappstatus','get_number','iran_number','verifystart','verifybucodeuser','bulkbuy','statuscopycart','cardprotect','Debtsettlement','alert_balance','statuslimitchangeloc','statusnamecustom','statusnoteforf','customtime_zero_approval','ocr_enabled'];
 foreach ($switchColumns2b as $switchColumn2b) {
     check("2B settings switch column is a setting schema subset: {$switchColumn2b}", strpos($settingSchema2b, $switchColumn2b) !== false && strpos($switchMap, "'{$switchColumn2b}'") !== false);
 }
@@ -10488,6 +10488,41 @@ check(
     'P4 fix: admin_user_block parses its block flag with FILTER_NULL_ON_FAILURE',
     strpos($miniapp, "\$block = filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);") !== false
 );
+
+// --- P5: receipt OCR + text image in the miniapp ---
+$p5Summary = between($miniapp, 'function mini_admin_receipt_summary', 'function mini_admin_balance_log_item');
+foreach (['receipt_type', 'duplicate_of', 'match_type', 'ocr_status', 'ocr_preview'] as $p5DtoKey) {
+    check("P5 receipt DTO field {$p5DtoKey}", strpos($p5Summary, "'{$p5DtoKey}' =>") !== false);
+}
+check('P5 receipt DTO still hides the file id, full OCR text and bottype', strpos($p5Summary, 'receipt_file_id') === false && strpos($p5Summary, 'receipt_ocr_text') === false && strpos($p5Summary, 'bottype') === false);
+$p5Media = between($miniapp, 'function mini_admin_receipt_media', 'function mini_admin_receipt_confirm');
+check('P5 media renders text receipts as PNG', strpos($p5Media, 'receipt_render_text_image(') !== false && strpos($p5Media, "header('Content-Type: image/png')") !== false);
+check('P5 media keeps the photo path and headers', strpos($p5Media, 'receipt_download_photo_bytes(') !== false && strpos($p5Media, "header('Cache-Control: no-store')") !== false && strpos($p5Media, "header('X-Content-Type-Options: nosniff')") !== false);
+check('P5 media never logs', strpos($p5Media, 'error_log(') === false);
+$p5DecPos = strpos($p5Media, 'dec_not_confirmed');
+$p5PreviewPos = strpos($p5Media, 'receipt_text_preview');
+check('P5 media prefers the raw receipt text over the preview', $p5DecPos !== false && $p5PreviewPos !== false && $p5DecPos < $p5PreviewPos);
+$p5Types = src($root . '/app-src/src/lib/types.ts');
+$p5ReceiptTypes = between($p5Types, 'interface AdminReceiptSummary', 'interface AdminBalanceLogItem');
+check('P5 types carry the new DTO fields', strpos($p5ReceiptTypes, 'receipt_type: string | null') !== false && strpos($p5ReceiptTypes, 'duplicate_of: string | null') !== false && strpos($p5ReceiptTypes, 'match_type: string | null') !== false && strpos($p5ReceiptTypes, 'ocr_status: string | null') !== false && strpos($p5ReceiptTypes, 'ocr_preview: string | null') !== false);
+$p5ReceiptsUi = src($root . '/app-src/src/components/admin/admin-receipts.tsx');
+check('P5 UI opens media for text receipts too', strpos($p5ReceiptsUi, "item.has_media || item.receipt_type === 'text'") !== false);
+check('P5 UI shows the duplicate hint', strpos($p5ReceiptsUi, 'receiptDuplicateHint') !== false);
+$p5I18n = src($root . '/app-src/src/lib/i18n.tsx');
+check('P5 duplicate hint translated fa+en', substr_count($p5I18n, "'admin.receiptDuplicateHint'") === 2);
+
+// --- P5: OCR settings surfaces ---
+$p5SwitchMap = fnSlice($miniapp, 'mini_admin_feature_switch_map');
+check('P5 OCR switch mapped in the miniapp', strpos($p5SwitchMap, "'ocr_enabled' => ['column' => 'ocr_enabled', 'on' => '1', 'off' => '0']") !== false);
+$p5SettingsUi = src($root . '/app-src/src/components/admin/admin-settings.tsx');
+check('P5 OCR switch rendered in the miniapp settings', strpos($p5SettingsUi, "key: 'ocr_enabled'") !== false);
+$p5I18nOcr = src($root . '/app-src/src/lib/i18n.tsx');
+check('P5 OCR switch label fa+en', substr_count($p5I18nOcr, "'admin.featureSwitch.ocr_enabled'") === 2);
+$p5PanelSettings = src($root . '/panel/settings.php');
+check('P5 panel OCR card saves the setting', strpos($p5PanelSettings, "save_receipt_ocr") !== false && strpos($p5PanelSettings, "UPDATE setting SET ocr_enabled") !== false);
+check('P5 panel OCR card warns it is off by default', strpos($p5PanelSettings, 'Off by default') !== false);
+$p5Readme = src($root . '/README.md');
+check('P5 README documents the Tesseract install', strpos($p5Readme, 'tesseract-ocr-fas') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

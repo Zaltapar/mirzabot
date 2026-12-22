@@ -9,7 +9,51 @@
  */
 
 /**
- * @return array{phash_max_distance:int,match_statuses:array,phash_algo:string,phash_version:string,preview_len:int,download_timeout:int,ocr_enabled:bool}
+ * OCR runtime switch. Explicit constant/env wins, then the main setting row
+ * visible in the current request, then one cache-disabled DB read (vpnbot
+ * keeps its own botsaz JSON in $GLOBALS['setting'], so it falls through).
+ * Defaults to false so a missing binary or setting can never enable OCR.
+ */
+function receipt_ocr_enabled(): bool
+{
+    $raw = null;
+    if (defined('RECEIPT_OCR_ENABLED')) {
+        $raw = constant('RECEIPT_OCR_ENABLED');
+    } else {
+        $env = getenv('RECEIPT_OCR_ENABLED');
+        if ($env !== false) {
+            $raw = $env;
+        }
+    }
+    if (is_bool($raw)) {
+        return $raw;
+    }
+    if (is_string($raw) || is_int($raw)) {
+        $filtered = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($filtered !== null) {
+            return $filtered;
+        }
+    }
+
+    $setting = $GLOBALS['setting'] ?? null;
+    if (is_array($setting) && array_key_exists('ocr_enabled', $setting)) {
+        return (string) $setting['ocr_enabled'] === '1';
+    }
+
+    static $dbValue = null;
+    if ($dbValue === null && function_exists('select')) {
+        try {
+            $row = select('setting', 'ocr_enabled', null, null, 'select', ['cache' => false]);
+            $dbValue = (string) (is_array($row) ? ($row['ocr_enabled'] ?? '0') : '0') === '1';
+        } catch (Throwable $e) {
+            $dbValue = false;
+        }
+    }
+    return (bool) $dbValue;
+}
+
+/**
+ * @return array{phash_max_distance:int,match_statuses:array,phash_algo:string,phash_version:string,preview_len:int,download_timeout:int,ocr_enabled:bool,ocr_binary:string,ocr_langs:array,ocr_timeout:int,ocr_min_similarity:int,ocr_candidate_limit:int,ocr_min_text_len:int}
  */
 function receipt_dedupe_config(): array
 {
@@ -28,11 +72,28 @@ function receipt_dedupe_config(): array
         }
         return (int) $value;
     };
+    $stringOverride = static function (string $name, string $default): string {
+        $value = defined($name) ? constant($name) : getenv($name);
+        return is_string($value) && trim($value) !== '' ? trim($value) : $default;
+    };
+    $listOverride = static function (string $name, array $default): array {
+        $value = defined($name) ? constant($name) : getenv($name);
+        if (!is_string($value) || trim($value) === '') {
+            return $default;
+        }
+        $list = array_values(array_filter(array_map('trim', explode(',', $value)), static fn ($item) => $item !== ''));
+        return $list === [] ? $default : $list;
+    };
 
     $phashMaxDistance = $intOverride('RECEIPT_PHASH_MAX_DISTANCE', 4);
     $phashMaxDistance = max(0, min(64, $phashMaxDistance));
     $previewLen = max(0, $intOverride('RECEIPT_PREVIEW_LEN', 500));
     $downloadTimeout = max(1, $intOverride('RECEIPT_DOWNLOAD_TIMEOUT', 5));
+
+    $ocrTimeout = max(1, min(60, $intOverride('RECEIPT_OCR_TIMEOUT', 15)));
+    $ocrMinSimilarity = max(0, min(100, $intOverride('RECEIPT_OCR_MIN_SIMILARITY', 75)));
+    $ocrCandidateLimit = max(1, min(200, $intOverride('RECEIPT_OCR_CANDIDATE_LIMIT', 50)));
+    $ocrMinTextLen = max(1, min(1000, $intOverride('RECEIPT_OCR_MIN_TEXT_LEN', 20)));
 
     return [
         'phash_max_distance' => $phashMaxDistance,
@@ -41,7 +102,13 @@ function receipt_dedupe_config(): array
         'phash_version' => '1',
         'preview_len' => $previewLen,
         'download_timeout' => $downloadTimeout,
-        'ocr_enabled' => false,
+        'ocr_enabled' => receipt_ocr_enabled(),
+        'ocr_binary' => $stringOverride('RECEIPT_OCR_BINARY', 'tesseract'),
+        'ocr_langs' => $listOverride('RECEIPT_OCR_LANGS', ['fas', 'eng']),
+        'ocr_timeout' => $ocrTimeout,
+        'ocr_min_similarity' => $ocrMinSimilarity,
+        'ocr_candidate_limit' => $ocrCandidateLimit,
+        'ocr_min_text_len' => $ocrMinTextLen,
     ];
 }
 
@@ -333,9 +400,12 @@ interface ReceiptOcrAdapter
     public function isEnabled(): bool;
 
     public function hashBytes(string $bytes): ?string;
+
+    /** @return array{text:string,hash:string,meta:array}|null */
+    public function recognize(string $bytes): ?array;
 }
 
-/** Phase 1 OCR adapter: always disabled, always null. */
+/** Always-disabled OCR adapter: the default until OCR is configured. */
 final class NullReceiptOcrAdapter implements ReceiptOcrAdapter
 {
     public function isEnabled(): bool
@@ -347,11 +417,502 @@ final class NullReceiptOcrAdapter implements ReceiptOcrAdapter
     {
         return null;
     }
+
+    public function recognize(string $bytes): ?array
+    {
+        return null;
+    }
+}
+
+/**
+ * Tesseract OCR adapter (F2). The availability probe shells out lazily, is
+ * cached per request and must never throw: a missing binary or language pack
+ * simply degrades to disabled. OCR text is never logged.
+ */
+final class TesseractReceiptOcrAdapter implements ReceiptOcrAdapter
+{
+    public function __construct(private string $binary = 'tesseract', private array $languages = ['fas', 'eng'], private int $timeout = 15)
+    {
+    }
+
+    public function isEnabled(): bool
+    {
+        static $cache = [];
+        $key = $this->binary . '|' . implode(',', $this->languages);
+        if (array_key_exists($key, $cache)) {
+            return $cache[$key];
+        }
+
+        try {
+            if (!class_exists(\thiagoalessio\TesseractOCR\TesseractOCR::class)) {
+                return $cache[$key] = false;
+            }
+
+            $ocr = new \thiagoalessio\TesseractOCR\TesseractOCR();
+            $available = $ocr->executable($this->binary)->availableLanguages();
+            foreach ($this->languages as $language) {
+                if (!in_array($language, $available, true)) {
+                    return $cache[$key] = false;
+                }
+            }
+
+            return $cache[$key] = true;
+        } catch (\Throwable $e) {
+            error_log('[receipt_dedupe] ocr stage=isEnabled failed: ' . get_class($e));
+            return $cache[$key] = false;
+        }
+    }
+
+    public function recognize(string $bytes): ?array
+    {
+        if ($bytes === '' || !$this->isEnabled()) {
+            return null;
+        }
+
+        try {
+            $image = receipt_ocr_prepare_image($bytes);
+            if ($image === null) {
+                return null;
+            }
+
+            $ocr = new \thiagoalessio\TesseractOCR\TesseractOCR();
+            $raw = $ocr->executable($this->binary)
+                ->imageData($image, strlen($image))
+                ->lang(...$this->languages)
+                ->psm(6)
+                ->run($this->timeout);
+
+            $text = receipt_ocr_limit_text((string) $raw);
+            if (trim($text) === '') {
+                return null;
+            }
+
+            $normalized = receipt_normalize_text($text);
+            if ($normalized === null) {
+                return null;
+            }
+
+            return [
+                'text' => $text,
+                'hash' => hash('sha256', $normalized),
+                'meta' => receipt_ocr_canonicalize($text),
+            ];
+        } catch (\Throwable $e) {
+            error_log('[receipt_dedupe] ocr stage=recognize failed: ' . get_class($e));
+            return null;
+        }
+    }
+
+    public function hashBytes(string $bytes): ?string
+    {
+        return $this->recognize($bytes)['hash'] ?? null;
+    }
 }
 
 function receipt_ocr_adapter(): ReceiptOcrAdapter
 {
-    return new NullReceiptOcrAdapter();
+    $override = $GLOBALS['receiptOcrAdapterOverride'] ?? null;
+    if ($override instanceof ReceiptOcrAdapter) {
+        return $override;
+    }
+    if (!receipt_ocr_enabled()) {
+        return new NullReceiptOcrAdapter();
+    }
+    if (!class_exists(\thiagoalessio\TesseractOCR\TesseractOCR::class)) {
+        return new NullReceiptOcrAdapter();
+    }
+    $config = receipt_dedupe_config();
+    $adapter = new TesseractReceiptOcrAdapter((string) $config['ocr_binary'], $config['ocr_langs'], (int) $config['ocr_timeout']);
+    return $adapter->isEnabled() ? $adapter : new NullReceiptOcrAdapter();
+}
+
+/**
+ * Strip control bytes and invalid UTF-8, then cap the OCR output (F3).
+ */
+function receipt_ocr_limit_text(string $text, int $maxChars = 20000): string
+{
+    $maxChars = max(0, $maxChars);
+
+    // Keep tab/newline/carriage return, drop the remaining ASCII controls.
+    $text = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $text);
+
+    if (!mb_check_encoding($text, 'UTF-8')) {
+        $converted = @iconv('UTF-8', 'UTF-8//IGNORE', $text);
+        if (!is_string($converted)) {
+            $converted = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
+        }
+        $text = $converted;
+    }
+
+    return mb_substr($text, 0, $maxChars, 'UTF-8');
+}
+
+/**
+ * Prepare receipt image bytes for OCR (F3): decode with GD, cap the longest
+ * side at 2000 px, widen a too-narrow image when that stays under the cap,
+ * convert to grayscale and re-encode as PNG. Without GD only JPEG/PNG bytes
+ * are passed through unchanged. Null when the payload is not a usable image.
+ */
+function receipt_ocr_prepare_image(string $bytes): ?string
+{
+    if ($bytes === '') {
+        return null;
+    }
+
+    // Check the header first: GD bitmap memory is outside PHP's memory_limit,
+    // so a tiny file declaring a huge image must be refused before decoding.
+    $info = @getimagesizefromstring($bytes);
+    if (!is_array($info) || $info[0] < 1 || $info[1] < 1) {
+        return null;
+    }
+    $width = (int) $info[0];
+    $height = (int) $info[1];
+    if ($width > 20000 || $height > 20000 || $width * $height > 20000000) {
+        return null;
+    }
+
+    if (!function_exists('imagecreatefromstring')) {
+        $type = $info[2] ?? null;
+        // 10 MiB cap: without GD the bytes are passed through unchanged.
+        return in_array($type, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true) && strlen($bytes) <= 10485760 ? $bytes : null;
+    }
+
+    $image = @imagecreatefromstring($bytes);
+    if ($image === false) {
+        return null;
+    }
+
+    try {
+        $width = imagesx($image);
+        $height = imagesy($image);
+        $maxDimension = max($width, $height);
+        if ($maxDimension > 2000) {
+            $scale = 2000 / $maxDimension;
+            $width = max(1, (int) round($width * $scale));
+            $height = max(1, (int) round($height * $scale));
+        }
+        if ($width < 800 && max($width * 2, $height * 2) <= 2000) {
+            $width *= 2;
+            $height *= 2;
+        }
+
+        if ($width !== imagesx($image) || $height !== imagesy($image)) {
+            $resized = imagecreatetruecolor($width, $height);
+            if ($resized === false) {
+                return null;
+            }
+            imagecopyresampled($resized, $image, 0, 0, 0, 0, $width, $height, imagesx($image), imagesy($image));
+            imagedestroy($image);
+            $image = $resized;
+        }
+
+        if (!imageistruecolor($image) && function_exists('imagepalettetotruecolor')) {
+            imagepalettetotruecolor($image);
+        }
+        imagefilter($image, IMG_FILTER_GRAYSCALE);
+
+        $bufferLevel = ob_get_level();
+        ob_start();
+        try {
+            $encoded = imagepng($image);
+            $png = ob_get_clean();
+        } finally {
+            while (ob_get_level() > $bufferLevel) {
+                ob_end_clean();
+            }
+        }
+
+        return ($encoded && is_string($png) && $png !== '') ? $png : null;
+    } finally {
+        imagedestroy($image);
+    }
+}
+
+/**
+ * Canonical receipt tokens (F3): amount, card last four, reference and date.
+ * Runs on the normalized text, so digits are already ASCII.
+ *
+ * @return array{amount:?int,card_last4:?string,ref:?string,date:?string}
+ */
+function receipt_ocr_canonicalize(string $text): array
+{
+    $meta = ['amount' => null, 'card_last4' => null, 'ref' => null, 'date' => null];
+    $normalized = receipt_normalize_text($text);
+    if ($normalized === null) {
+        return $meta;
+    }
+
+    $distance = static function (array $a, array $b): int {
+        if ($a['end'] < $b['start']) {
+            return $b['start'] - $a['end'];
+        }
+        if ($b['end'] < $a['start']) {
+            return $a['start'] - $b['end'];
+        }
+        return 0;
+    };
+
+    // preg offsets are bytes; the contract's proximity windows are characters.
+    $charOffset = static function (string $text, int $byteOffset): int {
+        return mb_strlen(substr($text, 0, $byteOffset), 'UTF-8');
+    };
+
+    // 16 digits, optionally separated by single spaces/dashes.
+    $cards = [];
+    if (preg_match_all('/(?<!\d)(\d(?:[ -]?\d){15})(?!\d)/', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[1] as [$raw, $offset]) {
+            $cards[] = [
+                'digits' => (string) preg_replace('/[ -]/', '', $raw),
+                'start' => $charOffset($normalized, $offset),
+                'end' => $charOffset($normalized, $offset + strlen($raw)),
+            ];
+        }
+    }
+    if ($cards !== []) {
+        $chosen = $cards[0];
+        if (count($cards) > 1 && preg_match_all('/کارت|card/u', $normalized, $keywords, PREG_OFFSET_CAPTURE)) {
+            $best = PHP_INT_MAX;
+            foreach ($cards as $card) {
+                foreach ($keywords[0] as [$word, $offset]) {
+                    $gap = $distance($card, ['start' => $charOffset($normalized, $offset), 'end' => $charOffset($normalized, $offset + strlen($word))]);
+                    if ($gap <= 20 && $gap < $best) {
+                        $best = $gap;
+                        $chosen = $card;
+                    }
+                }
+            }
+        }
+        $meta['card_last4'] = substr($chosen['digits'], -4);
+    }
+
+    // Persian (13xx/14xx) or Gregorian (20xx) dates, normalized to YYYY/MM/DD.
+    $dates = [];
+    if (preg_match_all('/(?<!\d)((?:1[34]\d\d|20\d\d)[\/.-](\d{1,2})[\/.-](\d{1,2}))(?!\d)/', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[1] as $index => [$raw, $offset]) {
+            $dates[] = ['start' => $charOffset($normalized, $offset), 'end' => $charOffset($normalized, $offset + strlen($raw))];
+            if ($meta['date'] === null) {
+                $meta['date'] = sprintf('%s/%02d/%02d', substr($raw, 0, 4), (int) $matches[2][$index][0], (int) $matches[3][$index][0]);
+            }
+        }
+    }
+
+    // Reference number right after a tracking/reference keyword.
+    $refs = [];
+    if (preg_match_all('/(?<![a-z])(?:پیگیری|مرجع|tracking|reference|ref|شناسه)(?![a-z])/u', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[0] as [$word, $offset]) {
+            $tailStart = $offset + strlen($word);
+            $tailStartChar = $charOffset($normalized, $tailStart);
+            $tail = mb_substr($normalized, $tailStartChar, 35, 'UTF-8');
+            $windowTruncated = mb_strlen($normalized, 'UTF-8') > $tailStartChar + 35;
+            if (preg_match('/(?<!\d)(\d{4,20})(?!\d)/', $tail, $refMatch, PREG_OFFSET_CAPTURE)
+                && $charOffset($tail, $refMatch[1][1]) <= 15
+                // A number cut by the window edge is not a reliable reference.
+                && !($windowTruncated && $refMatch[1][1] + strlen($refMatch[1][0]) === strlen($tail))) {
+                $start = $tailStart + $refMatch[1][1];
+                $refs[] = [
+                    'start' => $charOffset($normalized, $start),
+                    'end' => $charOffset($normalized, $start + strlen($refMatch[1][0])),
+                ];
+                if ($meta['ref'] === null) {
+                    $meta['ref'] = $refMatch[1][0];
+                }
+            }
+        }
+    }
+
+    // Amount: a 3+ digit number next to a money keyword, else the largest one
+    // that is not part of the card/date/reference spans found above.
+    $keywords = [];
+    if (preg_match_all('/(?<![a-z])(?:مبلغ|واریز|پرداخت|تومان|ریال|amount|deposit)(?![a-z])/u', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[0] as [$word, $offset]) {
+            $keywords[] = ['start' => $charOffset($normalized, $offset), 'end' => $charOffset($normalized, $offset + strlen($word))];
+        }
+    }
+
+    $excluded = array_merge($cards, $dates, $refs);
+    $amounts = [];
+    // Digits are ASCII after normalization; receipts group thousands with
+    // , ٬ ، or . (dates are excluded above, so a dotted date cannot match).
+    if (preg_match_all('/(?<!\d)(\d{1,3}(?:[,٬،.]\d{3})+|\d{3,})(?!\d)/u', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+        foreach ($matches[1] as [$raw, $offset]) {
+            $end = $offset + strlen($raw);
+            $startChar = $charOffset($normalized, $offset);
+            $endChar = $charOffset($normalized, $end);
+            foreach ($excluded as $span) {
+                if ($startChar < $span['end'] && $endChar > $span['start']) {
+                    continue 2;
+                }
+            }
+            $value = (int) preg_replace('/[,٬،.]/', '', $raw);
+            if ($value <= 0) {
+                // A bare 000 fragment next to a keyword is not an amount.
+                continue;
+            }
+            $amounts[] = ['value' => $value, 'start' => $startChar, 'end' => $endChar];
+        }
+    }
+
+    $best = null;
+    $bestGap = PHP_INT_MAX;
+    foreach ($amounts as $amount) {
+        foreach ($keywords as $keyword) {
+            $gap = $distance($amount, $keyword);
+            if ($gap <= 15 && $gap < $bestGap) {
+                $bestGap = $gap;
+                $best = $amount['value'];
+            }
+        }
+    }
+    if ($best === null && $amounts !== []) {
+        $best = max(array_column($amounts, 'value'));
+    }
+    if ($best !== null && $best <= 1000000000000000) {
+        $meta['amount'] = $best;
+    }
+
+    return $meta;
+}
+
+/**
+ * Mask every 16-digit card-like sequence as ************ + last four (F3).
+ * Deterministic and idempotent.
+ */
+function receipt_mask_card_numbers(string $text): string
+{
+    $masked = preg_replace_callback(
+        '/(?<!\d)(\d(?:[ -]?\d){15})(?!\d)/',
+        static function (array $match): string {
+            $digits = (string) preg_replace('/[ -]/', '', $match[1]);
+            return '************' . substr($digits, -4);
+        },
+        $text
+    );
+
+    return is_string($masked) ? $masked : $text;
+}
+
+/**
+ * Safe OCR preview (F3): normalized, card-masked, at most 500 characters.
+ */
+function receipt_ocr_preview(string $text): string
+{
+    $normalized = receipt_normalize_text($text) ?? '';
+    return mb_substr(receipt_mask_card_numbers($normalized), 0, 500, 'UTF-8');
+}
+
+/**
+ * Canonical OCR meta tokens (F4): amount, card, reference and date.
+ *
+ * @return array<int,string>
+ */
+function receipt_ocr_meta_tokens(array $meta): array
+{
+    $tokens = [];
+    foreach (['amount' => 'amount', 'card_last4' => 'card', 'ref' => 'ref', 'date' => 'date'] as $key => $prefix) {
+        $value = $meta[$key] ?? null;
+        if (!is_scalar($value)) {
+            continue;
+        }
+        $text = trim((string) $value);
+        if ($text === '') {
+            continue;
+        }
+        $tokens[] = $prefix . ':' . $text;
+    }
+    return $tokens;
+}
+
+/**
+ * Decode persisted OCR meta JSON (F4): a validated array, else [].
+ *
+ * @return array
+ */
+function receipt_ocr_meta_decode($raw): array
+{
+    if (is_array($raw)) {
+        return $raw;
+    }
+    if (!is_string($raw) || trim($raw) === '') {
+        return [];
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+/**
+ * OCR text similarity (F4): 0..100 UTF-8 trigram Jaccard on normalized text.
+ */
+function receipt_ocr_similarity(string $a, string $b): int
+{
+    $normalizedA = receipt_normalize_text($a);
+    $normalizedB = receipt_normalize_text($b);
+    if ($normalizedA === null || $normalizedB === null) {
+        return 0;
+    }
+    if ($normalizedA === $normalizedB) {
+        return 100;
+    }
+
+    $normalizedA = mb_substr($normalizedA, 0, 4000, 'UTF-8');
+    $normalizedB = mb_substr($normalizedB, 0, 4000, 'UTF-8');
+
+    $trigrams = static function (string $text): array {
+        $length = mb_strlen($text, 'UTF-8');
+        if ($length < 3) {
+            return [$text => true];
+        }
+        $set = [];
+        for ($i = 0; $i <= $length - 3; $i++) {
+            $set[mb_substr($text, $i, 3, 'UTF-8')] = true;
+        }
+        return $set;
+    };
+
+    $setA = $trigrams($normalizedA);
+    $setB = $trigrams($normalizedB);
+    $union = count($setA + $setB);
+    if ($union === 0) {
+        return 0;
+    }
+    $intersection = count(array_intersect_key($setA, $setB));
+    return (int) round(100 * $intersection / $union);
+}
+
+/**
+ * Required similarity for a fuzzy OCR pair (F4): the base threshold, except
+ * card-only and token-less pairs need at least 90 (one card can pay
+ * unrelated orders).
+ *
+ * @param array<int,string> $sharedTokens
+ */
+function receipt_ocr_match_required_similarity(array $sharedTokens, int $minSimilarity): int
+{
+    $minSimilarity = max(0, min(100, $minSimilarity));
+    if ($sharedTokens === []) {
+        return max($minSimilarity, 90);
+    }
+    foreach ($sharedTokens as $token) {
+        if (strpos((string) $token, 'card:') !== 0) {
+            return $minSimilarity;
+        }
+    }
+    return max($minSimilarity, 90);
+}
+
+/**
+ * Fuzzy OCR candidate gate (F4): no shared token between two tokened sides
+ * rejects; otherwise the pair must clear the required similarity.
+ */
+function receipt_ocr_match_candidate(string $incomingText, array $incomingMeta, string $candidateText, array $candidateMeta, int $minSimilarity): bool
+{
+    $incomingTokens = receipt_ocr_meta_tokens($incomingMeta);
+    $candidateTokens = receipt_ocr_meta_tokens($candidateMeta);
+    $shared = array_values(array_intersect($incomingTokens, $candidateTokens));
+    if ($incomingTokens !== [] && $candidateTokens !== [] && $shared === []) {
+        return false;
+    }
+    $required = receipt_ocr_match_required_similarity($shared, $minSimilarity);
+    return receipt_ocr_similarity($incomingText, $candidateText) >= $required;
 }
 
 function receipt_row_has_fingerprint(array $row): bool
@@ -527,6 +1088,10 @@ function receipt_build_fingerprint(array $input): array
         'receipt_text_hash' => null,
         'receipt_text_preview' => null,
         'receipt_ocr_hash' => null,
+        'receipt_ocr_text' => null,
+        'receipt_ocr_preview' => null,
+        'receipt_ocr_meta' => null,
+        'receipt_ocr_status' => null,
     ];
 
     try {
@@ -577,6 +1142,21 @@ function receipt_build_fingerprint(array $input): array
                     $fp['receipt_phash_algo'] = $config['phash_algo'];
                     $fp['receipt_phash_version'] = $config['phash_version'];
                 }
+                $ocr = receipt_ocr_adapter();
+                if ($ocr->isEnabled()) {
+                    $ocrResult = $ocr->recognize($bytes);
+                    if (is_array($ocrResult) && isset($ocrResult['text'], $ocrResult['hash'])) {
+                        $fp['receipt_ocr_text'] = receipt_ocr_limit_text((string) $ocrResult['text']);
+                        $fp['receipt_ocr_hash'] = (string) $ocrResult['hash'];
+                        $fp['receipt_ocr_preview'] = receipt_ocr_preview($fp['receipt_ocr_text']);
+                        $fp['receipt_ocr_meta'] = json_encode($ocrResult['meta'] ?? [], JSON_UNESCAPED_UNICODE);
+                        $fp['receipt_ocr_status'] = array_filter($ocrResult['meta'] ?? [], static fn ($value) => $value !== null && $value !== '') === [] ? 'partial' : 'ok';
+                    } else {
+                        $fp['receipt_ocr_status'] = 'failed';
+                    }
+                } elseif (receipt_ocr_enabled()) {
+                    $fp['receipt_ocr_status'] = 'unavailable';
+                }
             }
         }
 
@@ -585,7 +1165,6 @@ function receipt_build_fingerprint(array $input): array
         $hasAny = $fp['receipt_file_unique_id'] !== null || $fp['receipt_file_id'] !== null
             || $fp['receipt_sha256'] !== null || $fp['receipt_text_hash'] !== null || $fp['receipt_phash'] !== null;
         $fp['receipt_fp_status'] = $isOk ? 'ok' : ($hasAny ? 'partial' : 'failed');
-        $fp['receipt_ocr_hash'] = null;
         return $fp;
     } catch (\Throwable $e) {
         error_log('[receipt_dedupe] build stage=build failed: ' . get_class($e));
@@ -626,7 +1205,8 @@ function receipt_persist_fingerprint(string $orderId, array $fingerprint): bool
         $stmt = $pdo->prepare(
             'UPDATE Payment_report SET receipt_type=?, receipt_fp_status=?, receipt_file_unique_id=?, '
             . 'receipt_file_id=?, receipt_sha256=?, receipt_phash=?, receipt_phash_algo=?, '
-            . 'receipt_phash_version=?, receipt_text_hash=?, receipt_text_preview=?, receipt_ocr_hash=? '
+            . 'receipt_phash_version=?, receipt_text_hash=?, receipt_text_preview=?, receipt_ocr_hash=?, '
+            . 'receipt_ocr_text=?, receipt_ocr_preview=?, receipt_ocr_meta=?, receipt_ocr_status=? '
             . 'WHERE id_order=?'
         );
         $values = [
@@ -641,6 +1221,10 @@ function receipt_persist_fingerprint(string $orderId, array $fingerprint): bool
             $value($fingerprint, 'receipt_text_hash'),
             $value($fingerprint, 'receipt_text_preview'),
             $value($fingerprint, 'receipt_ocr_hash'),
+            $value($fingerprint, 'receipt_ocr_text'),
+            $value($fingerprint, 'receipt_ocr_preview'),
+            $value($fingerprint, 'receipt_ocr_meta'),
+            $value($fingerprint, 'receipt_ocr_status'),
             $orderId,
         ];
         foreach ($values as $index => $param) {
@@ -735,53 +1319,93 @@ function receipt_find_duplicate(array $fingerprint, string $excludeOrderId, stri
 
         $incomingPhash = isset($fingerprint['receipt_phash']) && is_string($fingerprint['receipt_phash'])
             ? $fingerprint['receipt_phash'] : null;
-        if ($incomingPhash === null || !receipt_phash_is_valid($incomingPhash)) {
-            return null;
-        }
-        $incomingAlgo = $nonEmpty($fingerprint, 'receipt_phash_algo');
-        $incomingVersion = $nonEmpty($fingerprint, 'receipt_phash_version');
-        if (($incomingAlgo !== null && $incomingAlgo !== $config['phash_algo'])
-            || ($incomingVersion !== null && $incomingVersion !== $config['phash_version'])) {
-            return null;
-        }
+        if ($incomingPhash !== null && receipt_phash_is_valid($incomingPhash)) {
+            $incomingAlgo = $nonEmpty($fingerprint, 'receipt_phash_algo');
+            $incomingVersion = $nonEmpty($fingerprint, 'receipt_phash_version');
+            if (($incomingAlgo === null || $incomingAlgo === $config['phash_algo'])
+                && ($incomingVersion === null || $incomingVersion === $config['phash_version'])) {
+                $candidateSelectSql = "SELECT id_order,id_user,payment_Status,receipt_type,receipt_phash,receipt_phash_algo,receipt_phash_version,bottype FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_phash IS NOT NULL AND receipt_phash_algo=? AND receipt_phash_version=?";
+                $stmt = $pdo->prepare($candidateSelectSql);
+                $stmt->execute([$excludeOrderId, $config['phash_algo'], $config['phash_version']]);
 
-        $candidateSelectSql = "SELECT id_order,id_user,payment_Status,receipt_type,receipt_phash,receipt_phash_algo,receipt_phash_version,bottype FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_phash IS NOT NULL AND receipt_phash_algo=? AND receipt_phash_version=?";
-        $stmt = $pdo->prepare($candidateSelectSql);
-        $stmt->execute([$excludeOrderId, $config['phash_algo'], $config['phash_version']]);
+                $bestRow = null;
+                $bestDistance = null;
+                while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
+                    $candidatePhash = isset($row['receipt_phash']) && is_string($row['receipt_phash']) ? $row['receipt_phash'] : null;
+                    if ($candidatePhash === null || !receipt_phash_is_valid($candidatePhash)) {
+                        continue;
+                    }
+                    $distance = receipt_phash_hamming($incomingPhash, $candidatePhash);
+                    if ($distance === null || $distance > (int) $config['phash_max_distance']) {
+                        continue;
+                    }
+                    if ($bestDistance === null || $distance < $bestDistance) {
+                        $bestDistance = $distance;
+                        $bestRow = $row;
+                    }
+                }
 
-        $bestRow = null;
-        $bestDistance = null;
-        while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
-            $candidatePhash = isset($row['receipt_phash']) && is_string($row['receipt_phash']) ? $row['receipt_phash'] : null;
-            if ($candidatePhash === null || !receipt_phash_is_valid($candidatePhash)) {
-                continue;
+                if (is_array($bestRow) && $bestDistance !== null) {
+                    $followStmt = $pdo->prepare('SELECT receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order=? LIMIT 1');
+                    $followStmt->execute([(string) $bestRow['id_order']]);
+                    $followRow = $followStmt->fetch(\PDO::FETCH_ASSOC);
+                    $followRow = is_array($followRow) ? $followRow : [];
+
+                    return $matchFromRow(
+                        $bestRow,
+                        'phash',
+                        (int) $bestDistance,
+                        $followRow['receipt_file_id'] ?? null,
+                        $followRow['receipt_text_preview'] ?? null
+                    );
+                }
             }
-            $distance = receipt_phash_hamming($incomingPhash, $candidatePhash);
-            if ($distance === null || $distance > (int) $config['phash_max_distance']) {
-                continue;
-            }
-            if ($bestDistance === null || $distance < $bestDistance) {
-                $bestDistance = $distance;
-                $bestRow = $row;
+        }
+
+        // OCR exact: the same normalized text read from a different image.
+        $ocrHash = $nonEmpty($fingerprint, 'receipt_ocr_hash');
+        if ($ocrHash !== null) {
+            $stmt = $pdo->prepare("SELECT id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview,receipt_ocr_preview FROM Payment_report WHERE id_order<>? AND payment_Status IN ('paid','waiting') AND receipt_ocr_hash IS NOT NULL AND receipt_ocr_hash=? ORDER BY id ASC LIMIT 1");
+            $stmt->execute([$excludeOrderId, $ocrHash]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (is_array($row)) {
+                return $matchFromRow($row, 'ocr_exact', 0, $row['receipt_file_id'] ?? null, $row['receipt_ocr_preview'] ?? ($row['receipt_text_preview'] ?? null));
             }
         }
 
-        if (!is_array($bestRow) || $bestDistance === null) {
-            return null;
+        // OCR fuzzy: bounded to recent rows; token agreement keeps unrelated
+        // receipts with similar boilerplate apart.
+        $incomingText = $nonEmpty($fingerprint, 'receipt_ocr_text');
+        if ($incomingText !== null && mb_strlen($incomingText, 'UTF-8') >= $config['ocr_min_text_len']) {
+            $incomingMeta = receipt_ocr_meta_decode($fingerprint['receipt_ocr_meta'] ?? null);
+            $stmt = $pdo->prepare("SELECT id_order,id_user,payment_Status,receipt_type,receipt_file_id,receipt_text_preview,receipt_ocr_preview,receipt_ocr_text,receipt_ocr_meta FROM Payment_report WHERE id_order<>:exclude_order AND payment_Status IN ('paid','waiting') AND receipt_ocr_text IS NOT NULL ORDER BY id DESC LIMIT :ocr_limit");
+            $stmt->bindValue(':exclude_order', $excludeOrderId, \PDO::PARAM_STR);
+            $stmt->bindValue(':ocr_limit', (int) $config['ocr_candidate_limit'], \PDO::PARAM_INT);
+            $stmt->execute();
+            $best = null;
+            $bestSimilarity = -1;
+            while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
+                $candidateText = isset($row['receipt_ocr_text']) && is_string($row['receipt_ocr_text']) ? $row['receipt_ocr_text'] : '';
+                if (mb_strlen($candidateText, 'UTF-8') < $config['ocr_min_text_len']) {
+                    continue;
+                }
+                $candidateMeta = receipt_ocr_meta_decode($row['receipt_ocr_meta'] ?? null);
+                if (!receipt_ocr_match_candidate($incomingText, $incomingMeta, $candidateText, $candidateMeta, (int) $config['ocr_min_similarity'])) {
+                    continue;
+                }
+                $similarity = receipt_ocr_similarity($incomingText, $candidateText);
+                // Ties keep the older row: the scan is newest-first and `>=` replaces.
+                if ($similarity >= $bestSimilarity) {
+                    $bestSimilarity = $similarity;
+                    $best = $row;
+                }
+            }
+            if (is_array($best)) {
+                return $matchFromRow($best, 'ocr_fuzzy', 100 - $bestSimilarity, $best['receipt_file_id'] ?? null, $best['receipt_ocr_preview'] ?? ($best['receipt_text_preview'] ?? null));
+            }
         }
 
-        $followStmt = $pdo->prepare('SELECT receipt_file_id,receipt_text_preview FROM Payment_report WHERE id_order=? LIMIT 1');
-        $followStmt->execute([(string) $bestRow['id_order']]);
-        $followRow = $followStmt->fetch(\PDO::FETCH_ASSOC);
-        $followRow = is_array($followRow) ? $followRow : [];
-
-        return $matchFromRow(
-            $bestRow,
-            'phash',
-            (int) $bestDistance,
-            $followRow['receipt_file_id'] ?? null,
-            $followRow['receipt_text_preview'] ?? null
-        );
+        return null;
     } catch (\Throwable $e) {
         error_log('[receipt_dedupe] find stage=find order_id=' . $excludeOrderId . ' failed: ' . get_class($e));
         return null;
@@ -857,6 +1481,10 @@ function receipt_capture_and_flag(string $orderId, array $input, string $ownerBo
         'receipt_text_hash' => null,
         'receipt_text_preview' => null,
         'receipt_ocr_hash' => null,
+        'receipt_ocr_text' => null,
+        'receipt_ocr_preview' => null,
+        'receipt_ocr_meta' => null,
+        'receipt_ocr_status' => null,
     ];
 
     try {
@@ -887,6 +1515,10 @@ function receipt_capture_and_flag(string $orderId, array $input, string $ownerBo
         }
         $fingerprint['receipt_fp_status'] = $hasAny ? 'partial' : 'failed';
         $fingerprint['receipt_ocr_hash'] = null;
+        $fingerprint['receipt_ocr_text'] = null;
+        $fingerprint['receipt_ocr_preview'] = null;
+        $fingerprint['receipt_ocr_meta'] = null;
+        $fingerprint['receipt_ocr_status'] = null;
         return ['fingerprint' => $fingerprint, 'match' => null, 'flagged' => false];
     }
 }
@@ -993,7 +1625,7 @@ function receipt_paid_gate(string $orderId, bool $overrideAuthorized = false, st
         return $errorResult;
     }
 
-    $columns = 'id_order,id_user,payment_Status,receipt_type,bottype,receipt_file_unique_id,receipt_file_id,receipt_sha256,receipt_phash,receipt_phash_algo,receipt_phash_version,receipt_text_hash,receipt_text_preview,receipt_ocr_hash,receipt_duplicate_of_order_id,receipt_duplicate_match_type,receipt_duplicate_distance,receipt_duplicate_detected_at';
+    $columns = 'id_order,id_user,payment_Status,receipt_type,bottype,receipt_file_unique_id,receipt_file_id,receipt_sha256,receipt_phash,receipt_phash_algo,receipt_phash_version,receipt_text_hash,receipt_text_preview,receipt_ocr_hash,receipt_ocr_text,receipt_ocr_preview,receipt_ocr_meta,receipt_ocr_status,receipt_duplicate_of_order_id,receipt_duplicate_match_type,receipt_duplicate_distance,receipt_duplicate_detected_at';
 
     $row = null;
     try {
@@ -1172,7 +1804,7 @@ function receipt_render_duplicate_warning(array $match, ?string $template = null
         return htmlspecialchars(is_scalar($value) ? (string) $value : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     };
     $matchType = isset($match['match_type']) && is_scalar($match['match_type']) ? trim((string) $match['match_type']) : '';
-    $distance = $matchType === 'phash' && isset($match['distance']) && is_numeric($match['distance'])
+    $distance = in_array($matchType, ['phash', 'ocr_fuzzy'], true) && isset($match['distance']) && is_numeric($match['distance'])
         ? (string) (int) $match['distance']
         : '-';
 

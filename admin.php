@@ -9185,6 +9185,11 @@ elseif ($text == $textbotlang['keyboard']['hidePanelForUser'] && $adminrulecheck
             $text_order .= "\nOverride at: " . htmlspecialchars((string) $paymentUser['receipt_duplicate_override_at'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
         }
     }
+    $ocrPreview = trim((string) ($paymentUser['receipt_ocr_preview'] ?? ''));
+    if ($ocrPreview !== '') {
+        $text_order .= "\nOCR (" . htmlspecialchars((string) ($paymentUser['receipt_ocr_status'] ?? '-'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "): "
+            . htmlspecialchars($ocrPreview, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
     sendmessage($from_id, $text_order, null, 'HTML');
 } elseif ($text == $textbotlang['keyboard']['setInbound']) {
     sendmessage($from_id, $textbotlang['Admin']['managepanel']['askConfigUsername'], $backadmin, 'HTML');

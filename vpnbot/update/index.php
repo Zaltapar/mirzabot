@@ -1393,10 +1393,30 @@ $textonebuy
                 'parse_mode' => "HTML",
             ]);
         }
+        $receiptImageSent = false;
+        if (!$photo) {
+            $receiptImageSent = receipt_send_text_receipt_image(
+                (string) $id_admin,
+                [
+                    'title' => 'رسید متنی',
+                    'meta' => [
+                        'مبلغ' => number_format((int) $PaymentReport['price']) . ' تومان',
+                        'کاربر' => (string) $PaymentReport['id_user'],
+                        'سفارش' => (string) $PaymentReport['id_order'],
+                        'تاریخ' => (string) $PaymentReport['time'],
+                    ],
+                    'body' => (string) $text,
+                    'warning' => !empty($capture['flagged']) ? '⚠️ رسید تکراری احتمالی' : '',
+                ],
+                '🧾 رسید متنی',
+                $Confirm_pay,
+                $ApiToken
+            );
+        }
         if (!empty($capture['flagged'])) {
             receipt_send_prior_preview($id_admin, $priorRow, $ApiToken, $ApiToken);
         }
-        sendmessage($id_admin, $textsendrasid, $Confirm_pay, 'HTML');
+        sendmessage($id_admin, $textsendrasid, $receiptImageSent ? null : $Confirm_pay, 'HTML');
         step('home', $id_admin);
     }
     step('home', $from_id);

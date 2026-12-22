@@ -125,6 +125,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_receipt_ocr') {
+    csrf_check_post();
+    try {
+        db_query($pdo, "UPDATE setting SET ocr_enabled = ?", [isset($_POST['ocr_enabled']) ? '1' : '0']);
+        clearSelectCache('setting');
+        flash('success', 'Receipt OCR settings saved.');
+    } catch (Throwable $e) {
+        error_log('settings receipt OCR save: ' . $e->getMessage());
+        flash('error', 'Could not save receipt OCR settings.');
+    }
+    header('Location: settings.php?tab=automation');
+    exit;
+}
+
 // Mini app feature toggles (save_miniapp_features): the allow-list and
 // defaults mirror mini_feature_status() in api/miniapp.php.
 $miniappFeatureDefinitions = [
@@ -307,6 +321,13 @@ try {
     // Default off matches the cron job's own default.
 }
 $paygEnabled = in_array(strtolower(trim($paygStatus)), ['on', 'onpayg', '1', 'true', 'yes', 'enabled', 'active'], true);
+
+$ocrEnabled = '0';
+try {
+    $ocrEnabled = (string) (db_fetch($pdo, "SELECT ocr_enabled FROM setting LIMIT 1")['ocr_enabled'] ?? '0');
+} catch (Throwable $e) {
+    // Off by default until the column is migrated.
+}
 
 $discountCodes = [];
 try {
@@ -716,6 +737,25 @@ include __DIR__ . '/inc/layout_head.php';
                 <span class="field-hint">Settles a representative's debt from their sales-bot customer wallets every 10 minutes.</span>
             </div>
             <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save switches</button>
+        </form>
+    </div>
+
+    <div class="card fade-up d2" style="margin-top:14px">
+        <div class="card-head"><div>
+            <div class="card-title">Receipt OCR</div>
+            <div class="card-subtitle">Read receipt photos with Tesseract and cross-compare them for duplicates. Off by default.</div>
+        </div></div>
+        <form method="POST" class="card-body">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <input type="hidden" name="action" value="save_receipt_ocr">
+            <div class="field" style="margin-bottom:14px">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                    <input type="checkbox" name="ocr_enabled" value="1" <?= $ocrEnabled === '1' ? 'checked' : '' ?>>
+                    Enable receipt OCR (requires the tesseract binary with fas + eng)
+                </label>
+                <span class="field-hint">Off by default. Install with <code>apt install tesseract-ocr tesseract-ocr-fas</code> first. Failure degrades to the existing fingerprint matching.</span>
+            </div>
+            <button type="submit" class="btn btn-primary"><?= icon('check', 14) ?> Save</button>
         </form>
     </div>
 

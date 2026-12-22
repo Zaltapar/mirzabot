@@ -18,6 +18,7 @@ return [
     ['Payment_report', 'idx_payreport_receipt_text_hash', '`receipt_text_hash`'],
     ['Payment_report', 'idx_payreport_receipt_phash', '`receipt_phash`'],
     ['Payment_report', 'idx_payreport_receipt_phash_algover', '`receipt_phash_algo`, `receipt_phash_version`'],
+    ['Payment_report', 'idx_payreport_receipt_ocr_hash', '`receipt_ocr_hash`'],
     ['marzban_panel', 'idx_panel_name', '`name_panel`(150)'],
     ['marzban_panel', 'idx_panel_code', '`code_panel`(100)'],
     ['product', 'idx_product_code', '`code_product`(50)'],

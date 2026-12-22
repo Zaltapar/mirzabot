@@ -44,5 +44,9 @@ return [
         ['receipt_duplicate_override_by', null, 'VARCHAR(64) NULL'],
         ['receipt_duplicate_override_at', null, 'VARCHAR(200) NULL'],
         ['receipt_ocr_hash', null, 'CHAR(64) NULL'],
+        ['receipt_ocr_text', null, 'MEDIUMTEXT NULL'],
+        ['receipt_ocr_preview', null, 'VARCHAR(512) NULL'],
+        ['receipt_ocr_meta', null, 'VARCHAR(1024) NULL'],
+        ['receipt_ocr_status', null, 'VARCHAR(16) NULL'],
     ],
 ];

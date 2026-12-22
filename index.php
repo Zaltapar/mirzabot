@@ -6505,10 +6505,29 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 'parse_mode' => "HTML",
             ]);
         }
+        $receiptImageSent = false;
+        if (!$photo) {
+            $receiptImageSent = receipt_send_text_receipt_image(
+                (string) $notifyAdmin,
+                [
+                    'title' => 'رسید متنی',
+                    'meta' => [
+                        'مبلغ' => number_format((int) $PaymentReport['price']) . ' تومان',
+                        'کاربر' => (string) $PaymentReport['id_user'],
+                        'سفارش' => (string) $PaymentReport['id_order'],
+                        'تاریخ' => (string) $PaymentReport['time'],
+                    ],
+                    'body' => (string) $text,
+                    'warning' => !empty($capture['flagged']) ? '⚠️ رسید تکراری احتمالی' : '',
+                ],
+                '🧾 رسید متنی',
+                $Confirm_pay
+            );
+        }
         if (!empty($capture['flagged'])) {
             receipt_send_prior_preview($notifyAdmin, $priorRow, $APIKEY, '');
         }
-        sendmessage($notifyAdmin, $textsendrasid, $Confirm_pay, 'HTML');
+        sendmessage($notifyAdmin, $textsendrasid, $receiptImageSent ? null : $Confirm_pay, 'HTML');
     }
     if ($get_invoice) {
         sendmessage($from_id, $textbotlang['users']['Balance']['sendReceiptAndConfig'], $keyboard, 'HTML');
@@ -6652,11 +6671,31 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 'parse_mode' => "HTML",
             ]);
         }
+        $receiptImageSent = false;
+        if (!$photo) {
+            $receiptImageSent = receipt_send_text_receipt_image(
+                (string) $notifyAdmin,
+                [
+                    'title' => 'رسید متنی',
+                    'meta' => [
+                        'مبلغ' => number_format((int) $PaymentReport['price']) . ' تومان',
+                        'کاربر' => (string) $PaymentReport['id_user'],
+                        'سفارش' => (string) $PaymentReport['id_order'],
+                        'تاریخ' => (string) $PaymentReport['time'],
+                    ],
+                    'body' => (string) $text,
+                    'warning' => !empty($capture['flagged']) ? '⚠️ رسید تکراری احتمالی' : '',
+                ],
+                '🧾 رسید متنی',
+                $Confirm_pay
+            );
+        }
         if (!empty($capture['flagged'])) {
             receipt_send_prior_preview($notifyAdmin, $priorRow, $APIKEY, '');
         }
-        sendmessage($notifyAdmin, $textsendrasid, $Confirm_pay, 'HTML');
+        sendmessage($notifyAdmin, $textsendrasid, $receiptImageSent ? null : $Confirm_pay, 'HTML');
     }
+    update("Payment_report", "dec_not_confirmed", "$text $caption", "id_order", $PaymentReport['id_order']);
 } elseif ($datain == "Discount") {
     $bakinfos = json_encode([
         'inline_keyboard' => [

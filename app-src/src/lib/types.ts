@@ -577,6 +577,11 @@ export interface AdminReceiptSummary {
   time: string
   id_invoice: string | null
   has_media: boolean
+  receipt_type: string | null
+  duplicate_of: string | null
+  match_type: string | null
+  ocr_status: string | null
+  ocr_preview: string | null
 }
 
 export interface AdminBalanceLogItem {
@@ -745,7 +750,7 @@ export interface AdminTicketSummary {
 export type AdminTicketPage = AdminPage<AdminTicketSummary>
 
 export type AdminMiniappFeatureKey = 'toggle_service' | 'edit_note' | 'report_issue' | 'delete_expired' | 'change_link' | 'ticket_status' | 'channel_check' | 'usertest' | 'delete_service' | 'auto_renew'
-export type AdminFeatureSwitchKey = 'statusbot' | 'role' | 'notifnew' | 'usernamebtn' | 'inlinebtnmain' | 'modern_buttons' | 'rich_messages' | 'keyconfig' | 'statussupportpv' | 'btn_status_category' | 'linkappstatus' | 'Authenticationphone' | 'Authenticationiran' | 'verifystart' | 'verifybyuser' | 'bulkbuy' | 'compycart' | 'cardprotect' | 'Debtsettlement' | 'alert_balance' | 'changeloc' | 'statusnamecustom' | 'statusnamecustomf' | 'customtime_zero_approval'
+export type AdminFeatureSwitchKey = 'statusbot' | 'role' | 'notifnew' | 'usernamebtn' | 'inlinebtnmain' | 'modern_buttons' | 'rich_messages' | 'keyconfig' | 'statussupportpv' | 'btn_status_category' | 'linkappstatus' | 'Authenticationphone' | 'Authenticationiran' | 'verifystart' | 'verifybyuser' | 'bulkbuy' | 'compycart' | 'cardprotect' | 'Debtsettlement' | 'alert_balance' | 'changeloc' | 'statusnamecustom' | 'statusnamecustomf' | 'customtime_zero_approval' | 'ocr_enabled'
 export type AdminCronFeatureKey = 'test' | 'day' | 'volume' | 'remove' | 'remove_volume' | 'on_hold' | 'autoextend' | 'uptime_node' | 'uptime_panel'
 export type AdminSettingsGroup = 'miniapp_features' | 'feature_switch' | 'cron_feature'
 export interface AdminSettings { miniapp_features: Record<AdminMiniappFeatureKey, boolean>; feature_switches: Record<AdminFeatureSwitchKey, boolean>; cron_features: Record<AdminCronFeatureKey, boolean> }
