@@ -4177,6 +4177,11 @@ function mini_admin_receipt_summary(array $row): array
         'time' => (string) ($row['time'] ?? ''),
         'id_invoice' => isset($row['id_invoice']) ? (string) $row['id_invoice'] : null,
         'has_media' => (int) ($row['has_media'] ?? 0) === 1,
+        'receipt_type' => isset($row['receipt_type']) && $row['receipt_type'] !== '' ? (string) $row['receipt_type'] : null,
+        'duplicate_of' => isset($row['receipt_duplicate_of_order_id']) && $row['receipt_duplicate_of_order_id'] !== '' ? (string) $row['receipt_duplicate_of_order_id'] : null,
+        'match_type' => isset($row['receipt_duplicate_match_type']) && $row['receipt_duplicate_match_type'] !== '' ? (string) $row['receipt_duplicate_match_type'] : null,
+        'ocr_status' => isset($row['receipt_ocr_status']) && $row['receipt_ocr_status'] !== '' ? (string) $row['receipt_ocr_status'] : null,
+        'ocr_preview' => isset($row['receipt_ocr_preview']) && $row['receipt_ocr_preview'] !== '' ? (string) $row['receipt_ocr_preview'] : null,
     ];
 }
 
@@ -6673,7 +6678,7 @@ function mini_admin_receipts_list(array $data, string $method): void
     $stmt->execute();
     $total = (int) $stmt->fetchColumn();
 
-    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, (receipt_file_id IS NOT NULL AND receipt_file_id <> '') AS has_media FROM Payment_report {$whereSql} ORDER BY id DESC LIMIT :limit OFFSET :offset");
+    $stmt = $pdo->prepare("SELECT id_order, id_user, price, payment_Status, Payment_Method, time, id_invoice, receipt_type, receipt_duplicate_of_order_id, receipt_duplicate_match_type, receipt_ocr_status, receipt_ocr_preview, (receipt_file_id IS NOT NULL AND receipt_file_id <> '') AS has_media FROM Payment_report {$whereSql} ORDER BY id DESC LIMIT :limit OFFSET :offset");
     if ($receiptIdFilter !== '') {
         $stmt->bindValue(':receipt_id', $receiptIdFilter, PDO::PARAM_STR);
     }
@@ -6733,7 +6738,7 @@ function mini_admin_receipt_media(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
         return;
     }
-    $stmt = $pdo->prepare('SELECT id_order, receipt_type, receipt_file_id, bottype FROM Payment_report WHERE id_order = :receipt_id LIMIT 1');
+    $stmt = $pdo->prepare('SELECT id_order, receipt_type, receipt_file_id, bottype, dec_not_confirmed, receipt_text_preview, price, id_user, time, payment_Status, receipt_duplicate_of_order_id, receipt_duplicate_match_type FROM Payment_report WHERE id_order = :receipt_id LIMIT 1');
     $stmt->bindValue(':receipt_id', $receiptId, PDO::PARAM_STR);
     $stmt->execute();
     $payment = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -6748,6 +6753,43 @@ function mini_admin_receipt_media(array $data, string $method): void
         return;
     }
     $fileId = trim((string) ($payment['receipt_file_id'] ?? ''));
+    if (trim((string) ($payment['receipt_type'] ?? '')) === 'text') {
+        $textReceipt = trim((string) ($payment['dec_not_confirmed'] ?? ''));
+        if ($textReceipt === '') {
+            $textReceipt = trim((string) ($payment['receipt_text_preview'] ?? ''));
+        }
+        if ($textReceipt === '') {
+            http_response_code(404);
+            echo json_encode(['status' => false, 'msg' => 'no_media', 'obj' => []]);
+            return;
+        }
+        $duplicateOf = trim((string) ($payment['receipt_duplicate_of_order_id'] ?? ''));
+        $matchType = trim((string) ($payment['receipt_duplicate_match_type'] ?? ''));
+        $warning = $duplicateOf === '' ? '' : '⚠️ رسید تکراری احتمالی: ' . $duplicateOf . ($matchType === '' ? '' : ' (' . $matchType . ')');
+        $png = receipt_render_text_image([
+            'title' => 'رسید متنی',
+            'meta' => [
+                'مبلغ' => number_format((int) ($payment['price'] ?? 0)) . ' تومان',
+                'کاربر' => (string) ($payment['id_user'] ?? ''),
+                'سفارش' => (string) ($payment['id_order'] ?? ''),
+                'تاریخ' => (string) ($payment['time'] ?? ''),
+            ],
+            'body' => $textReceipt,
+            'warning' => $warning,
+        ]);
+        if (!is_string($png) || $png === '') {
+            http_response_code(502);
+            echo json_encode(['status' => false, 'msg' => 'media_unavailable', 'obj' => []]);
+            return;
+        }
+        header('Content-Type: image/png');
+        header('Content-Length: ' . strlen($png));
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        header("Content-Security-Policy: default-src 'none'");
+        echo $png;
+        return;
+    }
     if (trim((string) ($payment['receipt_type'] ?? '')) !== 'photo' || $fileId === '') {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => 'no_media', 'obj' => []]);

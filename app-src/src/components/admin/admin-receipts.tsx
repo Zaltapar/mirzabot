@@ -302,8 +302,16 @@ export function AdminReceipts() {
                       {formatGregorianDate(item.time, lang) || '—'}
                     </span>
                   </div>
+                  {item.duplicate_of ? (
+                    <p className="mt-1 text-[11px] text-destructive">
+                      {t('admin.receiptDuplicateHint', { id: item.duplicate_of, type: item.match_type ?? '—' })}
+                    </p>
+                  ) : null}
+                  {item.ocr_preview ? (
+                    <p dir="auto" className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{item.ocr_preview}</p>
+                  ) : null}
                   <div className="mt-2 flex flex-wrap gap-2">
-                    {item.has_media ? (
+                    {item.has_media || item.receipt_type === 'text' ? (
                       <Button
                         variant="outline"
                         size="sm"

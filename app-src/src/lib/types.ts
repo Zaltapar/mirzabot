@@ -577,6 +577,11 @@ export interface AdminReceiptSummary {
   time: string
   id_invoice: string | null
   has_media: boolean
+  receipt_type: string | null
+  duplicate_of: string | null
+  match_type: string | null
+  ocr_status: string | null
+  ocr_preview: string | null
 }
 
 export interface AdminBalanceLogItem {

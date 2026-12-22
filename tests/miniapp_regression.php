@@ -10489,5 +10489,24 @@ check(
     strpos($miniapp, "\$block = filter_var(mini_scalar_str(\$data, 'block'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);") !== false
 );
 
+// --- P5: receipt OCR + text image in the miniapp ---
+$p5Summary = between($miniapp, 'function mini_admin_receipt_summary', 'function mini_admin_balance_log_item');
+foreach (['receipt_type', 'duplicate_of', 'match_type', 'ocr_status', 'ocr_preview'] as $p5DtoKey) {
+    check("P5 receipt DTO field {$p5DtoKey}", strpos($p5Summary, "'{$p5DtoKey}' =>") !== false);
+}
+check('P5 receipt DTO still hides the file id, full OCR text and bottype', strpos($p5Summary, 'receipt_file_id') === false && strpos($p5Summary, 'receipt_ocr_text') === false && strpos($p5Summary, 'bottype') === false);
+$p5Media = between($miniapp, 'function mini_admin_receipt_media', 'function mini_admin_receipt_confirm');
+check('P5 media renders text receipts as PNG', strpos($p5Media, 'receipt_render_text_image(') !== false && strpos($p5Media, "header('Content-Type: image/png')") !== false);
+check('P5 media keeps the photo path and headers', strpos($p5Media, 'receipt_download_photo_bytes(') !== false && strpos($p5Media, "header('Cache-Control: no-store')") !== false && strpos($p5Media, "header('X-Content-Type-Options: nosniff')") !== false);
+check('P5 media never logs', strpos($p5Media, 'error_log(') === false);
+$p5Types = src($root . '/app-src/src/lib/types.ts');
+$p5ReceiptTypes = between($p5Types, 'interface AdminReceiptSummary', 'interface AdminBalanceLogItem');
+check('P5 types carry the new DTO fields', strpos($p5ReceiptTypes, 'receipt_type: string | null') !== false && strpos($p5ReceiptTypes, 'duplicate_of: string | null') !== false && strpos($p5ReceiptTypes, 'match_type: string | null') !== false && strpos($p5ReceiptTypes, 'ocr_status: string | null') !== false && strpos($p5ReceiptTypes, 'ocr_preview: string | null') !== false);
+$p5ReceiptsUi = src($root . '/app-src/src/components/admin/admin-receipts.tsx');
+check('P5 UI opens media for text receipts too', strpos($p5ReceiptsUi, "item.has_media || item.receipt_type === 'text'") !== false);
+check('P5 UI shows the duplicate hint', strpos($p5ReceiptsUi, 'receiptDuplicateHint') !== false);
+$p5I18n = src($root . '/app-src/src/lib/i18n.tsx');
+check('P5 duplicate hint translated fa+en', substr_count($p5I18n, "'admin.receiptDuplicateHint'") === 2);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
