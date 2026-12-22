@@ -640,6 +640,7 @@ Description: %s',
                         'requestRejected' => '❌ Dear user, your agency request was rejected.',
                         'requestApproved' => '✅ Dear user, your agency request was approved and you have become an agent.',
                         'expiredNotice' => '📌 Dear agent, your agency period has ended and your account was removed from agency status. To reactivate your agency, you can contact support.',
+                        'floorWarningNotice' => '⚠️ Dear agent, your sales in the current period are %s Toman, below the configured floor of %s Toman. If this continues, your representative access will be disabled at the end of the period.',
                         'floorDemotedNotice' => '📉 Dear agent, your sales in the last period were %s Toman, below the configured floor of %s Toman; your representative access was disabled. Contact support to reactivate it.',
                         'paygSettled' => '💳 %s Toman was moved from your customer wallets to settle your debt in your main wallet.
 Wallets touched: %s',

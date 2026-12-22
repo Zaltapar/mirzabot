@@ -5,7 +5,9 @@
  * Evaluates the daily/monthly window that just ended for every representative
  * with an active floor: below the floor -> won-claim demotion (full agent reset
  * plus pending-request removal), agent notice and admin report. The check
- * marker (minperiodcheck) makes each ended window evaluate at most once.
+ * marker (minperiodcheck) makes each ended window evaluate at most once; past
+ * the halfway point of the current window a below-floor rep gets one warning
+ * per window (claimed through minperiodwarn).
  *
  * Test seam: tests/agent_floor_regression.php defines AGENT_FLOOR_TEST_MODE
  * before including this file; the cron bootstrap then never runs.
@@ -117,6 +119,23 @@ function agentfloor_notify_demoted(string $repId, array $texts, int $previousTot
 }
 
 /**
+ * Send the mid-period warning to the representative. A Telegram failure is
+ * logged; the claimed marker stands so the warning is not re-sent.
+ */
+function agentfloor_notify_warning(string $repId, array $texts, int $currentTotal, int $floor): void
+{
+    try {
+        $template = (string) ($texts['users']['agent']['floorWarningNotice'] ?? '');
+        if ($template === '') {
+            return;
+        }
+        sendmessage($repId, sprintf($template, number_format($currentTotal), number_format($floor)), null, 'HTML');
+    } catch (Throwable $e) {
+        error_log('agentfloor: rep ' . $repId . ' warning failed: ' . $e->getMessage());
+    }
+}
+
+/**
  * Report the demotion to the admin channel/topic. A Telegram failure is
  * logged and never undoes the committed demotion.
  */
@@ -223,6 +242,20 @@ function agentfloor_apply_rep(array $row, int $now, PDO $pdo, string $chatId, st
         // write is retried on the next run because the marker stays old.
         $stmt = $pdo->prepare("UPDATE user SET minperiodcheck = ? WHERE id = ? AND agent IN ('n','n2')");
         $stmt->execute([$decision['mark'], $repId]);
+    }
+
+    if ($decision['warn']) {
+        // Conditional claim: only the run that flips minperiodwarn sends the
+        // notice, so a concurrent run can never warn the same window twice.
+        $stmt = $pdo->prepare(
+            "UPDATE user SET minperiodwarn = ? WHERE id = ? AND agent IN ('n','n2') AND minperiodwarn <> ?"
+        );
+        $stmt->execute([$decision['warn_key'], $repId, $decision['warn_key']]);
+        if ($stmt->rowCount() === 1) {
+            $summary['warned'] = true;
+            $texts = agentfloor_user_texts($repId);
+            agentfloor_notify_warning($repId, $texts, $summary['current'], $floor);
+        }
     }
 
     return $summary;

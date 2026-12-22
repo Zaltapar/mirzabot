@@ -162,6 +162,7 @@ function languagechange($path_dir = null, string $lang = 'fa')
     return [
         'users' => [
             'agent' => [
+                'floorWarningNotice' => 'warning current=%s floor=%s',
                 'floorDemotedNotice' => 'demoted previous=%s floor=%s',
             ],
         ],
@@ -272,6 +273,10 @@ foreach (['fa', 'en', 'ru', 'zh'] as $locale) {
         strpos($langSrc, 'floorDemotedNotice') !== false
         && strpos($langSrc, 'agentFloorGroupChanged') !== false
     );
+    check(
+        'lang/' . $locale . '.php carries the floor warning copy',
+        strpos($langSrc, 'floorWarningNotice') !== false
+    );
 }
 
 // ------------------------------------------------------------- pure decision
@@ -355,7 +360,7 @@ check(
     && $GLOBALS['pdo']->inTransaction() === false
 );
 
-floor_scenario(['totals' => [$previousStart => 150000, $currentStart => 50000]]);
+floor_scenario(['totals' => [$previousStart => 150000, $currentStart => 150000]]);
 $summary = agentfloor_apply_rep(floor_row(), $now, $GLOBALS['pdo'], 'report-chat', '42');
 check(
     'a met floor records the checked window instead of demoting',
@@ -364,6 +369,45 @@ check(
     && count(floor_sql('DELETE FROM Requestagent')) === 0
     && count($GLOBALS['floor_test']['notices']) === 0
     && count($GLOBALS['floor_test']['telegram']) === 0
+);
+
+$totalsWarning = [$previousStart => 150000, $currentStart => 90000];
+$todayKey = sale_period_key('daily', $currentStart, 'Asia/Tehran');
+
+floor_scenario(['totals' => $totalsWarning, 'warn_wins' => true, 'lang' => 'en']);
+$summary = agentfloor_apply_rep(floor_row(), $now, $GLOBALS['pdo'], 'report-chat', '42');
+$warnSql = floor_sql('minperiodwarn <>');
+check('apply warns a rep below the current floor', ($summary['warned'] ?? null) === true);
+check(
+    'apply claims the warning with a conditional marker',
+    count($warnSql) === 1
+    && strpos($warnSql[0], 'UPDATE user SET minperiodwarn = ?') !== false
+    && strpos($warnSql[0], "agent IN ('n','n2')") !== false
+);
+check(
+    'apply sends one floor warning with the current and floor numbers',
+    count($GLOBALS['floor_test']['notices']) === 1
+    && (string) $GLOBALS['floor_test']['notices'][0][0] === '42'
+    && strpos((string) $GLOBALS['floor_test']['notices'][0][1], 'current=90,000') !== false
+    && strpos((string) $GLOBALS['floor_test']['notices'][0][1], 'floor=100,000') !== false
+);
+
+floor_scenario(['totals' => $totalsWarning, 'warn_wins' => true, 'lang' => 'en']);
+$summary = agentfloor_apply_rep(floor_row(['minperiodwarn' => $todayKey]), $now, $GLOBALS['pdo'], 'report-chat', '42');
+check(
+    'apply never warns twice in the same window',
+    ($summary['warned'] ?? null) === false
+    && count(floor_sql('minperiodwarn <>')) === 0
+    && count($GLOBALS['floor_test']['notices']) === 0
+);
+
+floor_scenario(['totals' => $totalsWarning, 'warn_wins' => false, 'lang' => 'en']);
+$summary = agentfloor_apply_rep(floor_row(), $now, $GLOBALS['pdo'], 'report-chat', '42');
+check(
+    'a lost warning claim sends no notice',
+    ($summary['warned'] ?? null) === false
+    && count(floor_sql('minperiodwarn <>')) === 1
+    && count($GLOBALS['floor_test']['notices']) === 0
 );
 
 floor_scenario(['totals' => $totalsBelow, 'notice_throws' => true]);
