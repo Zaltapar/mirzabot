@@ -3,9 +3,9 @@
  * Text-receipt image renderer (P5c).
  *
  * Renders the receipt text an administrator already receives into a PNG,
- * with the bundled Vazirmatn font, ar-php shaping for Persian/Arabic runs and
- * run-level RTL ordering. Standalone-includable: no load-time DB/Telegram/
- * config side effects. GD, the font and ar-php are optional; every entry
+ * with the bundled Vazirmatn font, an in-repo Arabic/Persian shaper for RTL
+ * runs and run-level RTL ordering. Standalone-includable: no load-time
+ * DB/Telegram/config side effects. GD and the font are optional; every entry
  * point degrades cleanly when one of them is missing.
  */
 
@@ -31,14 +31,13 @@ function receipt_text_image_font_path(): ?string
 }
 
 /**
- * True only when GD (FreeType), the bundled font and ar-php are all present.
+ * True only when GD (FreeType) and the bundled font are both present.
  */
 function receipt_text_image_available(): bool
 {
     return function_exists('imagettftext')
         && function_exists('imagecreatetruecolor')
-        && receipt_text_image_font_path() !== null
-        && class_exists(\ArPHP\I18N\Arabic::class);
+        && receipt_text_image_font_path() !== null;
 }
 
 /**
@@ -133,17 +132,221 @@ function receipt_text_runs(string $line): array
 }
 
 /**
- * Shape one run for GD. Farsi letter variants are normalized for the
- * presentation-form lookup only; without ar-php the normalized text is
- * returned as-is.
+ * Arabic letters mapped to their Presentation Forms-B glyphs.
+ *
+ * Each entry lists the forms in Unicode order: isolated, final, initial,
+ * medial. Two-form letters (alef, dal, reh, waw, ...) join only to the
+ * preceding letter, four-form letters join both ways and a single form
+ * (hamza) does not join at all. Covers the Arabic block letters receipts
+ * use, including the Persian peh/tcheh/jeh/keheh/gaf/farsi-yeh.
+ *
+ * @return array<int,array<int,int>>
+ */
+function receipt_text_arabic_forms(): array
+{
+    static $forms = null;
+    if ($forms !== null) {
+        return $forms;
+    }
+    $forms = [
+        0x0621 => [0xFE80],                         // hamza
+        0x0622 => [0xFE81, 0xFE82],                 // alef with madda
+        0x0623 => [0xFE83, 0xFE84],                 // alef with hamza above
+        0x0624 => [0xFE85, 0xFE86],                 // waw with hamza
+        0x0625 => [0xFE87, 0xFE88],                 // alef with hamza below
+        0x0626 => [0xFE89, 0xFE8A, 0xFE8B, 0xFE8C], // yeh with hamza
+        0x0627 => [0xFE8D, 0xFE8E],                 // alef
+        0x0628 => [0xFE8F, 0xFE90, 0xFE91, 0xFE92], // beh
+        0x0629 => [0xFE93, 0xFE94],                 // teh marbuta
+        0x062A => [0xFE95, 0xFE96, 0xFE97, 0xFE98], // teh
+        0x062B => [0xFE99, 0xFE9A, 0xFE9B, 0xFE9C], // theh
+        0x062C => [0xFE9D, 0xFE9E, 0xFE9F, 0xFEA0], // jeem
+        0x062D => [0xFEA1, 0xFEA2, 0xFEA3, 0xFEA4], // hah
+        0x062E => [0xFEA5, 0xFEA6, 0xFEA7, 0xFEA8], // khah
+        0x062F => [0xFEA9, 0xFEAA],                 // dal
+        0x0630 => [0xFEAB, 0xFEAC],                 // thal
+        0x0631 => [0xFEAD, 0xFEAE],                 // reh
+        0x0632 => [0xFEAF, 0xFEB0],                 // zain
+        0x0633 => [0xFEB1, 0xFEB2, 0xFEB3, 0xFEB4], // seen
+        0x0634 => [0xFEB5, 0xFEB6, 0xFEB7, 0xFEB8], // sheen
+        0x0635 => [0xFEB9, 0xFEBA, 0xFEBB, 0xFEBC], // sad
+        0x0636 => [0xFEBD, 0xFEBE, 0xFEBF, 0xFEC0], // dad
+        0x0637 => [0xFEC1, 0xFEC2, 0xFEC3, 0xFEC4], // tah
+        0x0638 => [0xFEC5, 0xFEC6, 0xFEC7, 0xFEC8], // zah
+        0x0639 => [0xFEC9, 0xFECA, 0xFECB, 0xFECC], // ain
+        0x063A => [0xFECD, 0xFECE, 0xFECF, 0xFED0], // ghain
+        0x0641 => [0xFED1, 0xFED2, 0xFED3, 0xFED4], // feh
+        0x0642 => [0xFED5, 0xFED6, 0xFED7, 0xFED8], // qaf
+        0x0643 => [0xFED9, 0xFEDA, 0xFEDB, 0xFEDC], // kaf
+        0x0644 => [0xFEDD, 0xFEDE, 0xFEDF, 0xFEE0], // lam
+        0x0645 => [0xFEE1, 0xFEE2, 0xFEE3, 0xFEE4], // meem
+        0x0646 => [0xFEE5, 0xFEE6, 0xFEE7, 0xFEE8], // noon
+        0x0647 => [0xFEE9, 0xFEEA, 0xFEEB, 0xFEEC], // heh
+        0x0648 => [0xFEED, 0xFEEE],                 // waw
+        0x0649 => [0xFEEF, 0xFEF0],                 // alef maksura
+        0x064A => [0xFEF1, 0xFEF2, 0xFEF3, 0xFEF4], // yeh
+        0x0671 => [0xFB50, 0xFB51],                 // alef wasla
+        0x0679 => [0xFB66, 0xFB67, 0xFB68, 0xFB69], // tteh
+        0x067B => [0xFB52, 0xFB53, 0xFB54, 0xFB55], // beeh
+        0x067E => [0xFB56, 0xFB57, 0xFB58, 0xFB59], // peh
+        0x0686 => [0xFB7A, 0xFB7B, 0xFB7C, 0xFB7D], // tcheh
+        0x0688 => [0xFB88, 0xFB89],                 // ddal
+        0x0691 => [0xFB8C, 0xFB8D],                 // rreh
+        0x0698 => [0xFB8A, 0xFB8B],                 // jeh
+        0x06A9 => [0xFB8E, 0xFB8F, 0xFB90, 0xFB91], // keheh
+        0x06AF => [0xFB92, 0xFB93, 0xFB94, 0xFB95], // gaf
+        0x06BA => [0xFB9E, 0xFB9F],                 // noon ghunna
+        0x06C0 => [0xFBA4, 0xFBA5],                 // heh with yeh above
+        0x06C1 => [0xFBA6, 0xFBA7, 0xFBA8, 0xFBA9], // heh goal
+        0x06CC => [0xFBFC, 0xFBFD, 0xFBFE, 0xFBFF], // farsi yeh
+        0x06D2 => [0xFBAE, 0xFBAF],                 // yeh barree
+        0x06D3 => [0xFBB0, 0xFBB1],                 // yeh barree with hamza
+    ];
+    return $forms;
+}
+
+/**
+ * True for the Arabic combining marks that sit on a letter without
+ * affecting its joining.
+ */
+function receipt_text_is_transparent(int $cp): bool
+{
+    return ($cp >= 0x0610 && $cp <= 0x061A)
+        || ($cp >= 0x064B && $cp <= 0x065F)
+        || $cp === 0x0670
+        || ($cp >= 0x06D6 && $cp <= 0x06DC)
+        || ($cp >= 0x06DF && $cp <= 0x06E4)
+        || ($cp >= 0x06E7 && $cp <= 0x06E8)
+        || ($cp >= 0x06EA && $cp <= 0x06ED);
+}
+
+/**
+ * Joining type of one codepoint: 'D' dual, 'R' right, 'L' left, 'T'
+ * transparent, 'C' join-causing (tatweel, ZWJ) or 'U' non-joining. ZWNJ is
+ * non-joining: it explicitly breaks a join.
+ */
+function receipt_text_joining_type(int $cp): string
+{
+    if ($cp === 0x200C) {
+        return 'U';
+    }
+    if ($cp === 0x200D || $cp === 0x0640) {
+        return 'C';
+    }
+    if (receipt_text_is_transparent($cp)) {
+        return 'T';
+    }
+    $forms = receipt_text_arabic_forms();
+    if (!isset($forms[$cp])) {
+        return 'U';
+    }
+    $count = count($forms[$cp]);
+    if ($count >= 4) {
+        return 'D';
+    }
+    return $count === 2 ? 'R' : 'U';
+}
+
+/**
+ * Shape one RTL run into Presentation Forms-B glyphs, in visual order.
+ *
+ * Forms are chosen in logical order from each letter's neighbours
+ * (transparent marks are skipped, ZWNJ breaks a join, tatweel joins), the
+ * lam+alef pairs become the mandatory ligature, and the clusters are then
+ * reversed so GD can draw the run left to right.
+ */
+function receipt_text_shape_arabic(string $text): string
+{
+    $chars = receipt_text_chars($text);
+    $count = count($chars);
+    $cps = [];
+    $types = [];
+    foreach ($chars as $index => $char) {
+        $cps[$index] = mb_ord($char, 'UTF-8');
+        $types[$index] = receipt_text_joining_type($cps[$index]);
+    }
+    $forms = receipt_text_arabic_forms();
+    // Nearest non-transparent neighbour index, or null at the run edge.
+    $neighbour = static function (int $from, int $step) use ($types, $count): ?int {
+        for ($index = $from + $step; $index >= 0 && $index < $count; $index += $step) {
+            if ($types[$index] !== 'T') {
+                return $index;
+            }
+        }
+        return null;
+    };
+
+    // Lam followed by an alef variant is one mandatory ligature glyph.
+    $alefLigatures = [
+        0x0622 => [0xFEF5, 0xFEF6],
+        0x0623 => [0xFEF7, 0xFEF8],
+        0x0625 => [0xFEF9, 0xFEFA],
+        0x0627 => [0xFEFB, 0xFEFC],
+    ];
+    $shaped = [];
+    for ($index = 0; $index < $count; $index++) {
+        if (array_key_exists($index, $shaped) && $shaped[$index] === null) {
+            continue; // alef already folded into a lam-alef ligature
+        }
+        $cp = $cps[$index];
+        if ($types[$index] === 'T') {
+            $shaped[$index] = $chars[$index];
+            continue;
+        }
+        if ($cp === 0x200C || $cp === 0x200D) {
+            $shaped[$index] = '';
+            continue;
+        }
+        $prev = $neighbour($index, -1);
+        $next = $neighbour($index, 1);
+
+        if ($cp === 0x0644 && $next !== null && isset($alefLigatures[$cps[$next]])) {
+            $joinsPrev = $prev !== null && in_array($types[$prev], ['D', 'L', 'C'], true);
+            $shaped[$index] = mb_chr($alefLigatures[$cps[$next]][$joinsPrev ? 1 : 0], 'UTF-8');
+            $shaped[$next] = null;
+            continue;
+        }
+
+        if (isset($forms[$cp])) {
+            $joinsPrev = ($types[$index] === 'D' || $types[$index] === 'R')
+                && $prev !== null && in_array($types[$prev], ['D', 'L', 'C'], true);
+            $joinsNext = ($types[$index] === 'D' || $types[$index] === 'L')
+                && $next !== null && in_array($types[$next], ['D', 'R', 'C'], true);
+            $form = $joinsPrev && $joinsNext ? 3 : ($joinsPrev ? 1 : ($joinsNext ? 2 : 0));
+            if (!isset($forms[$cp][$form])) {
+                $form = $joinsPrev ? 1 : 0;
+            }
+            $shaped[$index] = mb_chr($forms[$cp][$form] ?? $cp, 'UTF-8');
+            continue;
+        }
+        $shaped[$index] = $chars[$index];
+    }
+
+    // Reverse clusters (base + its marks), dropping the invisible joiners.
+    $clusters = [];
+    foreach ($shaped as $index => $piece) {
+        if ($piece === null || $piece === '') {
+            continue;
+        }
+        if ($types[$index] === 'T' && $clusters !== []) {
+            $clusters[count($clusters) - 1] .= $piece;
+            continue;
+        }
+        $clusters[] = $piece;
+    }
+    return implode('', array_reverse($clusters));
+}
+
+/**
+ * Shape one RTL run for GD: Arabic letters become joined presentation forms
+ * in visual order; text without Arabic letters is returned unchanged.
  */
 function receipt_text_shape(string $text): string
 {
-    $normalized = strtr($text, ['ی' => 'ي', 'ک' => 'ك', 'ۀ' => 'ه']);
-    if (!class_exists(\ArPHP\I18N\Arabic::class)) {
+    if ($text === '' || preg_match('/\p{Arabic}/u', $text) !== 1) {
         return $text;
     }
-    return (new \ArPHP\I18N\Arabic())->utf8Glyphs($normalized, 1000, false);
+    return receipt_text_shape_arabic($text);
 }
 
 /**

@@ -8,7 +8,6 @@
         "php": ">=8.2",
         "endroid/qr-code": "^6.0",
         "jenssegers/imagehash": "0.11.0",
-        "khaled.alshamaa/ar-php": "^7.5",
         "phpoffice/phpspreadsheet": "^5.8",
         "thiagoalessio/tesseract_ocr": "^2.13"
     },

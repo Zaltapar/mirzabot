@@ -6695,6 +6695,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         sendmessage($notifyAdmin, $textsendrasid, $receiptImageSent ? null : $Confirm_pay, 'HTML');
     }
+    update("Payment_report", "dec_not_confirmed", "$text $caption", "id_order", $PaymentReport['id_order']);
 } elseif ($datain == "Discount") {
     $bakinfos = json_encode([
         'inline_keyboard' => [

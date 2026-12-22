@@ -10499,6 +10499,9 @@ $p5Media = between($miniapp, 'function mini_admin_receipt_media', 'function mini
 check('P5 media renders text receipts as PNG', strpos($p5Media, 'receipt_render_text_image(') !== false && strpos($p5Media, "header('Content-Type: image/png')") !== false);
 check('P5 media keeps the photo path and headers', strpos($p5Media, 'receipt_download_photo_bytes(') !== false && strpos($p5Media, "header('Cache-Control: no-store')") !== false && strpos($p5Media, "header('X-Content-Type-Options: nosniff')") !== false);
 check('P5 media never logs', strpos($p5Media, 'error_log(') === false);
+$p5DecPos = strpos($p5Media, 'dec_not_confirmed');
+$p5PreviewPos = strpos($p5Media, 'receipt_text_preview');
+check('P5 media prefers the raw receipt text over the preview', $p5DecPos !== false && $p5PreviewPos !== false && $p5DecPos < $p5PreviewPos);
 $p5Types = src($root . '/app-src/src/lib/types.ts');
 $p5ReceiptTypes = between($p5Types, 'interface AdminReceiptSummary', 'interface AdminBalanceLogItem');
 check('P5 types carry the new DTO fields', strpos($p5ReceiptTypes, 'receipt_type: string | null') !== false && strpos($p5ReceiptTypes, 'duplicate_of: string | null') !== false && strpos($p5ReceiptTypes, 'match_type: string | null') !== false && strpos($p5ReceiptTypes, 'ocr_status: string | null') !== false && strpos($p5ReceiptTypes, 'ocr_preview: string | null') !== false);

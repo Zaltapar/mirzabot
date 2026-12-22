@@ -28,6 +28,16 @@ check('canonical card last4', $meta['card_last4'] === '4455');
 check('canonical ref', $meta['ref'] === '998877');
 check('canonical date', $meta['date'] === '1404/09/30');
 check('canonical empty text', receipt_ocr_canonicalize('') === ['amount' => null, 'card_last4' => null, 'ref' => null, 'date' => null]);
+foreach ([
+    'مبلغ ۲۵۰٬۰۰۰ تومان' => 250000,
+    'مبلغ 250,000 تومان' => 250000,
+    'مبلغ 250،000 تومان' => 250000,
+    'مبلغ 250.000 تومان' => 250000,
+] as $amountText => $expectedAmount) {
+    check('canonical amount ' . $amountText, receipt_ocr_canonicalize($amountText)['amount'] === $expectedAmount);
+}
+check('a bare zero fragment next to a keyword is not an amount', receipt_ocr_canonicalize('مبلغ 000 تومان')['amount'] === null);
+check('a zero fragment does not shadow a real amount', receipt_ocr_canonicalize('مبلغ 000 تومان 125000')['amount'] === 125000);
 
 // --- masking and preview ---
 $masked = receipt_mask_card_numbers('card 6037 9911 2233 4455 ok');

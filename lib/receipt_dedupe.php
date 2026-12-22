@@ -731,7 +731,9 @@ function receipt_ocr_canonicalize(string $text): array
 
     $excluded = array_merge($cards, $dates, $refs);
     $amounts = [];
-    if (preg_match_all('/(?<!\d)(\d{1,3}(?:[,٬]\d{3})+|\d{3,})(?!\d)/', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
+    // Digits are ASCII after normalization; receipts group thousands with
+    // , ٬ ، or . (dates are excluded above, so a dotted date cannot match).
+    if (preg_match_all('/(?<!\d)(\d{1,3}(?:[,٬،.]\d{3})+|\d{3,})(?!\d)/u', $normalized, $matches, PREG_OFFSET_CAPTURE)) {
         foreach ($matches[1] as [$raw, $offset]) {
             $end = $offset + strlen($raw);
             $startChar = $charOffset($normalized, $offset);
@@ -741,7 +743,12 @@ function receipt_ocr_canonicalize(string $text): array
                     continue 2;
                 }
             }
-            $amounts[] = ['value' => (int) preg_replace('/[,٬]/', '', $raw), 'start' => $startChar, 'end' => $endChar];
+            $value = (int) preg_replace('/[,٬،.]/', '', $raw);
+            if ($value <= 0) {
+                // A bare 000 fragment next to a keyword is not an amount.
+                continue;
+            }
+            $amounts[] = ['value' => $value, 'start' => $startChar, 'end' => $endChar];
         }
     }
 
