@@ -5763,7 +5763,9 @@ elseif ($datain == "systemsms") {
     $stmt = $pdo->prepare('SELECT minperiodwarn, minperiodcheck FROM user WHERE id = ?');
     $stmt->execute([$id_user]);
     $locked = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
-    $markers = agent_sale_floor_next_markers(['floor' => $newFloor], $locked, (string) $limits['period'], $newFloor);
+    // Re-saving the identical floor must not restart the period markers.
+    $floorChange = $newFloor !== (int) ($limits['floor'] ?? 0) ? ['floor' => $newFloor] : [];
+    $markers = agent_sale_floor_next_markers($floorChange, $locked, (string) $limits['period'], $newFloor);
     $stmt = $pdo->prepare('UPDATE user SET minperiodagent = ?, minperiodwarn = ?, minperiodcheck = ? WHERE id = ?');
     $stmt->execute([$newFloor, $markers['warn'], $markers['check'], $id_user]);
     sendmessage($from_id, $textbotlang['Admin']['changesSaved'], $keyboardadmin, 'HTML');
