@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Copy,
   CreditCard,
+  Download,
   Gift,
   Layers,
   LifeBuoy,
@@ -40,6 +41,7 @@ import {
   queryKeys,
   serviceQueryOptions,
   useFeatureStatus,
+  useImportOptions,
   useInvoicesInfinite,
   useService,
   useUserInfo,
@@ -68,6 +70,7 @@ export function HomeScreen() {
   const userInfo = useUserInfo(ready)
   const featureStatus = useFeatureStatus(ready || guest)
   const invoices = useInvoicesInfinite(ready, '')
+  const importOptions = useImportOptions(ready)
   const rows = useMemo(
     () => (invoices.data?.pages ?? []).flatMap((page) => page.invoices ?? []),
     [invoices.data],
@@ -401,6 +404,17 @@ export function HomeScreen() {
               <CreditCard className="size-4 text-brand" aria-hidden />
               {t('home.quickServices')}
             </Link>
+            {importOptions.data?.enabled ? (
+              <Link
+                to="/import"
+                data-testid="home-import-entry"
+                onClick={() => haptic.selection()}
+                className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card p-3 text-[11px] font-medium shadow-sm transition-colors hover:bg-muted active:opacity-80"
+              >
+                <Download className="size-4 text-brand" aria-hidden />
+                {t('home.importSub')}
+              </Link>
+            ) : null}
           </div>
 
           {userInfo.data?.is_agent === true ? <AgentEntry className="mt-3" /> : null}

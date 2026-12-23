@@ -246,7 +246,7 @@ const ADMIN_SETTINGS = {
     uptime_panel: false,
   },
 }
-const ADMIN_ADVANCED_SETTINGS = {browser:{enabled:false,bot_username:'',oidc_client_id:'123456',oidc_client_secret:{configured:true,hint:'••••cdef'}},runtime:{payg_enabled:false,cleanup_enabled:false,cleanup_days:30,cleanup_notify:true,owner_inactive_days:0,card_protect_content:true},security:{allowed_ips:''},gateways:[{gateway:'cart_to_offline',label:'Card to card',enabled:true,min:1000,max:500000,cashback:0}]}
+const ADMIN_ADVANCED_SETTINGS = {browser:{enabled:false,bot_username:'',oidc_client_id:'123456',oidc_client_secret:{configured:true,hint:'••••cdef'}},runtime:{payg_enabled:false,cleanup_enabled:false,cleanup_days:30,cleanup_notify:true,owner_inactive_days:0,card_protect_content:true,import_sub_enabled:false,import_menu_button:true},security:{allowed_ips:''},gateways:[{gateway:'cart_to_offline',label:'Card to card',enabled:true,min:1000,max:500000,cashback:0}]}
 // Phase 3B System tab cron fixture (mirrors admin_cron_status_dto).
 const ADMIN_CRON_STATUS = {
   dispatcher: { last_run: 1765000000, running: true, ago_seconds: 30 },
@@ -463,6 +463,7 @@ const state = {
   importDecisions: [],
   importFailOnce: true,
   importSubmits: [],
+  importEnabled: true,
   manualConfigs: MANUAL_CONFIGS.map((row) => ({ ...row })),
   manualConfigAdds: [],
   manualConfigUpdates: [],
@@ -819,7 +820,7 @@ function handleAction(action, params) {
     case 'terms':
       return ok({ required: false, accepted: true, text: 'Sample terms.' })
     case 'import_options':
-      return ok({ enabled: true, panels: ['panel-1'] })
+      return ok({ enabled: state.importEnabled, panels: state.importEnabled ? ['panel-1'] : [] })
     case 'import_submit': {
       state.importSubmits.push({ ...params })
       return ok({ state: 'pending' })
@@ -1877,7 +1878,7 @@ function handleAction(action, params) {
           state.advancedSettings.browser.oidc_client_secret = { configured: false, hint: '' }
         }
       } else if (group === 'runtime') {
-        for (const key of ['payg_enabled', 'cleanup_enabled', 'cleanup_notify', 'card_protect_content']) {
+        for (const key of ['payg_enabled', 'cleanup_enabled', 'cleanup_notify', 'card_protect_content', 'import_sub_enabled']) {
           if (typeof params[key] === 'boolean') state.advancedSettings.runtime[key] = params[key]
         }
         for (const key of ['cleanup_days', 'owner_inactive_days']) {
@@ -1910,7 +1911,14 @@ function handleAction(action, params) {
           }
         }
       }
-      return ok({ group, changed: Object.keys(params).filter((key) => key !== 'group') })
+      // The real endpoint rewrites the keyboard only when the menu button is
+      // missing; mirror that so the restore toast is asserted on the repair path.
+      const keyboardUpdated =
+        group === 'runtime' &&
+        params.import_sub_enabled === true &&
+        state.advancedSettings.runtime.import_menu_button === false
+      if (keyboardUpdated) state.advancedSettings.runtime.import_menu_button = true
+      return ok({ group, changed: Object.keys(params).filter((key) => key !== 'group'), ...(keyboardUpdated ? { keyboard_updated: true } : {}) })
     }
     case 'admin_bot_texts_get': {
       const lang = String(params.lang ?? '').trim() || 'fa'
@@ -3864,7 +3872,18 @@ async function run() {
       assert.equal(await guest.locator('[data-testid="admin-entry"]').count(), 0, 'admin entry on account')
     })
 
-    await step('account import card submits a username import for approval', async () => {
+    await step('import entry lives on home and the /import screen submits a username import', async () => {
+      await guest.goto(`${BASE_URL}/account`)
+      await guest.locator('[data-testid="account-section-profile"]').waitFor()
+      assert.equal(await guest.locator('[data-testid="import-sub"]').count(), 0, 'import card still on account')
+      state.importEnabled = false
+      await guest.goto(`${BASE_URL}/`)
+      await guest.getByText('Wallet', { exact: true }).waitFor()
+      assert.equal(await guest.locator('[data-testid="home-import-entry"]').count(), 0, 'disabled import still tiles home')
+      state.importEnabled = true
+      await guest.goto(`${BASE_URL}/`)
+      await guest.locator('[data-testid="home-import-entry"]').click()
+      await guest.waitForURL('**/import')
       const importCard = guest.locator('[data-testid="import-sub"]')
       await importCard.waitFor()
       await importCard.locator('#import-panel').selectOption('panel-1')
@@ -5462,10 +5481,40 @@ async function run() {
       })
       assert.ok(!('oidc_client_secret' in browserClear.params))
       const runtimeCard = en.locator('[data-testid="admin-runtime-settings"]')
+      await runtimeCard.getByLabel('Register existing subscription').click()
       await runtimeCard.getByLabel('Inactivity days before removal').fill('45')
       await runtimeCard.locator('[data-testid="admin-runtime-save"]').click()
       const runtimeSave = await waitForPost('admin_advanced_settings_set', { group: 'runtime', cleanup_days: 45 })
       assert.equal(typeof runtimeSave.params.cleanup_days, 'number')
+      assert.equal(runtimeSave.params.import_sub_enabled, true)
+      assert.equal(state.advancedSettings.runtime.import_sub_enabled, true)
+      // The menu button was already present: no keyboard rewrite, no restore toast.
+      assert.equal(state.advancedSettings.runtime.import_menu_button, true)
+
+      // Drifted production state: raw flag on but the menu button missing. The
+      // switch must render off and one save must repair both.
+      state.advancedSettings.runtime.import_sub_enabled = true
+      state.advancedSettings.runtime.import_menu_button = false
+      await openAdminTab('Settings')
+      const driftedCard = en.locator('[data-testid="admin-runtime-settings"]')
+      const driftedImport = driftedCard.getByLabel('Register existing subscription')
+      await driftedImport.waitFor()
+      assert.equal(
+        await driftedImport.getAttribute('aria-checked'),
+        'false',
+        'drifted import switch must render off',
+      )
+      await driftedImport.click()
+      await driftedCard.getByLabel('Inactivity days before removal').fill('47')
+      await driftedCard.locator('[data-testid="admin-runtime-save"]').click()
+      const repairSave = await waitForPost('admin_advanced_settings_set', {
+        group: 'runtime',
+        import_sub_enabled: true,
+        cleanup_days: 47,
+      })
+      assert.equal(repairSave.params.import_sub_enabled, true)
+      assert.equal(state.advancedSettings.runtime.import_menu_button, true)
+      await en.getByText('Import enabled; its main-menu button was restored.').waitFor()
       const securityCard = en.locator('[data-testid="admin-security-settings"]')
       await securityCard.waitFor()
       // Help mark: opens the explanation sheet, then Escape closes it without

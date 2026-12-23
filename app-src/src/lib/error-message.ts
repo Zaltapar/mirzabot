@@ -13,6 +13,7 @@ export function apiErrorMessage(error: unknown, t: Translate): string {
     // Exact panel message from mini_service when the marzban_panel row is gone.
     if (error.message === 'Panel Not Found') return t('service.panelUnavailable')
     if (error.message === 'export_failed') return t('admin.exportFailed')
+    if (error.message === 'keyboard_invalid') return t('admin.importKeyboardInvalid')
     switch (error.code) {
       case 'blocked':
         return t('errors.blocked')

@@ -1147,6 +1147,8 @@ export interface AdminAdvancedSettings {
     cleanup_notify: boolean
     owner_inactive_days: number
     card_protect_content: boolean
+    import_sub_enabled: boolean
+    import_menu_button: boolean
   }
   security: { allowed_ips: string }
   gateways: AdminAdvancedGateway[]
@@ -1157,4 +1159,5 @@ export type AdminAdvancedSettingsGroup = 'browser' | 'runtime' | 'security_ips' 
 export interface AdminAdvancedSettingsSetResult {
   group: AdminAdvancedSettingsGroup
   changed: string[]
+  keyboard_updated?: boolean
 }

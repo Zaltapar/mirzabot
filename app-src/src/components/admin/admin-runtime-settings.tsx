@@ -20,12 +20,18 @@ type RuntimeBooleanKey =
   | 'cleanup_enabled'
   | 'cleanup_notify'
   | 'card_protect_content'
+  | 'import_sub_enabled'
 
-const RUNTIME_SWITCHES: ReadonlyArray<{ key: RuntimeBooleanKey; labelKey: TranslationKey }> = [
+const RUNTIME_SWITCHES: ReadonlyArray<{
+  key: RuntimeBooleanKey
+  labelKey: TranslationKey
+  hintKey?: TranslationKey
+}> = [
   { key: 'payg_enabled', labelKey: 'admin.paygEnabled' },
   { key: 'cleanup_enabled', labelKey: 'admin.cleanupEnabled' },
   { key: 'cleanup_notify', labelKey: 'admin.cleanupNotify' },
   { key: 'card_protect_content', labelKey: 'admin.cardProtectContent' },
+  { key: 'import_sub_enabled', labelKey: 'admin.importSubEnabled', hintKey: 'admin.importSubEnabledHint' },
 ]
 
 const CLEANUP_DAYS_MIN = 1
@@ -38,6 +44,7 @@ interface RuntimeDraft {
   cleanup_enabled: boolean
   cleanup_notify: boolean
   card_protect_content: boolean
+  import_sub_enabled: boolean
   cleanup_days: string
   owner_inactive_days: string
 }
@@ -48,7 +55,7 @@ function boundedDays(value: string, min: number, max: number): number | null {
 }
 
 /**
- * Runtime and cleanup settings card: four switches plus bounded day counts.
+ * Runtime and cleanup settings card: five switches plus bounded day counts.
  * The save sends only fields changed since the last server value, and the
  * server query is invalidated afterwards so the form reseeds from the truth.
  */
@@ -67,6 +74,8 @@ export function AdminRuntimeSettings() {
   const serverCleanupEnabled = runtime?.cleanup_enabled
   const serverCleanupNotify = runtime?.cleanup_notify
   const serverCardProtect = runtime?.card_protect_content
+  const serverImportSub = runtime?.import_sub_enabled
+  const serverImportMenuButton = runtime?.import_menu_button
   const serverCleanupDays = runtime?.cleanup_days
   const serverOwnerInactiveDays = runtime?.owner_inactive_days
   useEffect(() => {
@@ -75,6 +84,8 @@ export function AdminRuntimeSettings() {
       serverCleanupEnabled === undefined ||
       serverCleanupNotify === undefined ||
       serverCardProtect === undefined ||
+      serverImportSub === undefined ||
+      serverImportMenuButton === undefined ||
       serverCleanupDays === undefined ||
       serverOwnerInactiveDays === undefined
     ) {
@@ -85,6 +96,9 @@ export function AdminRuntimeSettings() {
       cleanup_enabled: serverCleanupEnabled,
       cleanup_notify: serverCleanupNotify,
       card_protect_content: serverCardProtect,
+      // Effective availability: a raw "on" flag with no main-menu button is
+      // rendered off so one save can repair both (the server re-adds it).
+      import_sub_enabled: serverImportSub === true && serverImportMenuButton === true,
       cleanup_days: String(serverCleanupDays),
       owner_inactive_days: String(serverOwnerInactiveDays),
     })
@@ -93,6 +107,8 @@ export function AdminRuntimeSettings() {
     serverCleanupEnabled,
     serverCleanupNotify,
     serverCardProtect,
+    serverImportSub,
+    serverImportMenuButton,
     serverCleanupDays,
     serverOwnerInactiveDays,
   ])
@@ -100,9 +116,9 @@ export function AdminRuntimeSettings() {
   const save = useMutation({
     mutationFn: (fields: Record<string, string | number | boolean>) =>
       adminAdvancedSettingsSet('runtime', fields),
-    onSuccess: () => {
+    onSuccess: (result) => {
       haptic.notification('success')
-      toast.success(t('admin.advancedSaved'))
+      toast.success(result.keyboard_updated ? t('admin.importMenuRestored') : t('admin.advancedSaved'))
       setSaveError('')
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminAdvancedSettings })
     },
@@ -133,7 +149,14 @@ export function AdminRuntimeSettings() {
     }
     const fields: Record<string, string | number | boolean> = {}
     for (const { key } of RUNTIME_SWITCHES) {
-      if (draft[key] !== runtime[key]) fields[key] = draft[key]
+      // The import switch diffs against effective availability, not the raw
+      // column: when the flag is on but the menu button is missing the draft
+      // starts off, and turning it on posts true so the server restores it.
+      const serverValue =
+        key === 'import_sub_enabled'
+          ? runtime.import_sub_enabled && runtime.import_menu_button
+          : runtime[key]
+      if (draft[key] !== serverValue) fields[key] = draft[key]
     }
     if (cleanupDays !== runtime.cleanup_days) fields.cleanup_days = cleanupDays
     if (ownerInactiveDays !== runtime.owner_inactive_days) {
@@ -171,7 +194,14 @@ export function AdminRuntimeSettings() {
           <ul className="divide-y divide-border">
             {RUNTIME_SWITCHES.map((item) => (
               <li key={item.key} className="flex items-center justify-between gap-3 py-2">
-                <span className="min-w-0 flex-1 text-xs">{t(item.labelKey)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs">{t(item.labelKey)}</span>
+                  {item.hintKey ? (
+                    <span className="mt-0.5 block text-[10px] leading-4 text-muted-foreground">
+                      {t(item.hintKey)}
+                    </span>
+                  ) : null}
+                </span>
                 <Switch
                   checked={draft[item.key]}
                   onCheckedChange={(next) => {

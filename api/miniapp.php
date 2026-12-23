@@ -3110,6 +3110,44 @@ function mini_feature_status(array $data, string $method): void
     echo json_encode(['status' => true, 'msg' => "Successful", 'obj' => $features]);
 }
 
+/**
+ * Append the standard import entry to a stored main-menu keyboard when it is
+ * missing. Idempotent: a keyboard that already carries text_importsub in any
+ * row is returned byte-for-byte. The document is decoded in object mode so
+ * JSON objects stay objects and arrays stay arrays, and the whole structure is
+ * validated before deciding: a malformed document is refused (null) even when
+ * an earlier row already carries the button, instead of being returned or
+ * rewritten. Returns null for a document that is not a usable keyboard object,
+ * so the caller refuses instead of overwriting a custom or corrupt layout.
+ */
+function mini_import_keyboard_ensure(string $keyboardmain): ?string
+{
+    $decoded = json_decode($keyboardmain);
+    if (!$decoded instanceof stdClass || !property_exists($decoded, 'keyboard') || !is_array($decoded->keyboard)) {
+        return null;
+    }
+    $found = false;
+    foreach ($decoded->keyboard as $row) {
+        if (!is_array($row)) {
+            return null;
+        }
+        foreach ($row as $button) {
+            if (!$button instanceof stdClass) {
+                return null;
+            }
+            if (($button->text ?? null) === 'text_importsub') {
+                $found = true;
+            }
+        }
+    }
+    if ($found) {
+        return $keyboardmain;
+    }
+    $decoded->keyboard[] = [(object) ['text' => 'text_importsub']];
+    $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE);
+    return is_string($encoded) ? $encoded : null;
+}
+
 /** Bot parity: import is on only when the setting and the bot keyboard button are on. */
 function mini_import_enabled(array $setting): bool
 {
@@ -10511,6 +10549,7 @@ function mini_advanced_setting_groups(): array
             'cleanup_notify' => ['store' => 'shopSetting', 'column' => 'cleanupnotify', 'kind' => 'toggle', 'on' => 'oncleanupnotify', 'off' => 'offcleanupnotify'],
             'owner_inactive_days' => ['store' => 'setting', 'column' => 'owner_inactive_days', 'kind' => 'int', 'min' => 0, 'max' => 3650],
             'card_protect_content' => ['store' => 'setting', 'column' => 'card_protect_content', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
+            'import_sub_enabled' => ['store' => 'setting', 'column' => 'import_sub_enabled', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
         ],
     ];
 }
@@ -10553,7 +10592,7 @@ function mini_advanced_gateway_catalog(): array
  */
 function mini_advanced_settings_dto(PDO $pdo): array
 {
-    $stmt = $pdo->prepare('SELECT browser_login_enabled, browser_login_bot_username, oidc_client_id, oidc_client_secret, owner_inactive_days, card_protect_content, panel_allowed_ips FROM setting LIMIT 1');
+    $stmt = $pdo->prepare('SELECT browser_login_enabled, browser_login_bot_username, oidc_client_id, oidc_client_secret, owner_inactive_days, card_protect_content, import_sub_enabled, keyboardmain, panel_allowed_ips FROM setting LIMIT 1');
     $stmt->execute();
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!is_array($row)) {
@@ -10588,6 +10627,11 @@ function mini_advanced_settings_dto(PDO $pdo): array
             'cleanup_notify' => (string) getShopSettingValue('cleanupnotify', 'oncleanupnotify') === 'oncleanupnotify',
             'owner_inactive_days' => (int) ($row['owner_inactive_days'] ?? 0),
             'card_protect_content' => (string) ($row['card_protect_content'] ?? '1') === '1',
+            'import_sub_enabled' => (string) ($row['import_sub_enabled'] ?? '1') === '1',
+            // Presence of the menu row, not the raw flag: import is only
+            // usable when both are on, and the admin switch must be able to
+            // repair a drifted "flag on, button missing" state in one save.
+            'import_menu_button' => check_active_btn((string) ($row['keyboardmain'] ?? ''), 'text_importsub'),
         ],
         'security' => [
             'allowed_ips' => (string) ($row['panel_allowed_ips'] ?? ''),
@@ -10739,6 +10783,26 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
         }
         $pending[] = ['store' => (string) $def['store'], 'column' => (string) $def['column'], 'value' => $value];
         $changed[] = $field;
+    }
+
+    // Enabling import also restores its main-menu button: the bot and the
+    // miniapp gate require both the setting and the keyboard entry. Disabling
+    // never touches the keyboard. This runs before any write, so an unreadable
+    // keyboard rejects the whole request instead of half-applying it.
+    $importKeyboard = null;
+    $importKeyboardBefore = '';
+    foreach ($pending as $write) {
+        if ($write['store'] === 'setting' && $write['column'] === 'import_sub_enabled' && $write['value'] === '1') {
+            $stmt = $pdo->prepare('SELECT keyboardmain FROM setting LIMIT 1');
+            $stmt->execute();
+            $importKeyboardBefore = (string) ($stmt->fetchColumn() ?: '');
+            $importKeyboard = mini_import_keyboard_ensure($importKeyboardBefore);
+            if ($importKeyboard === null) {
+                http_response_code(422);
+                echo json_encode(['status' => false, 'msg' => 'keyboard_invalid', 'obj' => []]);
+                return;
+            }
+        }
     }
 
     if ($group === 'security_ips') {
@@ -10905,10 +10969,21 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
             $stmt->execute();
         }
     }
+    $keyboardUpdated = false;
+    if ($importKeyboard !== null && $importKeyboard !== $importKeyboardBefore) {
+        $stmt = $pdo->prepare('UPDATE setting SET keyboardmain = :keyboardmain');
+        $stmt->bindValue(':keyboardmain', $importKeyboard, PDO::PARAM_STR);
+        $stmt->execute();
+        $keyboardUpdated = true;
+    }
     clearSelectCache('setting');
     clearSelectCache('PaySetting');
-    logApiRequest($headers, ['group' => $group, 'fields' => $changed, 'actor_id' => $actorId], 'admin_advanced_settings_set');
-    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => ['group' => $group, 'changed' => $changed]]);
+    logApiRequest($headers, ['group' => $group, 'fields' => $changed, 'keyboard_updated' => $keyboardUpdated, 'actor_id' => $actorId], 'admin_advanced_settings_set');
+    $result = ['group' => $group, 'changed' => $changed];
+    if ($keyboardUpdated) {
+        $result['keyboard_updated'] = true;
+    }
+    echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $result]);
 }
 
 function mini_admin_bot_texts_get(array $data, string $method): void

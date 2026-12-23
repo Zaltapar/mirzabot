@@ -1808,6 +1808,11 @@ const fa = {
   'admin.panelDeleteForceLive': 'می‌دانم سرویس‌های فعال حذف می‌شوند.',
   'admin.panelDeleteTarget': 'پنل مقصد',
   'admin.panelDeleteStartMigrate': 'شروع انتقال',
+  'admin.importSubEnabled': 'ثبت اشتراک قبلی',
+  'admin.importSubEnabledHint': 'با روشن‌کردن آن، دکمه ثبت اشتراک در منوی اصلی ربات هم در صورت نبودن اضافه می‌شود؛ خاموش‌کردن منو را تغییر نمی‌دهد.',
+  'admin.importMenuRestored': 'ثبت اشتراک فعال شد و دکمه آن به منوی اصلی برگشت.',
+  'admin.importKeyboardInvalid': 'منوی اصلی ربات قابل خواندن نیست؛ ابتدا از «ویرایشگر کیبورد» آن را اصلاح کنید.',
+  'home.importSub': 'ثبت اشتراک قبلی',
 } as const
 
 export type TranslationKey = keyof typeof fa
@@ -3604,6 +3609,11 @@ const en: Record<TranslationKey, string> = {
   'admin.panelDeleteForceLive': 'I understand live services will be deleted.',
   'admin.panelDeleteTarget': 'Target panel',
   'admin.panelDeleteStartMigrate': 'Start migration',
+  'admin.importSubEnabled': 'Register existing subscription',
+  'admin.importSubEnabledHint': 'Turning it on also restores the register-sub button in the bot main menu when it is missing; turning it off leaves the menu untouched.',
+  'admin.importMenuRestored': 'Import enabled; its main-menu button was restored.',
+  'admin.importKeyboardInvalid': 'The bot main menu could not be read; fix it in the keyboard editor first.',
+  'home.importSub': 'Import a sub',
 }
 
 const dictionaries: Record<Lang, Record<TranslationKey, string>> = { fa, en }

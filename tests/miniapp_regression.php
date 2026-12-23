@@ -9727,15 +9727,15 @@ check(
 );
 
 // --- P2b Task 6: import card ---
-$importCardP2f = src($root . '/app-src/src/components/account/import-sub.tsx');
+$importCardP2f = src($root . '/app-src/src/screens/import.tsx');
 $accountScreenP2f = src($root . '/app-src/src/screens/account.tsx');
 $accountActionsP2f = src($root . '/app-src/src/lib/account-actions.ts');
 $queriesP2f = src($root . '/app-src/src/lib/queries.ts');
 $i18nP2f = src($root . '/app-src/src/lib/i18n.tsx');
 check(
-    'P2b import card: mounted in account, panel select, both modes and submit',
+    'P2b import screen: mounted at /import, panel select, both modes and submit',
     $importCardP2f !== ''
-    && strpos($accountScreenP2f, '<ImportSub />') !== false
+    && strpos($accountScreenP2f, 'ImportSub') === false
     && strpos($importCardP2f, 'data-testid="import-sub"') !== false
     && strpos($importCardP2f, 'id="import-panel"') !== false
     && strpos($importCardP2f, 'data-testid="import-mode-username"') !== false
@@ -10830,6 +10830,208 @@ $pdI18nKeys = [
 foreach ($pdI18nKeys as $pdI18nKey) {
     check("PD i18n {$pdI18nKey} fa+en", substr_count($pdI18nUi, "'{$pdI18nKey}'") === 2);
 }
+
+// --- P1 Task 1: import toggle + main-menu ensure (backend) ---
+$importEnsureP1a = extractFunction($miniapp, 'mini_import_keyboard_ensure');
+if ($importEnsureP1a === '') {
+    check('P1 import ensure helper is extractable', false);
+} else {
+    eval($importEnsureP1a);
+    $baseKeyboardP1a = '{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"accountwallet"}]],"style":"legacy"}';
+    $ensuredP1a = mini_import_keyboard_ensure($baseKeyboardP1a);
+    $ensuredRowsP1a = is_string($ensuredP1a) ? (json_decode($ensuredP1a, true)['keyboard'] ?? []) : [];
+    check(
+        'P1 import ensure: missing button is appended as the standard last row, everything else kept',
+        is_string($ensuredP1a)
+        && $ensuredP1a !== $baseKeyboardP1a
+        && (json_decode($ensuredP1a, true)['style'] ?? null) === 'legacy'
+        && count($ensuredRowsP1a) === 3
+        && $ensuredRowsP1a[0] === [['text' => 'text_sell'], ['text' => 'text_extend']]
+        && $ensuredRowsP1a[1] === [['text' => 'accountwallet']]
+        && $ensuredRowsP1a[2] === [['text' => 'text_importsub']]
+    );
+    check(
+        'P1 import ensure: idempotent when the button already exists anywhere',
+        mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell"},{"text":"text_importsub"}]]}') === '{"keyboard":[[{"text":"text_sell"},{"text":"text_importsub"}]]}'
+        && is_string($ensuredP1a)
+        && mini_import_keyboard_ensure($ensuredP1a) === $ensuredP1a
+    );
+    check(
+        'P1 import ensure: malformed or non-keyboard documents are refused, never rewritten',
+        mini_import_keyboard_ensure('') === null
+        && mini_import_keyboard_ensure('{not json') === null
+        && mini_import_keyboard_ensure('[]') === null
+        && mini_import_keyboard_ensure('{"inline_keyboard":[]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":"nope"}') === null
+        && mini_import_keyboard_ensure('{"keyboard":{"row":[{"text":"text_sell"}]}}') === null
+    );
+    check(
+        'P1 import ensure: per-button extras survive the re-encode',
+        (json_decode((string) mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell","style":"primary"}]]}'), true)['keyboard'][0][0] ?? null) === ['text' => 'text_sell', 'style' => 'primary']
+    );
+    check(
+        'P1 import ensure: JSON objects are not collapsed into lists',
+        mini_import_keyboard_ensure('{"keyboard":{}}') === null
+        && mini_import_keyboard_ensure('{"keyboard":{"0":[{"text":"text_sell"}]}}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[{"0":{"text":"text_sell"}}]}') === null
+    );
+    check(
+        'P1 import ensure: empty-object extras and per-button objects round-trip as objects',
+        (static function (): bool {
+            $out = mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell","web_app":{}}]],"extra":{}}');
+            if (!is_string($out)) {
+                return false;
+            }
+            $doc = json_decode($out);
+            return $doc instanceof stdClass
+                && $doc->extra instanceof stdClass
+                && $doc->keyboard[0][0]->web_app instanceof stdClass
+                && $doc->keyboard[1][0]->text === 'text_importsub';
+        })()
+    );
+    check(
+        'P1 import ensure: non-list rows and non-object buttons are refused',
+        mini_import_keyboard_ensure('{"keyboard":["row"]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[["text_sell"]]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[[[]]]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[[null]]}') === null
+    );
+    check(
+        'P1 import ensure: the whole keyboard is validated even when the button is found',
+        mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_importsub"}],{"0":[]}]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_importsub"},[]]]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_importsub"}],"row"]}') === null
+    );
+    check(
+        'P1 import ensure: a valid keyboard with the button at the end stays idempotent',
+        mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell"}],[{"text":"text_importsub"}]]}') === '{"keyboard":[[{"text":"text_sell"}],[{"text":"text_importsub"}]]}'
+    );
+    check(
+        'P1 import ensure: the appended button is encoded as a JSON object',
+        mini_import_keyboard_ensure('{"keyboard":[]}') === '{"keyboard":[[{"text":"text_importsub"}]]}'
+    );
+}
+$advGroupsP1a = between($miniapp, 'function mini_advanced_setting_groups', 'function mini_advanced_gateway_catalog');
+$advDtoP1a = between($miniapp, 'function mini_advanced_settings_dto', 'function mini_admin_advanced_settings_get');
+$advSetP1a = between($miniapp, 'function mini_admin_advanced_settings_set', 'function mini_admin_bot_texts_get');
+$settingSeedP1a = src($root . '/db/tables/setting.php');
+$settingsApiP1a = src($root . '/api/settings.php');
+$indexSrcP1a = src($root . '/index.php');
+check(
+    'P1 runtime group: import toggle is one allow-listed setting column',
+    $advGroupsP1a !== ''
+    && strpos($advGroupsP1a, "'import_sub_enabled' => ['store' => 'setting', 'column' => 'import_sub_enabled', 'kind' => 'toggle', 'on' => '1', 'off' => '0']") !== false
+);
+check(
+    'P1 runtime DTO: import flag is a strict boolean from the setting row',
+    $advDtoP1a !== ''
+    && strpos($advDtoP1a, "'import_sub_enabled' => (string) (\$row['import_sub_enabled'] ?? '1') === '1'") !== false
+    && strpos($advDtoP1a, 'SELECT *') === false
+);
+check(
+    'P1 runtime DTO: menu-button presence is computed from keyboardmain',
+    $advDtoP1a !== ''
+    && strpos($advDtoP1a, 'keyboardmain') !== false
+    && strpos($advDtoP1a, "'import_menu_button' => check_active_btn((string) (\$row['keyboardmain'] ?? ''), 'text_importsub')") !== false
+);
+check(
+    'P1 advanced set: enabling ensures the menu button before writes, disabling never touches it',
+    $advSetP1a !== ''
+    && strpos($advSetP1a, 'mini_import_keyboard_ensure(') !== false
+    && strpos($advSetP1a, "\$write['column'] === 'import_sub_enabled'") !== false
+    && strpos($advSetP1a, "\$write['value'] === '1'") !== false
+    && strpos($advSetP1a, 'UPDATE setting SET keyboardmain = :keyboardmain') !== false
+    && strpos($advSetP1a, "'keyboard_invalid'") !== false
+    && strpos($advSetP1a, "'keyboard_updated'") !== false
+    && strpos($advSetP1a, '$importKeyboard = null;') !== false
+    && strpos($advSetP1a, 'if ($keyboardUpdated) {') !== false
+    && strpos($advSetP1a, "\$result['keyboard_updated'] = true;") !== false
+    && strpos($advSetP1a, 'update("setting"') === false
+    && strpos($advSetP1a, 'mini_import_keyboard_ensure(') < strpos($advSetP1a, 'UPDATE setting SET keyboardmain')
+    && strpos($advSetP1a, "'keyboard_invalid'") < strpos($advSetP1a, 'UPDATE setting SET keyboardmain')
+    && strpos($advSetP1a, "'keyboard_invalid'") < strpos($advSetP1a, 'UPDATE setting SET {$')
+);
+check(
+    'P1 keyboard defaults: install seed, settings reset and index overwrite all keep the import row',
+    strpos(between($settingSeedP1a, '$keyboardMain = ', ';'), 'text_importsub') !== false
+    && strpos($settingSeedP1a, "['import_sub_enabled', '1', 'VARCHAR(10)']") !== false
+    && strpos(between($settingsApiP1a, 'const DEFAULT_MAIN_KEYBOARD', ';'), '{"text":"text_requestagent"}],[{"text":"text_importsub"}]]}') !== false
+    && strpos(between($indexSrcP1a, '$keyboardmain = ', ';'), '{"text":"text_requestagent"}],[{"text":"text_importsub"}]]}') !== false
+);
+
+// --- P1 Task 2: admin runtime import switch ---
+$runtimeCardP1b = src($root . '/app-src/src/components/admin/admin-runtime-settings.tsx');
+$typesP1b = src($root . '/app-src/src/lib/types.ts');
+$errorsP1b = src($root . '/app-src/src/lib/error-message.ts');
+$i18nP1b = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P1 runtime switch: import flag is a seeded boolean in the switch list and draft',
+    $runtimeCardP1b !== ''
+    && strpos($runtimeCardP1b, "key: 'import_sub_enabled'") !== false
+    && strpos($runtimeCardP1b, "labelKey: 'admin.importSubEnabled'") !== false
+    && strpos($runtimeCardP1b, "hintKey: 'admin.importSubEnabledHint'") !== false
+    && strpos($runtimeCardP1b, 'import_sub_enabled: boolean') !== false
+    && strpos($runtimeCardP1b, 'const serverImportSub = runtime?.import_sub_enabled') !== false
+    && strpos($runtimeCardP1b, 'import_sub_enabled: serverImportSub === true && serverImportMenuButton === true') !== false
+);
+check(
+    'P1 runtime switch: drifted raw flag (menu button missing) renders off and repairs in one save',
+    $runtimeCardP1b !== ''
+    && strpos($runtimeCardP1b, 'const serverImportMenuButton = runtime?.import_menu_button') !== false
+    && strpos($runtimeCardP1b, "key === 'import_sub_enabled'") !== false
+    && strpos($runtimeCardP1b, 'runtime.import_sub_enabled && runtime.import_menu_button') !== false
+    && strpos($typesP1b, 'import_menu_button: boolean') !== false
+);
+check(
+    'P1 runtime switch: a restored menu is reported from the set response',
+    $runtimeCardP1b !== ''
+    && strpos($runtimeCardP1b, 'result.keyboard_updated') !== false
+    && strpos($runtimeCardP1b, "t('admin.importMenuRestored')") !== false
+    && strpos($typesP1b, 'import_sub_enabled: boolean') !== false
+    && strpos($typesP1b, 'keyboard_updated?: boolean') !== false
+    && strpos($errorsP1b, "error.message === 'keyboard_invalid'") !== false
+    && strpos($errorsP1b, "t('admin.importKeyboardInvalid')") !== false
+);
+foreach (['admin.importSubEnabled', 'admin.importSubEnabledHint', 'admin.importMenuRestored', 'admin.importKeyboardInvalid'] as $p1bKey) {
+    check("P1 i18n {$p1bKey} fa+en", substr_count($i18nP1b, "'{$p1bKey}'") === 2);
+}
+
+// --- P1 Task 3: home import entry + /import screen ---
+$homeP1c = src($root . '/app-src/src/screens/home.tsx');
+$appSrcP1c = src($root . '/app-src/src/app.tsx');
+$accountP1c = src($root . '/app-src/src/screens/account.tsx');
+$importScreenP1c = src($root . '/app-src/src/screens/import.tsx');
+$i18nP1c = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P1 import entry: home tiles only when import options are enabled, linking to /import',
+    $homeP1c !== ''
+    && strpos($homeP1c, 'useImportOptions(ready)') !== false
+    && strpos($homeP1c, 'importOptions.data?.enabled') !== false
+    && strpos($homeP1c, 'data-testid="home-import-entry"') !== false
+    && strpos($homeP1c, 'to="/import"') !== false
+);
+check(
+    'P1 import screen: /import hosts the form, account no longer does',
+    $importScreenP1c !== ''
+    && strpos($importScreenP1c, 'export function ImportScreen()') !== false
+    && strpos($importScreenP1c, '<Page') !== false
+    && strpos($importScreenP1c, '<SessionNotice') !== false
+    && strpos($importScreenP1c, 'data-testid="import-sub"') !== false
+    && strpos($importScreenP1c, 'data-testid="import-submit"') !== false
+    && strpos($importScreenP1c, 'options.data.enabled === false') !== false
+    && strpos($appSrcP1c, 'path="import"') !== false
+    && strpos($appSrcP1c, '<ImportScreen />') !== false
+    && strpos($accountP1c, 'ImportSub') === false
+);
+check(
+    'P1 import screen: a failed import_options renders an ErrorState with retry',
+    $importScreenP1c !== ''
+    && strpos($importScreenP1c, 'options.isError') !== false
+    && strpos($importScreenP1c, '<ErrorState') !== false
+    && strpos($importScreenP1c, 'onRetry={() => void options.refetch()}') !== false
+    && strpos($importScreenP1c, "from '../components/ui/state'") !== false
+);
+check('P1 import entry i18n: home tile label in fa and en', substr_count($i18nP1c, "'home.importSub'") === 2);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
