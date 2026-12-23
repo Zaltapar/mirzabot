@@ -118,5 +118,13 @@ check('helper selects only the floor column, never the markers', strpos($floorSo
 check('helper computes turnover for an active floor without a cap', strpos($floorSource, '($capActive || $floorActive)') !== false);
 check('helper reports below-floor state', strpos($floorSource, "'below_floor' => \$belowFloor") !== false && strpos($floorSource, "'floor_active' => \$floorActive") !== false);
 
+check('a rep floor wins over the global floor', agent_sale_effective_floor('monthly', 100000, 50000) === ['floor' => 100000, 'period' => 'monthly', 'source' => 'rep']);
+check('a rep floor with no period stays dormant even with a global floor', agent_sale_effective_floor('none', 100000, 50000) === ['floor' => 100000, 'period' => 'none', 'source' => 'rep']);
+check('the global floor defaults a period-less rep to monthly', agent_sale_effective_floor('none', 0, 50000) === ['floor' => 50000, 'period' => 'monthly', 'source' => 'global']);
+check('the global floor follows a daily rep period', agent_sale_effective_floor('daily', 0, 50000) === ['floor' => 50000, 'period' => 'daily', 'source' => 'global']);
+check('an unknown period under the global floor is monthly', agent_sale_effective_floor('', 0, 50000) === ['floor' => 50000, 'period' => 'monthly', 'source' => 'global']);
+check('no rep and no global floor is inactive', agent_sale_effective_floor('monthly', 0, 0) === ['floor' => 0, 'period' => 'none', 'source' => 'none']);
+check('negative values clamp to zero', agent_sale_effective_floor('daily', -5, -1) === ['floor' => 0, 'period' => 'none', 'source' => 'none']);
+
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);

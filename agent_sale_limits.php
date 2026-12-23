@@ -158,6 +158,34 @@ function agent_sale_floor_next_markers(array $provided, array $locked, string $p
 }
 
 /**
+ * Resolve the floor and period that actually apply to a representative.
+ *
+ * A rep's own floor always wins, even with no period: that is the shipped
+ * dormant rule. The global floor only fills in when the rep has none; it is a
+ * cron policy, never a per-sale block.
+ */
+function agent_sale_effective_floor(string $period, int $floor, int $globalFloor): array
+{
+    $period = strtolower(trim($period));
+    if (!in_array($period, ['daily', 'monthly'], true)) {
+        $period = '';
+    }
+
+    $floor = max(0, $floor);
+    $globalFloor = max(0, $globalFloor);
+
+    if ($floor > 0) {
+        return ['floor' => $floor, 'period' => $period === '' ? 'none' : $period, 'source' => 'rep'];
+    }
+
+    if ($globalFloor > 0) {
+        return ['floor' => $globalFloor, 'period' => $period === '' ? 'monthly' : $period, 'source' => 'global'];
+    }
+
+    return ['floor' => 0, 'period' => 'none', 'source' => 'none'];
+}
+
+/**
  * Evaluate a proposed sale amount against a limits array.
  *
  * Checks run in min, max, cap order. A cap is only enforced while a reporting
