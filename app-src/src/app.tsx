@@ -11,6 +11,7 @@ import { SessionProvider } from './lib/session'
 import { ThemeProvider, useTheme } from './lib/theme'
 import { AccountScreen } from './screens/account'
 import { HomeScreen } from './screens/home'
+import { ImportScreen } from './screens/import'
 import { NotFoundScreen } from './screens/not-found'
 import { ServicesScreen } from './screens/services'
 import { SupportScreen } from './screens/support'
@@ -95,6 +96,7 @@ export function App() {
                     }
                   />
                   <Route path="account" element={<AccountScreen />} />
+                  <Route path="import" element={<ImportScreen />} />
                   <Route
                     path="history"
                     element={

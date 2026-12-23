@@ -25,7 +25,6 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
-import { ImportSub } from '../components/account/import-sub'
 import { AdminEntry } from '../components/admin/admin-entry'
 import { AgentEntry } from '../components/agent/agent-entry'
 import { Page } from '../components/layout/page'
@@ -455,8 +454,6 @@ export function AccountScreen() {
               </Card>
             </>
           ) : null}
-
-          <ImportSub />
 
           {/* Preferences: language and appearance, both stored on this device. */}
           <Card data-testid="account-section-preferences">

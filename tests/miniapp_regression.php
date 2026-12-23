@@ -9727,15 +9727,15 @@ check(
 );
 
 // --- P2b Task 6: import card ---
-$importCardP2f = src($root . '/app-src/src/components/account/import-sub.tsx');
+$importCardP2f = src($root . '/app-src/src/screens/import.tsx');
 $accountScreenP2f = src($root . '/app-src/src/screens/account.tsx');
 $accountActionsP2f = src($root . '/app-src/src/lib/account-actions.ts');
 $queriesP2f = src($root . '/app-src/src/lib/queries.ts');
 $i18nP2f = src($root . '/app-src/src/lib/i18n.tsx');
 check(
-    'P2b import card: mounted in account, panel select, both modes and submit',
+    'P2b import screen: mounted at /import, panel select, both modes and submit',
     $importCardP2f !== ''
-    && strpos($accountScreenP2f, '<ImportSub />') !== false
+    && strpos($accountScreenP2f, 'ImportSub') === false
     && strpos($importCardP2f, 'data-testid="import-sub"') !== false
     && strpos($importCardP2f, 'id="import-panel"') !== false
     && strpos($importCardP2f, 'data-testid="import-mode-username"') !== false
@@ -10940,6 +10940,35 @@ check(
 foreach (['admin.importSubEnabled', 'admin.importSubEnabledHint', 'admin.importMenuRestored', 'admin.importKeyboardInvalid'] as $p1bKey) {
     check("P1 i18n {$p1bKey} fa+en", substr_count($i18nP1b, "'{$p1bKey}'") === 2);
 }
+
+// --- P1 Task 3: home import entry + /import screen ---
+$homeP1c = src($root . '/app-src/src/screens/home.tsx');
+$appSrcP1c = src($root . '/app-src/src/app.tsx');
+$accountP1c = src($root . '/app-src/src/screens/account.tsx');
+$importScreenP1c = src($root . '/app-src/src/screens/import.tsx');
+$i18nP1c = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P1 import entry: home tiles only when import options are enabled, linking to /import',
+    $homeP1c !== ''
+    && strpos($homeP1c, 'useImportOptions(ready)') !== false
+    && strpos($homeP1c, 'importOptions.data?.enabled') !== false
+    && strpos($homeP1c, 'data-testid="home-import-entry"') !== false
+    && strpos($homeP1c, 'to="/import"') !== false
+);
+check(
+    'P1 import screen: /import hosts the form, account no longer does',
+    $importScreenP1c !== ''
+    && strpos($importScreenP1c, 'export function ImportScreen()') !== false
+    && strpos($importScreenP1c, '<Page') !== false
+    && strpos($importScreenP1c, '<SessionNotice') !== false
+    && strpos($importScreenP1c, 'data-testid="import-sub"') !== false
+    && strpos($importScreenP1c, 'data-testid="import-submit"') !== false
+    && strpos($importScreenP1c, 'options.data.enabled === false') !== false
+    && strpos($appSrcP1c, 'path="import"') !== false
+    && strpos($appSrcP1c, '<ImportScreen />') !== false
+    && strpos($accountP1c, 'ImportSub') === false
+);
+check('P1 import entry i18n: home tile label in fa and en', substr_count($i18nP1c, "'home.importSub'") === 2);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -463,6 +463,7 @@ const state = {
   importDecisions: [],
   importFailOnce: true,
   importSubmits: [],
+  importEnabled: true,
   manualConfigs: MANUAL_CONFIGS.map((row) => ({ ...row })),
   manualConfigAdds: [],
   manualConfigUpdates: [],
@@ -819,7 +820,7 @@ function handleAction(action, params) {
     case 'terms':
       return ok({ required: false, accepted: true, text: 'Sample terms.' })
     case 'import_options':
-      return ok({ enabled: true, panels: ['panel-1'] })
+      return ok({ enabled: state.importEnabled, panels: state.importEnabled ? ['panel-1'] : [] })
     case 'import_submit': {
       state.importSubmits.push({ ...params })
       return ok({ state: 'pending' })
@@ -3865,7 +3866,17 @@ async function run() {
       assert.equal(await guest.locator('[data-testid="admin-entry"]').count(), 0, 'admin entry on account')
     })
 
-    await step('account import card submits a username import for approval', async () => {
+    await step('import entry lives on home and the /import screen submits a username import', async () => {
+      await guest.goto(`${BASE_URL}/account`)
+      assert.equal(await guest.locator('[data-testid="import-sub"]').count(), 0, 'import card still on account')
+      state.importEnabled = false
+      await guest.goto(`${BASE_URL}/`)
+      await guest.getByText('Wallet', { exact: true }).waitFor()
+      assert.equal(await guest.locator('[data-testid="home-import-entry"]').count(), 0, 'disabled import still tiles home')
+      state.importEnabled = true
+      await guest.goto(`${BASE_URL}/`)
+      await guest.locator('[data-testid="home-import-entry"]').click()
+      await guest.waitForURL('**/import')
       const importCard = guest.locator('[data-testid="import-sub"]')
       await importCard.waitFor()
       await importCard.locator('#import-panel').selectOption('panel-1')
