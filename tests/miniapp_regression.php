@@ -9503,7 +9503,7 @@ check(
 check(
     'P2a set: unknown keys rejected before validation and writes',
     $advSetP2b !== ''
-    && strpos($advSetP2b, "\$allowedKeys = ['actions' => true, 'group' => true];") !== false
+    && strpos($advSetP2b, "\$allowedKeys = ['actions' => true, 'group' => true, 'user_id' => true];") !== false
     && strpos($advSetP2b, 'if (!isset($allowedKeys[(string) $key]))') !== false
     && strpos($advSetP2b, '$allowedKeys[\'allowed_ips\'] = true;') !== false
     && strpos($advSetP2b, '$allowedKeys[\'current_password\'] = true;') !== false
@@ -10912,10 +10912,12 @@ if ($importEnsureP1a === '') {
     );
 }
 
-// Behavioral: the miniapp transport always posts {actions, ...params}; the
-// advanced-settings allow-list must accept the action selector, and a runtime
-// import save must repair a drifted main-menu button on a production-shaped
-// (sanitized fixture) keyboard instead of answering 422 invalid.
+// Behavioral: the miniapp transport always posts {actions, ...params} and the
+// authenticated dispatcher injects user_id into $data before the handler runs;
+// the advanced-settings allow-list must accept both transport keys, and a
+// runtime import save must repair a drifted main-menu button on a
+// production-shaped (sanitized fixture) keyboard instead of answering 422
+// invalid.
 $advGroupsRuntimeP1a = extractFunction($miniapp, 'mini_advanced_setting_groups');
 $advSetRuntimeP1a = extractFunction($miniapp, 'mini_admin_advanced_settings_set');
 if ($advGroupsRuntimeP1a === '' || $advSetRuntimeP1a === '' || !function_exists('mini_import_keyboard_ensure')) {
@@ -10997,7 +10999,7 @@ if ($advGroupsRuntimeP1a === '' || $advSetRuntimeP1a === '' || !function_exists(
         return true;
     });
     ob_start();
-    mini_admin_advanced_settings_set(['actions' => 'admin_advanced_settings_set', 'group' => 'runtime', 'import_sub_enabled' => true], 'POST');
+    mini_admin_advanced_settings_set(['actions' => 'admin_advanced_settings_set', 'group' => 'runtime', 'user_id' => '7', 'import_sub_enabled' => true], 'POST');
     $advRuntimeOut = ob_get_clean();
     restore_error_handler();
     $GLOBALS['pdo'] = $advRuntimeSavedPdo;
@@ -11005,13 +11007,45 @@ if ($advGroupsRuntimeP1a === '' || $advSetRuntimeP1a === '' || !function_exists(
     $advRuntimeDoc = json_decode((string) $GLOBALS['advRuntimeKeyboard'], true);
     $advRuntimeRows = $advRuntimeDoc['keyboard'] ?? [];
     check(
-        'P1 runtime save: transport actions key accepted and import menu button repaired',
+        'P1 runtime save: transport actions and injected user_id accepted, import menu button repaired',
         ($advRuntimeResponse['status'] ?? false) === true
         && ($advRuntimeResponse['obj']['changed'] ?? []) === ['import_sub_enabled']
         && ($advRuntimeResponse['obj']['keyboard_updated'] ?? false) === true
         && count($advRuntimeRows) === 3
         && $advRuntimeRows[2] === [['text' => 'text_importsub']]
         && ($advRuntimeDoc['style'] ?? null) === 'legacy'
+    );
+    // Exact production payload shape for the runtime card save (sanitized):
+    // the client posts only changed fields next to the action/group selectors
+    // and the authenticated dispatcher injects user_id. Every value is valid,
+    // so the save must succeed instead of being rejected by the allow-list.
+    $GLOBALS['pdo'] = new MiniAdvancedFakePdo();
+    $GLOBALS['advRuntimeKeyboard'] = '{"keyboard":[[{"text":"text_importsub"}]]}';
+    $GLOBALS['advRuntimeWrites'] = [];
+    set_error_handler(static function (): bool {
+        return true;
+    });
+    ob_start();
+    mini_admin_advanced_settings_set([
+        'actions' => 'admin_advanced_settings_set',
+        'group' => 'runtime',
+        'user_id' => '7',
+        'import_sub_enabled' => true,
+        'cleanup_notify' => true,
+        'card_protect_content' => true,
+        'cleanup_days' => 30,
+        'owner_inactive_days' => 0,
+    ], 'POST');
+    $advRuntimeFullOut = ob_get_clean();
+    restore_error_handler();
+    $GLOBALS['pdo'] = $advRuntimeSavedPdo;
+    $advRuntimeFull = json_decode($advRuntimeFullOut, true);
+    check(
+        'P1 runtime save: full production payload with injected user_id accepted',
+        ($advRuntimeFull['status'] ?? false) === true
+        && ($advRuntimeFull['obj']['changed'] ?? []) === ['cleanup_days', 'cleanup_notify', 'owner_inactive_days', 'card_protect_content', 'import_sub_enabled']
+        && ($advRuntimeFull['obj']['keyboard_updated'] ?? null) === null
+        && $GLOBALS['advRuntimeWrites'] === ['shopSetting.cleanupdays=30', 'shopSetting.cleanupnotify=oncleanupnotify']
     );
     // The hardening intent stays: a genuinely unknown field is still 422.
     $GLOBALS['pdo'] = new MiniAdvancedFakePdo();

@@ -10697,8 +10697,11 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     // may only carry the transport action selector, the group selector,
     // allow-listed fields, the gateway selector and clear_<field> for
     // secret/credential fields (§B). The dispatcher has already consumed
-    // 'actions', but the JSON body always carries it next to the params.
-    $allowedKeys = ['actions' => true, 'group' => true];
+    // 'actions', but the JSON body always carries it next to the params, and
+    // the authenticated transport injects the token owner's 'user_id' into
+    // $data before dispatch (never trusted from the client: it is overwritten
+    // from $usercheck), so both are accepted.
+    $allowedKeys = ['actions' => true, 'group' => true, 'user_id' => true];
     foreach ($groups[$group] ?? [] as $field => $def) {
         $allowedKeys[$field] = true;
         if ($def['kind'] === 'secret') {
