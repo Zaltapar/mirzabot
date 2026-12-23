@@ -118,7 +118,21 @@ function clearSelectCache($table = null) {}
 class PanelDeleteFakeStatement {
     private array $params = [];
     private array $bound = [];
-    public function __construct(private string $sql) {}
+    public function __construct(private string $sql) {
+        // Native prepares (config.php sets ATTR_EMULATE_PREPARES => false) map
+        // every named placeholder occurrence to its own positional slot, so a
+        // name repeated in one statement fails with HY093 at execute. Reject
+        // it here so a fake PDO can never hide that class of bug.
+        if (preg_match_all('/:[A-Za-z_][A-Za-z0-9_]*/', $sql, $matches) > 0) {
+            $duplicates = array_keys(array_filter(
+                array_count_values($matches[0]),
+                static fn($count) => $count > 1
+            ));
+            if ($duplicates !== []) {
+                throw new RuntimeException('duplicate named placeholder in prepared SQL: ' . implode(', ', $duplicates));
+            }
+        }
+    }
     public function bindValue($key, $value, $type = null) { $this->bound[$key] = $value; return true; }
     public function bindParam($key, &$value, $type = null) { $this->bound[$key] = $value; return true; }
     public function execute($params = []) { $this->params = $params === [] ? $this->bound : $params; $GLOBALS['PDT']['exec'][] = [$this->sql, $this->params]; return true; }
@@ -202,6 +216,13 @@ function pdtWriteSql(): array { return array_values(array_filter(pdtExecSql(), s
 $backupTmp = sys_get_temp_dir() . '/panel_delete_exec_' . getmypid();
 @mkdir($backupTmp, 0700, true);
 $fake = new PanelDeleteFakePdo();
+$repeatedPlaceholderRejected = false;
+try {
+    $fake->prepare('SELECT 1 FROM user WHERE id = :dup OR parent = :dup');
+} catch (RuntimeException $e) {
+    $repeatedPlaceholderRejected = strpos($e->getMessage(), ':dup') !== false;
+}
+check('the fake PDO rejects repeated named placeholders like native prepares do', $repeatedPlaceholderRejected);
 
 pdtReset();
 $res = panelDeleteExecute($fake, 1, 'wrong-name', '9001', false, $backupTmp);

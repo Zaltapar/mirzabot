@@ -474,16 +474,20 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
             $lockedPending += is_array($lockedPaymentRows) ? count($lockedPaymentRows) : 0;
         }
         if ($invoiceIds !== []) {
-            $idPlaceholders = [];
+            // Native prepares need one placeholder per occurrence: the id list
+            // appears in both the id_payment subquery and the EXISTS subquery.
+            $payPlaceholders = [];
+            $userPlaceholders = [];
             $idParams = [];
             foreach (array_values(array_unique($invoiceIds)) as $i => $value) {
-                $idPlaceholders[] = ':locked_other_invoice_' . $i;
-                $idParams[':locked_other_invoice_' . $i] = $value;
+                $payPlaceholders[] = ':locked_other_pay_' . $i;
+                $userPlaceholders[] = ':locked_other_user_' . $i;
+                $idParams[':locked_other_pay_' . $i] = $value;
+                $idParams[':locked_other_user_' . $i] = $value;
             }
-            $idList = implode(',', $idPlaceholders);
             $sql = 'SELECT s.id FROM service_other s WHERE LOWER(COALESCE(s.status, \'\')) NOT IN (' . implode(',', array_keys($terminalParams)) . ')'
-                . ' AND (s.id_payment IN (SELECT id_payment FROM invoice WHERE id_invoice IN (' . $idList . ') AND id_payment <> \'\')'
-                . ' OR EXISTS (SELECT 1 FROM invoice i WHERE i.id_invoice IN (' . $idList . ') AND i.username = s.username AND i.id_user = s.id_user))'
+                . ' AND (s.id_payment IN (SELECT id_payment FROM invoice WHERE id_invoice IN (' . implode(',', $payPlaceholders) . ') AND id_payment <> \'\')'
+                . ' OR EXISTS (SELECT 1 FROM invoice i WHERE i.id_invoice IN (' . implode(',', $userPlaceholders) . ') AND i.username = s.username AND i.id_user = s.id_user))'
                 . ' FOR UPDATE';
             $stmt = $pdo->prepare($sql);
             panelDeleteBindParams($stmt, $idParams + $terminalParams);
