@@ -265,5 +265,25 @@ check(
     && strpos($migration018, 'does not exist after re-adding it') !== false
 );
 
+echo "\n== global representative sales floor setting ==\n";
+$settingTable = src('db/tables/setting.php');
+$globalFloorDeclaration = columnDeclaration($settingTable, 'agent_floor_global');
+check('setting.php declares agent_floor_global', $globalFloorDeclaration !== '');
+check(
+    'setting.agent_floor_global is BIGINT UNSIGNED NOT NULL DEFAULT 0',
+    strpos($globalFloorDeclaration, 'BIGINT UNSIGNED NOT NULL DEFAULT 0') !== false,
+    $globalFloorDeclaration
+);
+check(
+    'the fresh-install setting table declares agent_floor_global',
+    strpos($settingTable, 'agent_floor_global BIGINT UNSIGNED NOT NULL DEFAULT 0') !== false
+);
+$migration032 = src('db/migrations/032_agent_global_sales_floor.php');
+check('migration 032 exists', $migration032 !== '');
+check('migration 032 is guarded by an existence check (re-run is a no-op)', strpos($migration032, 'if (!$columnExists(') !== false);
+foreach (['agent_floor_global', 'ALTER TABLE', 'setting', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'] as $needle) {
+    check("migration 032 mentions {$needle}", strpos($migration032, $needle) !== false);
+}
+
 echo "\n" . ($failures === 0 ? 'PASS' : "FAILURES: {$failures}") . "\n";
 exit($failures === 0 ? 0 : 1);

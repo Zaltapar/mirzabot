@@ -81,7 +81,8 @@ return [
         browser_login_bot_username varchar(100) NOT NULL DEFAULT '',
         panel_migrate_status varchar(10) NOT NULL DEFAULT '0',
         oidc_client_id varchar(20) NULL,
-        oidc_client_secret varchar(200) NULL
+        oidc_client_secret varchar(200) NULL,
+        agent_floor_global BIGINT UNSIGNED NOT NULL DEFAULT 0
         SQL,
     'seedOnCreate' => [
         [
@@ -218,5 +219,6 @@ return [
         // never sent to the browser.
         ['oidc_client_id', '', 'VARCHAR(20) NULL'],
         ['oidc_client_secret', '', 'VARCHAR(200) NULL'],
+        ['agent_floor_global', '0', 'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
     ],
 ];
