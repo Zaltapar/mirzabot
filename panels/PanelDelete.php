@@ -684,3 +684,174 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
         return $failure('error');
     }
 }
+
+// Hard cap on one migrate batch, whatever the caller asks for.
+const PANEL_DELETE_MAX_MIGRATE_BATCH = 20;
+
+/**
+ * One migrate item in the frozen DTO shape: exactly
+ * id_invoice, phase, reason, ok, source_removed.
+ */
+function panelDeleteMigrateItemDto(string $idInvoice, array $result): array
+{
+    return [
+        'id_invoice' => $idInvoice,
+        'phase' => (string) ($result['phase'] ?? ''),
+        'reason' => (string) ($result['reason'] ?? ''),
+        'ok' => !empty($result['ok']),
+        'source_removed' => !empty($result['source_removed']),
+    ];
+}
+
+/**
+ * Migrate one batch of live services from a source panel to a target panel.
+ *
+ * Live means live-by-time always, and live-by-traffic only when the source
+ * panel answers: an invoice that is not live by time is migrated only when
+ * DataUser() reports remaining traffic, and skipped otherwise. An unreachable
+ * source aborts the batch (source_unreachable) instead of guessing; a failed
+ * migration is reported per item and the batch continues.
+ *
+ * $migrator exposes migrate($id, $targetCode, $actor, $token, array $options)
+ * and $panel exposes DataUser($panelName, $username) - both duck-typed so the
+ * fake-PDO harness can drive decisions. $state carries only batch_id and
+ * next_cursor; the panel name always comes from the DB row.
+ *
+ * Output keys: ok, code, batch_id, next_cursor, batch_size, processed,
+ * migrated, skipped, failed, remaining, reachable, items. code is one of
+ * ok|not_found|target_disabled|pair_blocked|source_unreachable; pair_blocked
+ * also carries the engine's reason. processed counts invoices that were
+ * migrated, skipped or failed (an aborted batch leaves the rest unprocessed),
+ * remaining is the rest of the ordered id list after this batch slice.
+ */
+function panelDeleteMigrateBatch($pdo, $migrator, $panel, int $panelId, string $targetCode, string $actorId, array $state, int $limit = 20, bool $sameServerConfirmed = false, bool $rebuildFromInvoice = false): array
+{
+    $limit = max(1, min($limit, PANEL_DELETE_MAX_MIGRATE_BATCH));
+    $batchId = trim((string) ($state['batch_id'] ?? ''));
+    if ($batchId === '') {
+        $batchId = bin2hex(random_bytes(16));
+    }
+    $failure = static function (string $code, string $reason = '') use ($batchId, $limit): array {
+        $out = [
+            'ok' => false,
+            'code' => $code,
+            'batch_id' => $batchId,
+            'next_cursor' => '',
+            'batch_size' => $limit,
+            'processed' => 0,
+            'migrated' => 0,
+            'skipped' => 0,
+            'failed' => 0,
+            'remaining' => 0,
+            'reachable' => true,
+            'items' => [],
+        ];
+        if ($reason !== '') {
+            $out['reason'] = $reason;
+        }
+        return $out;
+    };
+    $now = time();
+
+    // Source by id, target by code: every value used below comes from the DB
+    // rows, never from $state. The target row must answer for exactly the
+    // requested code (the read is by code, but never trust a mismatched row).
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, status, inbounds FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->execute([':panel_id' => $panelId]);
+    $sourcePanel = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($sourcePanel)) {
+        return $failure('not_found');
+    }
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, status, inbounds FROM marzban_panel WHERE code_panel = :target_code LIMIT 1');
+    $stmt->execute([':target_code' => $targetCode]);
+    $targetPanel = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($targetPanel) || strtolower((string) ($targetPanel['code_panel'] ?? '')) !== strtolower($targetCode)) {
+        return $failure('not_found');
+    }
+    if (strtolower(trim((string) ($targetPanel['status'] ?? ''))) !== 'active') {
+        return $failure('target_disabled');
+    }
+    $sourceName = (string) ($sourcePanel['name_panel'] ?? '');
+    if (strtolower((string) ($targetPanel['code_panel'] ?? '')) === strtolower((string) ($sourcePanel['code_panel'] ?? ''))) {
+        return $failure('pair_blocked', 'incompatible_pair');
+    }
+    [$pairOk, $pairReason] = panelMigratePairAllowed($sourcePanel, $targetPanel);
+    if (!$pairOk) {
+        return $failure('pair_blocked', (string) $pairReason);
+    }
+
+    // Ordered id list, same ordering as the shipped bulk run. A plain read:
+    // the batch holds no transaction, so it takes no row locks across the
+    // DataUser()/migrate() driver calls below.
+    $stmt = $pdo->prepare('SELECT id_invoice FROM invoice WHERE Service_location = :panel_name ORDER BY time_sell ASC, id_invoice ASC');
+    $stmt->execute([':panel_name' => $sourceName]);
+    $ids = [];
+    foreach ((array) $stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $id = (string) ($row['id_invoice'] ?? '');
+        if ($id !== '') {
+            $ids[] = $id;
+        }
+    }
+
+    // Cursor continuation is the shipped bulk run's: resume after the cursor
+    // id in the freshly selected list; a missing cursor restarts at the top.
+    $start = ($pos = array_search((string) ($state['next_cursor'] ?? ''), $ids, true)) === false ? 0 : $pos + 1;
+    $batch = array_slice($ids, $start, $limit);
+    $items = [];
+    $migrated = 0;
+    $skipped = 0;
+    $failed = 0;
+    $sourceUnreachable = false;
+    foreach ($batch as $id) {
+        $stmt = $pdo->prepare('SELECT id_invoice, username, time_sell, Service_time, Status FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
+        $stmt->execute([':id_invoice' => $id]);
+        $invoice = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($invoice)) {
+            // Gone since the list read: report it, never guess its owner.
+            $items[] = panelDeleteMigrateItemDto($id, ['ok' => false, 'phase' => 'blocked_ineligible', 'reason' => 'invoice_not_found']);
+            $failed++;
+            continue;
+        }
+        $live = panelDeleteInvoiceLiveByTime($invoice, $now);
+        if (!$live) {
+            $panelUser = $panel->DataUser($sourceName, (string) ($invoice['username'] ?? ''));
+            if (!is_array($panelUser) || (string) ($panelUser['status'] ?? '') === 'Unsuccessful') {
+                $sourceUnreachable = true;
+                break;
+            }
+            $remainingBytes = panelDeleteTrafficRemaining($panelUser);
+            $live = $remainingBytes !== null && $remainingBytes > 0;
+        }
+        if (!$live) {
+            $skipped++;
+            continue;
+        }
+        $result = (array) $migrator->migrate($id, $targetCode, $actorId, bin2hex(random_bytes(16)), [
+            'same_server_confirmed' => $sameServerConfirmed,
+            'rebuild_from_invoice' => $rebuildFromInvoice,
+            'batch_id' => $batchId,
+        ]);
+        $items[] = panelDeleteMigrateItemDto($id, $result);
+        if (!empty($result['ok'])) {
+            $migrated++;
+        } else {
+            $failed++;
+        }
+    }
+
+    $nextCursor = count($ids) > $start + $limit ? (string) end($batch) : '';
+    return [
+        'ok' => !$sourceUnreachable,
+        'code' => $sourceUnreachable ? 'source_unreachable' : 'ok',
+        'batch_id' => $batchId,
+        'next_cursor' => $nextCursor,
+        'batch_size' => $limit,
+        'processed' => $migrated + $skipped + $failed,
+        'migrated' => $migrated,
+        'skipped' => $skipped,
+        'failed' => $failed,
+        'remaining' => count($ids) - $start - count($batch),
+        'reachable' => !$sourceUnreachable,
+        'items' => $items,
+    ];
+}

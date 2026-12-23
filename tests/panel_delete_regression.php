@@ -160,12 +160,14 @@ function pdtReset(): void {
             return false;
         },
         'fetch_all' => function (string $sql, array $params) {
-            if (strpos($sql, 'FROM invoice WHERE Service_location = :panel_name') !== false && strpos($sql, 'FOR UPDATE') !== false) {
+            // service_other first: its SQL embeds an invoice subquery whose
+            // parameter starts with :panel_name.
+            if (strpos($sql, 'FROM service_other WHERE id IN') !== false) return $GLOBALS['PDT']['service_other'];
+            if (strpos($sql, 'FROM invoice WHERE Service_location = :panel_name') !== false) {
                 $rows = $GLOBALS['PDT']['invoices'];
                 usort($rows, static fn($a, $b) => ((int) $a['time_sell'] <=> (int) $b['time_sell']) ?: strcmp((string) $a['id_invoice'], (string) $b['id_invoice']));
                 return $rows;
             }
-            if (strpos($sql, 'FROM service_other WHERE id IN') !== false) return $GLOBALS['PDT']['service_other'];
             if (strpos($sql, 'FROM service_other WHERE') !== false) return [];
             if (strpos($sql, 'FROM botsaz WHERE') !== false) return $GLOBALS['PDT']['botsaz'];
             if (strpos($sql, 'FROM product WHERE') !== false) return array_merge($GLOBALS['PDT']['products_location'], $GLOBALS['PDT']['products_hide']);
@@ -312,6 +314,73 @@ $res = panelDeleteExecute($fake, 1, 'Panel A', '9001', true, $backupTmp);
 $serviceOtherDeletes = array_values(array_filter($GLOBALS['PDT']['exec'], static fn($e) => strpos((string) $e[0], 'DELETE FROM service_other') !== false));
 check('the service_other delete re-checks the terminal status', count($serviceOtherDeletes) === 1 && strpos((string) $serviceOtherDeletes[0][0], "LOWER(COALESCE(status, '')) IN (") !== false);
 check('a service_other that stopped being terminal rolls back', $res['code'] === 'error' && $GLOBALS['PDT']['tx'] === ['begin', 'rollback']);
+
+// --- Task 3: live-service migration batch ---
+class PanelDeleteFakeMigrator {
+    public array $calls = [];
+    public array $results = [];
+    public function migrate($id, $target, $actor, $token, $options = []) {
+        $this->calls[] = ['id' => $id, 'target' => $target, 'actor' => $actor, 'token' => $token, 'options' => $options];
+        return array_shift($this->results) ?? ['ok' => true, 'phase' => 'done', 'reason' => '', 'source_removed' => true];
+    }
+}
+class PanelDeleteFakePanel {
+    public array $users = [];
+    public array $calls = [];
+    public function DataUser($panelName, $username) { $this->calls[] = [$panelName, $username]; return $this->users[$username] ?? ['status' => 'Unsuccessful']; }
+}
+function pdMigratePdo(array $invoices): PanelDeleteFakePdo {
+    pdtReset();
+    $GLOBALS['PDT']['invoices'] = $invoices;
+    $GLOBALS['PDT']['fetch'] = function (string $sql, array $params) use ($invoices) {
+        if (strpos($sql, 'FROM marzban_panel WHERE id = :panel_id') !== false) return ['id' => 1, 'name_panel' => 'Panel A', 'code_panel' => 'CA', 'type' => 'marzban', 'status' => 'active'];
+        if (strpos($sql, 'FROM marzban_panel WHERE code_panel = :target_code') !== false) return ['id' => 2, 'name_panel' => 'Panel B', 'code_panel' => 'PB', 'type' => 'marzban', 'status' => 'active'];
+        if (strpos($sql, 'FROM invoice WHERE id_invoice = :id_invoice') !== false) {
+            foreach ($invoices as $invoice) { if ($invoice['id_invoice'] === ($params[':id_invoice'] ?? '')) return $invoice; }
+        }
+        return false;
+    };
+    return new PanelDeleteFakePdo();
+}
+$now = time();
+$invoices = [
+    ['id_invoice' => 'INV-TIME', 'id_user' => '42', 'username' => 'timeuser', 'Service_location' => 'Panel A', 'time_sell' => (string) ($now - 86400), 'Service_time' => '30', 'Status' => 'active'],
+    ['id_invoice' => 'INV-TRAFFIC', 'id_user' => '43', 'username' => 'trafficuser', 'Service_location' => 'Panel A', 'time_sell' => (string) ($now - 400 * 86400), 'Service_time' => '30', 'Status' => 'active'],
+    ['id_invoice' => 'INV-EXPIRED', 'id_user' => '44', 'username' => 'expireduser', 'Service_location' => 'Panel A', 'time_sell' => (string) ($now - 400 * 86400), 'Service_time' => '30', 'Status' => 'active'],
+    ['id_invoice' => 'INV-DEADPANEL', 'id_user' => '45', 'username' => 'deaduser', 'Service_location' => 'Panel A', 'time_sell' => (string) $now, 'Service_time' => '30', 'Status' => 'disabled'],
+];
+$migrator = new PanelDeleteFakeMigrator();
+$panel = new PanelDeleteFakePanel();
+$panel->users = [
+    'trafficuser' => ['status' => 'active', 'data_limit' => 1000, 'used_traffic' => 200],
+    'expireduser' => ['status' => 'active', 'data_limit' => 1000, 'used_traffic' => 1000],
+    // deaduser missing -> Unsuccessful
+];
+$state = panelDeleteMigrateBatch(pdMigratePdo($invoices), $migrator, $panel, 1, 'PB', '9001', [], 20);
+check('only live invoices are migrated', array_column($migrator->calls, 'id') === ['INV-TRAFFIC', 'INV-TIME']);
+check('the migrator gets target, actor and a per-invoice token', ($migrator->calls[0]['target'] ?? '') === 'PB' && ($migrator->calls[0]['actor'] ?? '') === '9001' && strlen((string) ($migrator->calls[0]['token'] ?? '')) === 32);
+check('an unreachable source stops the batch', $state['ok'] === false && $state['code'] === 'source_unreachable' && $state['reachable'] === false && count($migrator->calls) === 2);
+check('items carry the frozen five keys', array_keys($state['items'][0]) === ['id_invoice', 'phase', 'reason', 'ok', 'source_removed']);
+check('batch size is capped', (function () use ($invoices) {
+    $m = new PanelDeleteFakeMigrator();
+    $p = new PanelDeleteFakePanel();
+    $p->users = ['timeuser' => ['status' => 'active', 'data_limit' => 0, 'used_traffic' => 0]];
+    $s = panelDeleteMigrateBatch(pdMigratePdo($invoices), $m, $p, 1, 'PB', '9001', [], 100);
+    return $s['batch_size'] === 20;
+})());
+check('missing target is a frozen error', panelDeleteMigrateBatch(pdMigratePdo($invoices), $migrator, $panel, 1, 'NOPE', '9001', [], 20)['code'] === 'not_found');
+
+// Cursor continuation is the shipped bulk run's: re-select the ordered ids, resume after the cursor id.
+$cursorInvoices = [
+    ['id_invoice' => 'INV-A', 'id_user' => '1', 'username' => 'ca', 'Service_location' => 'Panel A', 'time_sell' => (string) ($now - 10 * 86400), 'Service_time' => '30', 'Status' => 'active'],
+    ['id_invoice' => 'INV-B', 'id_user' => '2', 'username' => 'cb', 'Service_location' => 'Panel A', 'time_sell' => (string) ($now - 9 * 86400), 'Service_time' => '30', 'Status' => 'active'],
+];
+$cursorMigrator = new PanelDeleteFakeMigrator();
+$cursorPanel = new PanelDeleteFakePanel();
+$firstBatch = panelDeleteMigrateBatch(pdMigratePdo($cursorInvoices), $cursorMigrator, $cursorPanel, 1, 'PB', '9001', [], 1);
+check('a capped batch returns the last processed id as the cursor', $firstBatch['processed'] === 1 && $firstBatch['next_cursor'] === 'INV-A');
+$secondBatch = panelDeleteMigrateBatch(pdMigratePdo($cursorInvoices), $cursorMigrator, $cursorPanel, 1, 'PB', '9001', ['next_cursor' => $firstBatch['next_cursor']], 1);
+check('the cursor resumes after the last processed id', $secondBatch['processed'] === 1 && ($cursorMigrator->calls[1]['id'] ?? '') === 'INV-B');
 
 echo $fail === 0 ? "\nALL PANEL DELETE CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
