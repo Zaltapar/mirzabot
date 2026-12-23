@@ -382,5 +382,29 @@ check('a capped batch returns the last processed id as the cursor', $firstBatch[
 $secondBatch = panelDeleteMigrateBatch(pdMigratePdo($cursorInvoices), $cursorMigrator, $cursorPanel, 1, 'PB', '9001', ['next_cursor' => $firstBatch['next_cursor']], 1);
 check('the cursor resumes after the last processed id', $secondBatch['processed'] === 1 && ($cursorMigrator->calls[1]['id'] ?? '') === 'INV-B');
 
+// --- Task 4: bot FSM wiring ---
+$adminSrc = src($root . '/admin.php');
+$deleteFlow = between($adminSrc, "} elseif (\$text == \$textbotlang['keyboard']['deletePanel']", "} elseif (\$text == \$textbotlang['Admin']['btnKeyboard']['manageUser']");
+check('bot delete flow exists and is the options entry', $deleteFlow !== '' && strpos($deleteFlow, 'paneldelete_options') !== false);
+check('bot options and callbacks are administrator-gated', substr_count($deleteFlow, "\$adminrulecheck['rule'] == \"administrator\"") >= 3);
+check('bot callbacks carry ids only', preg_match_all('/pd_[bmcnd](?:_\d+){0,2}/', $deleteFlow) >= 3 && strpos($deleteFlow, 'pd_b_') !== false && strpos($deleteFlow, 'pd_t_') !== false);
+check('bot delete-all runs through the shared engine', strpos($deleteFlow, 'panelDeleteExecute(') !== false);
+check('bot migration runs through the shared batch', strpos($deleteFlow, 'panelDeleteMigrateBatch(') !== false && strpos($deleteFlow, 'panelDeleteBotMigrator(') !== false);
+$botMigratorSrc = extractFunction($adminSrc, 'panelDeleteBotMigrator');
+check('bot migrator reuses the shipped notifier templates', $botMigratorSrc !== '' && strpos($botMigratorSrc, 'new PanelMigrator(') !== false && strpos($botMigratorSrc, "\$texts['users']['panelMigrated']['notice']") !== false && strpos($botMigratorSrc, "\$adminTexts['panel']['panelMigrateReportLine']") !== false);
+check('bot never deletes invoices inline', strpos($deleteFlow, 'DELETE FROM invoice') === false);
+check('bot reads explicit panel columns only', strpos($deleteFlow, 'select("marzban_panel", "*"') === false);
+check('bot typed confirm compares the DB panel name', strpos($deleteFlow, 'paneldelete_confirm_backup') !== false && strpos($deleteFlow, 'name_panel') !== false && strpos($deleteFlow, 'sprintf($textbotlang[\'Admin\'][\'panelDelete\'][\'backupConfirmAsk\']') !== false);
+check('bot messages escape the panel name', strpos($deleteFlow, 'htmlspecialchars(') !== false);
+check('bot audits and clears its state', strpos($deleteFlow, 'error_log(') !== false && strpos($deleteFlow, 'panelDeleteBotState($from_id, [])') !== false);
+check('index.php loads the shared engine', strpos(src($root . '/index.php'), "require_once 'panels/PanelDelete.php';") !== false);
+foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
+    check("{$langCode} has the panelDelete group", strpos(src($root . '/lang/' . $langCode . '.php'), "'panelDelete' =>") !== false);
+}
+$faSrcGroup = src($root . '/lang/fa.php');
+$faGroupPos = strpos($faSrcGroup, "'panelDelete' =>");
+$faGroup = $faGroupPos === false ? '' : substr($faSrcGroup, $faGroupPos, 12000);
+check('fa panelDelete copy is translated', $faGroup !== '' && strpos($faGroup, "'options' =>") !== false && preg_match('/[\x{0600}-\x{06FF}]/u', $faGroup) === 1);
+
 echo $fail === 0 ? "\nALL PANEL DELETE CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
