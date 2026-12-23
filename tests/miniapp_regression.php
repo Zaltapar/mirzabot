@@ -10751,6 +10751,16 @@ check(
     && strpos($pdTypesUi, 'export interface AdminPanelBackupDeleteResult') !== false
     && strpos($pdTypesUi, 'export interface AdminPanelMigrateLiveResult') !== false
 );
+check(
+    'PD UI: the sheet stays open while running and the migrate retry resumes',
+    $pdPanelsUi !== ''
+    && preg_match('/canClose=\{[^}]*backupDelete\.isPending[^}]*\}/', $pdPanelsUi) === 1
+    && preg_match('/canClose=\{[^}]*migrateLive\.isPending[^}]*\}/', $pdPanelsUi) === 1
+    && strpos($pdPanelsUi, 'migrateProgress') !== false
+    && strpos($pdPanelsUi, 'resetMigrateProgress') !== false
+    && strpos($pdPanelsUi, 'forceLive && liveByTime > 0') !== false
+    && strpos($pdPanelsUi, 'migrateOutcome.last?.remaining') !== false
+);
 $pdI18nKeys = [
     'admin.panelDeleteOptionsTitle',
     'admin.panelDeleteOptionsDesc',

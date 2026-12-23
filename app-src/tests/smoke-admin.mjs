@@ -494,6 +494,7 @@ const state = {
   panelDeleteOptionsCalls: [],
   panelBackupDeletes: [],
   panelMigrateLiveCalls: [],
+  panelMigrateFailOnce: true,
   panelMigrate: structuredClone(ADMIN_PANEL_MIGRATE),
   panelMigrateRunFailOnce: true,
   panelMigrateBatches: [],
@@ -596,6 +597,8 @@ const SLOW_ACTIONS = new Set([
   'admin_manual_config_update',
   'admin_manual_order_create',
   'admin_panel_delete',
+  'admin_panel_backup_delete',
+  'admin_panel_migrate_live',
   'admin_panel_inbounds_clear',
   'admin_panel_username_method_set',
   'admin_panel_credentials_set',
@@ -2486,6 +2489,10 @@ function handleAction(action, params) {
       state.panelMigrateLiveCalls.push({ ...params })
       const cursor = String(params.next_cursor ?? '')
       const batchId = 'a'.repeat(32)
+      if (cursor !== '' && state.panelMigrateFailOnce) {
+        state.panelMigrateFailOnce = false
+        return { __httpStatus: 500, body: { status: false, msg: 'error', obj: [] } }
+      }
       if (cursor === '') {
         return ok({
           batch_id: batchId,
@@ -7021,6 +7028,7 @@ async function run() {
         state.panelDeleteOptionsCalls = []
         state.panelBackupDeletes = []
         state.panelMigrateLiveCalls = []
+        state.panelMigrateFailOnce = true
         const requestStart = state.requests.length
         const panelB = state.panels.find((row) => row.name === 'panel-b')
         const row = en.locator('[data-testid="admin-panel-row"]').filter({ hasText: 'panel-b' })
@@ -7070,29 +7078,49 @@ async function run() {
           .waitFor({ state: 'detached' })
         assert.equal(await migrateButton.isDisabled(), false)
 
-        // Migrate: the second batch makes no progress and must stop the loop.
+        // Migrate: a mid-loop failure keeps the partial result, the sheet stays
+        // open, and the retry resumes the failed batch with its stored key.
         await migrateButton.click()
         const start = options.locator('[data-testid="admin-panel-delete-migrate-start"]')
         await start.waitFor()
+        const closeButton = topDialog(en).getByRole('button', { name: 'Close', exact: true })
+        await start.click()
+        await assertDisabledWhilePending(closeButton, 'the sheet must stay open while the migrate loop runs')
+        const migrateError = options.locator('[data-testid="admin-panel-delete-migrate-error"]')
+        await migrateError.waitFor()
+        assert.equal(state.panelMigrateLiveCalls.length, 2)
+        const [firstMigrate, failedMigrate] = state.panelMigrateLiveCalls
+        assert.equal(firstMigrate.target_code, 'panel-a')
+        assert.equal(firstMigrate.next_cursor, '')
+        assert.equal(firstMigrate.batch_id, '')
+        assert.equal(failedMigrate.next_cursor, 'inv-20')
+        assert.equal(failedMigrate.batch_id, 'a'.repeat(32))
+        assert.notEqual(firstMigrate.idempotency_key, failedMigrate.idempotency_key)
+        // The partial state is surfaced, not discarded: one batch is listed and
+        // the banner reports the remaining work instead of claiming "finished".
+        assert.equal(
+          await options.locator('[data-testid="admin-panel-delete-migrate-results"] li').count(),
+          1,
+        )
+        assert.equal(
+          (await options.locator('[data-testid="admin-panel-delete-migrate-outcome"]').textContent())?.trim(),
+          'Batch done: 2 migrated, 0 failed, 2 remaining.',
+        )
+        assert.equal(await closeButton.isDisabled(), false, 'the sheet is editable again after the failure')
+
+        // Retry: same batch cursor, same stored idempotency key, no restart.
         await start.click()
         await options
           .getByText('2 service(s) were not migrated; deleting them needs the backup path and explicit confirmation.', { exact: true })
           .waitFor()
+        assert.equal(state.panelMigrateLiveCalls.length, 3)
+        const resumedMigrate = state.panelMigrateLiveCalls[2]
+        assert.equal(resumedMigrate.next_cursor, 'inv-20')
+        assert.equal(resumedMigrate.batch_id, 'a'.repeat(32))
         assert.equal(
-          state.panelMigrateLiveCalls.length,
-          2,
-          'a no-progress batch must stop the loop instead of looping forever',
-        )
-        const [firstMigrate, secondMigrate] = state.panelMigrateLiveCalls
-        assert.equal(firstMigrate.target_code, 'panel-a')
-        assert.equal(firstMigrate.next_cursor, '')
-        assert.equal(firstMigrate.batch_id, '')
-        assert.equal(secondMigrate.next_cursor, 'inv-20')
-        assert.equal(secondMigrate.batch_id, 'a'.repeat(32))
-        assert.notEqual(
-          firstMigrate.idempotency_key,
-          secondMigrate.idempotency_key,
-          'each batch cursor must own its key',
+          resumedMigrate.idempotency_key,
+          failedMigrate.idempotency_key,
+          'the retry must replay the failed batch key instead of starting over',
         )
 
         // The backed-up confirm is re-offered with force pre-checked after failures.
@@ -7120,6 +7148,7 @@ async function run() {
 
         await force.check()
         await confirm.click()
+        await assertDisabledWhilePending(closeButton, 'the sheet must stay open while the backup delete runs')
         await waitForPost('admin_panel_backup_delete', {
           panel_id: panelB.id,
           confirm_name: 'panel-b',
