@@ -10550,6 +10550,7 @@ function mini_advanced_setting_groups(): array
             'owner_inactive_days' => ['store' => 'setting', 'column' => 'owner_inactive_days', 'kind' => 'int', 'min' => 0, 'max' => 3650],
             'card_protect_content' => ['store' => 'setting', 'column' => 'card_protect_content', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
             'import_sub_enabled' => ['store' => 'setting', 'column' => 'import_sub_enabled', 'kind' => 'toggle', 'on' => '1', 'off' => '0'],
+            'global_floor' => ['store' => 'setting', 'column' => 'agent_floor_global', 'kind' => 'int', 'min' => 0, 'max' => 2147483647],
         ],
     ];
 }
@@ -10952,6 +10953,54 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
         return;
     }
 
+    // Global representative sales floor (§C/§E): one fixed-column setting
+    // write plus the inherited marker reset in the same transaction. The
+    // Representatives card is the only caller and sends this field alone, so a
+    // mixed payload is rejected before the floor transaction could commit
+    // ahead of a sibling write that later fails.
+    $globalFloor = null;
+    $markersReset = null;
+    foreach ($pending as $write) {
+        if ($write['column'] === 'agent_floor_global') {
+            $globalFloor = (int) $write['value'];
+        }
+    }
+    if ($globalFloor !== null) {
+        if (count($pending) > 1) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+            return;
+        }
+        $markersReset = 0;
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('UPDATE setting SET agent_floor_global = :value');
+            $stmt->bindValue(':value', $globalFloor, PDO::PARAM_INT);
+            $stmt->execute();
+            $stmt = $pdo->prepare("SELECT id, saleperiodagent FROM user WHERE agent IN ('n','n2') AND minperiodagent = 0");
+            $stmt->execute();
+            $reps = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            $resetMarkers = $pdo->prepare("UPDATE user SET minperiodwarn = ?, minperiodcheck = ? WHERE id = ? AND agent IN ('n','n2') AND minperiodagent = 0");
+            foreach ($reps as $rep) {
+                $effective = agent_sale_effective_floor((string) ($rep['saleperiodagent'] ?? ''), 0, $globalFloor);
+                $markers = agent_sale_floor_markers($effective['period'], $effective['floor']);
+                $resetMarkers->execute([$markers['warn'], $markers['check'], (string) $rep['id']]);
+                $markersReset++;
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('admin_advanced_settings_set global floor: ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['status' => false, 'msg' => 'error', 'obj' => []]);
+            return;
+        }
+        clearSelectCache('setting');
+        clearSelectCache('user');
+    }
+
     if ($changed === []) {
         http_response_code(422);
         echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
@@ -10961,6 +11010,10 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     // Validate every field first, then write: a 422 on a later field must not
     // leave earlier fields half-applied.
     foreach ($pending as $write) {
+        if ($write['column'] === 'agent_floor_global') {
+            // Applied by the global floor transaction above.
+            continue;
+        }
         if ($write['store'] === 'PaySetting') {
             mini_admin_gateway_credential_write($pdo, $write['column'], $write['value']);
         } elseif ($write['store'] === 'shopSetting') {
@@ -10980,10 +11033,18 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     }
     clearSelectCache('setting');
     clearSelectCache('PaySetting');
-    logApiRequest($headers, ['group' => $group, 'fields' => $changed, 'keyboard_updated' => $keyboardUpdated, 'actor_id' => $actorId], 'admin_advanced_settings_set');
+    $audit = ['group' => $group, 'fields' => $changed, 'keyboard_updated' => $keyboardUpdated, 'actor_id' => $actorId];
+    if ($globalFloor !== null) {
+        $audit['global_floor'] = $globalFloor;
+        $audit['markers_reset'] = $markersReset;
+    }
+    logApiRequest($headers, $audit, 'admin_advanced_settings_set');
     $result = ['group' => $group, 'changed' => $changed];
     if ($keyboardUpdated) {
         $result['keyboard_updated'] = true;
+    }
+    if ($globalFloor !== null) {
+        $result['markers_reset'] = $markersReset;
     }
     echo json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $result]);
 }
@@ -17720,7 +17781,7 @@ function mini_admin_agent_detail_dto(PDO $pdo, array $row): array
 
 function mini_admin_agents_list(array $data, string $method): void
 {
-    global $pdo;
+    global $pdo, $setting;
 
     if ($method !== 'GET') {
         echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
@@ -17809,6 +17870,7 @@ function mini_admin_agents_list(array $data, string $method): void
             'limit' => $limit,
             'total' => $total,
             'total_pages' => $total > 0 ? (int) ceil($total / $limit) : 0,
+            'global_floor' => (int) ($setting['agent_floor_global'] ?? 0),
             'stats' => [
                 'total' => (int) ($statsRow['total'] ?? 0),
                 'normal' => (int) ($statsRow['normal'] ?? 0),
