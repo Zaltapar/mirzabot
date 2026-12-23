@@ -9503,7 +9503,7 @@ check(
 check(
     'P2a set: unknown keys rejected before validation and writes',
     $advSetP2b !== ''
-    && strpos($advSetP2b, '$allowedKeys = [\'group\' => true];') !== false
+    && strpos($advSetP2b, "\$allowedKeys = ['actions' => true, 'group' => true];") !== false
     && strpos($advSetP2b, 'if (!isset($allowedKeys[(string) $key]))') !== false
     && strpos($advSetP2b, '$allowedKeys[\'allowed_ips\'] = true;') !== false
     && strpos($advSetP2b, '$allowedKeys[\'current_password\'] = true;') !== false
@@ -10909,6 +10909,129 @@ if ($importEnsureP1a === '') {
     check(
         'P1 import ensure: the appended button is encoded as a JSON object',
         mini_import_keyboard_ensure('{"keyboard":[]}') === '{"keyboard":[[{"text":"text_importsub"}]]}'
+    );
+}
+
+// Behavioral: the miniapp transport always posts {actions, ...params}; the
+// advanced-settings allow-list must accept the action selector, and a runtime
+// import save must repair a drifted main-menu button on a production-shaped
+// (sanitized fixture) keyboard instead of answering 422 invalid.
+$advGroupsRuntimeP1a = extractFunction($miniapp, 'mini_advanced_setting_groups');
+$advSetRuntimeP1a = extractFunction($miniapp, 'mini_admin_advanced_settings_set');
+if ($advGroupsRuntimeP1a === '' || $advSetRuntimeP1a === '' || !function_exists('mini_import_keyboard_ensure')) {
+    check('P1 runtime save behavior: handler pieces extractable', false);
+} else {
+    if (!function_exists('mini_advanced_setting_groups')) {
+        eval($advGroupsRuntimeP1a);
+    }
+    if (!function_exists('mini_admin_advanced_settings_set')) {
+        eval($advSetRuntimeP1a);
+    }
+    if (!function_exists('mini_admin_context')) {
+        function mini_admin_context(): ?array
+        {
+            return ['user' => ['id' => '7', 'User_Status' => 'active'], 'admin' => ['rule' => 'administrator']];
+        }
+    }
+    if (!function_exists('logApiRequest')) {
+        function logApiRequest($headers, array $data, string $action): void
+        {
+        }
+    }
+    if (!function_exists('clearSelectCache')) {
+        function clearSelectCache($table = null): void
+        {
+        }
+    }
+    if (!function_exists('mini_admin_gateway_credential_write')) {
+        function mini_admin_gateway_credential_write($pdo, string $name, string $value): void
+        {
+            $GLOBALS['advRuntimeWrites'][] = "PaySetting.{$name}={$value}";
+        }
+    }
+    if (!function_exists('mini_admin_shop_setting_write')) {
+        function mini_admin_shop_setting_write($pdo, string $name, string $value): void
+        {
+            $GLOBALS['advRuntimeWrites'][] = "shopSetting.{$name}={$value}";
+        }
+    }
+    if (!class_exists('MiniAdvancedFakePdo')) {
+        class MiniAdvancedFakeStmt
+        {
+            private string $sql;
+            private array $bound = [];
+            public function __construct(string $sql)
+            {
+                $this->sql = $sql;
+            }
+            public function bindValue($param, $value, $type = null): bool
+            {
+                $this->bound[(string) $param] = $value;
+                return true;
+            }
+            public function execute(): bool
+            {
+                if (str_starts_with($this->sql, 'UPDATE setting SET keyboardmain')) {
+                    $GLOBALS['advRuntimeKeyboard'] = (string) ($this->bound[':keyboardmain'] ?? '');
+                }
+                return true;
+            }
+            public function fetchColumn()
+            {
+                return $GLOBALS['advRuntimeKeyboard'];
+            }
+        }
+        class MiniAdvancedFakePdo
+        {
+            public function prepare(string $sql)
+            {
+                return new MiniAdvancedFakeStmt($sql);
+            }
+        }
+    }
+    $advRuntimeSavedPdo = $GLOBALS['pdo'] ?? null;
+    $GLOBALS['pdo'] = new MiniAdvancedFakePdo();
+    $GLOBALS['advRuntimeKeyboard'] = '{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"accountwallet"}]],"style":"legacy"}';
+    $GLOBALS['advRuntimeWrites'] = [];
+    set_error_handler(static function (): bool {
+        return true;
+    });
+    ob_start();
+    mini_admin_advanced_settings_set(['actions' => 'admin_advanced_settings_set', 'group' => 'runtime', 'import_sub_enabled' => true], 'POST');
+    $advRuntimeOut = ob_get_clean();
+    restore_error_handler();
+    $GLOBALS['pdo'] = $advRuntimeSavedPdo;
+    $advRuntimeResponse = json_decode($advRuntimeOut, true);
+    $advRuntimeDoc = json_decode((string) $GLOBALS['advRuntimeKeyboard'], true);
+    $advRuntimeRows = $advRuntimeDoc['keyboard'] ?? [];
+    check(
+        'P1 runtime save: transport actions key accepted and import menu button repaired',
+        ($advRuntimeResponse['status'] ?? false) === true
+        && ($advRuntimeResponse['obj']['changed'] ?? []) === ['import_sub_enabled']
+        && ($advRuntimeResponse['obj']['keyboard_updated'] ?? false) === true
+        && count($advRuntimeRows) === 3
+        && $advRuntimeRows[2] === [['text' => 'text_importsub']]
+        && ($advRuntimeDoc['style'] ?? null) === 'legacy'
+    );
+    // The hardening intent stays: a genuinely unknown field is still 422.
+    $GLOBALS['pdo'] = new MiniAdvancedFakePdo();
+    $GLOBALS['advRuntimeKeyboard'] = '{"keyboard":[]}';
+    $GLOBALS['advRuntimeWrites'] = [];
+    set_error_handler(static function (): bool {
+        return true;
+    });
+    ob_start();
+    mini_admin_advanced_settings_set(['actions' => 'admin_advanced_settings_set', 'group' => 'runtime', 'import_sub_enabled' => true, 'bogus' => 'x'], 'POST');
+    $advRuntimeBogusOut = ob_get_clean();
+    restore_error_handler();
+    $GLOBALS['pdo'] = $advRuntimeSavedPdo;
+    $advRuntimeBogus = json_decode($advRuntimeBogusOut, true);
+    check(
+        'P1 runtime save: unknown field still rejected as invalid',
+        ($advRuntimeBogus['status'] ?? null) === false
+        && ($advRuntimeBogus['msg'] ?? '') === 'invalid'
+        && $GLOBALS['advRuntimeWrites'] === []
+        && $GLOBALS['advRuntimeKeyboard'] === '{"keyboard":[]}'
     );
 }
 $advGroupsP1a = between($miniapp, 'function mini_advanced_setting_groups', 'function mini_advanced_gateway_catalog');
