@@ -444,6 +444,9 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
         // snapshot. Re-check them with locking reads now that this panel's
         // invoices are locked: only a current read sees a payment created or
         // transitioned in between, and the lock keeps it from changing again.
+        // Locks are taken parent (invoice) first, then the dependent rows, in a
+        // fixed order; a deadlock with another writer is detected by InnoDB,
+        // aborts this transaction and changes nothing.
         $lockedPending = 0;
         if ($invoiceIds !== [] || $invoicePayments !== []) {
             $paymentClauses = [];

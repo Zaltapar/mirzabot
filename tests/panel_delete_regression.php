@@ -435,7 +435,18 @@ check('bot typed confirm compares the DB panel name', strpos($deleteFlow, 'panel
 check('bot messages escape the panel name', strpos($deleteFlow, 'htmlspecialchars(') !== false);
 check('bot audits and clears its state', strpos($deleteFlow, 'error_log(') !== false && strpos($deleteFlow, 'panelDeleteBotState($from_id, [])') !== false);
 
+check('index.php loads the shared engine', strpos(src($root . '/index.php'), "require_once 'panels/PanelDelete.php';") !== false);
+foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
+    check("{$langCode} has the panelDelete group", strpos(src($root . '/lang/' . $langCode . '.php'), "'panelDelete' =>") !== false);
+}
+$faSrcGroup = src($root . '/lang/fa.php');
+$faGroupPos = strpos($faSrcGroup, "'panelDelete' =>");
+$faGroup = $faGroupPos === false ? '' : substr($faSrcGroup, $faGroupPos, 12000);
+check('fa panelDelete copy is translated', $faGroup !== '' && strpos($faGroup, "'options' =>") !== false && preg_match('/[\x{0600}-\x{06FF}]/u', $faGroup) === 1);
+
 // C1: Processing_value is TEXT NOT NULL; clearing must write '' and never NULL.
+// Kept last: the test-local update() double stays defined for the rest of the
+// process, so no later check may depend on the production helper.
 $botStateDb = new PDO('sqlite::memory:');
 $botStateDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $botStateDb->exec('CREATE TABLE user (id TEXT PRIMARY KEY, Processing_value TEXT NOT NULL)');
@@ -459,15 +470,6 @@ check('clearing the bot FSM writes an empty string into the NOT NULL column', $b
 panelDeleteBotState('9001', ['panel_id' => 7, 'force' => true]);
 $botStateStored = (string) $botStateDb->query("SELECT Processing_value FROM user WHERE id = '9001'")->fetchColumn();
 check('the bot FSM still stores its JSON state', json_decode($botStateStored, true) === ['panel_id' => 7, 'force' => true]);
-
-check('index.php loads the shared engine', strpos(src($root . '/index.php'), "require_once 'panels/PanelDelete.php';") !== false);
-foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
-    check("{$langCode} has the panelDelete group", strpos(src($root . '/lang/' . $langCode . '.php'), "'panelDelete' =>") !== false);
-}
-$faSrcGroup = src($root . '/lang/fa.php');
-$faGroupPos = strpos($faSrcGroup, "'panelDelete' =>");
-$faGroup = $faGroupPos === false ? '' : substr($faSrcGroup, $faGroupPos, 12000);
-check('fa panelDelete copy is translated', $faGroup !== '' && strpos($faGroup, "'options' =>") !== false && preg_match('/[\x{0600}-\x{06FF}]/u', $faGroup) === 1);
 
 echo $fail === 0 ? "\nALL PANEL DELETE CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
