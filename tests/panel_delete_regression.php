@@ -110,7 +110,7 @@ check('one INSERT per table with every row', substr_count($sqlText, 'INSERT INTO
 check('values are quoted, never interpolated raw', strpos($sqlText, "Panel ''A''") !== false);
 $manifest = json_decode((string) file_get_contents($backupDir . '/' . $backup['manifest_file']), true);
 check('manifest records sha256, bytes and counts', is_array($manifest) && ($manifest['sha256'] ?? '') === hash_file('sha256', $backupDir . '/' . $backup['sql_file']) && (int) ($manifest['bytes'] ?? 0) === filesize($backupDir . '/' . $backup['sql_file']) && (int) ($manifest['tables']['invoice']['rows'] ?? 0) === 2);
-check('manifest lists no credential columns and no absolute path', array_intersect(['url_panel', 'username_panel', 'password_panel', 'secret_code', 'datelogin', 'proxies', 'inbounds'], $manifest['tables']['marzban_panel']['columns'] ?? []) === [] && strpos(json_encode($manifest), $backupDir) === false);
+check('manifest lists no credential columns and no absolute path', array_intersect(['url_panel', 'username_panel', 'password_panel', 'secret_code', 'datelogin', 'proxies', 'inbounds'], $manifest['tables']['marzban_panel']['columns'] ?? []) === [] && strpos(json_encode($manifest, JSON_UNESCAPED_SLASHES), $backupDir) === false && strpos((string) ($manifest['sql_file'] ?? ''), '/') === false && strpos((string) ($manifest['manifest_file'] ?? ''), '/') === false);
 
 // --- Task 2: reference inventory and transactional delete-all ---
 function bustPanelDataCache($panelName, $username) {}
@@ -154,6 +154,8 @@ function pdtReset(): void {
         'products_location' => [['id' => 11, 'Location' => 'Panel A', 'status_product' => 'active', 'hide_panel' => '{}']],
         'payments_kept' => 2,
         'pending_payment_invoices' => 0,
+        'locked_pending_payment_rows' => [],
+        'locked_pending_other_rows' => [],
         'delete_count' => null,
         'fetch' => function (string $sql, array $params) {
             if (strpos($sql, 'FROM marzban_panel WHERE id = :panel_id FOR UPDATE') !== false) return $GLOBALS['PDT']['panel'];
@@ -163,6 +165,8 @@ function pdtReset(): void {
             // service_other first: its SQL embeds an invoice subquery whose
             // parameter starts with :panel_name.
             if (strpos($sql, 'FROM service_other WHERE id IN') !== false) return $GLOBALS['PDT']['service_other'];
+            if (strpos($sql, 'FROM service_other s WHERE') !== false) return $GLOBALS['PDT']['locked_pending_other_rows'];
+            if (strpos($sql, 'FROM Payment_report') !== false) return $GLOBALS['PDT']['locked_pending_payment_rows'];
             if (strpos($sql, 'FROM invoice WHERE Service_location = :panel_name') !== false) {
                 $rows = $GLOBALS['PDT']['invoices'];
                 usort($rows, static fn($a, $b) => ((int) $a['time_sell'] <=> (int) $b['time_sell']) ?: strcmp((string) $a['id_invoice'], (string) $b['id_invoice']));
@@ -217,6 +221,20 @@ pdtReset();
 $GLOBALS['PDT']['pending_payments'] = 1;
 $res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
 check('pending payments block the delete', $res['code'] === 'pending_payments' && ($res['obj']['payments'] ?? 0) >= 1 && $GLOBALS['PDT']['tx'] === ['begin', 'rollback']);
+
+// I3: the inventory pending-payment check is a pre-lock snapshot; the recheck
+// on the locked invoice ids must catch a payment created/transitioned after it.
+pdtReset();
+$GLOBALS['PDT']['locked_pending_payment_rows'] = [['id' => 1]];
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
+check('a payment created after the inventory snapshot blocks the delete', $res['code'] === 'pending_payments' && ($res['obj']['payments'] ?? 0) === 1 && $GLOBALS['PDT']['tx'] === ['begin', 'rollback'] && pdtWriteSql() === []);
+$pdLockedSql = implode("\n", pdtExecSql());
+check('the payment rechecks are locking reads', preg_match('/FROM Payment_report[^;]*FOR UPDATE/', $pdLockedSql) === 1 && preg_match('/FROM service_other s WHERE[^;]*FOR UPDATE/', $pdLockedSql) === 1);
+
+pdtReset();
+$GLOBALS['PDT']['locked_pending_other_rows'] = [['id' => 8]];
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
+check('a pending service_other created after the snapshot blocks the delete', $res['code'] === 'pending_payments' && ($res['obj']['payments'] ?? 0) === 1 && $GLOBALS['PDT']['tx'] === ['begin', 'rollback'] && pdtWriteSql() === []);
 
 pdtReset();
 $GLOBALS['PDT']['invoices'][0]['time_sell'] = (string) time();
@@ -291,6 +309,9 @@ $botsazBound = $botsazSelectParams === [] ? [] : array_merge(...array_map('array
 check('escaped hide entries are fetched by their JSON-escaped form', in_array('%DE\/2%', $botsazBound, true));
 $botsazUpdates = array_values(array_filter($GLOBALS['PDT']['exec'], static fn($e) => strpos((string) $e[0], 'UPDATE botsaz SET hide_panel') !== false));
 check('escaped hide entries are cleared and re-encoded', count($botsazUpdates) === 1 && ($botsazUpdates[0][1][':hide_panel'] ?? '') === '["Panel B"]');
+$botsazLock = array_values(array_filter(pdtExecSql(), static fn($sql) => strpos($sql, 'SELECT id, hide_panel FROM botsaz WHERE') === 0));
+$productLock = array_values(array_filter(pdtExecSql(), static fn($sql) => strpos($sql, 'SELECT id, Location, status_product, hide_panel FROM product WHERE') === 0));
+check('hide_panel rows are locked before their rewrite', count($botsazLock) === 1 && count($productLock) === 1 && strpos($botsazLock[0], 'FOR UPDATE') !== false && strpos($productLock[0], 'FOR UPDATE') !== false);
 $variantManifest = json_decode((string) file_get_contents($backupTmp . '/' . $res['backup']['manifest_file']), true);
 check('escaped hide rows are backed up before clearing', is_array($variantManifest) && ($variantManifest['tables']['botsaz']['rows'] ?? 0) === 1);
 
@@ -382,6 +403,22 @@ check('a capped batch returns the last processed id as the cursor', $firstBatch[
 $secondBatch = panelDeleteMigrateBatch(pdMigratePdo($cursorInvoices), $cursorMigrator, $cursorPanel, 1, 'PB', '9001', ['next_cursor' => $firstBatch['next_cursor']], 1);
 check('the cursor resumes after the last processed id', $secondBatch['processed'] === 1 && ($cursorMigrator->calls[1]['id'] ?? '') === 'INV-B');
 
+// C2: an aborted batch must never advance the cursor past an unprocessed id
+// and must count the unprocessed ids as remaining.
+$abortInvoices = [
+    ['id_invoice' => 'INV-A', 'id_user' => '1', 'username' => 'aliveuser', 'Service_location' => 'Panel A', 'time_sell' => (string) ($now - 200 * 86400), 'Service_time' => '300', 'Status' => 'active'],
+    ['id_invoice' => 'INV-B', 'id_user' => '2', 'username' => 'deaduser', 'Service_location' => 'Panel A', 'time_sell' => (string) ($now - 100 * 86400), 'Service_time' => '30', 'Status' => 'active'],
+    ['id_invoice' => 'INV-C', 'id_user' => '3', 'username' => 'lateuser', 'Service_location' => 'Panel A', 'time_sell' => (string) ($now - 50 * 86400), 'Service_time' => '60', 'Status' => 'active'],
+];
+$abortPanel = new PanelDeleteFakePanel();
+$abortPanel->users = ['aliveuser' => ['status' => 'active', 'data_limit' => 0, 'used_traffic' => 0]];
+$abortMigrator = new PanelDeleteFakeMigrator();
+$abort = panelDeleteMigrateBatch(pdMigratePdo($abortInvoices), $abortMigrator, $abortPanel, 1, 'PB', '9001', [], 2);
+check('an aborted batch keeps the cursor on the last processed id', $abort['code'] === 'source_unreachable' && $abort['reachable'] === false && $abort['processed'] === 1 && $abort['next_cursor'] === 'INV-A' && $abort['remaining'] === 2);
+check('an aborted batch does not run the unprocessed ids', array_column($abortMigrator->calls, 'id') === ['INV-A']);
+$resumeAbort = panelDeleteMigrateBatch(pdMigratePdo($abortInvoices), new PanelDeleteFakeMigrator(), $abortPanel, 1, 'PB', '9001', ['next_cursor' => 'INV-A'], 2);
+check('a resumed abort with nothing processed keeps the incoming cursor', $resumeAbort['processed'] === 0 && $resumeAbort['next_cursor'] === 'INV-A' && $resumeAbort['remaining'] === 2);
+
 // --- Task 4: bot FSM wiring ---
 $adminSrc = src($root . '/admin.php');
 $deleteFlow = between($adminSrc, "} elseif (\$text == \$textbotlang['keyboard']['deletePanel']", "} elseif (\$text == \$textbotlang['Admin']['btnKeyboard']['manageUser']");
@@ -397,6 +434,32 @@ check('bot reads explicit panel columns only', strpos($deleteFlow, 'select("marz
 check('bot typed confirm compares the DB panel name', strpos($deleteFlow, 'paneldelete_confirm_backup') !== false && strpos($deleteFlow, 'name_panel') !== false && strpos($deleteFlow, 'sprintf($textbotlang[\'Admin\'][\'panelDelete\'][\'backupConfirmAsk\']') !== false);
 check('bot messages escape the panel name', strpos($deleteFlow, 'htmlspecialchars(') !== false);
 check('bot audits and clears its state', strpos($deleteFlow, 'error_log(') !== false && strpos($deleteFlow, 'panelDeleteBotState($from_id, [])') !== false);
+
+// C1: Processing_value is TEXT NOT NULL; clearing must write '' and never NULL.
+$botStateDb = new PDO('sqlite::memory:');
+$botStateDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$botStateDb->exec('CREATE TABLE user (id TEXT PRIMARY KEY, Processing_value TEXT NOT NULL)');
+$botStateDb->exec("INSERT INTO user (id, Processing_value) VALUES ('9001', '')");
+function update($table, $field, $newValue, $whereField = null, $whereValue = null) {
+    global $botStateDb;
+    $stmt = $botStateDb->prepare("UPDATE $table SET $field = :value WHERE $whereField = :where");
+    $stmt->bindValue(':value', $newValue, $newValue === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
+    $stmt->bindValue(':where', $whereValue);
+    $stmt->execute();
+}
+eval(extractFunction($adminSrc, 'panelDeleteBotState'));
+$botStateCleared = true;
+try {
+    panelDeleteBotState('9001', []);
+} catch (Throwable $e) {
+    $botStateCleared = false;
+}
+$botStateValue = $botStateDb->query("SELECT Processing_value FROM user WHERE id = '9001'")->fetchColumn();
+check('clearing the bot FSM writes an empty string into the NOT NULL column', $botStateCleared && $botStateValue === '');
+panelDeleteBotState('9001', ['panel_id' => 7, 'force' => true]);
+$botStateStored = (string) $botStateDb->query("SELECT Processing_value FROM user WHERE id = '9001'")->fetchColumn();
+check('the bot FSM still stores its JSON state', json_decode($botStateStored, true) === ['panel_id' => 7, 'force' => true]);
+
 check('index.php loads the shared engine', strpos(src($root . '/index.php'), "require_once 'panels/PanelDelete.php';") !== false);
 foreach (['fa', 'en', 'ru', 'zh'] as $langCode) {
     check("{$langCode} has the panelDelete group", strpos(src($root . '/lang/' . $langCode . '.php'), "'panelDelete' =>") !== false);

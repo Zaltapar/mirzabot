@@ -918,6 +918,7 @@ export interface AdminPanelMigrateLiveResult {
   failed: number
   remaining: number
   reachable: boolean
+  code: string
   items: AdminPanelMigrateItem[]
 }
 export interface AdminPanelInboundsClearResult { cleared: boolean }

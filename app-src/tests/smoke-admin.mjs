@@ -495,6 +495,7 @@ const state = {
   panelBackupDeletes: [],
   panelMigrateLiveCalls: [],
   panelMigrateFailOnce: true,
+  panelMigrateAbortOnce: true,
   panelMigrate: structuredClone(ADMIN_PANEL_MIGRATE),
   panelMigrateRunFailOnce: true,
   panelMigrateBatches: [],
@@ -2504,20 +2505,41 @@ function handleAction(action, params) {
           failed: 0,
           remaining: 2,
           reachable: true,
+          code: 'ok',
           items: [{ id_invoice: 'deadbeefdeadbeefdeadbeefdeadbeef', phase: 'done', reason: '', ok: true, source_removed: false }],
+        })
+      }
+      if (state.panelMigrateAbortOnce) {
+        // C2: the source goes unreachable mid-batch after two processed ids.
+        // reachable:false with a 200 must stop the client, keep the cursor on
+        // the last processed id and never open the backup confirm.
+        state.panelMigrateAbortOnce = false
+        return ok({
+          batch_id: batchId,
+          next_cursor: 'inv-30',
+          batch_size: 20,
+          processed: 2,
+          migrated: 1,
+          skipped: 0,
+          failed: 1,
+          remaining: 1,
+          reachable: false,
+          code: 'source_unreachable',
+          items: [{ id_invoice: 'cafebabe00000000cafebabe00000000', phase: 'failed', reason: 'source_unreachable', ok: false, source_removed: false }],
         })
       }
       // No progress: 0 migrated and the same cursor comes back, which must stop the loop.
       return ok({
         batch_id: batchId,
-        next_cursor: 'inv-20',
+        next_cursor: cursor,
         batch_size: 20,
         processed: 2,
         migrated: 0,
         skipped: 0,
-        failed: 2,
-        remaining: 2,
+        failed: 1,
+        remaining: 1,
         reachable: true,
+        code: 'ok',
         items: [{ id_invoice: 'deadbeefdeadbeefdeadbeefdeadbeef', phase: 'failed', reason: 'create_failed', ok: false, source_removed: false }],
       })
     }
@@ -7029,6 +7051,7 @@ async function run() {
         state.panelBackupDeletes = []
         state.panelMigrateLiveCalls = []
         state.panelMigrateFailOnce = true
+        state.panelMigrateAbortOnce = true
         const requestStart = state.requests.length
         const panelB = state.panels.find((row) => row.name === 'panel-b')
         const row = en.locator('[data-testid="admin-panel-row"]').filter({ hasText: 'panel-b' })
@@ -7108,45 +7131,70 @@ async function run() {
         )
         assert.equal(await closeButton.isDisabled(), false, 'the sheet is editable again after the failure')
 
-        // Retry: same batch cursor, same stored idempotency key, no restart.
+        // Retry 1: the source goes unreachable mid-batch. The client must stop,
+        // keep the cursor on the last processed id and stay on the migrate
+        // screen (no backup confirm as if the migration finished).
+        await start.click()
+        const unreachableText =
+          'The source panel is unreachable; remaining traffic cannot be read, so only delete-with-backup is available.'
+        await options.getByText(unreachableText, { exact: true }).first().waitFor()
+        assert.equal(state.panelMigrateLiveCalls.length, 3)
+        const abortedMigrate = state.panelMigrateLiveCalls[2]
+        assert.equal(abortedMigrate.next_cursor, 'inv-20')
+        assert.equal(abortedMigrate.batch_id, 'a'.repeat(32))
+        assert.equal(
+          abortedMigrate.idempotency_key,
+          failedMigrate.idempotency_key,
+          'the retry must replay the failed batch key instead of starting over',
+        )
+        assert.equal(
+          await options.locator('[data-testid="admin-panel-delete-migrate-results"] li').count(),
+          2,
+        )
+        assert.equal(
+          (await options.locator('[data-testid="admin-panel-delete-migrate-outcome"]').textContent())?.trim(),
+          unreachableText,
+        )
+        assert.equal(
+          await options.locator('[data-testid="admin-panel-delete-options-backup"]').count(),
+          0,
+          'a source abort must never offer the backup delete as if the migration finished',
+        )
+
+        // Retry 2 resumes after the abort cursor; this batch makes no progress,
+        // so the loop stops and the failed count is surfaced.
         await start.click()
         await options
           .getByText('2 service(s) were not migrated; deleting them needs the backup path and explicit confirmation.', { exact: true })
           .waitFor()
-        assert.equal(state.panelMigrateLiveCalls.length, 3)
-        const resumedMigrate = state.panelMigrateLiveCalls[2]
-        assert.equal(resumedMigrate.next_cursor, 'inv-20')
-        assert.equal(resumedMigrate.batch_id, 'a'.repeat(32))
-        assert.equal(
-          resumedMigrate.idempotency_key,
-          failedMigrate.idempotency_key,
-          'the retry must replay the failed batch key instead of starting over',
+        assert.equal(state.panelMigrateLiveCalls.length, 4)
+        const noProgressMigrate = state.panelMigrateLiveCalls[3]
+        assert.equal(noProgressMigrate.next_cursor, 'inv-30')
+        assert.equal(noProgressMigrate.batch_id, 'a'.repeat(32))
+        assert.notEqual(
+          noProgressMigrate.idempotency_key,
+          abortedMigrate.idempotency_key,
+          'a new cursor is a new intent, never a replay of the previous batch',
         )
 
-        // The backed-up confirm is re-offered with force pre-checked after failures.
+        // The backed-up confirm is re-offered, but the force box is never
+        // pre-checked: the operator has to acknowledge it explicitly.
         const confirm = options.locator('[data-testid="admin-panel-delete-options-confirm"]')
         const force = options.locator('[data-testid="admin-panel-delete-force-live"]')
         await confirm.waitFor()
         await force.waitFor()
-        assert.equal(await force.isChecked(), true, 'failures must pre-check the live force box')
-        await typed.fill('')
-        assert.equal(await confirm.isDisabled(), true, 'the typed name is required')
-
-        // Live services need the explicit force box: without it the 409 stays.
-        await typed.fill('panel-b')
-        await force.uncheck()
-        await confirm.click()
-        await waitForPost('admin_panel_backup_delete', {
-          panel_id: panelB.id,
-          confirm_name: 'panel-b',
-          force_live: false,
-        })
+        assert.equal(await force.isChecked(), false, 'failures never pre-check the live force box')
         await options
           .getByText('2 service(s) are still live and will be deleted if you confirm.', { exact: true })
           .first()
           .waitFor()
+        await typed.fill('')
+        assert.equal(await confirm.isDisabled(), true, 'the typed name is required')
+        await typed.fill('panel-b')
+        assert.equal(await confirm.isDisabled(), true, 'the force ack is required before deleting')
 
         await force.check()
+        assert.equal(await confirm.isDisabled(), false)
         await confirm.click()
         await assertDisabledWhilePending(closeButton, 'the sheet must stay open while the backup delete runs')
         await waitForPost('admin_panel_backup_delete', {

@@ -20423,10 +20423,12 @@ function mini_admin_panel_migrate_live(array $data, string $method): void
         return;
     }
 
-    // Busy pre-check on the source invoices: exactly the delete engine's
-    // fresh-claim predicate. Older claims are reclaimable and must not block.
-    $stmt = $pdo->prepare('SELECT COUNT(*) FROM invoice WHERE Service_location = :panel_name AND migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= :stale_claim');
-    $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+    // Busy pre-check: exactly the delete engine's fresh-claim predicate, in
+    // both directions (a claim on this panel's invoices, or another panel's
+    // migration already targeting it). Older claims are reclaimable.
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM invoice WHERE (Service_location = :panel_name_source OR migrate_target = :panel_name_target) AND migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= :stale_claim');
+    $stmt->bindValue(':panel_name_source', $panelName, PDO::PARAM_STR);
+    $stmt->bindValue(':panel_name_target', $panelName, PDO::PARAM_STR);
     $stmt->bindValue(':stale_claim', time() - PanelMigrator::CLAIM_TTL, PDO::PARAM_INT);
     $stmt->execute();
     $busy = (int) $stmt->fetchColumn();
@@ -20464,7 +20466,8 @@ function mini_admin_panel_migrate_live(array $data, string $method): void
         return;
     }
     // 502 only when the source could not be read and nothing was processed;
-    // a partial batch keeps its per-item report in a 200.
+    // a partial batch keeps its per-item report in a 200, with reachable false
+    // and code source_unreachable so the client stops instead of finishing.
     if ($code === 'source_unreachable' && (int) ($result['processed'] ?? 0) === 0) {
         http_response_code(502);
         echo json_encode(['status' => false, 'msg' => 'source_unreachable', 'obj' => []]);
@@ -20488,6 +20491,7 @@ function mini_admin_panel_migrate_live(array $data, string $method): void
         'failed' => (int) ($result['failed'] ?? 0),
         'remaining' => (int) ($result['remaining'] ?? 0),
         'reachable' => (bool) ($result['reachable'] ?? true),
+        'code' => $code,
         'items' => $items,
     ];
     logApiRequest($headers, [

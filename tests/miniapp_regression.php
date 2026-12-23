@@ -10715,6 +10715,19 @@ check(
     && strpos($pdMigrateLive, 'logApiRequest(') !== false
     && strpos($pdMigrateLive, 'mini_idempotency_store(') !== false
 );
+check(
+    'PD migrate live: a partial source abort keeps its report and is surfaced',
+    $pdMigrateLive !== ''
+    && strpos($pdMigrateLive, "'reachable' =>") !== false
+    && strpos($pdMigrateLive, "'code' => $code") !== false
+    && strpos($pdMigrateLive, "\$code === 'source_unreachable' && (int) (\$result['processed'] ?? 0) === 0") !== false
+);
+check(
+    'PD migrate live: the busy pre-check covers both claim directions',
+    $pdMigrateLive !== ''
+    && strpos($pdMigrateLive, 'Service_location = :panel_name_source') !== false
+    && strpos($pdMigrateLive, 'migrate_target = :panel_name_target') !== false
+);
 
 // --- Panel delete options Task 7: panels tab UI ---
 $pdPanelsUi = src($root . '/app-src/src/components/admin/admin-panels.tsx');
@@ -10758,8 +10771,37 @@ check(
     && preg_match('/canClose=\{[^}]*migrateLive\.isPending[^}]*\}/', $pdPanelsUi) === 1
     && strpos($pdPanelsUi, 'migrateProgress') !== false
     && strpos($pdPanelsUi, 'resetMigrateProgress') !== false
-    && strpos($pdPanelsUi, 'forceLive && liveByTime > 0') !== false
+    && strpos($pdPanelsUi, 'forceLive && forceRequired') !== false
     && strpos($pdPanelsUi, 'migrateOutcome.last?.remaining') !== false
+);
+
+// C2/I1/I2: the client stops on a source abort, keys the panel/target into the
+// intent, and demands an explicit force ack whenever a migration failed.
+$pdIntentStart = strpos($pdPanelsUi, 'const intent = JSON.stringify([');
+$pdIntentEnd = $pdIntentStart === false ? false : strpos($pdPanelsUi, '])', $pdIntentStart);
+$pdIntentExpr = $pdIntentStart === false || $pdIntentEnd === false ? '' : substr($pdPanelsUi, $pdIntentStart, $pdIntentEnd - $pdIntentStart + 2);
+check(
+    'PD UI: the migrate intent keys panel, target, confirm name, batch and cursor',
+    $pdIntentExpr !== ''
+    && strpos($pdIntentExpr, 'panelId') !== false
+    && strpos($pdIntentExpr, 'migrateTargetValue') !== false
+    && strpos($pdIntentExpr, 'panel?.name') !== false
+    && strpos($pdIntentExpr, 'batchId') !== false
+    && strpos($pdIntentExpr, 'cursor') !== false
+);
+check(
+    'PD UI: a source abort stops the loop instead of claiming completion',
+    $pdPanelsUi !== ''
+    && strpos($pdPanelsUi, 'if (!result.reachable)') !== false
+    && strpos($pdPanelsUi, 'migrateOutcome.unreachable') !== false
+    && strpos($pdPanelsUi, 'setMigrateError(t(\'admin.panelDeleteUnreachable\'))') !== false
+);
+check(
+    'PD UI: failed migrations require an explicit force ack, never a pre-check',
+    $pdPanelsUi !== ''
+    && preg_match('/const forceRequired = liveByTime > 0 \|\| \(migrateOutcome\?\.failed \?\? 0\) > 0/', $pdPanelsUi) === 1
+    && strpos($pdPanelsUi, '(forceRequired && !forceLive)') !== false
+    && strpos($pdPanelsUi, 'setForceLive(failed > 0)') === false
 );
 $pdI18nKeys = [
     'admin.panelDeleteOptionsTitle',

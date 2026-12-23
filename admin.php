@@ -275,7 +275,9 @@ function admin_agent_sale_summary(string $repId, array $limits, ?PDO $pdo = null
  */
 function panelDeleteBotState($from_id, array $state): void
 {
-    update("user", "Processing_value", $state === [] ? null : json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "id", $from_id);
+    // Processing_value is TEXT NOT NULL: clearing writes '' (never NULL), so
+    // the cancel and post-delete clears cannot fail on strict MySQL.
+    update("user", "Processing_value", $state === [] ? '' : json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "id", $from_id);
 }
 
 /**

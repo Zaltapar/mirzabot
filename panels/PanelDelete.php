@@ -349,9 +349,9 @@ function panelDeleteReferenceInventory($pdo, string $panelName): array
  *
  * Guards run in the frozen order: panel lock -> typed confirm -> last active
  * panel -> migration claims (both directions) -> pending payments -> locked
- * invoice read -> live-service check. Every row deleted or changed is backed
- * up (and the backup verified) before the first write, and any failure rolls
- * the transaction back. Returns {ok, code, obj, backup, counts} with code one
+ * invoice read -> pending payments re-check on the locked rows -> live-service
+ * check. Every row deleted or changed is backed up (and the backup verified)
+ * before the first write, and any failure rolls the transaction back. Returns {ok, code, obj, backup, counts} with code one
  * of ok|not_found|confirm_mismatch|last_active_panel|panel_busy|
  * pending_payments|live_services_remain|backup_failed|error.
  */
@@ -422,18 +422,7 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
             $pdo->rollBack();
             return $failure('panel_busy', ['invoices' => $lockedBusy]);
         }
-        $live = 0;
-        foreach ($invoices as $invoiceRow) {
-            if (panelDeleteInvoiceLiveByTime($invoiceRow, $now)) {
-                $live++;
-            }
-        }
-        if ($live > 0 && !$forceLive) {
-            $pdo->rollBack();
-            return $failure('live_services_remain', ['invoices' => $live]);
-        }
 
-        // 6. Read every row that will be deleted or changed, all columns.
         $invoiceIds = [];
         $invoicePayments = [];
         foreach ($invoices as $invoiceRow) {
@@ -450,6 +439,72 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
         foreach (array_values(PANEL_DELETE_TERMINAL_SERVICE_STATUSES) as $i => $status) {
             $terminalParams[':terminal_' . $i] = $status;
         }
+
+        // 5b. The payment guards above ran before the invoice lock and are a
+        // snapshot. Re-check them with locking reads now that this panel's
+        // invoices are locked: only a current read sees a payment created or
+        // transitioned in between, and the lock keeps it from changing again.
+        $lockedPending = 0;
+        if ($invoiceIds !== [] || $invoicePayments !== []) {
+            $paymentClauses = [];
+            $paymentParams = [];
+            if ($invoicePayments !== []) {
+                $placeholders = [];
+                foreach (array_values(array_unique($invoicePayments)) as $i => $value) {
+                    $placeholders[] = ':locked_order_' . $i;
+                    $paymentParams[':locked_order_' . $i] = $value;
+                }
+                $paymentClauses[] = 'id_order IN (' . implode(',', $placeholders) . ')';
+            }
+            if ($invoiceIds !== []) {
+                $placeholders = [];
+                foreach (array_values(array_unique($invoiceIds)) as $i => $value) {
+                    $placeholders[] = ':locked_invoice_' . $i;
+                    $paymentParams[':locked_invoice_' . $i] = $value;
+                }
+                $paymentClauses[] = 'id_invoice IN (' . implode(',', $placeholders) . ')';
+            }
+            $stmt = $pdo->prepare("SELECT id FROM Payment_report WHERE LOWER(COALESCE(payment_Status, '')) IN ('unpaid','waiting') AND (" . implode(' OR ', $paymentClauses) . ') FOR UPDATE');
+            panelDeleteBindParams($stmt, $paymentParams);
+            $stmt->execute();
+            $lockedPaymentRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            $lockedPending += is_array($lockedPaymentRows) ? count($lockedPaymentRows) : 0;
+        }
+        if ($invoiceIds !== []) {
+            $idPlaceholders = [];
+            $idParams = [];
+            foreach (array_values(array_unique($invoiceIds)) as $i => $value) {
+                $idPlaceholders[] = ':locked_other_invoice_' . $i;
+                $idParams[':locked_other_invoice_' . $i] = $value;
+            }
+            $idList = implode(',', $idPlaceholders);
+            $sql = 'SELECT s.id FROM service_other s WHERE LOWER(COALESCE(s.status, \'\')) NOT IN (' . implode(',', array_keys($terminalParams)) . ')'
+                . ' AND (s.id_payment IN (SELECT id_payment FROM invoice WHERE id_invoice IN (' . $idList . ') AND id_payment <> \'\')'
+                . ' OR EXISTS (SELECT 1 FROM invoice i WHERE i.id_invoice IN (' . $idList . ') AND i.username = s.username AND i.id_user = s.id_user))'
+                . ' FOR UPDATE';
+            $stmt = $pdo->prepare($sql);
+            panelDeleteBindParams($stmt, $idParams + $terminalParams);
+            $stmt->execute();
+            $lockedOtherRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            $lockedPending += is_array($lockedOtherRows) ? count($lockedOtherRows) : 0;
+        }
+        if ($lockedPending > 0) {
+            $pdo->rollBack();
+            return $failure('pending_payments', ['payments' => $lockedPending]);
+        }
+
+        $live = 0;
+        foreach ($invoices as $invoiceRow) {
+            if (panelDeleteInvoiceLiveByTime($invoiceRow, $now)) {
+                $live++;
+            }
+        }
+        if ($live > 0 && !$forceLive) {
+            $pdo->rollBack();
+            return $failure('live_services_remain', ['invoices' => $live]);
+        }
+
+        // 6. Read every row that will be deleted or changed, all columns.
         $serviceOther = [];
         if ($invoiceIds !== []) {
             $sql = 'SELECT * FROM service_other WHERE id IN ('
@@ -465,14 +520,16 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
             }
         }
         [$botsazLike, $botsazLikeParams] = panelDeleteHideLikeClause($panelName, 'botsaz_needle');
-        $stmt = $pdo->prepare('SELECT id, hide_panel FROM botsaz WHERE ' . $botsazLike);
+        // Locked: the hide_panel JSON below is decoded and written back, so a
+        // concurrent edit must not be overwritten from a stale read.
+        $stmt = $pdo->prepare('SELECT id, hide_panel FROM botsaz WHERE ' . $botsazLike . ' FOR UPDATE');
         $stmt->execute($botsazLikeParams);
         $botRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if (!is_array($botRows)) {
             $botRows = [];
         }
         [$productLike, $productLikeParams] = panelDeleteHideLikeClause($panelName, 'product_needle');
-        $stmt = $pdo->prepare('SELECT id, Location, status_product, hide_panel FROM product WHERE Location = :panel_name OR (' . $productLike . ')');
+        $stmt = $pdo->prepare('SELECT id, Location, status_product, hide_panel FROM product WHERE Location = :panel_name OR (' . $productLike . ') FOR UPDATE');
         $stmt->execute([':panel_name' => $panelName] + $productLikeParams);
         $productRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if (!is_array($productRows)) {
@@ -722,7 +779,9 @@ function panelDeleteMigrateItemDto(string $idInvoice, array $result): array
  * ok|not_found|target_disabled|pair_blocked|source_unreachable; pair_blocked
  * also carries the engine's reason. processed counts invoices that were
  * migrated, skipped or failed (an aborted batch leaves the rest unprocessed),
- * remaining is the rest of the ordered id list after this batch slice.
+ * remaining counts every id not processed in this batch, and next_cursor on an
+ * abort points at the last processed id (or the incoming cursor when none), so
+ * a resume never skips an unprocessed invoice.
  */
 function panelDeleteMigrateBatch($pdo, $migrator, $panel, int $panelId, string $targetCode, string $actorId, array $state, int $limit = 20, bool $sameServerConfirmed = false, bool $rebuildFromInvoice = false): array
 {
@@ -802,6 +861,7 @@ function panelDeleteMigrateBatch($pdo, $migrator, $panel, int $panelId, string $
     $skipped = 0;
     $failed = 0;
     $sourceUnreachable = false;
+    $lastProcessedId = '';
     foreach ($batch as $id) {
         $stmt = $pdo->prepare('SELECT id_invoice, username, time_sell, Service_time, Status FROM invoice WHERE id_invoice = :id_invoice LIMIT 1');
         $stmt->execute([':id_invoice' => $id]);
@@ -810,12 +870,14 @@ function panelDeleteMigrateBatch($pdo, $migrator, $panel, int $panelId, string $
             // Gone since the list read: report it, never guess its owner.
             $items[] = panelDeleteMigrateItemDto($id, ['ok' => false, 'phase' => 'blocked_ineligible', 'reason' => 'invoice_not_found']);
             $failed++;
+            $lastProcessedId = $id;
             continue;
         }
         $live = panelDeleteInvoiceLiveByTime($invoice, $now);
         if (!$live) {
             $panelUser = $panel->DataUser($sourceName, (string) ($invoice['username'] ?? ''));
             if (!is_array($panelUser) || (string) ($panelUser['status'] ?? '') === 'Unsuccessful') {
+                // Abort: this invoice and the rest of the slice stay unprocessed.
                 $sourceUnreachable = true;
                 break;
             }
@@ -824,6 +886,7 @@ function panelDeleteMigrateBatch($pdo, $migrator, $panel, int $panelId, string $
         }
         if (!$live) {
             $skipped++;
+            $lastProcessedId = $id;
             continue;
         }
         $result = (array) $migrator->migrate($id, $targetCode, $actorId, bin2hex(random_bytes(16)), [
@@ -837,20 +900,28 @@ function panelDeleteMigrateBatch($pdo, $migrator, $panel, int $panelId, string $
         } else {
             $failed++;
         }
+        $lastProcessedId = $id;
     }
 
-    $nextCursor = count($ids) > $start + $limit ? (string) end($batch) : '';
+    $processed = $migrated + $skipped + $failed;
+    if ($sourceUnreachable) {
+        // Never advance past an unprocessed id: resume after the last processed
+        // one, or keep the incoming cursor when nothing in this slice ran.
+        $nextCursor = $lastProcessedId !== '' ? $lastProcessedId : (string) ($state['next_cursor'] ?? '');
+    } else {
+        $nextCursor = count($ids) > $start + $limit ? (string) end($batch) : '';
+    }
     return [
         'ok' => !$sourceUnreachable,
         'code' => $sourceUnreachable ? 'source_unreachable' : 'ok',
         'batch_id' => $batchId,
         'next_cursor' => $nextCursor,
         'batch_size' => $limit,
-        'processed' => $migrated + $skipped + $failed,
+        'processed' => $processed,
         'migrated' => $migrated,
         'skipped' => $skipped,
         'failed' => $failed,
-        'remaining' => count($ids) - $start - count($batch),
+        'remaining' => count($ids) - $start - $processed,
         'reachable' => !$sourceUnreachable,
         'items' => $items,
     ];

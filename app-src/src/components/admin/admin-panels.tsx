@@ -823,6 +823,7 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
   const [migrateBatches, setMigrateBatches] = useState<AdminPanelMigrateLiveResult[]>([])
   const [migrateOutcome, setMigrateOutcome] = useState<{
     failed: number
+    unreachable: boolean
     last: AdminPanelMigrateLiveResult | null
   } | null>(null)
   const [backupError, setBackupError] = useState('')
@@ -833,6 +834,10 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
   }
   const deleteOptions = useAdminPanelDeleteOptions(optionsOpen, panelId)
   const liveByTime = deleteOptions.data?.live_by_time ?? 0
+  // Live-by-time services need the explicit force ack, and so does a service
+  // whose migration failed (it may be traffic-live while time-expired, which
+  // the engine's time-only guard would not catch).
+  const forceRequired = liveByTime > 0 || (migrateOutcome?.failed ?? 0) > 0
   const migrateTargets =
     deleteOptions.data?.migrate.targets.filter((target) => target.pair_ok) ?? []
   const migrateTargetValue = migrateTargets.some((target) => target.code === migrateTarget)
@@ -966,9 +971,9 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
       adminPanelBackupDelete(
         panelId,
         typedName,
-        // The force box is only rendered when there are live services; never
-        // send a stale true without it.
-        forceLive && liveByTime > 0,
+        // The force box is only rendered when it is required; never send a
+        // stale true without it.
+        forceLive && forceRequired,
         persistentIdempotencyKey(DELETE_SCOPE, 'backup:' + panelId),
       ),
     onSuccess: (result) => {
@@ -992,10 +997,11 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
 
   /**
    * One user action drives the whole migrate loop: every batch is keyed by its
-   * own (batch_id, cursor) intent, and the loop stops on an empty cursor or when
-   * a batch migrates nothing and returns the same cursor (no progress). The
-   * last successful position is kept in a ref, so a failed batch is retried
-   * with its stored key instead of restarting from batch 1.
+   * own (panel, target, panel name, batch_id, cursor) intent, and the loop
+   * stops on an empty cursor, on a source abort, or when a batch migrates
+   * nothing and returns the same cursor (no progress). The last successful
+   * position is kept in a ref, so a failed batch is retried with its stored key
+   * instead of restarting from batch 1.
    */
   const migrateLive = useMutation({
     mutationFn: async () => {
@@ -1004,9 +1010,19 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
       let cursor = start.cursor
       let previousCursor: string | null = cursor === '' ? null : cursor
       let failed = start.failed
+      let unreachable = false
       const batches = [...start.batches]
       for (let guard = 0; guard < 100; guard += 1) {
-        const intent = 'migrate:' + batchId + ':' + cursor
+        // The panel and target are part of the intent: a stored key from
+        // another panel/target must never replay its response here.
+        const intent = JSON.stringify([
+          'migrate',
+          panelId,
+          migrateTargetValue,
+          panel?.name ?? '',
+          batchId,
+          cursor,
+        ])
         const key = persistentIdempotencyKey(DELETE_SCOPE, intent)
         const result = await adminPanelMigrateLive(
           panelId,
@@ -1025,22 +1041,37 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
           failed,
           batches: [...batches],
         }
+        // The source aborted mid-batch: the cursor is the last processed id,
+        // so stop and surface it instead of claiming completion.
+        if (!result.reachable) {
+          unreachable = true
+          break
+        }
         if (result.next_cursor === '') break
         if (result.migrated === 0 && previousCursor === result.next_cursor) break
         previousCursor = result.next_cursor
         batchId = result.batch_id
         cursor = result.next_cursor
       }
-      return { batches, failed }
+      return { batches, failed, unreachable }
     },
-    onSuccess: ({ batches, failed }) => {
+    onSuccess: ({ batches, failed, unreachable }) => {
       setMigrateBatches(batches)
-      setMigrateOutcome({ failed, last: batches.at(-1) ?? null })
+      setMigrateOutcome({ failed, unreachable, last: batches.at(-1) ?? null })
+      if (unreachable) {
+        // Keep the resume position so a retry continues after the last
+        // processed id; never auto-offer the backup delete as if done.
+        setMigrateError(t('admin.panelDeleteUnreachable'))
+        haptic.notification('error')
+        toast.error(t('admin.panelDeleteUnreachable'))
+        void queryClient.invalidateQueries({ queryKey: ['admin'] })
+        return
+      }
       setMigrateError('')
       resetMigrateProgress()
       // Re-offer the backed-up confirm; failures require the explicit live box.
       setOptionsMode('backup')
-      setForceLive(failed > 0)
+      setForceLive(false)
       if (failed > 0) {
         haptic.notification('error')
         toast.error(t('admin.panelDeleteMigrateFailed', { count: failed }))
@@ -1057,7 +1088,7 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
       setMigrateBatches(progress.batches)
       setMigrateOutcome(
         progress.batches.length > 0
-          ? { failed: progress.failed, last: progress.batches.at(-1) ?? null }
+          ? { failed: progress.failed, unreachable: false, last: progress.batches.at(-1) ?? null }
           : null,
       )
       const message = panelDeleteOptionsMessage(err, t, panel?.name ?? '')
@@ -1292,24 +1323,26 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
                     <p
                       data-testid="admin-panel-delete-migrate-outcome"
                       className={
-                        migrateOutcome.failed > 0
+                        migrateOutcome.failed > 0 || migrateOutcome.unreachable
                           ? 'text-[11px] text-destructive'
                           : (migrateOutcome.last?.remaining ?? 0) > 0
                             ? 'text-[11px] text-muted-foreground'
                             : 'text-[11px] text-success-foreground'
                       }
                     >
-                      {migrateOutcome.failed > 0
-                        ? t('admin.panelDeleteMigrateFailed', {
-                            count: migrateOutcome.failed,
-                          })
-                        : (migrateOutcome.last?.remaining ?? 0) > 0
-                          ? t('admin.panelDeleteMigrateBatchDone', {
-                              done: migrateOutcome.last?.migrated ?? 0,
-                              failed: migrateOutcome.last?.failed ?? 0,
-                              remaining: migrateOutcome.last?.remaining ?? 0,
+                      {migrateOutcome.unreachable
+                        ? t('admin.panelDeleteUnreachable')
+                        : migrateOutcome.failed > 0
+                          ? t('admin.panelDeleteMigrateFailed', {
+                              count: migrateOutcome.failed,
                             })
-                          : t('admin.panelDeleteMigrateFinished')}
+                          : (migrateOutcome.last?.remaining ?? 0) > 0
+                            ? t('admin.panelDeleteMigrateBatchDone', {
+                                done: migrateOutcome.last?.migrated ?? 0,
+                                failed: migrateOutcome.last?.failed ?? 0,
+                                remaining: migrateOutcome.last?.remaining ?? 0,
+                              })
+                            : t('admin.panelDeleteMigrateFinished')}
                     </p>
                   ) : null}
 
@@ -1322,6 +1355,7 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
                         onClick={() => {
                           haptic.selection()
                           setBackupError('')
+                          setForceLive(false)
                           setOptionsMode('backup')
                         }}
                       >
@@ -1382,7 +1416,7 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
                       <p className="text-[11px] text-muted-foreground">
                         {t('admin.panelDeleteBackupConfirm', { name: panel.name })}
                       </p>
-                      {liveByTime > 0 ? (
+                      {forceRequired ? (
                         <label className="flex items-center gap-1.5 text-xs">
                           <input
                             type="checkbox"
@@ -1400,6 +1434,7 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
                         data-testid="admin-panel-delete-options-confirm"
                         disabled={
                           typedName.trim() === '' ||
+                          (forceRequired && !forceLive) ||
                           backupDelete.isPending ||
                           deleteOptions.data?.backup_writable === false
                         }
