@@ -10831,5 +10831,86 @@ foreach ($pdI18nKeys as $pdI18nKey) {
     check("PD i18n {$pdI18nKey} fa+en", substr_count($pdI18nUi, "'{$pdI18nKey}'") === 2);
 }
 
+// --- P1 Task 1: import toggle + main-menu ensure (backend) ---
+$importEnsureP1a = extractFunction($miniapp, 'mini_import_keyboard_ensure');
+if ($importEnsureP1a === '') {
+    check('P1 import ensure helper is extractable', false);
+} else {
+    eval($importEnsureP1a);
+    $baseKeyboardP1a = '{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"accountwallet"}]],"style":"legacy"}';
+    $ensuredP1a = mini_import_keyboard_ensure($baseKeyboardP1a);
+    $ensuredRowsP1a = is_string($ensuredP1a) ? (json_decode($ensuredP1a, true)['keyboard'] ?? []) : [];
+    check(
+        'P1 import ensure: missing button is appended as the standard last row, everything else kept',
+        is_string($ensuredP1a)
+        && $ensuredP1a !== $baseKeyboardP1a
+        && (json_decode($ensuredP1a, true)['style'] ?? null) === 'legacy'
+        && count($ensuredRowsP1a) === 3
+        && $ensuredRowsP1a[0] === [['text' => 'text_sell'], ['text' => 'text_extend']]
+        && $ensuredRowsP1a[1] === [['text' => 'accountwallet']]
+        && $ensuredRowsP1a[2] === [['text' => 'text_importsub']]
+    );
+    check(
+        'P1 import ensure: idempotent when the button already exists anywhere',
+        mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell"},{"text":"text_importsub"}]]}') === '{"keyboard":[[{"text":"text_sell"},{"text":"text_importsub"}]]}'
+        && is_string($ensuredP1a)
+        && mini_import_keyboard_ensure($ensuredP1a) === $ensuredP1a
+    );
+    check(
+        'P1 import ensure: malformed or non-keyboard documents are refused, never rewritten',
+        mini_import_keyboard_ensure('') === null
+        && mini_import_keyboard_ensure('{not json') === null
+        && mini_import_keyboard_ensure('[]') === null
+        && mini_import_keyboard_ensure('{"inline_keyboard":[]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":"nope"}') === null
+        && mini_import_keyboard_ensure('{"keyboard":{"row":[{"text":"text_sell"}]}}') === null
+    );
+    check(
+        'P1 import ensure: per-button extras survive the re-encode',
+        (json_decode((string) mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell","style":"primary"}]]}'), true)['keyboard'][0][0] ?? null) === ['text' => 'text_sell', 'style' => 'primary']
+    );
+}
+$advGroupsP1a = between($miniapp, 'function mini_advanced_setting_groups', 'function mini_advanced_gateway_catalog');
+$advDtoP1a = between($miniapp, 'function mini_advanced_settings_dto', 'function mini_admin_advanced_settings_get');
+$advSetP1a = between($miniapp, 'function mini_admin_advanced_settings_set', 'function mini_admin_bot_texts_get');
+$settingSeedP1a = src($root . '/db/tables/setting.php');
+$settingsApiP1a = src($root . '/api/settings.php');
+$indexSrcP1a = src($root . '/index.php');
+check(
+    'P1 runtime group: import toggle is one allow-listed setting column',
+    $advGroupsP1a !== ''
+    && strpos($advGroupsP1a, "'import_sub_enabled' => ['store' => 'setting', 'column' => 'import_sub_enabled', 'kind' => 'toggle', 'on' => '1', 'off' => '0']") !== false
+);
+check(
+    'P1 runtime DTO: import flag is a strict boolean from the setting row',
+    $advDtoP1a !== ''
+    && strpos($advDtoP1a, "'import_sub_enabled' => (string) (\$row['import_sub_enabled'] ?? '1') === '1'") !== false
+    && strpos($advDtoP1a, 'SELECT *') === false
+);
+check(
+    'P1 advanced set: enabling ensures the menu button before writes, disabling never touches it',
+    $advSetP1a !== ''
+    && strpos($advSetP1a, 'mini_import_keyboard_ensure(') !== false
+    && strpos($advSetP1a, "\$write['column'] === 'import_sub_enabled'") !== false
+    && strpos($advSetP1a, "\$write['value'] === '1'") !== false
+    && strpos($advSetP1a, 'UPDATE setting SET keyboardmain = :keyboardmain') !== false
+    && strpos($advSetP1a, "'keyboard_invalid'") !== false
+    && strpos($advSetP1a, "'keyboard_updated'") !== false
+    && strpos($advSetP1a, '$importKeyboard = null;') !== false
+    && strpos($advSetP1a, 'if ($keyboardUpdated) {') !== false
+    && strpos($advSetP1a, "\$result['keyboard_updated'] = true;") !== false
+    && strpos($advSetP1a, 'update("setting"') === false
+    && strpos($advSetP1a, 'mini_import_keyboard_ensure(') < strpos($advSetP1a, 'UPDATE setting SET keyboardmain')
+    && strpos($advSetP1a, "'keyboard_invalid'") < strpos($advSetP1a, 'UPDATE setting SET keyboardmain')
+    && strpos($advSetP1a, "'keyboard_invalid'") < strpos($advSetP1a, 'UPDATE setting SET {$')
+);
+check(
+    'P1 keyboard defaults: install seed, settings reset and index overwrite all keep the import row',
+    strpos(between($settingSeedP1a, '$keyboardMain = ', ';'), 'text_importsub') !== false
+    && strpos($settingSeedP1a, "['import_sub_enabled', '1', 'VARCHAR(10)']") !== false
+    && strpos(between($settingsApiP1a, 'const DEFAULT_MAIN_KEYBOARD', ';'), '{"text":"text_requestagent"}],[{"text":"text_importsub"}]]}') !== false
+    && strpos(between($indexSrcP1a, '$keyboardmain = ', ';'), '{"text":"text_requestagent"}],[{"text":"text_importsub"}]]}') !== false
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
