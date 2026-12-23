@@ -489,6 +489,11 @@ const state = {
   panelUpdates: [],
   panelDeletes: [],
   panelInboundsClears: [],
+  panelDeleteOptionsLive: 2,
+  panelDeleteOptionsUnreachable: true,
+  panelDeleteOptionsCalls: [],
+  panelBackupDeletes: [],
+  panelMigrateLiveCalls: [],
   panelMigrate: structuredClone(ADMIN_PANEL_MIGRATE),
   panelMigrateRunFailOnce: true,
   panelMigrateBatches: [],
@@ -2419,6 +2424,95 @@ function handleAction(action, params) {
       state.panels = state.panels.filter((item) => item.id !== panelId)
       state.panelDeletes.push({ ...params })
       return ok({ deleted: true, products_disabled: 2 })
+    }
+    case 'admin_panel_delete_options': {
+      const panel = state.panels.find((item) => item.id === Number(params.panel_id))
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      state.panelDeleteOptionsCalls.push({ ...params })
+      const unreachable = state.panelDeleteOptionsUnreachable === true
+      return ok({
+        panel: { id: panel.id, name: panel.name, type: panel.type, status: panel.status },
+        invoices: state.panelInvoiceRefs[panel.name] ?? 0,
+        live_by_time: state.panelDeleteOptionsLive,
+        reachable: !unreachable,
+        traffic_unknown: unreachable,
+        pending_payments: 0,
+        busy: 0,
+        last_active_guard: false,
+        backup_writable: true,
+        migrate: {
+          enabled: true,
+          targets: [
+            { code: 'panel-a', name: 'panel-a', type: 'marzban', pair_ok: true, reason: '' },
+            { code: 'panel-x', name: 'panel-x', type: 'ibsng', pair_ok: false, reason: 'unsupported_type' },
+          ],
+        },
+      })
+    }
+    case 'admin_panel_backup_delete': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return { __httpStatus: 422, body: { status: false, msg: 'idempotency_key_required', obj: [] } }
+      }
+      const panel = state.panels.find((item) => item.id === Number(params.panel_id))
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (String(params.confirm_name) !== panel.name) {
+        return { __httpStatus: 422, body: { status: false, msg: 'confirm_mismatch', obj: [] } }
+      }
+      if (state.panelDeleteOptionsLive > 0 && params.force_live !== true) {
+        return {
+          __httpStatus: 409,
+          body: { status: false, msg: 'live_services_remain', obj: { invoices: state.panelDeleteOptionsLive } },
+        }
+      }
+      state.panels = state.panels.filter((item) => item.id !== panel.id)
+      state.panelBackupDeletes.push({ ...params })
+      return ok({
+        deleted: true,
+        backup_file: 'panel_delete_2_20261223_101317_a1b2c3d4.sql',
+        manifest_file: 'panel_delete_2_20261223_101317_a1b2c3d4.manifest.json',
+        counts: { invoices: 3, service_other: 0, hidden_botsaz: 0, hidden_product: 0, products_disabled: 2, payments_kept: 0 },
+        live_forced: params.force_live === true,
+      })
+    }
+    case 'admin_panel_migrate_live': {
+      if (!String(params.idempotency_key ?? '').trim()) {
+        return { __httpStatus: 422, body: { status: false, msg: 'idempotency_key_required', obj: [] } }
+      }
+      const panel = state.panels.find((item) => item.id === Number(params.panel_id))
+      if (!panel) return { __httpStatus: 404, body: { status: false, msg: 'not_found', obj: [] } }
+      if (String(params.confirm_name) !== panel.name) {
+        return { __httpStatus: 422, body: { status: false, msg: 'confirm_mismatch', obj: [] } }
+      }
+      state.panelMigrateLiveCalls.push({ ...params })
+      const cursor = String(params.next_cursor ?? '')
+      const batchId = 'a'.repeat(32)
+      if (cursor === '') {
+        return ok({
+          batch_id: batchId,
+          next_cursor: 'inv-20',
+          batch_size: 20,
+          processed: 2,
+          migrated: 2,
+          skipped: 0,
+          failed: 0,
+          remaining: 2,
+          reachable: true,
+          items: [{ id_invoice: 'deadbeefdeadbeefdeadbeefdeadbeef', phase: 'done', reason: '', ok: true, source_removed: false }],
+        })
+      }
+      // No progress: 0 migrated and the same cursor comes back, which must stop the loop.
+      return ok({
+        batch_id: batchId,
+        next_cursor: 'inv-20',
+        batch_size: 20,
+        processed: 2,
+        migrated: 0,
+        skipped: 0,
+        failed: 2,
+        remaining: 2,
+        reachable: true,
+        items: [{ id_invoice: 'deadbeefdeadbeefdeadbeefdeadbeef', phase: 'failed', reason: 'create_failed', ok: false, source_removed: false }],
+      })
     }
     case 'admin_panel_inbounds_get': {
       const name = String(params.panel_name)
@@ -6910,6 +7004,151 @@ async function run() {
         state.panelUpdates = []
         state.panelDeletes = []
         state.panelInboundsClears = []
+      }
+    })
+
+    // ------------------------------------------------------------------
+    // Panel delete options (Task 7): a 409 opens the backup/migrate options,
+    // the unreachable source blocks migration, the migrate loop stops on a
+    // no-progress batch, and the backed-up delete needs the typed name plus
+    // the live force box.
+    // ------------------------------------------------------------------
+    await step('admin panels: delete options, migrate stop rule and backed-up delete', async () => {
+      const savedPanels = state.panels.map((row) => ({ ...row }))
+      const savedUnreachable = state.panelDeleteOptionsUnreachable
+      try {
+        state.panelDeleteOptionsUnreachable = true
+        state.panelDeleteOptionsCalls = []
+        state.panelBackupDeletes = []
+        state.panelMigrateLiveCalls = []
+        const requestStart = state.requests.length
+        const panelB = state.panels.find((row) => row.name === 'panel-b')
+        const row = en.locator('[data-testid="admin-panel-row"]').filter({ hasText: 'panel-b' })
+        await row.locator('[data-testid="admin-panel-detail-open"]').click()
+        const detail = en.locator('[data-testid="admin-panel-detail"]')
+        await detail.waitFor()
+        const typed = detail.locator('[data-testid="admin-panel-delete-typed"]')
+        await typed.fill('panel-b')
+        await detail.locator('[data-testid="admin-panel-delete-open"]').click()
+        await waitDialogs(en, 2)
+        await topDialog(en).getByRole('button', { name: 'Delete panel', exact: true }).click()
+        await waitForPost('admin_panel_delete', { panel_id: panelB.id, confirm_name: 'panel-b' })
+        await waitDialogs(en, 1)
+        const options = detail.locator('[data-testid="admin-panel-delete-options"]')
+        await options.waitFor()
+        await waitForGet('admin_panel_delete_options', { panel_id: String(panelB.id) })
+        await options
+          .getByText('This panel is referenced by 3 invoice(s). Choose one of the options below.', { exact: true })
+          .waitFor()
+
+        // Unreachable source: migrate is blocked with the warning, backup stays enabled.
+        const migrateButton = options.locator('[data-testid="admin-panel-delete-mode-migrate"]')
+        assert.equal(await migrateButton.isDisabled(), true, 'an unreachable source must block migrate')
+        await options
+          .getByText('The source panel is unreachable; remaining traffic cannot be read, so only delete-with-backup is available.', { exact: true })
+          .first()
+          .waitFor()
+        assert.equal(
+          await options.locator('[data-testid="admin-panel-delete-mode-backup"]').isDisabled(),
+          false,
+          'the backup path must stay enabled',
+        )
+
+        // Reachable again: cancel, retrigger the 409 and refetch the options.
+        await options.locator('[data-testid="admin-panel-delete-options-cancel"]').click()
+        await options.waitFor({ state: 'detached' })
+        state.panelDeleteOptionsUnreachable = false
+        await detail.locator('[data-testid="admin-panel-delete-open"]').click()
+        await waitDialogs(en, 2)
+        await topDialog(en).getByRole('button', { name: 'Delete panel', exact: true }).click()
+        await waitForGet('admin_panel_delete_options', { panel_id: String(panelB.id) }, 2)
+        await options.waitFor()
+        // The refetch must land before the migrate button leaves its blocked state.
+        await options
+          .getByText('The source panel is unreachable; remaining traffic cannot be read, so only delete-with-backup is available.', { exact: true })
+          .first()
+          .waitFor({ state: 'detached' })
+        assert.equal(await migrateButton.isDisabled(), false)
+
+        // Migrate: the second batch makes no progress and must stop the loop.
+        await migrateButton.click()
+        const start = options.locator('[data-testid="admin-panel-delete-migrate-start"]')
+        await start.waitFor()
+        await start.click()
+        await options
+          .getByText('2 service(s) were not migrated; deleting them needs the backup path and explicit confirmation.', { exact: true })
+          .waitFor()
+        assert.equal(
+          state.panelMigrateLiveCalls.length,
+          2,
+          'a no-progress batch must stop the loop instead of looping forever',
+        )
+        const [firstMigrate, secondMigrate] = state.panelMigrateLiveCalls
+        assert.equal(firstMigrate.target_code, 'panel-a')
+        assert.equal(firstMigrate.next_cursor, '')
+        assert.equal(firstMigrate.batch_id, '')
+        assert.equal(secondMigrate.next_cursor, 'inv-20')
+        assert.equal(secondMigrate.batch_id, 'a'.repeat(32))
+        assert.notEqual(
+          firstMigrate.idempotency_key,
+          secondMigrate.idempotency_key,
+          'each batch cursor must own its key',
+        )
+
+        // The backed-up confirm is re-offered with force pre-checked after failures.
+        const confirm = options.locator('[data-testid="admin-panel-delete-options-confirm"]')
+        const force = options.locator('[data-testid="admin-panel-delete-force-live"]')
+        await confirm.waitFor()
+        await force.waitFor()
+        assert.equal(await force.isChecked(), true, 'failures must pre-check the live force box')
+        await typed.fill('')
+        assert.equal(await confirm.isDisabled(), true, 'the typed name is required')
+
+        // Live services need the explicit force box: without it the 409 stays.
+        await typed.fill('panel-b')
+        await force.uncheck()
+        await confirm.click()
+        await waitForPost('admin_panel_backup_delete', {
+          panel_id: panelB.id,
+          confirm_name: 'panel-b',
+          force_live: false,
+        })
+        await options
+          .getByText('2 service(s) are still live and will be deleted if you confirm.', { exact: true })
+          .first()
+          .waitFor()
+
+        await force.check()
+        await confirm.click()
+        await waitForPost('admin_panel_backup_delete', {
+          panel_id: panelB.id,
+          confirm_name: 'panel-b',
+          force_live: true,
+        })
+        await en
+          .getByText('Deleted. Backup file: panel_delete_2_20261223_101317_a1b2c3d4.sql', { exact: true })
+          .first()
+          .waitFor()
+        await row.waitFor({ state: 'detached' })
+        assert.equal(state.panelBackupDeletes.length, 1)
+
+        // No credential value and no absolute path in any request or rendered text.
+        for (const request of state.requests.slice(requestStart)) {
+          const body = JSON.stringify(request.params)
+          for (const needle of ['secret-new-pass', 'password_panel', '/root/', 'storage/backup']) {
+            assert.equal(body.includes(needle), false, `${needle} leaked into ${request.action}`)
+          }
+        }
+        const rendered = await en.content()
+        for (const needle of ['secret-new-pass', 'password_panel', 'storage/backup']) {
+          assert.equal(rendered.includes(needle), false, `${needle} rendered in the panels tab`)
+        }
+      } finally {
+        state.panels = savedPanels
+        state.panelDeleteOptionsUnreachable = savedUnreachable
+        state.panelDeleteOptionsCalls = []
+        state.panelBackupDeletes = []
+        state.panelMigrateLiveCalls = []
       }
     })
 
