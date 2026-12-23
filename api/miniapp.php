@@ -10694,9 +10694,11 @@ function mini_admin_advanced_settings_set(array $data, string $method): void
     }
 
     // Unknown keys are rejected before any validation or write: the request
-    // may only carry the group selector, allow-listed fields, the gateway
-    // selector and clear_<field> for secret/credential fields (§B).
-    $allowedKeys = ['group' => true];
+    // may only carry the transport action selector, the group selector,
+    // allow-listed fields, the gateway selector and clear_<field> for
+    // secret/credential fields (§B). The dispatcher has already consumed
+    // 'actions', but the JSON body always carries it next to the params.
+    $allowedKeys = ['actions' => true, 'group' => true];
     foreach ($groups[$group] ?? [] as $field => $def) {
         $allowedKeys[$field] = true;
         if ($def['kind'] === 'secret') {
