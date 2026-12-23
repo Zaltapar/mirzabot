@@ -10897,6 +10897,16 @@ if ($importEnsureP1a === '') {
         && mini_import_keyboard_ensure('{"keyboard":[[null]]}') === null
     );
     check(
+        'P1 import ensure: the whole keyboard is validated even when the button is found',
+        mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_importsub"}],{"0":[]}]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_importsub"},[]]]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_importsub"}],"row"]}') === null
+    );
+    check(
+        'P1 import ensure: a valid keyboard with the button at the end stays idempotent',
+        mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell"}],[{"text":"text_importsub"}]]}') === '{"keyboard":[[{"text":"text_sell"}],[{"text":"text_importsub"}]]}'
+    );
+    check(
         'P1 import ensure: the appended button is encoded as a JSON object',
         mini_import_keyboard_ensure('{"keyboard":[]}') === '{"keyboard":[[{"text":"text_importsub"}]]}'
     );

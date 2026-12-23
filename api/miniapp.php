@@ -3114,11 +3114,11 @@ function mini_feature_status(array $data, string $method): void
  * Append the standard import entry to a stored main-menu keyboard when it is
  * missing. Idempotent: a keyboard that already carries text_importsub in any
  * row is returned byte-for-byte. The document is decoded in object mode so
- * JSON objects stay objects and arrays stay arrays: a custom document
- * round-trips unchanged, and a malformed one is refused (null) instead of
- * being rewritten into a different shape. Returns null for a document that is
- * not a usable keyboard object, so the caller refuses instead of overwriting a
- * custom or corrupt layout.
+ * JSON objects stay objects and arrays stay arrays, and the whole structure is
+ * validated before deciding: a malformed document is refused (null) even when
+ * an earlier row already carries the button, instead of being returned or
+ * rewritten. Returns null for a document that is not a usable keyboard object,
+ * so the caller refuses instead of overwriting a custom or corrupt layout.
  */
 function mini_import_keyboard_ensure(string $keyboardmain): ?string
 {
@@ -3126,6 +3126,7 @@ function mini_import_keyboard_ensure(string $keyboardmain): ?string
     if (!$decoded instanceof stdClass || !property_exists($decoded, 'keyboard') || !is_array($decoded->keyboard)) {
         return null;
     }
+    $found = false;
     foreach ($decoded->keyboard as $row) {
         if (!is_array($row)) {
             return null;
@@ -3135,9 +3136,12 @@ function mini_import_keyboard_ensure(string $keyboardmain): ?string
                 return null;
             }
             if (($button->text ?? null) === 'text_importsub') {
-                return $keyboardmain;
+                $found = true;
             }
         }
+    }
+    if ($found) {
+        return $keyboardmain;
     }
     $decoded->keyboard[] = [(object) ['text' => 'text_importsub']];
     $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE);
