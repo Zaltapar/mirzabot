@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, Search, UserCog } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
-import { adminAgentRoleSet } from '../../lib/admin-actions'
+import { adminAdvancedSettingsSet, adminAgentRoleSet } from '../../lib/admin-actions'
+import { ApiError } from '../../lib/api'
 import { formatUnixDate } from '../../lib/dates'
 import { apiErrorMessage } from '../../lib/error-message'
 import { formatNumber, toLatinDigits } from '../../lib/format'
@@ -23,6 +24,7 @@ import { AdminRepresentativeDetail } from './admin-representative-detail'
 
 const PAGE_LIMIT = 20
 const ROLE_SCOPE = 'admin-agent-role'
+const GLOBAL_FLOOR_MAX = 2147483647
 
 const SELECT_CLASS =
   'min-h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
@@ -68,6 +70,43 @@ export function AdminRepresentatives() {
 
   const lookup = useAdminUserDetail(lookupId !== '', lookupId)
 
+  // The global floor draft mirrors the list DTO: it re-syncs only when the
+  // server value changes, so a background refetch never overwrites an edit.
+  const savedGlobalFloor = agents.data?.global_floor ?? 0
+  const [globalFloor, setGlobalFloor] = useState(() => String(savedGlobalFloor))
+  const [globalFloorError, setGlobalFloorError] = useState('')
+
+  useEffect(() => {
+    setGlobalFloor(String(savedGlobalFloor))
+  }, [savedGlobalFloor])
+
+  const globalFloorValue = Number(toLatinDigits(globalFloor).trim() || '0')
+  const globalFloorValid =
+    Number.isSafeInteger(globalFloorValue) &&
+    globalFloorValue >= 0 &&
+    globalFloorValue <= GLOBAL_FLOOR_MAX
+  const globalFloorErrorText = globalFloorValid
+    ? globalFloorError
+    : t('admin.repsGlobalFloorInvalid')
+
+  const saveGlobalFloor = useMutation({
+    mutationFn: () => adminAdvancedSettingsSet('runtime', { global_floor: globalFloorValue }),
+    onSuccess: () => {
+      setGlobalFloorError('')
+      haptic.notification('success')
+      toast.success(t('admin.repsSaved'))
+      void queryClient.invalidateQueries({ queryKey: ['admin'] })
+    },
+    onError: (error) => {
+      haptic.notification('error')
+      setGlobalFloorError(
+        error instanceof ApiError && error.message === 'invalid'
+          ? t('admin.repsGlobalFloorInvalid')
+          : apiErrorMessage(error, t),
+      )
+    },
+  })
+
   const addRoleMutation = useMutation({
     mutationFn: (vars: { target: string; role: RepresentativeRole }) =>
       adminAgentRoleSet(
@@ -109,6 +148,51 @@ export function AdminRepresentatives() {
           {t('admin.repsTitle')}
         </h2>
         <p className="text-xs text-muted-foreground">{t('admin.repsDesc')}</p>
+      </section>
+
+      <section
+        className="space-y-2 rounded-2xl border border-border bg-card p-3 shadow-sm"
+        data-testid="admin-reps-global-floor"
+      >
+        <div className="flex items-end gap-2">
+          <div className="flex-1 space-y-1">
+            <Label htmlFor="admin-reps-global-floor">{t('admin.repsGlobalFloor')}</Label>
+            <Input
+              id="admin-reps-global-floor"
+              dir="ltr"
+              inputMode="numeric"
+              autoComplete="off"
+              value={globalFloor}
+              onChange={(event) => {
+                setGlobalFloor(event.target.value)
+                setGlobalFloorError('')
+              }}
+              data-testid="admin-reps-global-floor-input"
+            />
+          </div>
+          <Button
+            type="button"
+            disabled={
+              saveGlobalFloor.isPending ||
+              !globalFloorValid ||
+              globalFloorValue === savedGlobalFloor
+            }
+            onClick={() => saveGlobalFloor.mutate()}
+            data-testid="admin-reps-global-floor-save"
+          >
+            {t('common.save')}
+          </Button>
+        </div>
+        <p className="text-[11px] text-muted-foreground">{t('admin.repsGlobalFloorHint')}</p>
+        {globalFloorErrorText ? (
+          <p
+            className="text-xs text-destructive"
+            role="alert"
+            data-testid="admin-reps-global-floor-error"
+          >
+            {globalFloorErrorText}
+          </p>
+        ) : null}
       </section>
 
       <div className="grid grid-cols-2 gap-2" data-testid="admin-reps-stats">

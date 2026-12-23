@@ -1010,6 +1010,7 @@ export interface AdminAgentPage {
   limit: number
   total: number
   total_pages: number
+  global_floor: number
   stats: AdminAgentStats
   items: AdminAgentSummary[]
 }
@@ -1160,4 +1161,5 @@ export interface AdminAdvancedSettingsSetResult {
   group: AdminAdvancedSettingsGroup
   changed: string[]
   keyboard_updated?: boolean
+  markers_reset?: number
 }

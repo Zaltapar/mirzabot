@@ -11190,5 +11190,37 @@ check(
     && strpos($gfSet, "\$result['markers_reset'] = \$markersReset") !== false
 );
 
+// --- GF Task 5: global floor header card ---
+$gfTypes = src($root . '/app-src/src/lib/types.ts');
+$gfActions = src($root . '/app-src/src/lib/admin-actions.ts');
+$gfListUi = src($root . '/app-src/src/components/admin/admin-representatives.tsx');
+$gfI18n = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'GF UI: the page DTO carries the global floor',
+    strpos($gfTypes, 'global_floor: number') !== false
+    && strpos($gfTypes, 'markers_reset?: number') !== false
+);
+check(
+    'GF UI: the representatives header card saves the global floor',
+    $gfListUi !== ''
+    && strpos($gfListUi, 'data-testid="admin-reps-global-floor"') !== false
+    && strpos($gfListUi, 'data-testid="admin-reps-global-floor-input"') !== false
+    && strpos($gfListUi, 'data-testid="admin-reps-global-floor-save"') !== false
+    && strpos($gfListUi, "adminAdvancedSettingsSet('runtime'") !== false
+    && strpos($gfListUi, 'global_floor: globalFloorValue') !== false
+    && strpos($gfListUi, 'toLatinDigits(globalFloor)') !== false
+    && strpos($gfListUi, '2147483647') !== false
+    && strpos($gfListUi, 'admin.repsGlobalFloorInvalid') !== false
+    && strpos($gfListUi, 'data-testid="admin-reps-global-floor-error"') !== false
+);
+foreach (['admin.repsGlobalFloor', 'admin.repsGlobalFloorHint', 'admin.repsGlobalFloorInvalid'] as $gfKey) {
+    check("GF i18n {$gfKey} fa+en", substr_count($gfI18n, "'{$gfKey}'") === 2);
+}
+check(
+    'GF UI: the shipped action count pins stay stable',
+    substr_count($gfActions, 'idempotency_key:') === 58
+    && substr_count($gfActions, 'return response.obj') === 103
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
