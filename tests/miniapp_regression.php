@@ -11190,5 +11190,71 @@ check(
 );
 check('P1 import entry i18n: home tile label in fa and en', substr_count($i18nP1c, "'home.importSub'") === 2);
 
+// --- GF Task 4: global representative sales floor API ---
+$gfGroups = extractFunction($miniapp, 'mini_advanced_setting_groups');
+$gfSet = extractFunction($miniapp, 'mini_admin_advanced_settings_set');
+$gfList = extractFunction($miniapp, 'mini_admin_agents_list');
+check(
+    'GF global floor is in the runtime allow-list',
+    $gfGroups !== ''
+    && strpos($gfGroups, "'global_floor' => ['store' => 'setting', 'column' => 'agent_floor_global', 'kind' => 'int'") !== false
+);
+check(
+    'GF representative list exposes the global floor',
+    $gfList !== ''
+    && strpos($gfList, "'global_floor' => (int) (\$setting['agent_floor_global'] ?? 0),") !== false
+);
+check(
+    'GF global floor write is fixed-column and marker-safe',
+    $gfSet !== ''
+    && strpos($gfSet, 'UPDATE setting SET agent_floor_global = :value') !== false
+    && strpos($gfSet, 'agent_sale_effective_floor(') !== false
+    && strpos($gfSet, 'agent_sale_floor_markers(') !== false
+    && strpos($gfSet, "WHERE id = ? AND agent IN ('n','n2') AND minperiodagent = 0") !== false
+);
+check(
+    'GF global floor write consumes the validated pending value',
+    $gfSet !== ''
+    && strpos($gfSet, "\$write['column'] === 'agent_floor_global'") !== false
+    && strpos($gfSet, 'count($pending) > 1') !== false
+    && strpos($gfSet, "clearSelectCache('setting')") !== false
+    && strpos($gfSet, "clearSelectCache('user')") !== false
+    && strpos($gfSet, "\$audit['global_floor'] = \$globalFloor") !== false
+    && strpos($gfSet, "\$audit['markers_reset'] = \$markersReset") !== false
+    && strpos($gfSet, "\$result['markers_reset'] = \$markersReset") !== false
+);
+
+// --- GF Task 5: global floor header card ---
+$gfTypes = src($root . '/app-src/src/lib/types.ts');
+$gfActions = src($root . '/app-src/src/lib/admin-actions.ts');
+$gfListUi = src($root . '/app-src/src/components/admin/admin-representatives.tsx');
+$gfI18n = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'GF UI: the page DTO carries the global floor',
+    strpos($gfTypes, 'global_floor: number') !== false
+    && strpos($gfTypes, 'markers_reset?: number') !== false
+);
+check(
+    'GF UI: the representatives header card saves the global floor',
+    $gfListUi !== ''
+    && strpos($gfListUi, 'data-testid="admin-reps-global-floor"') !== false
+    && strpos($gfListUi, 'data-testid="admin-reps-global-floor-input"') !== false
+    && strpos($gfListUi, 'data-testid="admin-reps-global-floor-save"') !== false
+    && strpos($gfListUi, "adminAdvancedSettingsSet('runtime'") !== false
+    && strpos($gfListUi, 'global_floor: globalFloorValue') !== false
+    && strpos($gfListUi, 'toLatinDigits(globalFloor)') !== false
+    && strpos($gfListUi, '2147483647') !== false
+    && strpos($gfListUi, 'admin.repsGlobalFloorInvalid') !== false
+    && strpos($gfListUi, 'data-testid="admin-reps-global-floor-error"') !== false
+);
+foreach (['admin.repsGlobalFloor', 'admin.repsGlobalFloorHint', 'admin.repsGlobalFloorInvalid'] as $gfKey) {
+    check("GF i18n {$gfKey} fa+en", substr_count($gfI18n, "'{$gfKey}'") === 2);
+}
+check(
+    'GF UI: the shipped action count pins stay stable',
+    substr_count($gfActions, 'idempotency_key:') === 58
+    && substr_count($gfActions, 'return response.obj') === 103
+);
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -513,6 +513,8 @@ const state = {
   agentRequests: [
     { id: '7001', username: 'alice', time: '1765000000', description: 'I sell a lot for you', status: 'waiting', type: 'None' },
   ],
+  globalFloor: 0,
+  globalFloorSets: [],
   agentUpdates: [],
   agentLimitSets: [],
   agentRoleSets: [],
@@ -1884,6 +1886,14 @@ function handleAction(action, params) {
         for (const key of ['cleanup_days', 'owner_inactive_days']) {
           if (typeof params[key] === 'number') state.advancedSettings.runtime[key] = params[key]
         }
+        if (params.global_floor !== undefined) {
+          const floor = Number(params.global_floor)
+          if (!Number.isSafeInteger(floor) || floor < 0) {
+            return { __httpStatus: 422, body: { status: false, msg: 'invalid', obj: [] } }
+          }
+          state.globalFloor = floor
+          state.globalFloorSets.push(floor)
+        }
       } else if (group === 'security_password') {
         // Recorded above; the password itself is never stored or echoed.
         return ok({ group, changed: ['new_password'] })
@@ -2688,6 +2698,7 @@ function handleAction(action, params) {
         limit,
         total: rows.length,
         total_pages: rows.length === 0 ? 0 : Math.ceil(rows.length / limit),
+        global_floor: state.globalFloor,
         stats: {
           total: state.agents.length,
           normal: state.agents.filter((row) => row.role === 'n').length,
@@ -7376,6 +7387,26 @@ async function run() {
       const section = en.locator('[data-testid="admin-representatives"]')
       await section.waitFor()
       await section.locator('[data-testid="admin-reps-stats"]').getByText('Pending review').waitFor()
+      const globalFloorInput = section.locator('[data-testid="admin-reps-global-floor-input"]')
+      const globalFloorSave = section.locator('[data-testid="admin-reps-global-floor-save"]')
+      await globalFloorInput.waitFor()
+      assert.equal(await globalFloorInput.inputValue(), '0', 'the global floor starts off')
+      assert.equal(await globalFloorSave.isDisabled(), true, 'the save is disabled at the saved value')
+      await globalFloorInput.fill('-1')
+      await section.locator('[data-testid="admin-reps-global-floor-error"]').waitFor()
+      assert.equal(await globalFloorSave.isDisabled(), true, 'an invalid global floor cannot be saved')
+      await globalFloorInput.fill('50000')
+      await globalFloorSave.click()
+      await en.getByText('Saved.', { exact: true }).first().waitFor()
+      assert.equal(state.globalFloor, 50000)
+      assert.deepEqual(state.globalFloorSets, [50000])
+      // The shared "Saved." toast would satisfy later waits before their own
+      // save settles, so let this one clear before the rest of the step.
+      await en
+        .locator('[data-sonner-toast]')
+        .getByText('Saved.', { exact: true })
+        .first()
+        .waitFor({ state: 'detached' })
       const row = section.locator('[data-testid="admin-reps-row-7001"]')
       await row.waitFor()
       await row.getByText('@agent_seven_bot').waitFor()
@@ -7388,11 +7419,20 @@ async function run() {
 
       const detail = en.locator('[data-testid="admin-rep-detail"]')
       await detail.waitFor()
+      // A successful save invalidates the detail and re-seeds its drafts from
+      // the refetch; wait for that read before the next edit so it is not
+      // clobbered between the fill and the click.
+      const detailReadCount = () =>
+        state.requests.filter((request) => request.action === 'admin_agent_detail').length
+      const waitDetailRefetch = async (readsBefore) =>
+        waitForGet('admin_agent_detail', { target_user_id: '7001' }, readsBefore + 1)
       const discount = detail.locator('[data-testid="admin-rep-discount"]')
+      const profileReads = detailReadCount()
       await discount.fill('12')
       await detail.locator('[data-testid="admin-rep-profile-save"]').click()
       await en.getByText('Saved.', { exact: true }).first().waitFor()
       assert.equal(state.agents.find((item) => item.user_id === '7001').discount, 12)
+      await waitDetailRefetch(profileReads)
 
       // A cap below the current turnover is refused with the server message;
       // a cap above it saves.
@@ -7407,18 +7447,22 @@ async function run() {
         .waitFor()
       assert.equal(state.agentLimitSets.length, 0, 'the rejected cap is not stored')
       await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('60000')
+      const capReads = detailReadCount()
       await detail.locator('[data-testid="admin-rep-limits-save"]').click()
       await en.getByText('Saved.', { exact: true }).first().waitFor()
       assert.equal(state.agentLimits['7001'].period, 'daily')
       assert.equal(state.agentLimits['7001'].cap, 60000)
+      await waitDetailRefetch(capReads)
 
       // A cap-only edit resends neither the period nor the floor: the API
       // restarts the period markers whenever either field is present.
       await detail.locator('[data-testid="admin-rep-limit-cap"]').fill('55000')
+      const capOnlyReads = detailReadCount()
       await detail.locator('[data-testid="admin-rep-limits-save"]').click()
       const capOnly = await waitForPost('admin_agent_sale_limits_set', { cap: 55000 })
       assert.ok(!('floor' in capOnly.params), 'a cap-only save omits floor')
       assert.ok(!('period' in capOnly.params), 'a cap-only save omits period')
+      await waitDetailRefetch(capOnlyReads)
 
       // The period floor rides the same save and is stored on the row.
       await detail.locator('[data-testid="admin-rep-limit-floor"]').fill('30000')

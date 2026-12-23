@@ -45,7 +45,9 @@ function agentfloor_period_state(string $period, int $now): array
 
 /**
  * Pure decision for one representative pass: demote, mark the checked window
- * or warn. Demotion wins over a warning in the same pass.
+ * or warn. Demotion wins over a warning in the same pass. A global floor with
+ * an uninitialized marker marks the window instead of demoting, so the next
+ * ended window is enforced normally.
  */
 function agentfloor_decide(array $row, array $state, int $currentTotal, int $previousTotal): array
 {
@@ -63,8 +65,10 @@ function agentfloor_decide(array $row, array $state, int $currentTotal, int $pre
     $warned = (string) ($row['minperiodwarn'] ?? '');
     $elapsed = (float) ($state['elapsed_ratio'] ?? 0);
 
-    $demote = $previousKey !== '' && $checked !== $previousKey && $previousTotal < $floor;
-    $mark = (!$demote && $checked !== $previousKey && $previousTotal >= $floor) ? $previousKey : '';
+    $source = (string) ($state['source'] ?? 'rep');
+    $uninitializedGlobal = $source === 'global' && $checked === '';
+    $demote = !$uninitializedGlobal && $previousKey !== '' && $checked !== $previousKey && $previousTotal < $floor;
+    $mark = (!$demote && $checked !== $previousKey && ($previousTotal >= $floor || $uninitializedGlobal)) ? $previousKey : '';
     $warn = !$demote && $warned !== $currentKey && $elapsed >= 0.5 && $currentTotal < $floor;
 
     return [
@@ -169,17 +173,24 @@ function agentfloor_report_demoted(array $row, string $chatId, string $topicId, 
 /**
  * Evaluate and apply the floor for one representative row.
  *
- * Returns {rep_id, floor, current, previous, demoted, warned, skipped} for the
- * bootstrap log and the regression tests.
+ * The effective floor is the rep's own floor, or the global floor when the rep
+ * has none; a global floor defaults a period-less rep to a monthly window.
+ *
+ * Returns {rep_id, floor, period, source, current, previous, demoted, warned,
+ * skipped} for the bootstrap log and the regression tests.
  */
-function agentfloor_apply_rep(array $row, int $now, PDO $pdo, string $chatId, string $topicId): array
+function agentfloor_apply_rep(array $row, int $now, PDO $pdo, string $chatId, string $topicId, int $globalFloor = 0): array
 {
     $repId = (string) ($row['id'] ?? '');
-    $floor = (int) ($row['minperiodagent'] ?? 0);
-    $period = strtolower(trim((string) ($row['saleperiodagent'] ?? 'none')));
+    $repFloor = (int) ($row['minperiodagent'] ?? 0);
+    $repPeriod = strtolower(trim((string) ($row['saleperiodagent'] ?? 'none')));
+    $effective = agent_sale_effective_floor($repPeriod, $repFloor, $globalFloor);
+    $floor = (int) $effective['floor'];
     $summary = [
         'rep_id' => $repId,
         'floor' => $floor,
+        'period' => $effective['period'],
+        'source' => $effective['source'],
         'current' => 0,
         'previous' => 0,
         'demoted' => false,
@@ -187,16 +198,25 @@ function agentfloor_apply_rep(array $row, int $now, PDO $pdo, string $chatId, st
         'skipped' => true,
     ];
 
-    if ($floor <= 0 || !in_array($period, ['daily', 'monthly'], true)) {
+    // A rep floor without a period stays dormant exactly as shipped, even
+    // under a global floor; the global floor never revives it.
+    if ($floor <= 0 || !in_array($effective['period'], ['daily', 'monthly'], true)) {
         return $summary;
     }
 
-    $state = agentfloor_period_state($period, $now);
+    $state = agentfloor_period_state((string) $effective['period'], $now);
+    $state['source'] = $effective['source'];
     $summary['current'] = agent_sale_total_between($repId, (int) $state['current_start'], (int) $state['current_end'], $pdo);
     $summary['previous'] = agent_sale_total_between($repId, (int) $state['previous_start'], (int) $state['previous_end'], $pdo);
     $summary['skipped'] = false;
 
-    $decision = agentfloor_decide($row, $state, $summary['current'], $summary['previous']);
+    // The decision sees the effective floor/period; the report below keeps the
+    // original row for id/username.
+    $decisionRow = $row;
+    $decisionRow['minperiodagent'] = $floor;
+    $decisionRow['saleperiodagent'] = $effective['period'];
+
+    $decision = agentfloor_decide($decisionRow, $state, $summary['current'], $summary['previous']);
 
     if ($decision['demote']) {
         $claimed = false;
@@ -276,18 +296,24 @@ require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../function.php';
 
 $setting = select("setting", "*");
+$agentGlobalFloor = (int) ($setting['agent_floor_global'] ?? 0);
 $otherReport = select("topicid", "idreport", "report", "otherreport", "select")['idreport'] ?? '';
 
 $stmt = $pdo->prepare(
     "SELECT id, username, agent, saleperiodagent, minperiodagent, minperiodwarn, minperiodcheck
      FROM user
-     WHERE agent IN ('n','n2') AND saleperiodagent IN ('daily', 'monthly') AND minperiodagent > 0"
+     WHERE agent IN ('n','n2')
+       AND (
+         (minperiodagent > 0 AND saleperiodagent IN ('daily', 'monthly'))
+         OR (minperiodagent = 0 AND :global_floor > 0)
+       )"
 );
+$stmt->bindValue(':global_floor', $agentGlobalFloor, PDO::PARAM_INT);
 $stmt->execute();
 $agentFloorNow = time();
 while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     try {
-        agentfloor_apply_rep($row, $agentFloorNow, $pdo, (string) ($setting['Channel_Report'] ?? ''), (string) $otherReport);
+        agentfloor_apply_rep($row, $agentFloorNow, $pdo, (string) ($setting['Channel_Report'] ?? ''), (string) $otherReport, $agentGlobalFloor);
     } catch (Throwable $e) {
         error_log('agentfloor: rep ' . ($row['id'] ?? '') . ': ' . $e->getMessage());
     }
