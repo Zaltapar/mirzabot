@@ -112,5 +112,162 @@ $manifest = json_decode((string) file_get_contents($backupDir . '/' . $backup['m
 check('manifest records sha256, bytes and counts', is_array($manifest) && ($manifest['sha256'] ?? '') === hash_file('sha256', $backupDir . '/' . $backup['sql_file']) && (int) ($manifest['bytes'] ?? 0) === filesize($backupDir . '/' . $backup['sql_file']) && (int) ($manifest['tables']['invoice']['rows'] ?? 0) === 2);
 check('manifest lists no credential columns and no absolute path', array_intersect(['url_panel', 'username_panel', 'password_panel', 'secret_code', 'datelogin', 'proxies', 'inbounds'], $manifest['tables']['marzban_panel']['columns'] ?? []) === [] && strpos(json_encode($manifest), $backupDir) === false);
 
+// --- Task 2: reference inventory and transactional delete-all ---
+function bustPanelDataCache($panelName, $username) {}
+function clearSelectCache($table = null) {}
+class PanelDeleteFakeStatement {
+    private array $params = [];
+    private array $bound = [];
+    public function __construct(private string $sql) {}
+    public function bindValue($key, $value, $type = null) { $this->bound[$key] = $value; return true; }
+    public function bindParam($key, &$value, $type = null) { $this->bound[$key] = $value; return true; }
+    public function execute($params = []) { $this->params = $params === [] ? $this->bound : $params; $GLOBALS['PDT']['exec'][] = [$this->sql, $this->params]; return true; }
+    public function fetch($mode = null) { return $GLOBALS['PDT']['fetch']($this->sql, $this->params); }
+    public function fetchAll($mode = null) { return $GLOBALS['PDT']['fetch_all']($this->sql, $this->params); }
+    public function fetchColumn() { return $GLOBALS['PDT']['fetch_column']($this->sql, $this->params); }
+    public function rowCount() { return $GLOBALS['PDT']['row_count']($this->sql); }
+}
+class PanelDeleteFakePdo {
+    public array $log = [];
+    public function prepare($sql) { $this->log[] = $sql; return new PanelDeleteFakeStatement($sql); }
+    public function beginTransaction() { $GLOBALS['PDT']['tx'][] = 'begin'; return true; }
+    public function commit() { $GLOBALS['PDT']['tx'][] = 'commit'; return true; }
+    public function rollBack() { $GLOBALS['PDT']['tx'][] = 'rollback'; return true; }
+    public function inTransaction() { $tx = $GLOBALS['PDT']['tx'] ?? []; return ($tx[count($tx) - 1] ?? '') === 'begin'; }
+    public function quote($value) { return "'" . str_replace("'", "''", (string) $value) . "'"; }
+}
+function pdtReset(): void {
+    $GLOBALS['PDT'] = [
+        'tx' => [], 'exec' => [],
+        'panel' => ['id' => 1, 'name_panel' => 'Panel A', 'code_panel' => 'C1', 'type' => 'marzban', 'status' => 'active'],
+        'active_panels' => 2,
+        'busy' => 0,
+        'pending_payments' => 0,
+        'pending_other' => 0,
+        'invoices' => [
+            ['id_invoice' => 'INV1', 'id_user' => '42', 'username' => 'alice', 'Service_location' => 'Panel A', 'time_sell' => '1000', 'Service_time' => '30', 'Status' => 'active', 'id_payment' => 'PAY1'],
+            ['id_invoice' => 'INV2', 'id_user' => '43', 'username' => 'bob', 'Service_location' => 'Panel A', 'time_sell' => '1000', 'Service_time' => '30', 'Status' => 'end_of_time', 'id_payment' => ''],
+        ],
+        'service_other' => [['id' => 7, 'id_user' => '42', 'username' => 'alice', 'status' => 'paid']],
+        'botsaz' => [['id' => 3, 'hide_panel' => '["Panel A","Panel B"]']],
+        'products_hide' => [['id' => 9, 'hide_panel' => '["Panel A"]']],
+        'products_location' => [['id' => 11, 'Location' => 'Panel A', 'status_product' => 'active', 'hide_panel' => '{}']],
+        'payments_kept' => 2,
+        'pending_payment_invoices' => 0,
+        'delete_count' => null,
+        'fetch' => function (string $sql, array $params) {
+            if (strpos($sql, 'FROM marzban_panel WHERE id = :panel_id FOR UPDATE') !== false) return $GLOBALS['PDT']['panel'];
+            return false;
+        },
+        'fetch_all' => function (string $sql, array $params) {
+            if (strpos($sql, 'FROM invoice WHERE Service_location = :panel_name') !== false && strpos($sql, 'FOR UPDATE') !== false) {
+                $rows = $GLOBALS['PDT']['invoices'];
+                usort($rows, static fn($a, $b) => ((int) $a['time_sell'] <=> (int) $b['time_sell']) ?: strcmp((string) $a['id_invoice'], (string) $b['id_invoice']));
+                return $rows;
+            }
+            if (strpos($sql, 'FROM service_other WHERE id IN') !== false) return $GLOBALS['PDT']['service_other'];
+            if (strpos($sql, 'FROM service_other WHERE') !== false) return [];
+            if (strpos($sql, 'FROM botsaz WHERE') !== false) return $GLOBALS['PDT']['botsaz'];
+            if (strpos($sql, 'FROM product WHERE') !== false) return array_merge($GLOBALS['PDT']['products_location'], $GLOBALS['PDT']['products_hide']);
+            return [];
+        },
+        'fetch_column' => function (string $sql, array $params) {
+            if (strpos($sql, "WHERE status = 'active'") !== false) return $GLOBALS['PDT']['active_panels'];
+            if (strpos($sql, 'migrate_target = :panel_name') !== false) return 0;
+            if (strpos($sql, 'migrate_state IS NOT NULL') !== false) return $GLOBALS['PDT']['busy'];
+            if (strpos($sql, 'id_invoice IN') !== false) return $GLOBALS['PDT']['pending_payment_invoices'];
+            if (strpos($sql, 'FROM Payment_report') !== false) return $GLOBALS['PDT']['pending_payments'];
+            if (strpos($sql, 'FROM service_other') !== false) return $GLOBALS['PDT']['pending_other'];
+            if (strpos($sql, 'FROM invoice WHERE Service_location = :panel_name') !== false) return count($GLOBALS['PDT']['invoices']);
+            if (strpos($sql, 'FROM botsaz') !== false) return count($GLOBALS['PDT']['botsaz']);
+            if (strpos($sql, 'FROM product WHERE hide_panel') !== false) return count($GLOBALS['PDT']['products_hide']);
+            return 0;
+        },
+        'row_count' => function (string $sql) {
+            foreach ((array) ($GLOBALS['PDT']['delete_count'] ?? []) as $needle => $count) {
+                if (strpos($sql, $needle) !== false) return (int) $count;
+            }
+            return 1;
+        },
+    ];
+}
+function pdtExecSql(): array { return array_map(static fn($e) => $e[0], $GLOBALS['PDT']['exec']); }
+function pdtWriteSql(): array { return array_values(array_filter(pdtExecSql(), static fn($sql) => preg_match('/^(DELETE|UPDATE|INSERT)/', trim($sql)) === 1)); }
+$backupTmp = sys_get_temp_dir() . '/panel_delete_exec_' . getmypid();
+@mkdir($backupTmp, 0700, true);
+$fake = new PanelDeleteFakePdo();
+
+pdtReset();
+$res = panelDeleteExecute($fake, 1, 'wrong-name', '9001', false, $backupTmp);
+check('confirm mismatch changes nothing', $res['code'] === 'confirm_mismatch' && $GLOBALS['PDT']['tx'] === ['begin', 'rollback'] && pdtWriteSql() === []);
+
+pdtReset();
+$GLOBALS['PDT']['active_panels'] = 1;
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
+check('last active panel is refused inside the transaction', $res['code'] === 'last_active_panel' && $GLOBALS['PDT']['tx'] === ['begin', 'rollback'] && pdtWriteSql() === []);
+
+pdtReset();
+$GLOBALS['PDT']['busy'] = 1;
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
+check('a fresh migration claim blocks the delete', $res['code'] === 'panel_busy' && ($res['obj']['invoices'] ?? 0) === 1 && $GLOBALS['PDT']['tx'] === ['begin', 'rollback']);
+
+pdtReset();
+$GLOBALS['PDT']['pending_payments'] = 1;
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
+check('pending payments block the delete', $res['code'] === 'pending_payments' && ($res['obj']['payments'] ?? 0) >= 1 && $GLOBALS['PDT']['tx'] === ['begin', 'rollback']);
+
+pdtReset();
+$GLOBALS['PDT']['invoices'][0]['time_sell'] = (string) time();
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
+check('live services need an explicit force', $res['code'] === 'live_services_remain' && ($res['obj']['invoices'] ?? 0) === 1);
+
+pdtReset();
+$GLOBALS['PDT']['invoices'][0]['time_sell'] = (string) time();
+$GLOBALS['PDT']['delete_count'] = ['DELETE FROM invoice' => 2, 'DELETE FROM service_other' => 1];
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', true, $backupTmp);
+check('forced delete still succeeds', $res['ok'] === true && $res['code'] === 'ok' && ($res['obj']['live_forced'] ?? false) === true);
+$exec = pdtExecSql();
+$deleteOrder = array_values(array_filter($exec, static fn($sql) => strpos($sql, 'DELETE FROM') !== false));
+check('backup exists before the first delete', is_file($backupTmp . '/' . $res['backup']['sql_file']) && $GLOBALS['PDT']['tx'] === ['begin', 'commit']);
+check('delete order: service_other, invoice, panel', strpos($deleteOrder[0], 'DELETE FROM service_other') !== false && strpos($deleteOrder[1], 'DELETE FROM invoice') !== false && strpos($deleteOrder[count($deleteOrder) - 1], 'DELETE FROM marzban_panel WHERE id = :panel_id') !== false);
+check('product rows are disabled, never deleted', !in_array(true, array_map(static fn($sql) => strpos($sql, 'DELETE FROM product') !== false, $exec), true) && in_array(true, array_map(static fn($sql) => strpos($sql, "UPDATE product SET status_product = 'disable'") !== false, $exec), true));
+check('Payment_report rows are never deleted', !in_array(true, array_map(static fn($sql) => strpos($sql, 'DELETE FROM Payment_report') !== false, $exec), true));
+check('hide_panel entries are cleared, not deleted', in_array(true, array_map(static fn($sql) => strpos($sql, 'UPDATE botsaz SET hide_panel') !== false, $exec), true) && in_array(true, array_map(static fn($sql) => strpos($sql, 'UPDATE product SET hide_panel') !== false, $exec), true));
+$execManifest = json_decode((string) file_get_contents($backupTmp . '/' . $res['backup']['manifest_file']), true);
+$expectedInvoiceColumns = array_keys($GLOBALS['PDT']['invoices'][0]);
+$actualInvoiceColumns = is_array($execManifest) ? (array) ($execManifest['tables']['invoice']['columns'] ?? []) : [];
+sort($expectedInvoiceColumns);
+sort($actualInvoiceColumns);
+check('the backup carries every column of the deleted invoice rows', $actualInvoiceColumns === $expectedInvoiceColumns);
+check('the product backup records the pre-delete status of rows disabled by Location', is_array($execManifest) && ($execManifest['tables']['product']['rows'] ?? 0) >= 1 && in_array('status_product', $execManifest['tables']['product']['columns'] ?? [], true));
+check('the panel row backup carries no credential columns', array_intersect(['url_panel', 'username_panel', 'password_panel', 'secret_code', 'datelogin', 'proxies', 'inbounds'], $execManifest['tables']['marzban_panel']['columns'] ?? []) === []);
+
+pdtReset();
+$GLOBALS['PDT']['delete_count'] = ['DELETE FROM invoice' => 1]; // 2 rows expected, 1 deleted
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', true, $backupTmp);
+check('a row-count mismatch rolls back', $res['code'] === 'error' && $GLOBALS['PDT']['tx'] === ['begin', 'rollback']);
+
+pdtReset();
+$notADir = tempnam(sys_get_temp_dir(), 'pdnotdir');
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', true, $notADir);
+@unlink($notADir);
+check('a backup failure deletes nothing', $res['code'] === 'backup_failed' && $GLOBALS['PDT']['tx'] === ['begin', 'rollback'] && pdtWriteSql() === []);
+$pdExecuteSrc = extractFunction(src($root . '/panels/PanelDelete.php'), 'panelDeleteExecute');
+check('backup call precedes every delete in the engine source', $pdExecuteSrc !== '' && strpos($pdExecuteSrc, 'panelDeleteWriteBackup(') !== false && strpos($pdExecuteSrc, 'panelDeleteWriteBackup(') < strpos($pdExecuteSrc, 'DELETE FROM'));
+
+// --- the inventory shares one prepared-query source with the guards ---
+pdtReset();
+$fake->log = [];
+$inventory = panelDeleteReferenceInventory($fake, 'Panel A');
+check('inventory counts invoices, hidden rows and claims', ($inventory['invoices'] ?? -1) === 2 && ($inventory['botsaz_hidden'] ?? -1) === 1 && ($inventory['product_hidden'] ?? -1) === 1 && ($inventory['migrate_claims_active'] ?? -1) === 0);
+$inventorySql = implode("\n", $fake->log);
+check('inventory binds the panel name and never interpolates it', strpos($inventorySql, ':panel_name') !== false && strpos($inventorySql, 'Panel A') === false);
+
+pdtReset();
+$GLOBALS['PDT']['pending_payment_invoices'] = 1;
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
+check('a pending payment linked only by id_invoice blocks the delete', $res['code'] === 'pending_payments' && ($res['obj']['payments'] ?? 0) >= 1);
+check('the invoice read locks its rows before the claim check is trusted', preg_match('/FROM invoice WHERE Service_location = :panel_name[^;]*FOR UPDATE/', $pdExecuteSrc) === 1);
+
 echo $fail === 0 ? "\nALL PANEL DELETE CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

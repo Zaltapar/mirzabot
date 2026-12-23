@@ -216,3 +216,422 @@ function panelDeleteWriteBackup($pdo, string $backupDir, array $tables, array $m
     }
     return ['sql_file' => basename($sqlPath), 'manifest_file' => basename($manifestPath), 'sha256' => $manifest['sha256'], 'bytes' => $manifest['bytes'], 'counts' => $counts];
 }
+
+// Identity-only columns for the panel backup: credentials, proxies, inbounds
+// and login data are never written to a backup file.
+const PANEL_DELETE_PANEL_BACKUP_COLUMNS = [
+    'id', 'code_panel', 'name_panel', 'status', 'type', 'display_order',
+];
+
+/** Bind a named parameter list to a statement; values never reach the SQL. */
+function panelDeleteBindParams($stmt, array $params): void
+{
+    foreach ($params as $key => $value) {
+        $stmt->bindValue($key, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
+    }
+}
+
+/** Run one prepared COUNT-style read and return its first column as int. */
+function panelDeleteCount($pdo, string $sql, array $params = []): int
+{
+    $stmt = $pdo->prepare($sql);
+    panelDeleteBindParams($stmt, $params);
+    $stmt->execute();
+    return (int) $stmt->fetchColumn();
+}
+
+/** Backup column list for a table: union of the fetched row keys, in order. */
+function panelDeleteColumnUnion(array $rows): array
+{
+    $columns = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        foreach (array_keys($row) as $column) {
+            $column = (string) $column;
+            if (!in_array($column, $columns, true)) {
+                $columns[] = $column;
+            }
+        }
+    }
+    return $columns;
+}
+
+/**
+ * Read-only counts of everything that can reference one panel, so the
+ * options DTO and the delete guards share one set of prepared queries.
+ */
+function panelDeleteReferenceInventory($pdo, string $panelName): array
+{
+    $staleClaim = time() - PanelMigrator::CLAIM_TTL;
+    $panelStmt = $pdo->prepare('SELECT code_panel FROM marzban_panel WHERE name_panel = :panel_name LIMIT 1');
+    $panelStmt->execute([':panel_name' => $panelName]);
+    $panelCode = (string) ($panelStmt->fetchColumn() ?: '');
+    $needle = '%' . panelDeleteEscapeLike($panelName) . '%';
+    $terminal = array_values(PANEL_DELETE_TERMINAL_SERVICE_STATUSES);
+    $terminalPlaceholders = [];
+    $terminalParams = [];
+    foreach ($terminal as $i => $status) {
+        $terminalPlaceholders[] = ':terminal_' . $i;
+        $terminalParams[':terminal_' . $i] = $status;
+    }
+    $wizardParams = [];
+    $wizardSql = [];
+    foreach (['Processing_value', 'Processing_value_one', 'Processing_value_tow', 'Processing_value_four', 'Processing_value_five'] as $i => $column) {
+        $wizardSql[] = $column . ' LIKE :wizard_' . $i . " ESCAPE '!'";
+        $wizardParams[':wizard_' . $i] = $needle;
+    }
+    return [
+        'invoices' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM invoice WHERE Service_location = :panel_name', [':panel_name' => $panelName]),
+        'payment_pending' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM Payment_report WHERE LOWER(COALESCE(payment_Status, '')) IN ('unpaid','waiting') AND id_order IN (SELECT id_payment FROM invoice WHERE Service_location = :panel_name AND id_payment <> '')", [':panel_name' => $panelName]),
+        'payment_pending_invoice' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM Payment_report WHERE LOWER(COALESCE(payment_Status, '')) IN ('unpaid','waiting') AND id_invoice IN (SELECT id_invoice FROM invoice WHERE Service_location = :panel_name)", [':panel_name' => $panelName]),
+        'service_other_pending' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM service_other s WHERE LOWER(COALESCE(s.status, \'\')) NOT IN (' . implode(',', $terminalPlaceholders) . ') AND (s.id_payment IN (SELECT id_payment FROM invoice WHERE Service_location = :panel_name_a AND id_payment <> \'\') OR EXISTS (SELECT 1 FROM invoice i WHERE i.Service_location = :panel_name_b AND i.username = s.username AND i.id_user = s.id_user))', array_merge($terminalParams, [':panel_name_a' => $panelName, ':panel_name_b' => $panelName])),
+        'migrate_claims_active' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM invoice WHERE Service_location = :panel_name AND migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= :stale_claim', [':panel_name' => $panelName, ':stale_claim' => $staleClaim]),
+        'migrate_target_active' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM invoice WHERE migrate_target = :panel_name AND migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= :stale_claim', [':panel_name' => $panelName, ':stale_claim' => $staleClaim]),
+        'botsaz_hidden' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM botsaz WHERE hide_panel LIKE :needle ESCAPE '!'", [':needle' => $needle]),
+        'product_hidden' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM product WHERE hide_panel LIKE :needle ESCAPE '!'", [':needle' => $needle]),
+        'manualsell' => $panelCode === '' ? 0 : panelDeleteCount($pdo, 'SELECT COUNT(*) FROM manualsell WHERE codepanel = :code_panel', [':code_panel' => $panelCode]),
+        'discount_sell' => $panelCode === '' ? 0 : panelDeleteCount($pdo, 'SELECT COUNT(*) FROM DiscountSell WHERE code_panel = :code_panel', [':code_panel' => $panelCode]),
+        'import_pending' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM import_request WHERE panel_name = :panel_name AND status = 'pending'", [':panel_name' => $panelName]),
+        'cancel_waiting' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM cancel_service WHERE status = 'waiting' AND username IN (SELECT username FROM invoice WHERE Service_location = :panel_name)", [':panel_name' => $panelName]),
+        'wizard_refs' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM user WHERE ' . implode(' OR ', $wizardSql), $wizardParams),
+    ];
+}
+
+/**
+ * Delete one panel and every dependent row in a single transaction.
+ *
+ * Guards run in the frozen order: panel lock -> typed confirm -> last active
+ * panel -> migration claims (both directions) -> pending payments -> locked
+ * invoice read -> live-service check. Every row deleted or changed is backed
+ * up (and the backup verified) before the first write, and any failure rolls
+ * the transaction back. Returns {ok, code, obj, backup, counts} with code one
+ * of ok|not_found|confirm_mismatch|last_active_panel|panel_busy|
+ * pending_payments|live_services_remain|backup_failed|error.
+ */
+function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $actorId, bool $forceLive, ?string $backupDir = null): array
+{
+    $failure = static function (string $code, array $obj = []): array {
+        return ['ok' => false, 'code' => $code, 'obj' => $obj, 'backup' => [], 'counts' => []];
+    };
+    $now = time();
+    $staleClaim = $now - PanelMigrator::CLAIM_TTL;
+    try {
+        $pdo->beginTransaction();
+        // 1. Lock the panel row: the id and name used below come from the DB.
+        $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, status FROM marzban_panel WHERE id = :panel_id FOR UPDATE');
+        $stmt->execute([':panel_id' => $panelId]);
+        $panel = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($panel)) {
+            $pdo->rollBack();
+            return $failure('not_found');
+        }
+        $panelName = (string) ($panel['name_panel'] ?? '');
+
+        // 2. Typed confirm first, then never delete the last active panel.
+        if ($confirmName !== $panelName) {
+            $pdo->rollBack();
+            return $failure('confirm_mismatch');
+        }
+        if (strtolower((string) ($panel['status'] ?? '')) === 'active'
+            && panelDeleteCount($pdo, "SELECT COUNT(*) FROM marzban_panel WHERE status = 'active'") === 1) {
+            $pdo->rollBack();
+            return $failure('last_active_panel');
+        }
+
+        // 3. Busy guard: a fresh migration/renewal claim in either direction.
+        $inventory = panelDeleteReferenceInventory($pdo, $panelName);
+        $busy = (int) $inventory['migrate_claims_active'] + (int) $inventory['migrate_target_active'];
+        if ($busy > 0) {
+            $pdo->rollBack();
+            return $failure('panel_busy', ['invoices' => $busy]);
+        }
+
+        // 4. Pending payment bookkeeping, linked by id_order or id_invoice.
+        $pending = (int) $inventory['payment_pending'] + (int) $inventory['payment_pending_invoice'] + (int) $inventory['service_other_pending'];
+        if ($pending > 0) {
+            $pdo->rollBack();
+            return $failure('pending_payments', ['payments' => $pending]);
+        }
+
+        // 5. Lock the invoice rows before trusting the claim state: the same
+        // fresh-claim predicate is re-evaluated on the locked rows.
+        $stmt = $pdo->prepare('SELECT * FROM invoice WHERE Service_location = :panel_name ORDER BY time_sell ASC, id_invoice ASC FOR UPDATE');
+        $stmt->execute([':panel_name' => $panelName]);
+        $invoices = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (!is_array($invoices)) {
+            $invoices = [];
+        }
+        $claimFresh = static function (array $row) use ($staleClaim): bool {
+            $claimedAt = $row['migrate_claimed_at'] ?? null;
+            return !empty($row['migrate_state']) && is_numeric($claimedAt) && (int) $claimedAt >= $staleClaim;
+        };
+        $lockedBusy = 0;
+        foreach ($invoices as $invoiceRow) {
+            if ($claimFresh($invoiceRow)) {
+                $lockedBusy++;
+            }
+        }
+        if ($lockedBusy > 0) {
+            $pdo->rollBack();
+            return $failure('panel_busy', ['invoices' => $lockedBusy]);
+        }
+        $live = 0;
+        foreach ($invoices as $invoiceRow) {
+            if (panelDeleteInvoiceLiveByTime($invoiceRow, $now)) {
+                $live++;
+            }
+        }
+        if ($live > 0 && !$forceLive) {
+            $pdo->rollBack();
+            return $failure('live_services_remain', ['invoices' => $live]);
+        }
+
+        // 6. Read every row that will be deleted or changed, all columns.
+        $invoiceIds = [];
+        $invoicePayments = [];
+        foreach ($invoices as $invoiceRow) {
+            $id = (string) ($invoiceRow['id_invoice'] ?? '');
+            if ($id !== '') {
+                $invoiceIds[] = $id;
+            }
+            $payment = (string) ($invoiceRow['id_payment'] ?? '');
+            if ($payment !== '') {
+                $invoicePayments[] = $payment;
+            }
+        }
+        $terminalParams = [];
+        foreach (array_values(PANEL_DELETE_TERMINAL_SERVICE_STATUSES) as $i => $status) {
+            $terminalParams[':terminal_' . $i] = $status;
+        }
+        $serviceOther = [];
+        if ($invoiceIds !== []) {
+            $sql = 'SELECT * FROM service_other WHERE id IN ('
+                . 'SELECT s.id FROM service_other s WHERE LOWER(COALESCE(s.status, \'\')) IN (' . implode(',', array_keys($terminalParams)) . ')'
+                . ' AND (s.id_payment IN (SELECT id_payment FROM invoice WHERE Service_location = :panel_name_a AND id_payment <> \'\')'
+                . ' OR EXISTS (SELECT 1 FROM invoice i WHERE i.Service_location = :panel_name_b AND i.username = s.username AND i.id_user = s.id_user)))';
+            $stmt = $pdo->prepare($sql);
+            panelDeleteBindParams($stmt, $terminalParams + [':panel_name_a' => $panelName, ':panel_name_b' => $panelName]);
+            $stmt->execute();
+            $serviceOther = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            if (!is_array($serviceOther)) {
+                $serviceOther = [];
+            }
+        }
+        $needle = '%' . panelDeleteEscapeLike($panelName) . '%';
+        $stmt = $pdo->prepare("SELECT id, hide_panel FROM botsaz WHERE hide_panel LIKE :needle ESCAPE '!'");
+        $stmt->execute([':needle' => $needle]);
+        $botRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (!is_array($botRows)) {
+            $botRows = [];
+        }
+        $stmt = $pdo->prepare("SELECT id, Location, status_product, hide_panel FROM product WHERE Location = :panel_name OR hide_panel LIKE :needle ESCAPE '!'");
+        $stmt->execute([':panel_name' => $panelName, ':needle' => $needle]);
+        $productRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (!is_array($productRows)) {
+            $productRows = [];
+        }
+        $panelColumns = [];
+        $panelBackupRow = [];
+        foreach (PANEL_DELETE_PANEL_BACKUP_COLUMNS as $column) {
+            if (array_key_exists($column, $panel)) {
+                $panelColumns[] = $column;
+                $panelBackupRow[$column] = $panel[$column];
+            }
+        }
+
+        // 7. Backup of exactly the rows that will be deleted or changed.
+        $backupTables = [
+            'invoice' => ['columns' => panelDeleteColumnUnion($invoices), 'rows' => $invoices],
+            'service_other' => ['columns' => panelDeleteColumnUnion($serviceOther), 'rows' => $serviceOther],
+            'botsaz' => ['columns' => panelDeleteColumnUnion($botRows), 'rows' => $botRows],
+            'product' => ['columns' => panelDeleteColumnUnion($productRows), 'rows' => $productRows],
+            'marzban_panel' => ['columns' => $panelColumns, 'rows' => [$panelBackupRow]],
+        ];
+        try {
+            $backup = panelDeleteWriteBackup($pdo, $backupDir ?? panelDeleteBackupDir(), $backupTables, [
+                'panel_id' => $panelId,
+                'panel_name' => $panelName,
+                'actor_id' => $actorId,
+            ]);
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            error_log('panel delete: backup failed for panel ' . $panelId . ': ' . $e->getMessage());
+            return $failure('backup_failed');
+        }
+
+        // The target-side claim is re-checked right before the writes; a
+        // migration that tries to claim after the invoice lock blocks on it.
+        $targetBusy = panelDeleteCount($pdo, 'SELECT COUNT(*) FROM invoice WHERE migrate_target = :panel_name AND migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= :stale_claim', [':panel_name' => $panelName, ':stale_claim' => $staleClaim]);
+        if ($targetBusy > 0) {
+            $pdo->rollBack();
+            return $failure('panel_busy', ['invoices' => $targetBusy]);
+        }
+
+        // 8. Writes with row-count verification; any mismatch rolls back.
+        $serviceOtherIds = [];
+        foreach ($serviceOther as $row) {
+            $id = (string) ($row['id'] ?? '');
+            if ($id !== '') {
+                $serviceOtherIds[] = $id;
+            }
+        }
+        foreach (array_chunk(array_values(array_unique($serviceOtherIds)), 200) as $chunk) {
+            $params = [];
+            foreach ($chunk as $i => $id) {
+                $params[':service_other_id_' . $i] = $id;
+            }
+            $stmt = $pdo->prepare('DELETE FROM service_other WHERE id IN (' . implode(',', array_keys($params)) . ')');
+            panelDeleteBindParams($stmt, $params);
+            $stmt->execute();
+            if ((int) $stmt->rowCount() !== count($chunk)) {
+                throw new RuntimeException('service_other delete row-count mismatch');
+            }
+        }
+        foreach (array_chunk(array_values(array_unique($invoiceIds)), 200) as $chunk) {
+            $params = [];
+            foreach ($chunk as $i => $id) {
+                $params[':invoice_id_' . $i] = $id;
+            }
+            $stmt = $pdo->prepare('DELETE FROM invoice WHERE id_invoice IN (' . implode(',', array_keys($params)) . ')');
+            panelDeleteBindParams($stmt, $params);
+            $stmt->execute();
+            if ((int) $stmt->rowCount() !== count($chunk)) {
+                throw new RuntimeException('invoice delete row-count mismatch');
+            }
+        }
+        $hiddenBotsaz = 0;
+        foreach ($botRows as $row) {
+            $id = $row['id'] ?? null;
+            $decoded = json_decode((string) ($row['hide_panel'] ?? ''), true);
+            if ($id === null || !is_array($decoded)) {
+                error_log('panel delete: skipped undecodable botsaz hide_panel (id ' . (string) $id . ')');
+                continue;
+            }
+            $remaining = array_values(array_filter($decoded, static fn($value) => (string) $value !== $panelName));
+            $encoded = json_encode($remaining, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (count($remaining) === count($decoded) || $encoded === false) {
+                continue;
+            }
+            $stmt = $pdo->prepare('UPDATE botsaz SET hide_panel = :hide_panel WHERE id = :id');
+            panelDeleteBindParams($stmt, [':hide_panel' => $encoded, ':id' => $id]);
+            $stmt->execute();
+            if ((int) $stmt->rowCount() !== 1) {
+                throw new RuntimeException('botsaz hide_panel update row-count mismatch');
+            }
+            $hiddenBotsaz++;
+        }
+        $hiddenProduct = 0;
+        foreach ($productRows as $row) {
+            $id = $row['id'] ?? null;
+            $decoded = json_decode((string) ($row['hide_panel'] ?? ''), true);
+            if ($id === null || !is_array($decoded)) {
+                error_log('panel delete: skipped undecodable product hide_panel (id ' . (string) $id . ')');
+                continue;
+            }
+            $remaining = array_values(array_filter($decoded, static fn($value) => (string) $value !== $panelName));
+            $encoded = json_encode($remaining, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (count($remaining) === count($decoded) || $encoded === false) {
+                continue;
+            }
+            $stmt = $pdo->prepare('UPDATE product SET hide_panel = :hide_panel WHERE id = :id');
+            panelDeleteBindParams($stmt, [':hide_panel' => $encoded, ':id' => $id]);
+            $stmt->execute();
+            if ((int) $stmt->rowCount() !== 1) {
+                throw new RuntimeException('product hide_panel update row-count mismatch');
+            }
+            $hiddenProduct++;
+        }
+        $productsToDisable = 0;
+        foreach ($productRows as $row) {
+            if ((string) ($row['Location'] ?? '') === $panelName && (string) ($row['status_product'] ?? '') !== 'disable') {
+                $productsToDisable++;
+            }
+        }
+        $productsDisabled = 0;
+        if ($productsToDisable > 0) {
+            $stmt = $pdo->prepare("UPDATE product SET status_product = 'disable' WHERE Location = :panel_name");
+            $stmt->execute([':panel_name' => $panelName]);
+            // rowCount() reports changed rows, so only rows not already disabled count.
+            if ((int) $stmt->rowCount() !== $productsToDisable) {
+                throw new RuntimeException('product disable row-count mismatch');
+            }
+            $productsDisabled = $productsToDisable;
+        }
+        $stmt = $pdo->prepare('DELETE FROM marzban_panel WHERE id = :panel_id');
+        $stmt->execute([':panel_id' => $panelId]);
+        if ((int) $stmt->rowCount() !== 1) {
+            throw new RuntimeException('marzban_panel delete row-count mismatch');
+        }
+        $pdo->commit();
+
+        // 9. Post-commit cache busting; a cache failure never undoes a delete.
+        try {
+            foreach ($invoices as $invoiceRow) {
+                bustPanelDataCache($panelName, (string) ($invoiceRow['username'] ?? ''));
+            }
+            foreach (['invoice', 'service_other', 'marzban_panel', 'product', 'botsaz'] as $table) {
+                clearSelectCache($table);
+            }
+        } catch (Throwable $e) {
+            error_log('panel delete: cache bust failed for panel ' . $panelId . ': ' . $e->getMessage());
+        }
+
+        // 10. Payment_report rows are kept, never deleted: count them.
+        $paymentsKept = 0;
+        if ($invoiceIds !== [] || $invoicePayments !== []) {
+            try {
+                $params = [];
+                $clauses = [];
+                if ($invoicePayments !== []) {
+                    $placeholders = [];
+                    foreach (array_values(array_unique($invoicePayments)) as $i => $value) {
+                        $placeholders[] = ':kept_order_' . $i;
+                        $params[':kept_order_' . $i] = $value;
+                    }
+                    $clauses[] = 'id_order IN (' . implode(',', $placeholders) . ')';
+                }
+                if ($invoiceIds !== []) {
+                    $placeholders = [];
+                    foreach (array_values(array_unique($invoiceIds)) as $i => $value) {
+                        $placeholders[] = ':kept_invoice_' . $i;
+                        $params[':kept_invoice_' . $i] = $value;
+                    }
+                    $clauses[] = 'id_invoice IN (' . implode(',', $placeholders) . ')';
+                }
+                $paymentsKept = panelDeleteCount($pdo, 'SELECT COUNT(*) FROM Payment_report WHERE ' . implode(' OR ', $clauses), $params);
+            } catch (Throwable $e) {
+                error_log('panel delete: payments kept read failed for panel ' . $panelId . ': ' . $e->getMessage());
+            }
+        }
+
+        $counts = [
+            'invoices' => count($invoices),
+            'service_other' => count($serviceOther),
+            'hidden_botsaz' => $hiddenBotsaz,
+            'hidden_product' => $hiddenProduct,
+            'products_disabled' => $productsDisabled,
+            'payments_kept' => $paymentsKept,
+        ];
+        return [
+            'ok' => true,
+            'code' => 'ok',
+            'obj' => [
+                'deleted' => true,
+                'backup_file' => (string) ($backup['sql_file'] ?? ''),
+                'manifest_file' => (string) ($backup['manifest_file'] ?? ''),
+                'counts' => $counts,
+                'live_forced' => $live > 0 && $forceLive,
+            ],
+            'backup' => $backup,
+            'counts' => $counts,
+        ];
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('panel delete failed for panel ' . $panelId . ': ' . $e->getMessage());
+        return $failure('error');
+    }
+}
