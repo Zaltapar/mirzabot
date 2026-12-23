@@ -246,7 +246,7 @@ const ADMIN_SETTINGS = {
     uptime_panel: false,
   },
 }
-const ADMIN_ADVANCED_SETTINGS = {browser:{enabled:false,bot_username:'',oidc_client_id:'123456',oidc_client_secret:{configured:true,hint:'••••cdef'}},runtime:{payg_enabled:false,cleanup_enabled:false,cleanup_days:30,cleanup_notify:true,owner_inactive_days:0,card_protect_content:true},security:{allowed_ips:''},gateways:[{gateway:'cart_to_offline',label:'Card to card',enabled:true,min:1000,max:500000,cashback:0}]}
+const ADMIN_ADVANCED_SETTINGS = {browser:{enabled:false,bot_username:'',oidc_client_id:'123456',oidc_client_secret:{configured:true,hint:'••••cdef'}},runtime:{payg_enabled:false,cleanup_enabled:false,cleanup_days:30,cleanup_notify:true,owner_inactive_days:0,card_protect_content:true,import_sub_enabled:false},security:{allowed_ips:''},gateways:[{gateway:'cart_to_offline',label:'Card to card',enabled:true,min:1000,max:500000,cashback:0}]}
 // Phase 3B System tab cron fixture (mirrors admin_cron_status_dto).
 const ADMIN_CRON_STATUS = {
   dispatcher: { last_run: 1765000000, running: true, ago_seconds: 30 },
@@ -1877,7 +1877,7 @@ function handleAction(action, params) {
           state.advancedSettings.browser.oidc_client_secret = { configured: false, hint: '' }
         }
       } else if (group === 'runtime') {
-        for (const key of ['payg_enabled', 'cleanup_enabled', 'cleanup_notify', 'card_protect_content']) {
+        for (const key of ['payg_enabled', 'cleanup_enabled', 'cleanup_notify', 'card_protect_content', 'import_sub_enabled']) {
           if (typeof params[key] === 'boolean') state.advancedSettings.runtime[key] = params[key]
         }
         for (const key of ['cleanup_days', 'owner_inactive_days']) {
@@ -1910,7 +1910,8 @@ function handleAction(action, params) {
           }
         }
       }
-      return ok({ group, changed: Object.keys(params).filter((key) => key !== 'group') })
+      const keyboardUpdated = group === 'runtime' && params.import_sub_enabled === true
+      return ok({ group, changed: Object.keys(params).filter((key) => key !== 'group'), ...(keyboardUpdated ? { keyboard_updated: true } : {}) })
     }
     case 'admin_bot_texts_get': {
       const lang = String(params.lang ?? '').trim() || 'fa'
@@ -5462,10 +5463,15 @@ async function run() {
       })
       assert.ok(!('oidc_client_secret' in browserClear.params))
       const runtimeCard = en.locator('[data-testid="admin-runtime-settings"]')
+      await runtimeCard.getByLabel('Register existing subscription').click()
       await runtimeCard.getByLabel('Inactivity days before removal').fill('45')
       await runtimeCard.locator('[data-testid="admin-runtime-save"]').click()
       const runtimeSave = await waitForPost('admin_advanced_settings_set', { group: 'runtime', cleanup_days: 45 })
       assert.equal(typeof runtimeSave.params.cleanup_days, 'number')
+      const importSave = await waitForPost('admin_advanced_settings_set', { group: 'runtime', import_sub_enabled: true })
+      assert.equal(importSave.params.import_sub_enabled, true)
+      assert.equal(state.advancedSettings.runtime.import_sub_enabled, true)
+      await en.getByText('Import enabled; its main-menu button was restored.').waitFor()
       const securityCard = en.locator('[data-testid="admin-security-settings"]')
       await securityCard.waitFor()
       // Help mark: opens the explanation sheet, then Escape closes it without

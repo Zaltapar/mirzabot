@@ -20,12 +20,18 @@ type RuntimeBooleanKey =
   | 'cleanup_enabled'
   | 'cleanup_notify'
   | 'card_protect_content'
+  | 'import_sub_enabled'
 
-const RUNTIME_SWITCHES: ReadonlyArray<{ key: RuntimeBooleanKey; labelKey: TranslationKey }> = [
+const RUNTIME_SWITCHES: ReadonlyArray<{
+  key: RuntimeBooleanKey
+  labelKey: TranslationKey
+  hintKey?: TranslationKey
+}> = [
   { key: 'payg_enabled', labelKey: 'admin.paygEnabled' },
   { key: 'cleanup_enabled', labelKey: 'admin.cleanupEnabled' },
   { key: 'cleanup_notify', labelKey: 'admin.cleanupNotify' },
   { key: 'card_protect_content', labelKey: 'admin.cardProtectContent' },
+  { key: 'import_sub_enabled', labelKey: 'admin.importSubEnabled', hintKey: 'admin.importSubEnabledHint' },
 ]
 
 const CLEANUP_DAYS_MIN = 1
@@ -38,6 +44,7 @@ interface RuntimeDraft {
   cleanup_enabled: boolean
   cleanup_notify: boolean
   card_protect_content: boolean
+  import_sub_enabled: boolean
   cleanup_days: string
   owner_inactive_days: string
 }
@@ -67,6 +74,7 @@ export function AdminRuntimeSettings() {
   const serverCleanupEnabled = runtime?.cleanup_enabled
   const serverCleanupNotify = runtime?.cleanup_notify
   const serverCardProtect = runtime?.card_protect_content
+  const serverImportSub = runtime?.import_sub_enabled
   const serverCleanupDays = runtime?.cleanup_days
   const serverOwnerInactiveDays = runtime?.owner_inactive_days
   useEffect(() => {
@@ -75,6 +83,7 @@ export function AdminRuntimeSettings() {
       serverCleanupEnabled === undefined ||
       serverCleanupNotify === undefined ||
       serverCardProtect === undefined ||
+      serverImportSub === undefined ||
       serverCleanupDays === undefined ||
       serverOwnerInactiveDays === undefined
     ) {
@@ -85,6 +94,7 @@ export function AdminRuntimeSettings() {
       cleanup_enabled: serverCleanupEnabled,
       cleanup_notify: serverCleanupNotify,
       card_protect_content: serverCardProtect,
+      import_sub_enabled: serverImportSub,
       cleanup_days: String(serverCleanupDays),
       owner_inactive_days: String(serverOwnerInactiveDays),
     })
@@ -93,6 +103,7 @@ export function AdminRuntimeSettings() {
     serverCleanupEnabled,
     serverCleanupNotify,
     serverCardProtect,
+    serverImportSub,
     serverCleanupDays,
     serverOwnerInactiveDays,
   ])
@@ -100,9 +111,9 @@ export function AdminRuntimeSettings() {
   const save = useMutation({
     mutationFn: (fields: Record<string, string | number | boolean>) =>
       adminAdvancedSettingsSet('runtime', fields),
-    onSuccess: () => {
+    onSuccess: (result) => {
       haptic.notification('success')
-      toast.success(t('admin.advancedSaved'))
+      toast.success(result.keyboard_updated ? t('admin.importMenuRestored') : t('admin.advancedSaved'))
       setSaveError('')
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminAdvancedSettings })
     },
@@ -171,7 +182,14 @@ export function AdminRuntimeSettings() {
           <ul className="divide-y divide-border">
             {RUNTIME_SWITCHES.map((item) => (
               <li key={item.key} className="flex items-center justify-between gap-3 py-2">
-                <span className="min-w-0 flex-1 text-xs">{t(item.labelKey)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs">{t(item.labelKey)}</span>
+                  {item.hintKey ? (
+                    <span className="mt-0.5 block text-[10px] leading-4 text-muted-foreground">
+                      {t(item.hintKey)}
+                    </span>
+                  ) : null}
+                </span>
                 <Switch
                   checked={draft[item.key]}
                   onCheckedChange={(next) => {

@@ -10912,5 +10912,34 @@ check(
     && strpos(between($indexSrcP1a, '$keyboardmain = ', ';'), '{"text":"text_requestagent"}],[{"text":"text_importsub"}]]}') !== false
 );
 
+// --- P1 Task 2: admin runtime import switch ---
+$runtimeCardP1b = src($root . '/app-src/src/components/admin/admin-runtime-settings.tsx');
+$typesP1b = src($root . '/app-src/src/lib/types.ts');
+$errorsP1b = src($root . '/app-src/src/lib/error-message.ts');
+$i18nP1b = src($root . '/app-src/src/lib/i18n.tsx');
+check(
+    'P1 runtime switch: import flag is a seeded boolean in the switch list and draft',
+    $runtimeCardP1b !== ''
+    && strpos($runtimeCardP1b, "key: 'import_sub_enabled'") !== false
+    && strpos($runtimeCardP1b, "labelKey: 'admin.importSubEnabled'") !== false
+    && strpos($runtimeCardP1b, "hintKey: 'admin.importSubEnabledHint'") !== false
+    && strpos($runtimeCardP1b, 'import_sub_enabled: boolean') !== false
+    && strpos($runtimeCardP1b, 'const serverImportSub = runtime?.import_sub_enabled') !== false
+    && strpos($runtimeCardP1b, 'import_sub_enabled: serverImportSub') !== false
+);
+check(
+    'P1 runtime switch: a restored menu is reported from the set response',
+    $runtimeCardP1b !== ''
+    && strpos($runtimeCardP1b, 'result.keyboard_updated') !== false
+    && strpos($runtimeCardP1b, "t('admin.importMenuRestored')") !== false
+    && strpos($typesP1b, 'import_sub_enabled: boolean') !== false
+    && strpos($typesP1b, 'keyboard_updated?: boolean') !== false
+    && strpos($errorsP1b, "error.message === 'keyboard_invalid'") !== false
+    && strpos($errorsP1b, "t('admin.importKeyboardInvalid')") !== false
+);
+foreach (['admin.importSubEnabled', 'admin.importSubEnabledHint', 'admin.importMenuRestored', 'admin.importKeyboardInvalid'] as $p1bKey) {
+    check("P1 i18n {$p1bKey} fa+en", substr_count($i18nP1b, "'{$p1bKey}'") === 2);
+}
+
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
