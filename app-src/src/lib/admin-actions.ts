@@ -34,12 +34,14 @@ import type {
   AdminManualOrderResult,
   AdminMassBalanceResult,
   AdminPanelCredentials,
+  AdminPanelBackupDeleteResult,
   AdminPanelDeleteResult,
   AdminPanelDetail,
   AdminPanelInboundsClearResult,
   AdminPanelMigrateBatch,
   AdminPanelMigrateDryRun,
   AdminPanelMigrateItem,
+  AdminPanelMigrateLiveResult,
   AdminPanelSummary,
   AdminReceiptDeleteResult,
   AdminRemoveRequestDecideResult,
@@ -2578,6 +2580,64 @@ export async function adminPanelInboundsClear(
   const response = await action<AdminPanelInboundsClearResult>(
     'admin_panel_inbounds_clear',
     { panel_name: name, idempotency_key: resolveIdempotencyKey(idempotencyKey) },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/**
+ * Delete one panel through the backup engine (§B) after echoing its exact
+ * name; keyed for replay. `forceLive` is the explicit acknowledgement that
+ * still-live services are deleted too.
+ */
+export async function adminPanelBackupDelete(
+  panelId: unknown,
+  confirmName: unknown,
+  forceLive: boolean,
+  idempotencyKey?: string,
+): Promise<AdminPanelBackupDeleteResult> {
+  const id = requirePositiveInt(panelId, 'Invalid panel id.')
+  const confirm = guardText(confirmName, 100)
+  if (!confirm) fail('Type the panel name to confirm.')
+  const response = await action<AdminPanelBackupDeleteResult>(
+    'admin_panel_backup_delete',
+    {
+      panel_id: id,
+      confirm_name: confirm,
+      force_live: forceLive === true,
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
+    { method: 'POST' },
+  )
+  return response.obj
+}
+
+/**
+ * Migrate one batch of live services off a panel that is about to be deleted
+ * (§C); keyed per batch cursor so a retry of the same batch replays instead of
+ * double-migrating. The caller loops while next_cursor is non-empty.
+ */
+export async function adminPanelMigrateLive(
+  panelId: unknown,
+  targetCode: unknown,
+  confirmName: unknown,
+  options: { batchId?: string; nextCursor?: string },
+  idempotencyKey?: string,
+): Promise<AdminPanelMigrateLiveResult> {
+  const id = requirePositiveInt(panelId, 'Invalid panel id.')
+  const target = guardText(targetCode, 200)
+  const confirm = guardText(confirmName, 100)
+  if (target === '' || confirm === '') fail('Invalid migration target.')
+  const response = await action<AdminPanelMigrateLiveResult>(
+    'admin_panel_migrate_live',
+    {
+      panel_id: id,
+      target_code: target,
+      confirm_name: confirm,
+      batch_id: guardText(options.batchId ?? '', 32),
+      next_cursor: guardText(options.nextCursor ?? '', 200),
+      idempotency_key: resolveIdempotencyKey(idempotencyKey),
+    },
     { method: 'POST' },
   )
   return response.obj

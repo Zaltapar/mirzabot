@@ -267,6 +267,73 @@ function admin_agent_sale_summary(string $repId, array $limits, ?PDO $pdo = null
     );
 }
 
+/**
+ * Persist (or clear) the bot panel-delete FSM state in Processing_value.
+ *
+ * @param int|string $from_id
+ * @param array<string,mixed> $state empty array clears the state
+ */
+function panelDeleteBotState($from_id, array $state): void
+{
+    // Processing_value is TEXT NOT NULL: clearing writes '' (never NULL), so
+    // the cancel and post-delete clears cannot fail on strict MySQL.
+    update("user", "Processing_value", $state === [] ? '' : json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "id", $from_id);
+}
+
+/**
+ * Panel migrator for the bot panel-delete flow: the shipped engine with the
+ * shipped notifier templates, reporting to the acting admin.
+ */
+function panelDeleteBotMigrator($pdo, $actorId)
+{
+    global $ManagePanel, $textbotlang;
+
+    $logger = static function ($message): void {
+        error_log('bot panel_migrate: ' . (is_string($message) ? $message : 'operation failed'));
+    };
+    $notifier = static function (array $payload) use ($actorId, $textbotlang): void {
+        try {
+            $lang = 'fa';
+            if (!empty($payload['id_user'])) {
+                $userRow = select("user", "lang", "id", $payload['id_user'], "select");
+                if (is_array($userRow) && !empty($userRow['lang'])) {
+                    $lang = (string) $userRow['lang'];
+                }
+            }
+            static $loadedTexts = [];
+            $texts = $textbotlang;
+            if (in_array($lang, ['fa', 'en', 'ru', 'zh', 'ar'], true)) {
+                if (!isset($loadedTexts[$lang])) {
+                    $langFile = __DIR__ . '/lang/' . $lang . '.php';
+                    $loaded = is_file($langFile) ? require $langFile : null;
+                    $loadedTexts[$lang] = is_array($loaded) ? $loaded : $textbotlang;
+                }
+                $texts = $loadedTexts[$lang];
+            }
+            $template = (string) ($texts['users']['panelMigrated']['notice'] ?? '');
+            if ($template !== '' && !empty($payload['id_user'])) {
+                $remaining = !empty($payload['remaining_bytes'])
+                    ? formatBytes((int) $payload['remaining_bytes'])
+                    : (string) ($texts['common']['labels']['unlimitedShort'] ?? '—');
+                $expiry = !empty($payload['expire']) ? locale_date((int) $payload['expire']) : (string) ($texts['users']['status']['unlimited'] ?? '—');
+                $message = sprintf($template, (string) ($payload['to_panel'] ?? ''), $remaining, $expiry, (string) ($payload['subscription_url'] ?? ''));
+                sendmessage($payload['id_user'], $message, null, 'HTML');
+            }
+            $adminTexts = $textbotlang;
+            $reportTemplate = (string) ($adminTexts['panel']['panelMigrateReportLine'] ?? '');
+            if ($reportTemplate !== '') {
+                $remaining = !empty($payload['remaining_bytes']) ? formatBytes((int) $payload['remaining_bytes']) : '—';
+                $expiry = !empty($payload['expire']) ? date('Y/m/d', (int) $payload['expire']) : '—';
+                sendmessage($actorId, sprintf($reportTemplate, (string) ($payload['username'] ?? ''), (string) ($payload['to_panel'] ?? ''), $remaining, $expiry), null, 'HTML');
+            }
+        } catch (Throwable $e) {
+            error_log('bot panel_migrate notify failed: ' . $e->getMessage());
+        }
+    };
+
+    return new PanelMigrator($ManagePanel, $pdo, $logger, $notifier);
+}
+
 $textadmin = ["panel", "/panel", $textbotlang['Admin']['panelAdmin']];
 $text_panel_admin_login_template = sprintf($textbotlang['Admin']['report']['aboutBot'], $version);
 $aboutBotKeyboard = null;
@@ -3516,7 +3583,7 @@ elseif ($datain == "systemsms") {
 } elseif ($user['step'] == "confirmremovepanel") {
     if ($text == $textbotlang['keyboard']['confirm']) {
         $panelName = (string) ($user['Processing_value'] ?? '');
-        $marzban = $panelName === '' ? false : select("marzban_panel", "*", "name_panel", $panelName, "select");
+        $marzban = $panelName === '' ? false : select("marzban_panel", "id, name_panel, code_panel, type, status, inbounds", "name_panel", $panelName, "select");
         if (!is_array($marzban)) {
             sendmessage($from_id, 'Panel not found.', $keyboardadmin, 'HTML');
             step('home', $from_id);
@@ -3535,14 +3602,24 @@ elseif ($datain == "systemsms") {
             $invoiceRefCount = (int) $invoiceRefStmt->fetchColumn();
             if ($invoiceRefCount > 0) {
                 $pdo->rollBack();
-                error_log(sprintf('panel delete refused: %s is referenced by %d invoice(s)', $panelName, $invoiceRefCount));
-                sendmessage(
-                    $from_id,
-                    sprintf('This panel is referenced by %d invoice(s) and was not deleted. Products and billing history were left untouched.', $invoiceRefCount),
-                    $keyboardadmin,
-                    'HTML'
-                );
-                step('home', $from_id);
+                $pdPanelId = (int) ($marzban['id'] ?? 0);
+                $pdActivePanels = (int) select("marzban_panel", "id", "status", "active", "count");
+                if (strtolower((string) ($marzban['status'] ?? '')) === 'active' && $pdActivePanels === 1) {
+                    sendmessage($from_id, $textbotlang['Admin']['panelDelete']['lastActive'], $keyboardadmin, 'HTML');
+                    step('home', $from_id);
+                    return;
+                }
+                $pdOptionsKeyboard = json_encode([
+                    'inline_keyboard' => [
+                        [['text' => $textbotlang['Admin']['panelDelete']['backupBtn'], 'callback_data' => 'pd_b_' . $pdPanelId]],
+                        [['text' => $textbotlang['Admin']['panelDelete']['migrateBtn'], 'callback_data' => 'pd_m_' . $pdPanelId]],
+                        [['text' => $textbotlang['Admin']['panelDelete']['cancelBtn'], 'callback_data' => 'pd_c']],
+                    ],
+                ]);
+                $pdOptionsText = htmlspecialchars($panelName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "\n" . sprintf($textbotlang['Admin']['panelDelete']['options'], $invoiceRefCount);
+                panelDeleteBotState($from_id, ['panel_id' => $pdPanelId]);
+                sendmessage($from_id, $pdOptionsText, $pdOptionsKeyboard, 'HTML');
+                step('paneldelete_options', $from_id);
                 return;
             }
 
@@ -3579,6 +3656,268 @@ elseif ($datain == "systemsms") {
         }
     }
     step('home', $from_id);
+} elseif (preg_match('/^pd_([bmcndt])(?:_(\d+))?(?:_(\d+))?$/', $datain, $pdCallback) && $adminrulecheck['rule'] == "administrator") {
+    telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+    $pdAction = (string) $pdCallback[1];
+    $pdFirstId = isset($pdCallback[2]) && $pdCallback[2] !== '' ? (int) $pdCallback[2] : 0;
+    $pdSecondId = isset($pdCallback[3]) && $pdCallback[3] !== '' ? (int) $pdCallback[3] : 0;
+    $pdStateRaw = json_decode((string) ($user['Processing_value'] ?? ''), true);
+    $pdState = is_array($pdStateRaw) ? $pdStateRaw : [];
+    $pdFallbackKeyboard = json_encode([
+        'inline_keyboard' => [
+            [['text' => $textbotlang['Admin']['panelDelete']['backupBtn'], 'callback_data' => 'pd_b_' . $pdFirstId]],
+            [['text' => $textbotlang['Admin']['panelDelete']['cancelBtn'], 'callback_data' => 'pd_c']],
+        ],
+    ]);
+
+    if ($pdAction === 'c') {
+        panelDeleteBotState($from_id, []);
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['cancelDone'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+
+    // Ids from the callback are only lookups: every value used below comes
+    // from the DB rows and every pair is re-checked.
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, status, inbounds FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->execute([':panel_id' => $pdFirstId]);
+    $pdPanel = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($pdPanel)) {
+        panelDeleteBotState($from_id, []);
+        sendmessage($from_id, $textbotlang['Admin']['backAdmin'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    $pdPanelName = (string) $pdPanel['name_panel'];
+    $pdPanelEscaped = htmlspecialchars($pdPanelName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+
+    if ($pdAction === 't' || $pdAction === 'n') {
+        if ($pdAction === 't') {
+            $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, status, inbounds FROM marzban_panel WHERE id = :target_id LIMIT 1');
+            $stmt->execute([':target_id' => $pdSecondId]);
+        } else {
+            $pdTargetCode = (string) ($pdState['target_code'] ?? '');
+            if ((int) ($pdState['panel_id'] ?? 0) !== (int) $pdPanel['id'] || $pdTargetCode === '') {
+                panelDeleteBotState($from_id, []);
+                sendmessage($from_id, $textbotlang['Admin']['panelDelete']['migrateNoTargets'], $pdFallbackKeyboard, 'HTML');
+                step('paneldelete_options', $from_id);
+                return;
+            }
+            $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, status, inbounds FROM marzban_panel WHERE code_panel = :target_code LIMIT 1');
+            $stmt->execute([':target_code' => $pdTargetCode]);
+        }
+        $pdTarget = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($pdTarget) || (int) $pdTarget['id'] === (int) $pdPanel['id']) {
+            sendmessage($from_id, $textbotlang['Admin']['panelDelete']['migrateNoTargets'], $pdFallbackKeyboard, 'HTML');
+            step('paneldelete_options', $from_id);
+            return;
+        }
+        [$pdPairOk] = panelMigratePairAllowed($pdPanel, $pdTarget);
+        if (!$pdPairOk) {
+            sendmessage($from_id, $textbotlang['Admin']['panelDelete']['migrateNoTargets'], $pdFallbackKeyboard, 'HTML');
+            step('paneldelete_options', $from_id);
+            return;
+        }
+        $pdTargetCode = (string) $pdTarget['code_panel'];
+        $pdBatch = panelDeleteMigrateBatch(
+            $pdo,
+            panelDeleteBotMigrator($pdo, (string) $from_id),
+            $ManagePanel,
+            (int) $pdPanel['id'],
+            $pdTargetCode,
+            (string) $from_id,
+            [
+                'batch_id' => (string) ($pdState['batch_id'] ?? ''),
+                'next_cursor' => (string) ($pdState['next_cursor'] ?? ''),
+            ],
+            5
+        );
+        $pdMigrated = (int) ($pdBatch['migrated'] ?? 0);
+        $pdFailed = (int) ($pdBatch['failed'] ?? 0);
+        $pdRemaining = (int) ($pdBatch['remaining'] ?? 0);
+        error_log('panel delete bot migrate: ' . json_encode([
+            'panel_id' => (int) $pdPanel['id'],
+            'panel_name' => $pdPanelName,
+            'target_code' => $pdTargetCode,
+            'migrated' => $pdMigrated,
+            'failed' => $pdFailed,
+            'remaining' => $pdRemaining,
+            'actor_id' => (string) $from_id,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        if (empty($pdBatch['ok'])) {
+            panelDeleteBotState($from_id, []);
+            sendmessage(
+                $from_id,
+                (string) ($pdBatch['code'] ?? '') === 'source_unreachable'
+                    ? $textbotlang['Admin']['panelDelete']['migrateUnreachable']
+                    : $textbotlang['Admin']['panelDelete']['migrateNoTargets'],
+                $pdFallbackKeyboard,
+                'HTML'
+            );
+            step('paneldelete_options', $from_id);
+            return;
+        }
+        panelDeleteBotState($from_id, [
+            'panel_id' => (int) $pdPanel['id'],
+            'target_code' => $pdTargetCode,
+            'batch_id' => (string) ($pdBatch['batch_id'] ?? ''),
+            'next_cursor' => (string) ($pdBatch['next_cursor'] ?? ''),
+        ]);
+        $pdReport = sprintf($textbotlang['Admin']['panelDelete']['migrateBatchDone'], $pdMigrated, $pdFailed, $pdRemaining);
+        if ($pdRemaining > 0) {
+            $pdActionKeyboard = json_encode([
+                'inline_keyboard' => [
+                    [['text' => $textbotlang['Admin']['panelDelete']['migrateContinue'], 'callback_data' => 'pd_n_' . (int) $pdPanel['id']]],
+                    [['text' => $textbotlang['Admin']['panelDelete']['cancelBtn'], 'callback_data' => 'pd_c']],
+                ],
+            ]);
+        } elseif ($pdFailed === 0) {
+            $pdReport .= "\n" . $textbotlang['Admin']['panelDelete']['migrateFinished'];
+            $pdActionKeyboard = json_encode([
+                'inline_keyboard' => [
+                    [['text' => $textbotlang['Admin']['panelDelete']['backupBtn'], 'callback_data' => 'pd_d_' . (int) $pdPanel['id']]],
+                    [['text' => $textbotlang['Admin']['panelDelete']['cancelBtn'], 'callback_data' => 'pd_c']],
+                ],
+            ]);
+        } else {
+            $pdReport .= "\n" . sprintf($textbotlang['Admin']['panelDelete']['migrateFailedSome'], $pdFailed);
+            $pdActionKeyboard = json_encode([
+                'inline_keyboard' => [
+                    [['text' => $textbotlang['Admin']['panelDelete']['backupBtn'], 'callback_data' => 'pd_b_' . (int) $pdPanel['id']]],
+                    [['text' => $textbotlang['Admin']['panelDelete']['cancelBtn'], 'callback_data' => 'pd_c']],
+                ],
+            ]);
+        }
+        sendmessage($from_id, $pdReport, $pdActionKeyboard, 'HTML');
+        step('paneldelete_migrating', $from_id);
+        return;
+    }
+
+    if ($pdAction === 'b' || $pdAction === 'd') {
+        $pdForce = $pdAction === 'b';
+        $pdLive = 0;
+        $stmt = $pdo->prepare('SELECT id_invoice, username, time_sell, Service_time, Status FROM invoice WHERE Service_location = :panel_name');
+        $stmt->execute([':panel_name' => $pdPanelName]);
+        foreach ((array) $stmt->fetchAll(PDO::FETCH_ASSOC) as $pdInvoiceRow) {
+            if (panelDeleteInvoiceLiveByTime((array) $pdInvoiceRow, time())) {
+                $pdLive++;
+            }
+        }
+        $pdConfirmText = sprintf($textbotlang['Admin']['panelDelete']['backupConfirmAsk'], $pdPanelEscaped);
+        if ($pdLive > 0) {
+            $pdConfirmText .= "\n" . sprintf($textbotlang['Admin']['panelDelete']['migrateFailedSome'], $pdLive);
+        }
+        panelDeleteBotState($from_id, ['panel_id' => (int) $pdPanel['id'], 'force' => $pdForce]);
+        sendmessage($from_id, $pdConfirmText, $keyboardadmin, 'HTML');
+        step('paneldelete_confirm_backup', $from_id);
+        return;
+    }
+
+    // pd_m: offer the target picker when migration is possible.
+    $pdMigrateEnabled = (string) ($setting['panel_migrate_status'] ?? '0') === '1';
+    $stmt = $pdo->prepare('SELECT username FROM invoice WHERE Service_location = :panel_name ORDER BY time_sell ASC, id_invoice ASC LIMIT 1');
+    $stmt->execute([':panel_name' => $pdPanelName]);
+    $pdUsername = (string) ($stmt->fetchColumn() ?: '');
+    $pdReachable = true;
+    if ($pdUsername !== '') {
+        try {
+            $pdUserData = $ManagePanel->DataUser($pdPanelName, $pdUsername);
+            $pdReachable = is_array($pdUserData) && (string) ($pdUserData['status'] ?? '') !== 'Unsuccessful';
+        } catch (Throwable $e) {
+            error_log('panel delete bot: reachability check failed for panel ' . (int) $pdPanel['id'] . ': ' . $e->getMessage());
+            $pdReachable = false;
+        }
+    }
+    if (!$pdReachable) {
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['migrateUnreachable'], $pdFallbackKeyboard, 'HTML');
+        step('paneldelete_options', $from_id);
+        return;
+    }
+    if (!$pdMigrateEnabled) {
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['migrateDisabled'], $pdFallbackKeyboard, 'HTML');
+        step('paneldelete_options', $from_id);
+        return;
+    }
+    $stmt = $pdo->prepare("SELECT id, name_panel, code_panel, type, status, inbounds FROM marzban_panel WHERE status = 'active'");
+    $stmt->execute();
+    $pdTargetRows = [];
+    foreach ((array) $stmt->fetchAll(PDO::FETCH_ASSOC) as $pdTargetRow) {
+        if ((int) $pdTargetRow['id'] === (int) $pdPanel['id']) {
+            continue;
+        }
+        [$pdPairOk] = panelMigratePairAllowed($pdPanel, $pdTargetRow);
+        if ($pdPairOk) {
+            $pdTargetRows[] = $pdTargetRow;
+        }
+    }
+    if ($pdTargetRows === []) {
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['migrateNoTargets'], $pdFallbackKeyboard, 'HTML');
+        step('paneldelete_options', $from_id);
+        return;
+    }
+    $pdTargetKeyboard = ['inline_keyboard' => []];
+    foreach ($pdTargetRows as $pdTargetRow) {
+        $pdTargetKeyboard['inline_keyboard'][] = [[
+            'text' => (string) $pdTargetRow['name_panel'],
+            'callback_data' => 'pd_t_' . (int) $pdPanel['id'] . '_' . (int) $pdTargetRow['id'],
+        ]];
+    }
+    $pdTargetKeyboard['inline_keyboard'][] = [['text' => $textbotlang['Admin']['panelDelete']['cancelBtn'], 'callback_data' => 'pd_c']];
+    panelDeleteBotState($from_id, ['panel_id' => (int) $pdPanel['id']]);
+    sendmessage($from_id, $textbotlang['Admin']['panelDelete']['migrateTargetAsk'], json_encode($pdTargetKeyboard), 'HTML');
+    step('paneldelete_migrate_target', $from_id);
+    return;
+} elseif ($user['step'] == "paneldelete_confirm_backup" && $adminrulecheck['rule'] == "administrator") {
+    $pdStateRaw = json_decode((string) ($user['Processing_value'] ?? ''), true);
+    $pdState = is_array($pdStateRaw) ? $pdStateRaw : [];
+    $pdPanelId = (int) ($pdState['panel_id'] ?? 0);
+    $pdForce = !empty($pdState['force']);
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, status, inbounds FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->execute([':panel_id' => $pdPanelId]);
+    $pdPanel = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($pdPanel)) {
+        panelDeleteBotState($from_id, []);
+        sendmessage($from_id, $textbotlang['Admin']['backAdmin'], $keyboardadmin, 'HTML');
+        step('home', $from_id);
+        return;
+    }
+    $pdPanelName = (string) $pdPanel['name_panel'];
+    if (trim((string) $text) !== $pdPanelName) {
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['backupConfirmMismatch'], $keyboardadmin, 'HTML');
+        return;
+    }
+    $pdResult = panelDeleteExecute($pdo, (int) $pdPanel['id'], $pdPanelName, (string) $from_id, $pdForce);
+    $pdCode = (string) ($pdResult['code'] ?? 'error');
+    $pdCounts = is_array($pdResult['counts'] ?? null) ? $pdResult['counts'] : [];
+    $pdBackupFile = (string) ($pdResult['backup']['sql_file'] ?? '');
+    error_log('panel delete bot: ' . json_encode([
+        'panel_id' => (int) $pdPanel['id'],
+        'panel_name' => $pdPanelName,
+        'invoices' => (int) ($pdCounts['invoices'] ?? 0),
+        'backup_file' => $pdBackupFile,
+        'actor_id' => (string) $from_id,
+        'code' => $pdCode,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    if ($pdCode === 'ok') {
+        sendmessage($from_id, sprintf($textbotlang['Admin']['panelDelete']['backupDone'], $pdBackupFile, (int) ($pdCounts['invoices'] ?? 0), (int) ($pdCounts['products_disabled'] ?? 0)), $keyboardadmin, 'HTML');
+    } elseif ($pdCode === 'pending_payments') {
+        sendmessage($from_id, sprintf($textbotlang['Admin']['panelDelete']['pendingPayments'], (int) ($pdResult['obj']['payments'] ?? 0)), $keyboardadmin, 'HTML');
+    } elseif ($pdCode === 'panel_busy') {
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['busy'], $keyboardadmin, 'HTML');
+    } elseif ($pdCode === 'last_active_panel') {
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['lastActive'], $keyboardadmin, 'HTML');
+    } elseif ($pdCode === 'live_services_remain') {
+        sendmessage($from_id, sprintf($textbotlang['Admin']['panelDelete']['migrateFailedSome'], (int) ($pdResult['obj']['invoices'] ?? 0)), $keyboardadmin, 'HTML');
+    } elseif ($pdCode === 'confirm_mismatch') {
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['backupConfirmMismatch'], $keyboardadmin, 'HTML');
+    } elseif ($pdCode === 'not_found') {
+        sendmessage($from_id, $textbotlang['Admin']['managepanel']['removedPanel'], $keyboardadmin, 'HTML');
+    } else {
+        sendmessage($from_id, $textbotlang['Admin']['panelDelete']['backupFailed'], $keyboardadmin, 'HTML');
+    }
+    panelDeleteBotState($from_id, []);
+    step('home', $from_id);
+    return;
 } elseif ($text == $textbotlang['Admin']['btnKeyboard']['manageUser'] || $datain == "backlistuser") {
     $keyboardtypelistuser = json_encode([
         'inline_keyboard' => [

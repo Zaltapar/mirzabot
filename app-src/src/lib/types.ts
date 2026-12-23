@@ -889,6 +889,38 @@ export interface AdminPanelInbounds {
   available: Array<{ protocol: string; tag: string }> | null
 }
 export interface AdminPanelDeleteResult { deleted: boolean; products_disabled: number }
+/** Delete preflight for one panel (§A): counts, guards, reachability and the local pair matrix. Credentials never appear. */
+export interface AdminPanelDeleteOptionsPanel { id: number; name: string; type: string; status: string }
+export interface AdminPanelDeleteOptionsTarget { code: string; name: string; type: string; pair_ok: boolean; reason: string }
+export interface AdminPanelDeleteOptions {
+  panel: AdminPanelDeleteOptionsPanel
+  invoices: number
+  live_by_time: number
+  reachable: boolean
+  traffic_unknown: boolean
+  pending_payments: number
+  busy: number
+  last_active_guard: boolean
+  backup_writable: boolean
+  migrate: { enabled: boolean; targets: AdminPanelDeleteOptionsTarget[] }
+}
+/** Backed-up delete outcome (§B): a bare backup file name, never an absolute path. */
+export interface AdminPanelBackupDeleteCounts { invoices: number; service_other: number; hidden_botsaz: number; hidden_product: number; products_disabled: number; payments_kept: number }
+export interface AdminPanelBackupDeleteResult { deleted: boolean; backup_file: string; manifest_file: string; counts: AdminPanelBackupDeleteCounts; live_forced: boolean }
+/** One live-migration batch (§C); items carry the engine's own phase/reason. */
+export interface AdminPanelMigrateLiveResult {
+  batch_id: string
+  next_cursor: string
+  batch_size: number
+  processed: number
+  migrated: number
+  skipped: number
+  failed: number
+  remaining: number
+  reachable: boolean
+  code: string
+  items: AdminPanelMigrateItem[]
+}
 export interface AdminPanelInboundsClearResult { cleared: boolean }
 export interface AdminGatewayCredentials {
   gateway: string

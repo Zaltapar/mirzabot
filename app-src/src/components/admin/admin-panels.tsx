@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import {
+  adminPanelBackupDelete,
   adminPanelCreate,
   adminPanelDelete,
   adminPanelInboundsClear,
+  adminPanelMigrateLive,
   adminPanelUpdate,
   adminPanelCredentialsSet,
   adminPanelUsernameMethodSet,
@@ -25,12 +27,16 @@ import {
 import {
   queryKeys,
   useAdminPanelCredentials,
+  useAdminPanelDeleteOptions,
   useAdminPanelDetail,
   useAdminPanelInbounds,
   useAdminPanels,
 } from '../../lib/queries'
 import { haptic } from '../../lib/telegram'
-import type { AdminPanelDetail } from '../../lib/types'
+import type {
+  AdminPanelDetail,
+  AdminPanelMigrateLiveResult,
+} from '../../lib/types'
 import { ConfirmSheet } from '../service/confirm-sheet'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -171,6 +177,70 @@ function panelDeleteMessage(error: unknown, t: TFunction, panelName: string): st
     if (error.message === 'last_active_panel') return t('admin.panelLastActive')
     if (error.message === 'confirm_mismatch') {
       return t('admin.panelDeleteConfirm', { name: panelName })
+    }
+  }
+  return apiErrorMessage(error, t)
+}
+
+/** Engine reason vocabulary -> dictionary keys (same map as the migrate card). */
+const MIGRATE_REASON_KEYS: Record<string, TranslationKey> = {
+  incompatible_pair: 'admin.panelMigrateReason.incompatible_pair',
+  manualsale_blocked: 'admin.panelMigrateReason.manualsale_blocked',
+  unsupported_type: 'admin.panelMigrateReason.unsupported_type',
+  target_no_inbounds: 'admin.panelMigrateReason.target_no_inbounds',
+  target_disabled: 'admin.panelMigrateReason.target_disabled',
+  source_unreadable: 'admin.panelMigrateReason.source_unreadable',
+  duplicate_on_target: 'admin.panelMigrateReason.duplicate_on_target',
+  on_hold_blocked: 'admin.panelMigrateReason.on_hold_blocked',
+  status_blocked: 'admin.panelMigrateReason.status_blocked',
+  same_server_requires_confirm: 'admin.panelMigrateReason.same_server_requires_confirm',
+  in_progress: 'admin.panelMigrateReason.in_progress',
+}
+
+/** Where the migrate loop stands; kept across a failed batch so a retry resumes. */
+interface MigrateProgress {
+  batchId: string
+  cursor: string
+  failed: number
+  batches: AdminPanelMigrateLiveResult[]
+}
+const EMPTY_MIGRATE_PROGRESS: MigrateProgress = { batchId: '', cursor: '', failed: 0, batches: [] }
+
+/**
+ * Maps the backup-delete/migrate failures to §G1 copy. Counts come only from
+ * the error obj (never from local guesses), and a pair reason is translated
+ * through the shared migrate vocabulary.
+ */
+function panelDeleteOptionsMessage(error: unknown, t: TFunction, panelName: string): string {
+  if (error instanceof ApiError) {
+    const payload = error.payload as
+      | { obj?: { invoices?: unknown; payments?: unknown; reason?: unknown } }
+      | undefined
+    const obj = payload?.obj
+    const invoices = Number(obj?.invoices ?? 0)
+    const payments = Number(obj?.payments ?? 0)
+    if (error.message === 'panel_busy') return t('admin.panelDeleteBusy')
+    if (error.message === 'pending_payments') {
+      return t('admin.panelDeletePendingPayments', {
+        count: Number.isFinite(payments) ? String(payments) : '0',
+      })
+    }
+    if (error.message === 'live_services_remain') {
+      return t('admin.panelDeleteLiveWarning', {
+        count: Number.isFinite(invoices) ? String(invoices) : '0',
+      })
+    }
+    if (error.message === 'last_active_panel') return t('admin.panelLastActive')
+    if (error.message === 'backup_failed') return t('admin.panelDeleteBackupFailed')
+    if (error.message === 'confirm_mismatch') {
+      return t('admin.panelDeleteBackupConfirm', { name: panelName })
+    }
+    if (error.message === 'migrate_disabled') return t('admin.panelMigrateDisabled')
+    if (error.message === 'source_unreachable') return t('admin.panelDeleteUnreachable')
+    if (error.message === 'invalid') {
+      const reason = typeof obj?.reason === 'string' ? obj.reason : ''
+      const key = MIGRATE_REASON_KEYS[reason]
+      return key ? t(key) : t('admin.actionInvalid')
     }
   }
   return apiErrorMessage(error, t)
@@ -746,6 +816,51 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
   const [typedName, setTypedName] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const [optionsMode, setOptionsMode] = useState<'choose' | 'backup' | 'migrate'>('choose')
+  const [forceLive, setForceLive] = useState(false)
+  const [migrateTarget, setMigrateTarget] = useState('')
+  const [migrateBatches, setMigrateBatches] = useState<AdminPanelMigrateLiveResult[]>([])
+  const [migrateOutcome, setMigrateOutcome] = useState<{
+    failed: number
+    unreachable: boolean
+    last: AdminPanelMigrateLiveResult | null
+  } | null>(null)
+  const [backupError, setBackupError] = useState('')
+  const [migrateError, setMigrateError] = useState('')
+  const migrateProgress = useRef<MigrateProgress>({ ...EMPTY_MIGRATE_PROGRESS, batches: [] })
+  const resetMigrateProgress = () => {
+    migrateProgress.current = { ...EMPTY_MIGRATE_PROGRESS, batches: [] }
+  }
+  const deleteOptions = useAdminPanelDeleteOptions(optionsOpen, panelId)
+  const liveByTime = deleteOptions.data?.live_by_time ?? 0
+  // Live-by-time services need the explicit force ack, and so does a service
+  // whose migration failed (it may be traffic-live while time-expired, which
+  // the engine's time-only guard would not catch).
+  const forceRequired = liveByTime > 0 || (migrateOutcome?.failed ?? 0) > 0
+  const migrateTargets =
+    deleteOptions.data?.migrate.targets.filter((target) => target.pair_ok) ?? []
+  const migrateTargetValue = migrateTargets.some((target) => target.code === migrateTarget)
+    ? migrateTarget
+    : (migrateTargets[0]?.code ?? '')
+  const migrateBlockedText = (() => {
+    if (!deleteOptions.data) return ''
+    if (!deleteOptions.data.reachable) return t('admin.panelDeleteUnreachable')
+    if (!deleteOptions.data.migrate.enabled) {
+      return t('admin.panelDeleteMigrateDisabled', { reason: t('admin.panelMigrateDisabled') })
+    }
+    if (migrateTargets.length === 0) {
+      const blocked = deleteOptions.data.migrate.targets.find(
+        (target) => !target.pair_ok && target.reason !== '',
+      )
+      const key = blocked ? MIGRATE_REASON_KEYS[blocked.reason] : undefined
+      return t('admin.panelDeleteMigrateDisabled', {
+        reason: key ? t(key) : t('admin.panelDeleteNoTargets'),
+      })
+    }
+    return ''
+  })()
+  const migrateBlocked = migrateBlockedText !== '' || !deleteOptions.data
   const source = localDetail ?? panel ?? null
   const syncedPanelId = useRef<number | null>(null)
   const syncedDetail = useRef<AdminPanelDetail | null>(null)
@@ -769,6 +884,21 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
     setValues(next)
     setDirty([])
   }, [source, localDetail])
+
+  // A different panel must never inherit the previous panel's option state: a
+  // stale force box, partial migrate batches or a resumed cursor would act on
+  // the wrong panel.
+  useEffect(() => {
+    setOptionsOpen(false)
+    setOptionsMode('choose')
+    setForceLive(false)
+    setMigrateTarget('')
+    setMigrateBatches([])
+    setMigrateOutcome(null)
+    setBackupError('')
+    setMigrateError('')
+    migrateProgress.current = { ...EMPTY_MIGRATE_PROGRESS, batches: [] }
+  }, [panelId])
 
   const setField = (field: string, value: string) => {
     setValues((current) => ({ ...current, [field]: value }))
@@ -810,6 +940,8 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
       haptic.notification('success')
       toast.success(t('admin.panelDeleted'))
       setDeleteConfirm(false)
+      setOptionsOpen(false)
+      setOptionsMode('choose')
       void queryClient.invalidateQueries({ queryKey: ['admin'] })
       onClose()
     },
@@ -819,6 +951,151 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
       setDeleteError(message)
       haptic.notification('error')
       toast.error(message)
+      // The server refuses a referenced panel with 409 panel_in_use: that is
+      // exactly when the backup/migrate options become available.
+      if (err instanceof ApiError && err.message === 'panel_in_use') {
+        setOptionsOpen(true)
+        setOptionsMode('choose')
+        setMigrateOutcome(null)
+        setMigrateBatches([])
+        setBackupError('')
+        setMigrateError('')
+        setForceLive(false)
+        resetMigrateProgress()
+      }
+    },
+  })
+
+  const backupDelete = useMutation({
+    mutationFn: () =>
+      adminPanelBackupDelete(
+        panelId,
+        typedName,
+        // The force box is only rendered when it is required; never send a
+        // stale true without it.
+        forceLive && forceRequired,
+        persistentIdempotencyKey(DELETE_SCOPE, 'backup:' + panelId),
+      ),
+    onSuccess: (result) => {
+      clearIdempotencyKey(DELETE_SCOPE, 'backup:' + panelId)
+      setBackupError('')
+      setOptionsOpen(false)
+      setForceLive(false)
+      haptic.notification('success')
+      toast.success(t('admin.panelDeleteBackupDone', { file: result.backup_file }))
+      void queryClient.invalidateQueries({ queryKey: ['admin'] })
+      onClose()
+    },
+    onError: (err) => {
+      const message = panelDeleteOptionsMessage(err, t, panel?.name ?? '')
+      setBackupError(message)
+      haptic.notification('error')
+      toast.error(message)
+      void queryClient.invalidateQueries({ queryKey: ['admin'] })
+    },
+  })
+
+  /**
+   * One user action drives the whole migrate loop: every batch is keyed by its
+   * own (panel, target, panel name, batch_id, cursor) intent, and the loop
+   * stops on an empty cursor, on a source abort, or when a batch migrates
+   * nothing and returns the same cursor (no progress). The last successful
+   * position is kept in a ref, so a failed batch is retried with its stored key
+   * instead of restarting from batch 1.
+   */
+  const migrateLive = useMutation({
+    mutationFn: async () => {
+      const start = migrateProgress.current
+      let batchId = start.batchId
+      let cursor = start.cursor
+      let previousCursor: string | null = cursor === '' ? null : cursor
+      let failed = start.failed
+      let unreachable = false
+      const batches = [...start.batches]
+      for (let guard = 0; guard < 100; guard += 1) {
+        // The panel and target are part of the intent: a stored key from
+        // another panel/target must never replay its response here.
+        const intent = JSON.stringify([
+          'migrate',
+          panelId,
+          migrateTargetValue,
+          panel?.name ?? '',
+          batchId,
+          cursor,
+        ])
+        const key = persistentIdempotencyKey(DELETE_SCOPE, intent)
+        const result = await adminPanelMigrateLive(
+          panelId,
+          migrateTargetValue,
+          panel?.name ?? '',
+          { batchId, nextCursor: cursor },
+          key,
+        )
+        clearIdempotencyKey(DELETE_SCOPE, intent)
+        batches.push(result)
+        failed += result.failed
+        // Persist after every batch: a later failure resumes here, not at batch 1.
+        migrateProgress.current = {
+          batchId: result.batch_id,
+          cursor: result.next_cursor,
+          failed,
+          batches: [...batches],
+        }
+        // The source aborted mid-batch: the cursor is the last processed id,
+        // so stop and surface it instead of claiming completion.
+        if (!result.reachable) {
+          unreachable = true
+          break
+        }
+        if (result.next_cursor === '') break
+        if (result.migrated === 0 && previousCursor === result.next_cursor) break
+        previousCursor = result.next_cursor
+        batchId = result.batch_id
+        cursor = result.next_cursor
+      }
+      return { batches, failed, unreachable }
+    },
+    onSuccess: ({ batches, failed, unreachable }) => {
+      setMigrateBatches(batches)
+      setMigrateOutcome({ failed, unreachable, last: batches.at(-1) ?? null })
+      if (unreachable) {
+        // Keep the resume position so a retry continues after the last
+        // processed id; never auto-offer the backup delete as if done.
+        setMigrateError(t('admin.panelDeleteUnreachable'))
+        haptic.notification('error')
+        toast.error(t('admin.panelDeleteUnreachable'))
+        void queryClient.invalidateQueries({ queryKey: ['admin'] })
+        return
+      }
+      setMigrateError('')
+      resetMigrateProgress()
+      // Re-offer the backed-up confirm; failures require the explicit live box.
+      setOptionsMode('backup')
+      setForceLive(false)
+      if (failed > 0) {
+        haptic.notification('error')
+        toast.error(t('admin.panelDeleteMigrateFailed', { count: failed }))
+      } else {
+        haptic.notification('success')
+        toast.success(t('admin.operationDone'))
+      }
+      void queryClient.invalidateQueries({ queryKey: ['admin'] })
+    },
+    onError: (err) => {
+      // Keep the partial batches and their cursor visible: the start button
+      // resumes the same batch with the same stored key.
+      const progress = migrateProgress.current
+      setMigrateBatches(progress.batches)
+      setMigrateOutcome(
+        progress.batches.length > 0
+          ? { failed: progress.failed, unreachable: false, last: progress.batches.at(-1) ?? null }
+          : null,
+      )
+      const message = panelDeleteOptionsMessage(err, t, panel?.name ?? '')
+      setMigrateError(message)
+      haptic.notification('error')
+      toast.error(message)
+      void queryClient.invalidateQueries({ queryKey: ['admin'] })
     },
   })
 
@@ -827,7 +1104,12 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
       <Sheet
         open
         onClose={onClose}
-        canClose={!save.isPending && !remove.isPending}
+        canClose={
+          !save.isPending &&
+          !remove.isPending &&
+          !backupDelete.isPending &&
+          !migrateLive.isPending
+        }
         title={panel ? panel.name : String(panelId)}
         description={t('admin.panelEdit')}
       >
@@ -986,6 +1268,299 @@ function PanelDetailSheet({ panelId, onClose }: { panelId: number; onClose: () =
                 <p data-testid="admin-panel-delete-error" className="text-sm text-red-600">
                   {deleteError}
                 </p>
+              ) : null}
+
+              {optionsOpen ? (
+                <div
+                  data-testid="admin-panel-delete-options"
+                  className="space-y-2 rounded-xl border border-destructive/30 bg-muted/40 p-2"
+                >
+                  <p className="text-xs font-semibold">{t('admin.panelDeleteOptionsTitle')}</p>
+
+                  {deleteOptions.data ? (
+                    <div className="space-y-1 text-[11px] text-muted-foreground">
+                      <p>
+                        {t('admin.panelDeleteOptionsDesc', {
+                          count: deleteOptions.data.invoices,
+                        })}
+                      </p>
+                      {deleteOptions.data.live_by_time > 0 ? (
+                        <p>
+                          {t('admin.panelDeleteLiveWarning', {
+                            count: deleteOptions.data.live_by_time,
+                          })}
+                        </p>
+                      ) : null}
+                      {!deleteOptions.data.reachable ? (
+                        <p className="text-destructive">{t('admin.panelDeleteUnreachable')}</p>
+                      ) : null}
+                      {deleteOptions.data.pending_payments > 0 ? (
+                        <p className="text-destructive">
+                          {t('admin.panelDeletePendingPayments', {
+                            count: deleteOptions.data.pending_payments,
+                          })}
+                        </p>
+                      ) : null}
+                      {deleteOptions.data.busy > 0 ? (
+                        <p className="text-destructive">{t('admin.panelDeleteBusy')}</p>
+                      ) : null}
+                      {deleteOptions.data.last_active_guard ? (
+                        <p className="text-destructive">{t('admin.panelLastActive')}</p>
+                      ) : null}
+                      {!deleteOptions.data.backup_writable ? (
+                        <p className="text-destructive">{t('admin.panelDeleteBackupFailed')}</p>
+                      ) : null}
+                    </div>
+                  ) : deleteOptions.isPending ? (
+                    <ListSkeleton rows={2} />
+                  ) : deleteOptions.isError ? (
+                    <p className="text-[11px] text-destructive">
+                      {apiErrorMessage(deleteOptions.error, t)}
+                    </p>
+                  ) : null}
+
+                  {migrateOutcome ? (
+                    <p
+                      data-testid="admin-panel-delete-migrate-outcome"
+                      className={
+                        migrateOutcome.failed > 0 || migrateOutcome.unreachable
+                          ? 'text-[11px] text-destructive'
+                          : (migrateOutcome.last?.remaining ?? 0) > 0
+                            ? 'text-[11px] text-muted-foreground'
+                            : 'text-[11px] text-success-foreground'
+                      }
+                    >
+                      {migrateOutcome.unreachable
+                        ? t('admin.panelDeleteUnreachable')
+                        : migrateOutcome.failed > 0
+                          ? t('admin.panelDeleteMigrateFailed', {
+                              count: migrateOutcome.failed,
+                            })
+                          : (migrateOutcome.last?.remaining ?? 0) > 0
+                            ? t('admin.panelDeleteMigrateBatchDone', {
+                                done: migrateOutcome.last?.migrated ?? 0,
+                                failed: migrateOutcome.last?.failed ?? 0,
+                                remaining: migrateOutcome.last?.remaining ?? 0,
+                              })
+                            : t('admin.panelDeleteMigrateFinished')}
+                    </p>
+                  ) : null}
+
+                  {optionsMode === 'choose' ? (
+                    <div className="space-y-1.5">
+                      <Button
+                        variant="outline"
+                        className="w-full"
+                        data-testid="admin-panel-delete-mode-backup"
+                        onClick={() => {
+                          haptic.selection()
+                          setBackupError('')
+                          setForceLive(false)
+                          setOptionsMode('backup')
+                        }}
+                      >
+                        {t('admin.panelDeleteWithBackup')}
+                      </Button>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t('admin.panelDeleteWithBackupDesc')}
+                      </p>
+                      <Button
+                        variant="outline"
+                        className="w-full"
+                        data-testid="admin-panel-delete-mode-migrate"
+                        disabled={migrateBlocked || migrateLive.isPending}
+                        title={migrateBlockedText}
+                        onClick={() => {
+                          haptic.selection()
+                          setMigrateError('')
+                          setOptionsMode('migrate')
+                        }}
+                      >
+                        {t('admin.panelDeleteMigrate')}
+                      </Button>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t('admin.panelDeleteMigrateDesc')}
+                      </p>
+                      {migrateBlocked && migrateBlockedText !== '' ? (
+                        <p
+                          data-testid="admin-panel-delete-migrate-blocked"
+                          className="text-[11px] text-muted-foreground"
+                        >
+                          {migrateBlockedText}
+                        </p>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        className="w-full"
+                        data-testid="admin-panel-delete-options-cancel"
+                        onClick={() => {
+                          setOptionsOpen(false)
+                          setOptionsMode('choose')
+                          setForceLive(false)
+                          resetMigrateProgress()
+                        }}
+                      >
+                        {t('common.cancel')}
+                      </Button>
+                    </div>
+                  ) : null}
+
+                  {optionsMode === 'backup' ? (
+                    <div
+                      data-testid="admin-panel-delete-options-backup"
+                      className="space-y-1.5 rounded-xl border border-destructive/30 p-2"
+                    >
+                      <p className="text-[11px] leading-6 text-muted-foreground">
+                        {t('admin.panelDeleteWithBackupDesc')}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t('admin.panelDeleteBackupConfirm', { name: panel.name })}
+                      </p>
+                      {forceRequired ? (
+                        <label className="flex items-center gap-1.5 text-xs">
+                          <input
+                            type="checkbox"
+                            className="size-4 rounded border-input"
+                            data-testid="admin-panel-delete-force-live"
+                            checked={forceLive}
+                            onChange={(event) => setForceLive(event.target.checked)}
+                          />
+                          {t('admin.panelDeleteForceLive')}
+                        </label>
+                      ) : null}
+                      <Button
+                        variant="destructive"
+                        className="w-full"
+                        data-testid="admin-panel-delete-options-confirm"
+                        disabled={
+                          typedName.trim() === '' ||
+                          (forceRequired && !forceLive) ||
+                          backupDelete.isPending ||
+                          deleteOptions.data?.backup_writable === false
+                        }
+                        onClick={() => backupDelete.mutate()}
+                      >
+                        {backupDelete.isPending
+                          ? t('common.loading')
+                          : t('admin.panelDeleteWithBackup')}
+                      </Button>
+                      {backupError !== '' ? (
+                        <p
+                          data-testid="admin-panel-delete-backup-error"
+                          className="text-sm text-red-600"
+                        >
+                          {backupError}
+                        </p>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        className="w-full"
+                        disabled={backupDelete.isPending}
+                        onClick={() => {
+                          setBackupError('')
+                          setForceLive(false)
+                          setOptionsMode('choose')
+                        }}
+                      >
+                        {t('common.back')}
+                      </Button>
+                    </div>
+                  ) : null}
+
+                  {optionsMode === 'migrate' ? (
+                    <div
+                      data-testid="admin-panel-delete-options-migrate"
+                      className="space-y-1.5 rounded-xl border border-border p-2"
+                    >
+                      <p className="text-[11px] leading-6 text-muted-foreground">
+                        {t('admin.panelDeleteMigrateDesc')}
+                      </p>
+                      <div className="space-y-1">
+                        <Label htmlFor="admin-panel-delete-migrate-target">
+                          {t('admin.panelDeleteTarget')}
+                        </Label>
+                        <select
+                          id="admin-panel-delete-migrate-target"
+                          className={SELECT_CLASS}
+                          data-testid="admin-panel-delete-migrate-target"
+                          value={migrateTargetValue}
+                          disabled={migrateLive.isPending}
+                          onChange={(event) => {
+                            setMigrateTarget(event.target.value)
+                            setMigrateBatches([])
+                            setMigrateOutcome(null)
+                            setMigrateError('')
+                            resetMigrateProgress()
+                          }}
+                        >
+                          {migrateTargets.map((target) => (
+                            <option key={target.code} value={target.code}>
+                              {target.name} ({target.type})
+                            </option>
+                          ))}
+                        </select>
+                        {migrateTargets.length === 0 ? (
+                          <p className="text-[11px] text-muted-foreground">
+                            {t('admin.panelDeleteNoTargets')}
+                          </p>
+                        ) : null}
+                      </div>
+                      <Button
+                        className="w-full"
+                        data-testid="admin-panel-delete-migrate-start"
+                        disabled={
+                          migrateBlocked || migrateLive.isPending || migrateTargetValue === ''
+                        }
+                        onClick={() => migrateLive.mutate()}
+                      >
+                        {migrateLive.isPending
+                          ? t('admin.panelDeleteMigrateContinue')
+                          : t('admin.panelDeleteStartMigrate')}
+                      </Button>
+                      {migrateBlocked && migrateBlockedText !== '' ? (
+                        <p className="text-[11px] text-muted-foreground">{migrateBlockedText}</p>
+                      ) : null}
+                      {migrateBatches.length > 0 ? (
+                        <ul
+                          data-testid="admin-panel-delete-migrate-results"
+                          className="space-y-1 text-[11px] text-muted-foreground"
+                        >
+                          {migrateBatches.map((batch, index) => (
+                            <li key={batch.batch_id + ':' + index}>
+                              {t('admin.panelDeleteMigrateBatchDone', {
+                                done: batch.migrated,
+                                failed: batch.failed,
+                                remaining: batch.remaining,
+                              })}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      {migrateError !== '' ? (
+                        <p
+                          data-testid="admin-panel-delete-migrate-error"
+                          className="text-sm text-red-600"
+                        >
+                          {migrateError}
+                        </p>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        className="w-full"
+                        disabled={migrateLive.isPending}
+                        onClick={() => {
+                          setMigrateError('')
+                          setMigrateBatches([])
+                          setMigrateOutcome(null)
+                          resetMigrateProgress()
+                          setOptionsMode('choose')
+                        }}
+                      >
+                        {t('common.back')}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
             </section>
           </div>

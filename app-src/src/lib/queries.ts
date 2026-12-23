@@ -35,6 +35,7 @@ import type {
   AdminMassBalanceMeta,
   AdminPage,
   AdminPanelCredentials,
+  AdminPanelDeleteOptions,
   AdminPanelDetail,
   AdminPanelInbounds,
   AdminPanelMigrateStatus,
@@ -173,6 +174,7 @@ export const queryKeys = {
   adminPanelCredentials: (panelName: string) => ['admin', 'panel-credentials', panelName] as const,
   adminPanelDetail: (panelId: number) => ['admin', 'panel', panelId] as const,
   adminPanelInbounds: (panelName: string) => ['admin', 'panel-inbounds', panelName] as const,
+  adminPanelDeleteOptions: (panelId: number) => ['admin', 'panel-delete-options', panelId] as const,
   adminGatewayCredentials: (gateway: string) => ['admin', 'gateway-credentials', gateway] as const,
   adminAgentCredentials: () => ['admin', 'agent-credentials'] as const,
   adminAgents: (filters: AdminAgentsFilters) => ['admin', 'agents', filters] as const,
@@ -1531,6 +1533,27 @@ export function useAdminPanelInbounds(enabled: boolean, panelName: string) {
     enabled: enabled && panelName !== '',
     retry: false,
     staleTime: 15_000,
+  })
+}
+
+/**
+ * Delete preflight of one panel (§A), opened after a 409 panel_in_use: counts,
+ * guards, reachability and the local pair matrix. Read-only and always fresh.
+ */
+export function useAdminPanelDeleteOptions(enabled: boolean, panelId: number) {
+  return useQuery({
+    queryKey: queryKeys.adminPanelDeleteOptions(panelId),
+    queryFn: async () =>
+      (
+        await action<AdminPanelDeleteOptions>(
+          'admin_panel_delete_options',
+          { panel_id: panelId },
+          { method: 'GET' },
+        )
+      ).obj,
+    enabled: enabled && panelId > 0,
+    retry: false,
+    staleTime: 0,
   })
 }
 

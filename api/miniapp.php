@@ -6,6 +6,7 @@ require_once __DIR__ . '/../lib/rate_limit.php';
 require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../panels.php';
 require_once __DIR__ . '/../panels/PanelMigrator.php';
+require_once __DIR__ . '/../panels/PanelDelete.php';
 require_once __DIR__ . '/../jdf.php';
 
 // Standalone website (browser mode): the server-enforced read-only public
@@ -20114,6 +20115,400 @@ function mini_admin_panel_inbounds_clear(array $data, string $method): void
 }
 
 /**
+ * admin_panel_delete_options: read-only preflight for the panel delete sheet.
+ * Every field has a server source: the panel row, the shared reference
+ * inventory, time-based liveness, one reachability probe and the local pair
+ * matrix. No write, no audit, no idempotency key.
+ */
+function mini_admin_panel_delete_options(array $data, string $method): void
+{
+    global $pdo, $ManagePanel;
+
+    if ($method !== 'GET') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be GET', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+
+    $panelId = mini_admin_int_field($data, 'panel_id', 1, 2147483647);
+    if ($panelId === null) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, name_panel, code_panel, type, status FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+    $stmt->execute();
+    $panel = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($panel)) {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    $panelName = (string) ($panel['name_panel'] ?? '');
+
+    // Last active guard: the same predicate as the delete engine.
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM marzban_panel WHERE status = 'active'");
+    $stmt->execute();
+    $lastActiveGuard = strtolower((string) ($panel['status'] ?? '')) === 'active' && (int) $stmt->fetchColumn() === 1;
+
+    $inventory = panelDeleteReferenceInventory($pdo, $panelName);
+
+    // Chunked liveness read: only the columns the time predicate needs, in
+    // id order, never the whole invoice table at once.
+    $now = time();
+    $liveByTime = 0;
+    $firstUsername = '';
+    $after = null;
+    do {
+        $sql = 'SELECT id_invoice, username, id_user, time_sell, Service_time, Volume, Status FROM invoice WHERE Service_location = :panel_name';
+        if ($after !== null) {
+            $sql .= ' AND id_invoice > :after';
+        }
+        $sql .= ' ORDER BY id_invoice ASC LIMIT 500';
+        $stmt = $pdo->prepare($sql);
+        $stmt->bindValue(':panel_name', $panelName, PDO::PARAM_STR);
+        if ($after !== null) {
+            $stmt->bindValue(':after', $after, PDO::PARAM_STR);
+        }
+        $stmt->execute();
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            if ($firstUsername === '') {
+                $firstUsername = (string) ($row['username'] ?? '');
+            }
+            if (panelDeleteInvoiceLiveByTime($row, $now)) {
+                $liveByTime++;
+            }
+            $after = (string) ($row['id_invoice'] ?? '');
+        }
+    } while (count($rows) === 500);
+
+    // Reachability: one DataUser probe on one invoice username. No invoices
+    // means nothing to migrate, so the source counts as reachable.
+    $invoices = (int) ($inventory['invoices'] ?? 0);
+    $reachable = true;
+    if ($invoices > 0) {
+        // Without a username there is nothing to probe: stay conservative.
+        $reachable = false;
+        if ($firstUsername !== '') {
+            try {
+                $panelUser = $ManagePanel->DataUser($panelName, $firstUsername);
+                $reachable = is_array($panelUser) && (string) ($panelUser['status'] ?? '') !== 'Unsuccessful';
+            } catch (Throwable $e) {
+                error_log('admin_panel_delete_options: DataUser failed: ' . $e->getMessage());
+            }
+        }
+    }
+    $trafficUnknown = !$reachable && $invoices > 0;
+
+    // Target matrix is local and pure: no HTTP call per target.
+    $targets = [];
+    $stmt = $pdo->prepare("SELECT id, name_panel, code_panel, type, status, inbounds FROM marzban_panel WHERE status = 'active' AND id <> :panel_id ORDER BY display_order, id");
+    $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+    $stmt->execute();
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $target) {
+        [$pairOk, $pairReason] = panelMigratePairAllowed($panel, $target);
+        $targets[] = [
+            'code' => (string) ($target['code_panel'] ?? ''),
+            'name' => (string) ($target['name_panel'] ?? ''),
+            'type' => (string) ($target['type'] ?? ''),
+            'pair_ok' => (bool) $pairOk,
+            'reason' => (string) $pairReason,
+        ];
+    }
+
+    echo json_encode([
+        'status' => true,
+        'msg' => 'Successful',
+        'obj' => [
+            'panel' => [
+                'id' => (int) ($panel['id'] ?? $panelId),
+                'name' => $panelName,
+                'type' => (string) ($panel['type'] ?? ''),
+                'status' => (string) ($panel['status'] ?? ''),
+            ],
+            'invoices' => $invoices,
+            'live_by_time' => $liveByTime,
+            'reachable' => $reachable,
+            'traffic_unknown' => $trafficUnknown,
+            'pending_payments' => (int) ($inventory['payment_pending'] ?? 0) + (int) ($inventory['payment_pending_invoice'] ?? 0) + (int) ($inventory['service_other_pending'] ?? 0),
+            'busy' => (int) ($inventory['migrate_claims_active'] ?? 0) + (int) ($inventory['migrate_target_active'] ?? 0),
+            'last_active_guard' => $lastActiveGuard,
+            'backup_writable' => panelDeleteBackupWritable(),
+            'migrate' => [
+                'enabled' => mini_admin_panel_migrate_enabled($pdo),
+                'targets' => $targets,
+            ],
+        ],
+    ]);
+}
+
+/**
+ * admin_panel_backup_delete: delete one panel through the shared engine,
+ * which guards, backs every removed row up and deletes in one transaction.
+ * The engine owns every decision; this handler only gates, validates, maps
+ * its code to HTTP and audits the non-secret outcome.
+ */
+function mini_admin_panel_backup_delete(array $data, string $method): void
+{
+    global $pdo, $headers;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $panelId = mini_admin_int_field($data, 'panel_id', 1, 2147483647);
+    $confirmName = trim(htmlspecialchars_decode(mini_scalar_str($data, 'confirm_name'), ENT_QUOTES));
+    $forceLive = filter_var($data['force_live'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    if ($panelId === null || $confirmName === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_backup_delete', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    // Read for the audit line only: the engine locks the row and re-checks
+    // the name, and never trusts this value.
+    $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+    $stmt->execute();
+    $panelName = (string) ($stmt->fetchColumn() ?: '');
+
+    $result = panelDeleteExecute($pdo, $panelId, $confirmName, $actorId, $forceLive);
+    $code = (string) ($result['code'] ?? 'error');
+    if ($code !== 'ok') {
+        $status = 500;
+        if ($code === 'not_found') {
+            $status = 404;
+        } elseif ($code === 'confirm_mismatch' || $code === 'invalid') {
+            $status = 422;
+        } elseif (in_array($code, ['last_active_panel', 'panel_busy', 'pending_payments', 'live_services_remain'], true)) {
+            $status = 409;
+        }
+        http_response_code($status);
+        echo json_encode(['status' => false, 'msg' => $code, 'obj' => (array) ($result['obj'] ?? [])]);
+        return;
+    }
+
+    $obj = (array) ($result['obj'] ?? []);
+    $counts = (array) ($obj['counts'] ?? []);
+    logApiRequest($headers, [
+        'panel_id' => $panelId,
+        'panel_name' => $panelName,
+        'invoices' => (int) ($counts['invoices'] ?? 0),
+        'service_other' => (int) ($counts['service_other'] ?? 0),
+        'backup_file' => (string) ($obj['backup_file'] ?? ''),
+        'products_disabled' => (int) ($counts['products_disabled'] ?? 0),
+        'actor_id' => $actorId,
+    ], 'admin_panel_backup_delete');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $obj]);
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_backup_delete', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
+ * admin_panel_migrate_live: one keyed batch of live-service migrations for a
+ * panel that is about to be deleted. It migrates only - it never deletes rows -
+ * and delegates every decision (target validation, pair rules, liveness,
+ * per-item phase/reason) to the shared batch engine, so nothing here
+ * reimplements the migrator. The busy pre-check mirrors the delete engine's
+ * fresh-claim predicate: a concurrent migration or renewal is never
+ * double-processed, and a stale claim (older than CLAIM_TTL) does not block.
+ */
+function mini_admin_panel_migrate_live(array $data, string $method): void
+{
+    global $pdo, $headers, $ManagePanel;
+
+    if ($method !== 'POST') {
+        echo json_encode(['status' => false, 'msg' => 'Method invalid; must be POST', 'obj' => []]);
+        return;
+    }
+    $ctx = mini_admin_context();
+    if (!$ctx) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'not_admin', 'obj' => []]);
+        return;
+    }
+    if (($ctx['user']['User_Status'] ?? '') == 'block') {
+        http_response_code(402);
+        echo json_encode(['status' => false, 'msg' => 'user blocked', 'obj' => []]);
+        return;
+    }
+    if (!mini_admin_panel_migrate_enabled($pdo)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'msg' => 'migrate_disabled', 'obj' => []]);
+        return;
+    }
+    $actorId = (string) ($ctx['user']['id'] ?? '');
+
+    $panelId = mini_admin_int_field($data, 'panel_id', 1, 2147483647);
+    $targetCode = mini_admin_panel_migrate_str($data, 'target_code');
+    $confirmName = mini_admin_panel_migrate_str($data, 'confirm_name');
+    $cursor = mini_admin_panel_migrate_str($data, 'next_cursor');
+    $batchId = mini_admin_panel_migrate_str($data, 'batch_id');
+    if (
+        $panelId === null
+        || $targetCode === '' || strlen($targetCode) > 200
+        || $confirmName === ''
+        || strlen($cursor) > 200
+        || ($batchId !== '' && !preg_match('/^[a-f0-9]{32}$/', $batchId))
+    ) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => []]);
+        return;
+    }
+
+    $idemKey = mini_idempotency_key($data);
+    if ($idemKey === '') {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'idempotency_key_required', 'obj' => []]);
+        return;
+    }
+    $idem = mini_idempotency_claim($pdo, $actorId, 'admin_panel_migrate_live', $idemKey);
+    if ($idem['state'] === 'replay') {
+        http_response_code(200);
+        echo $idem['response'];
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT name_panel FROM marzban_panel WHERE id = :panel_id LIMIT 1');
+    $stmt->bindValue(':panel_id', $panelId, PDO::PARAM_INT);
+    $stmt->execute();
+    $panelName = (string) ($stmt->fetchColumn() ?: '');
+    if ($panelName === '') {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if ($confirmName !== $panelName) {
+        http_response_code(422);
+        echo json_encode(['status' => false, 'msg' => 'confirm_mismatch', 'obj' => []]);
+        return;
+    }
+
+    // Busy pre-check: exactly the delete engine's fresh-claim predicate, in
+    // both directions (a claim on this panel's invoices, or another panel's
+    // migration already targeting it). Older claims are reclaimable.
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM invoice WHERE (Service_location = :panel_name_source OR migrate_target = :panel_name_target) AND migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= :stale_claim');
+    $stmt->bindValue(':panel_name_source', $panelName, PDO::PARAM_STR);
+    $stmt->bindValue(':panel_name_target', $panelName, PDO::PARAM_STR);
+    $stmt->bindValue(':stale_claim', time() - PanelMigrator::CLAIM_TTL, PDO::PARAM_INT);
+    $stmt->execute();
+    $busy = (int) $stmt->fetchColumn();
+    if ($busy > 0) {
+        http_response_code(409);
+        echo json_encode(['status' => false, 'msg' => 'panel_busy', 'obj' => ['invoices' => $busy]]);
+        return;
+    }
+
+    $result = panelDeleteMigrateBatch(
+        $pdo,
+        mini_admin_panel_migrate_migrator($pdo, $actorId),
+        $ManagePanel,
+        $panelId,
+        $targetCode,
+        $actorId,
+        ['batch_id' => $batchId, 'next_cursor' => $cursor],
+        mini_admin_panel_migrate_batch_size(),
+        mini_admin_panel_migrate_flag($data, 'same_server_confirmed'),
+        mini_admin_panel_migrate_flag($data, 'rebuild_from_invoice')
+    );
+    $code = (string) ($result['code'] ?? 'ok');
+    if ($code === 'not_found') {
+        http_response_code(404);
+        echo json_encode(['status' => false, 'msg' => 'not_found', 'obj' => []]);
+        return;
+    }
+    if ($code === 'target_disabled' || $code === 'pair_blocked') {
+        http_response_code(422);
+        $obj = [];
+        if ($code === 'pair_blocked') {
+            $obj['reason'] = (string) ($result['reason'] ?? '');
+        }
+        echo json_encode(['status' => false, 'msg' => 'invalid', 'obj' => $obj]);
+        return;
+    }
+    // 502 only when the source could not be read and nothing was processed;
+    // a partial batch keeps its per-item report in a 200, with reachable false
+    // and code source_unreachable so the client stops instead of finishing.
+    if ($code === 'source_unreachable' && (int) ($result['processed'] ?? 0) === 0) {
+        http_response_code(502);
+        echo json_encode(['status' => false, 'msg' => 'source_unreachable', 'obj' => []]);
+        return;
+    }
+
+    $items = [];
+    foreach ((array) ($result['items'] ?? []) as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
+        $items[] = mini_admin_panel_migrate_item_dto((string) ($item['id_invoice'] ?? ''), $item);
+    }
+    $obj = [
+        'batch_id' => (string) ($result['batch_id'] ?? $batchId),
+        'next_cursor' => (string) ($result['next_cursor'] ?? ''),
+        'batch_size' => (int) ($result['batch_size'] ?? mini_admin_panel_migrate_batch_size()),
+        'processed' => (int) ($result['processed'] ?? 0),
+        'migrated' => (int) ($result['migrated'] ?? 0),
+        'skipped' => (int) ($result['skipped'] ?? 0),
+        'failed' => (int) ($result['failed'] ?? 0),
+        'remaining' => (int) ($result['remaining'] ?? 0),
+        'reachable' => (bool) ($result['reachable'] ?? true),
+        'code' => $code,
+        'items' => $items,
+    ];
+    logApiRequest($headers, [
+        'panel_id' => $panelId,
+        'target_code' => $targetCode,
+        'batch_id' => $obj['batch_id'],
+        'processed' => $obj['processed'],
+        'migrated' => $obj['migrated'],
+        'failed' => $obj['failed'],
+        'actor_id' => $actorId,
+    ], 'admin_panel_migrate_live');
+    $responseJson = json_encode(['status' => true, 'msg' => 'Successful', 'obj' => $obj]);
+    mini_idempotency_store($pdo, $actorId, 'admin_panel_migrate_live', $idemKey, $responseJson);
+    echo $responseJson;
+}
+
+/**
  * Write-only gateway credential fields (spec §B.3; inventory §I.17). The
  * outer key is the gateway id accepted by the actions; the inner key and the
  * stored NamePay are identical by design, so this map is the only source
@@ -22040,6 +22435,9 @@ match ($action) {
     'admin_panel_delete' => mini_admin_panel_delete($data, $method),
     'admin_panel_inbounds_get' => mini_admin_panel_inbounds_get($data, $method),
     'admin_panel_inbounds_clear' => mini_admin_panel_inbounds_clear($data, $method),
+    'admin_panel_delete_options' => mini_admin_panel_delete_options($data, $method),
+    'admin_panel_backup_delete' => mini_admin_panel_backup_delete($data, $method),
+    'admin_panel_migrate_live' => mini_admin_panel_migrate_live($data, $method),
     'admin_gateway_credentials_get' => mini_admin_gateway_credentials_get($data, $method),
     'admin_gateway_credentials_set' => mini_admin_gateway_credentials_set($data, $method),
     'admin_agent_credentials_get' => mini_admin_agent_credentials_get($data, $method),
