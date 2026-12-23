@@ -62,6 +62,7 @@ class AgentFloorFakeStmt
     public function execute($params = null): bool
     {
         $GLOBALS['floor_test']['sql'][] = $this->sql;
+        $GLOBALS['floor_test']['exec'][] = [$this->sql, is_array($params) ? $params : []];
 
         return true;
     }
@@ -203,6 +204,7 @@ function floor_defaults(): array
         'bot_token' => 'TESTBOT',
         'notice_throws' => false,
         'sql' => [],
+        'exec' => [],
         'notices' => [],
         'telegram' => [],
         'languagechange' => [],
@@ -223,6 +225,17 @@ function floor_sql(string $needle): array
         $GLOBALS['floor_test']['sql'],
         static fn (string $sql): bool => strpos($sql, $needle) !== false
     ));
+}
+
+function floor_exec_params(string $needle): array
+{
+    foreach ($GLOBALS['floor_test']['exec'] as [$sql, $params]) {
+        if (strpos($sql, $needle) !== false) {
+            return $params;
+        }
+    }
+
+    return [];
 }
 
 function floor_row(array $overrides = []): array
@@ -252,10 +265,19 @@ check(
 $cronSrc = src($root . '/cronbot/agentfloor.php');
 check('cron uses the shared guard', strpos($cronSrc, 'mirza_cron_guard_or_exit()') !== false);
 check(
-    'cron scans only active-floor representatives',
+    'cron scans active-floor and global-floor representatives',
     strpos($cronSrc, "agent IN ('n','n2')") !== false
     && strpos($cronSrc, "saleperiodagent IN ('daily', 'monthly')") !== false
     && strpos($cronSrc, 'minperiodagent > 0') !== false
+    && strpos($cronSrc, 'minperiodagent = 0') !== false
+    && strpos($cronSrc, ':global_floor') !== false
+    && strpos($cronSrc, "bindValue(':global_floor'") !== false
+);
+check(
+    'cron resolves the effective floor and keys markers by its period',
+    strpos($cronSrc, 'agent_sale_effective_floor(') !== false
+    && strpos($cronSrc, "agentfloor_period_state((string) \$effective['period']") !== false
+    && strpos($cronSrc, "\$state['source'] = \$effective['source']") !== false
 );
 check(
     'cron claims the demotion with a won-claim predicate',
@@ -302,6 +324,14 @@ $d = agentfloor_decide(array_merge($base, ['minperiodagent' => 0]), $state, 0, 0
 check('a zero floor is dormant', $d['demote'] === false && $d['warn'] === false);
 $d = agentfloor_decide(array_merge($base, ['saleperiodagent' => 'none']), $state, 0, 0);
 check('no period means no floor', $d['demote'] === false && $d['warn'] === false);
+
+$globalState = array_merge($state, ['source' => 'global']);
+$d = agentfloor_decide($base, $globalState, 0, 40000);
+check('an uninitialized global marker is marked, never demoted', $d['demote'] === false && $d['mark'] === 'daily:2026-12-21');
+$d = agentfloor_decide(array_merge($base, ['minperiodcheck' => 'daily:2026-12-21']), $globalState, 0, 40000);
+check('a checked global window is not re-evaluated', $d['demote'] === false && $d['mark'] === '');
+$d = agentfloor_decide($base, array_merge($state, ['source' => 'rep']), 0, 40000);
+check('a rep floor keeps the shipped empty-marker demotion', $d['demote'] === true);
 
 $monthNow = (new DateTimeImmutable('2027-03-01 05:00:00', new DateTimeZone('Asia/Tehran')))->getTimestamp();
 $monthState = agentfloor_period_state('monthly', $monthNow);
@@ -420,6 +450,49 @@ check(
     'a failed notice still leaves the demotion and sends the report',
     ($summary['demoted'] ?? null) === true
     && count($GLOBALS['floor_test']['telegram']) === 1
+);
+
+// A period-less rep inherits the global floor as a monthly window.
+$monthNowDate = new DateTimeImmutable('2026-12-22 12:00:00', $tz);
+$monthNow = $monthNowDate->getTimestamp();
+[$monthCurrentStart] = sale_period_bounds('monthly', 'Asia/Tehran', $monthNowDate);
+[$monthPreviousStart] = sale_previous_period_bounds('monthly', 'Asia/Tehran', $monthNowDate);
+$monthPreviousKey = sale_period_key('monthly', $monthPreviousStart, 'Asia/Tehran');
+
+floor_scenario(['totals' => [$monthPreviousStart => 40000, $monthCurrentStart => 50000], 'lang' => 'en']);
+$summary = agentfloor_apply_rep(floor_row(['minperiodagent' => 0, 'saleperiodagent' => 'none', 'minperiodcheck' => 'monthly:2026-10']), $monthNow, $GLOBALS['pdo'], 'report-chat', '42', 100000);
+check(
+    'the global floor applies to a rep without one',
+    ($summary['demoted'] ?? null) === true && ($summary['floor'] ?? 0) === 100000 && ($summary['source'] ?? '') === 'global'
+);
+
+floor_scenario(['totals' => [$monthPreviousStart => 150000, $monthCurrentStart => 150000]]);
+$summary = agentfloor_apply_rep(floor_row(['minperiodagent' => 0, 'saleperiodagent' => 'none']), $monthNow, $GLOBALS['pdo'], 'report-chat', '42', 100000);
+check(
+    'a period-less rep under the global floor marks the monthly window',
+    ($summary['demoted'] ?? null) === false
+    && floor_exec_params('UPDATE user SET minperiodcheck')[0] === $monthPreviousKey
+);
+
+floor_scenario(['totals' => [$monthPreviousStart => 150000, $monthCurrentStart => 150000]]);
+$summary = agentfloor_apply_rep(floor_row(['minperiodagent' => 200000, 'saleperiodagent' => 'monthly']), $monthNow, $GLOBALS['pdo'], 'report-chat', '42', 100000);
+check(
+    'a rep floor overrides the global floor',
+    ($summary['demoted'] ?? null) === true && ($summary['floor'] ?? 0) === 200000 && ($summary['source'] ?? '') === 'rep'
+);
+
+floor_scenario();
+$summary = agentfloor_apply_rep(floor_row(['minperiodagent' => 0]), $now, $GLOBALS['pdo'], 'report-chat', '42', 0);
+check(
+    'no rep and no global floor does nothing',
+    ($summary['skipped'] ?? null) === true && floor_sql('UPDATE user') === [] && $GLOBALS['floor_test']['notices'] === []
+);
+
+floor_scenario();
+$summary = agentfloor_apply_rep(floor_row(['minperiodagent' => 100000, 'saleperiodagent' => 'none']), $now, $GLOBALS['pdo'], 'report-chat', '42', 50000);
+check(
+    'a rep floor with no period stays dormant under a global floor',
+    ($summary['skipped'] ?? null) === true && floor_sql('UPDATE user') === []
 );
 
 // ------------------------------------------------------------------- verdict
