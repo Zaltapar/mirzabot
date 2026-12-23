@@ -7,6 +7,7 @@ import { SessionNotice } from '../components/layout/session-notice'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Input, Label } from '../components/ui/input'
+import { ErrorState } from '../components/ui/state'
 import { importSubmit } from '../lib/account-actions'
 import { ApiError } from '../lib/api'
 import { apiErrorMessage } from '../lib/error-message'
@@ -88,7 +89,16 @@ export function ImportScreen() {
   return (
     <Page title={t('account.importTitle')} subtitle={t('account.importDesc')}>
       <Card data-testid="import-sub">
-        {options.data === undefined ? null : options.data.enabled === false ? (
+        {options.isError ? (
+          <CardContent>
+            <ErrorState
+              title={t('errors.title')}
+              message={apiErrorMessage(options.error, t)}
+              retryLabel={t('common.retry')}
+              onRetry={() => void options.refetch()}
+            />
+          </CardContent>
+        ) : options.data === undefined ? null : options.data.enabled === false ? (
           <CardContent>
             <p className="text-[11px] leading-5 text-muted-foreground">
               {t('account.importFeatureOff')}

@@ -10869,6 +10869,37 @@ if ($importEnsureP1a === '') {
         'P1 import ensure: per-button extras survive the re-encode',
         (json_decode((string) mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell","style":"primary"}]]}'), true)['keyboard'][0][0] ?? null) === ['text' => 'text_sell', 'style' => 'primary']
     );
+    check(
+        'P1 import ensure: JSON objects are not collapsed into lists',
+        mini_import_keyboard_ensure('{"keyboard":{}}') === null
+        && mini_import_keyboard_ensure('{"keyboard":{"0":[{"text":"text_sell"}]}}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[{"0":{"text":"text_sell"}}]}') === null
+    );
+    check(
+        'P1 import ensure: empty-object extras and per-button objects round-trip as objects',
+        (static function (): bool {
+            $out = mini_import_keyboard_ensure('{"keyboard":[[{"text":"text_sell","web_app":{}}]],"extra":{}}');
+            if (!is_string($out)) {
+                return false;
+            }
+            $doc = json_decode($out);
+            return $doc instanceof stdClass
+                && $doc->extra instanceof stdClass
+                && $doc->keyboard[0][0]->web_app instanceof stdClass
+                && $doc->keyboard[1][0]->text === 'text_importsub';
+        })()
+    );
+    check(
+        'P1 import ensure: non-list rows and non-object buttons are refused',
+        mini_import_keyboard_ensure('{"keyboard":["row"]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[["text_sell"]]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[[[]]]}') === null
+        && mini_import_keyboard_ensure('{"keyboard":[[null]]}') === null
+    );
+    check(
+        'P1 import ensure: the appended button is encoded as a JSON object',
+        mini_import_keyboard_ensure('{"keyboard":[]}') === '{"keyboard":[[{"text":"text_importsub"}]]}'
+    );
 }
 $advGroupsP1a = between($miniapp, 'function mini_advanced_setting_groups', 'function mini_advanced_gateway_catalog');
 $advDtoP1a = between($miniapp, 'function mini_advanced_settings_dto', 'function mini_admin_advanced_settings_get');
@@ -10886,6 +10917,12 @@ check(
     $advDtoP1a !== ''
     && strpos($advDtoP1a, "'import_sub_enabled' => (string) (\$row['import_sub_enabled'] ?? '1') === '1'") !== false
     && strpos($advDtoP1a, 'SELECT *') === false
+);
+check(
+    'P1 runtime DTO: menu-button presence is computed from keyboardmain',
+    $advDtoP1a !== ''
+    && strpos($advDtoP1a, 'keyboardmain') !== false
+    && strpos($advDtoP1a, "'import_menu_button' => check_active_btn((string) (\$row['keyboardmain'] ?? ''), 'text_importsub')") !== false
 );
 check(
     'P1 advanced set: enabling ensures the menu button before writes, disabling never touches it',
@@ -10925,7 +10962,15 @@ check(
     && strpos($runtimeCardP1b, "hintKey: 'admin.importSubEnabledHint'") !== false
     && strpos($runtimeCardP1b, 'import_sub_enabled: boolean') !== false
     && strpos($runtimeCardP1b, 'const serverImportSub = runtime?.import_sub_enabled') !== false
-    && strpos($runtimeCardP1b, 'import_sub_enabled: serverImportSub') !== false
+    && strpos($runtimeCardP1b, 'import_sub_enabled: serverImportSub === true && serverImportMenuButton === true') !== false
+);
+check(
+    'P1 runtime switch: drifted raw flag (menu button missing) renders off and repairs in one save',
+    $runtimeCardP1b !== ''
+    && strpos($runtimeCardP1b, 'const serverImportMenuButton = runtime?.import_menu_button') !== false
+    && strpos($runtimeCardP1b, "key === 'import_sub_enabled'") !== false
+    && strpos($runtimeCardP1b, 'runtime.import_sub_enabled && runtime.import_menu_button') !== false
+    && strpos($typesP1b, 'import_menu_button: boolean') !== false
 );
 check(
     'P1 runtime switch: a restored menu is reported from the set response',
@@ -10967,6 +11012,14 @@ check(
     && strpos($appSrcP1c, 'path="import"') !== false
     && strpos($appSrcP1c, '<ImportScreen />') !== false
     && strpos($accountP1c, 'ImportSub') === false
+);
+check(
+    'P1 import screen: a failed import_options renders an ErrorState with retry',
+    $importScreenP1c !== ''
+    && strpos($importScreenP1c, 'options.isError') !== false
+    && strpos($importScreenP1c, '<ErrorState') !== false
+    && strpos($importScreenP1c, 'onRetry={() => void options.refetch()}') !== false
+    && strpos($importScreenP1c, "from '../components/ui/state'") !== false
 );
 check('P1 import entry i18n: home tile label in fa and en', substr_count($i18nP1c, "'home.importSub'") === 2);
 

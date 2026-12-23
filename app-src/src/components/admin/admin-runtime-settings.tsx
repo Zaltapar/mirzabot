@@ -55,7 +55,7 @@ function boundedDays(value: string, min: number, max: number): number | null {
 }
 
 /**
- * Runtime and cleanup settings card: four switches plus bounded day counts.
+ * Runtime and cleanup settings card: five switches plus bounded day counts.
  * The save sends only fields changed since the last server value, and the
  * server query is invalidated afterwards so the form reseeds from the truth.
  */
@@ -75,6 +75,7 @@ export function AdminRuntimeSettings() {
   const serverCleanupNotify = runtime?.cleanup_notify
   const serverCardProtect = runtime?.card_protect_content
   const serverImportSub = runtime?.import_sub_enabled
+  const serverImportMenuButton = runtime?.import_menu_button
   const serverCleanupDays = runtime?.cleanup_days
   const serverOwnerInactiveDays = runtime?.owner_inactive_days
   useEffect(() => {
@@ -84,6 +85,7 @@ export function AdminRuntimeSettings() {
       serverCleanupNotify === undefined ||
       serverCardProtect === undefined ||
       serverImportSub === undefined ||
+      serverImportMenuButton === undefined ||
       serverCleanupDays === undefined ||
       serverOwnerInactiveDays === undefined
     ) {
@@ -94,7 +96,9 @@ export function AdminRuntimeSettings() {
       cleanup_enabled: serverCleanupEnabled,
       cleanup_notify: serverCleanupNotify,
       card_protect_content: serverCardProtect,
-      import_sub_enabled: serverImportSub,
+      // Effective availability: a raw "on" flag with no main-menu button is
+      // rendered off so one save can repair both (the server re-adds it).
+      import_sub_enabled: serverImportSub === true && serverImportMenuButton === true,
       cleanup_days: String(serverCleanupDays),
       owner_inactive_days: String(serverOwnerInactiveDays),
     })
@@ -104,6 +108,7 @@ export function AdminRuntimeSettings() {
     serverCleanupNotify,
     serverCardProtect,
     serverImportSub,
+    serverImportMenuButton,
     serverCleanupDays,
     serverOwnerInactiveDays,
   ])
@@ -144,7 +149,14 @@ export function AdminRuntimeSettings() {
     }
     const fields: Record<string, string | number | boolean> = {}
     for (const { key } of RUNTIME_SWITCHES) {
-      if (draft[key] !== runtime[key]) fields[key] = draft[key]
+      // The import switch diffs against effective availability, not the raw
+      // column: when the flag is on but the menu button is missing the draft
+      // starts off, and turning it on posts true so the server restores it.
+      const serverValue =
+        key === 'import_sub_enabled'
+          ? runtime.import_sub_enabled && runtime.import_menu_button
+          : runtime[key]
+      if (draft[key] !== serverValue) fields[key] = draft[key]
     }
     if (cleanupDays !== runtime.cleanup_days) fields.cleanup_days = cleanupDays
     if (ownerInactiveDays !== runtime.owner_inactive_days) {

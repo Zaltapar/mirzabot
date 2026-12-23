@@ -3113,27 +3113,33 @@ function mini_feature_status(array $data, string $method): void
 /**
  * Append the standard import entry to a stored main-menu keyboard when it is
  * missing. Idempotent: a keyboard that already carries text_importsub in any
- * row is returned byte-for-byte. Returns null for a document that is not a
- * usable keyboard object, so the caller refuses instead of overwriting a
+ * row is returned byte-for-byte. The document is decoded in object mode so
+ * JSON objects stay objects and arrays stay arrays: a custom document
+ * round-trips unchanged, and a malformed one is refused (null) instead of
+ * being rewritten into a different shape. Returns null for a document that is
+ * not a usable keyboard object, so the caller refuses instead of overwriting a
  * custom or corrupt layout.
  */
 function mini_import_keyboard_ensure(string $keyboardmain): ?string
 {
-    $decoded = json_decode($keyboardmain, true);
-    if (!is_array($decoded) || !isset($decoded['keyboard']) || !is_array($decoded['keyboard']) || !array_is_list($decoded['keyboard'])) {
+    $decoded = json_decode($keyboardmain);
+    if (!$decoded instanceof stdClass || !property_exists($decoded, 'keyboard') || !is_array($decoded->keyboard)) {
         return null;
     }
-    foreach ($decoded['keyboard'] as $row) {
+    foreach ($decoded->keyboard as $row) {
         if (!is_array($row)) {
-            continue;
+            return null;
         }
         foreach ($row as $button) {
-            if (is_array($button) && ($button['text'] ?? null) === 'text_importsub') {
+            if (!$button instanceof stdClass) {
+                return null;
+            }
+            if (($button->text ?? null) === 'text_importsub') {
                 return $keyboardmain;
             }
         }
     }
-    $decoded['keyboard'][] = [['text' => 'text_importsub']];
+    $decoded->keyboard[] = [(object) ['text' => 'text_importsub']];
     $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE);
     return is_string($encoded) ? $encoded : null;
 }
@@ -10582,7 +10588,7 @@ function mini_advanced_gateway_catalog(): array
  */
 function mini_advanced_settings_dto(PDO $pdo): array
 {
-    $stmt = $pdo->prepare('SELECT browser_login_enabled, browser_login_bot_username, oidc_client_id, oidc_client_secret, owner_inactive_days, card_protect_content, import_sub_enabled, panel_allowed_ips FROM setting LIMIT 1');
+    $stmt = $pdo->prepare('SELECT browser_login_enabled, browser_login_bot_username, oidc_client_id, oidc_client_secret, owner_inactive_days, card_protect_content, import_sub_enabled, keyboardmain, panel_allowed_ips FROM setting LIMIT 1');
     $stmt->execute();
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!is_array($row)) {
@@ -10618,6 +10624,10 @@ function mini_advanced_settings_dto(PDO $pdo): array
             'owner_inactive_days' => (int) ($row['owner_inactive_days'] ?? 0),
             'card_protect_content' => (string) ($row['card_protect_content'] ?? '1') === '1',
             'import_sub_enabled' => (string) ($row['import_sub_enabled'] ?? '1') === '1',
+            // Presence of the menu row, not the raw flag: import is only
+            // usable when both are on, and the admin switch must be able to
+            // repair a drifted "flag on, button missing" state in one save.
+            'import_menu_button' => check_active_btn((string) ($row['keyboardmain'] ?? ''), 'text_importsub'),
         ],
         'security' => [
             'allowed_ips' => (string) ($row['panel_allowed_ips'] ?? ''),
