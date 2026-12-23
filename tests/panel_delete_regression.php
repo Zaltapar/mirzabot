@@ -118,24 +118,82 @@ function clearSelectCache($table = null) {}
 class PanelDeleteFakeStatement {
     private array $params = [];
     private array $bound = [];
+
+    /**
+     * Named placeholders outside string literals, quoted identifiers and ::
+     * casts, in occurrence order (native prepares map each occurrence).
+     */
+    private static function namedPlaceholders(string $sql): array
+    {
+        $names = [];
+        $length = strlen($sql);
+        $quote = null;
+        for ($i = 0; $i < $length; $i++) {
+            $char = $sql[$i];
+            if ($quote !== null) {
+                if ($char === $quote) {
+                    if ($quote === "'" && ($sql[$i + 1] ?? '') === "'") {
+                        $i++;
+                        continue;
+                    }
+                    $quote = null;
+                }
+                continue;
+            }
+            if ($char === "'" || $char === '"' || $char === '`') {
+                $quote = $char;
+                continue;
+            }
+            if ($char !== ':') {
+                continue;
+            }
+            $next = $sql[$i + 1] ?? '';
+            if ($next === ':') {
+                $i++; // :: cast, skip both colons
+                continue;
+            }
+            if ($next === '' || !(ctype_alpha($next) || $next === '_')) {
+                continue;
+            }
+            $j = $i + 1;
+            while ($j < $length && (ctype_alnum($sql[$j]) || $sql[$j] === '_')) {
+                $j++;
+            }
+            $names[] = substr($sql, $i, $j - $i);
+            $i = $j - 1;
+        }
+        return $names;
+    }
+
     public function __construct(private string $sql) {
         // Native prepares (config.php sets ATTR_EMULATE_PREPARES => false) map
         // every named placeholder occurrence to its own positional slot, so a
         // name repeated in one statement fails with HY093 at execute. Reject
         // it here so a fake PDO can never hide that class of bug.
-        if (preg_match_all('/:[A-Za-z_][A-Za-z0-9_]*/', $sql, $matches) > 0) {
-            $duplicates = array_keys(array_filter(
-                array_count_values($matches[0]),
-                static fn($count) => $count > 1
-            ));
-            if ($duplicates !== []) {
-                throw new RuntimeException('duplicate named placeholder in prepared SQL: ' . implode(', ', $duplicates));
-            }
+        $duplicates = array_keys(array_filter(
+            array_count_values(self::namedPlaceholders($sql)),
+            static fn($count) => $count > 1
+        ));
+        if ($duplicates !== []) {
+            throw new RuntimeException('duplicate named placeholder in prepared SQL: ' . implode(', ', $duplicates));
         }
     }
     public function bindValue($key, $value, $type = null) { $this->bound[$key] = $value; return true; }
     public function bindParam($key, &$value, $type = null) { $this->bound[$key] = $value; return true; }
-    public function execute($params = []) { $this->params = $params === [] ? $this->bound : $params; $GLOBALS['PDT']['exec'][] = [$this->sql, $this->params]; return true; }
+    public function execute($params = []) {
+        $values = $params === [] ? $this->bound : $params;
+        // Native prepares reject a missing or extra bound parameter too.
+        $expected = array_values(array_unique(self::namedPlaceholders($this->sql)));
+        $provided = array_keys($values);
+        $missing = array_values(array_diff($expected, $provided));
+        $extra = array_values(array_diff($provided, $expected));
+        if ($missing !== [] || $extra !== []) {
+            throw new RuntimeException('placeholder/bind mismatch: missing ' . implode(',', $missing) . '; extra ' . implode(',', $extra));
+        }
+        $this->params = $values;
+        $GLOBALS['PDT']['exec'][] = [$this->sql, $this->params];
+        return true;
+    }
     public function fetch($mode = null) { return $GLOBALS['PDT']['fetch']($this->sql, $this->params); }
     public function fetchAll($mode = null) { return $GLOBALS['PDT']['fetch_all']($this->sql, $this->params); }
     public function fetchColumn() { return $GLOBALS['PDT']['fetch_column']($this->sql, $this->params); }
@@ -223,6 +281,21 @@ try {
     $repeatedPlaceholderRejected = strpos($e->getMessage(), ':dup') !== false;
 }
 check('the fake PDO rejects repeated named placeholders like native prepares do', $repeatedPlaceholderRejected);
+$literalPlaceholderOk = true;
+try {
+    $fake->prepare("SELECT 1 FROM user WHERE note = ':dup :dup' AND id = :id");
+} catch (RuntimeException $e) {
+    $literalPlaceholderOk = false;
+}
+check('the fake PDO ignores placeholders inside SQL literals', $literalPlaceholderOk);
+$bindMismatchRejected = false;
+try {
+    $mismatch = $fake->prepare('SELECT 1 FROM user WHERE id = :id');
+    $mismatch->execute([':other' => 1]);
+} catch (RuntimeException $e) {
+    $bindMismatchRejected = strpos($e->getMessage(), ':id') !== false && strpos($e->getMessage(), ':other') !== false;
+}
+check('the fake PDO rejects a bound parameter set that does not match the SQL', $bindMismatchRejected);
 
 pdtReset();
 $res = panelDeleteExecute($fake, 1, 'wrong-name', '9001', false, $backupTmp);
