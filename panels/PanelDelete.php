@@ -259,6 +259,49 @@ function panelDeleteColumnUnion(array $rows): array
 }
 
 /**
+ * LIKE patterns that match a panel name in hide_panel however the JSON was
+ * written: raw, and json_encode() with/without escaped unicode and slashes.
+ */
+function panelDeleteHideNeedles(string $panelName): array
+{
+    $variants = [$panelName];
+    foreach ([0, JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES] as $flags) {
+        $encoded = json_encode($panelName, $flags);
+        if (is_string($encoded) && strlen($encoded) >= 2) {
+            $variants[] = substr($encoded, 1, -1);
+        }
+    }
+    $needles = [];
+    foreach (array_unique($variants) as $variant) {
+        $needles[] = '%' . panelDeleteEscapeLike($variant) . '%';
+    }
+    return array_values(array_unique($needles));
+}
+
+/**
+ * Build "hide_panel LIKE :prefix_0 ESCAPE '!' OR ..." plus its parameters.
+ *
+ * @return array{0:string,1:array}
+ */
+function panelDeleteHideLikeClause(string $panelName, string $prefix): array
+{
+    $parts = [];
+    $params = [];
+    foreach (panelDeleteHideNeedles($panelName) as $i => $needle) {
+        $parts[] = 'hide_panel LIKE :' . $prefix . '_' . $i . " ESCAPE '!'";
+        $params[':' . $prefix . '_' . $i] = $needle;
+    }
+    return [implode(' OR ', $parts), $params];
+}
+
+/** True when a decoded hide_panel entry names this panel; LIKE is case-insensitive. */
+function panelDeleteHideEntryMatches($value, string $panelName): bool
+{
+    return is_scalar($value)
+        && mb_strtolower((string) $value, 'UTF-8') === mb_strtolower($panelName, 'UTF-8');
+}
+
+/**
  * Read-only counts of everything that can reference one panel, so the
  * options DTO and the delete guards share one set of prepared queries.
  */
@@ -282,6 +325,8 @@ function panelDeleteReferenceInventory($pdo, string $panelName): array
         $wizardSql[] = $column . ' LIKE :wizard_' . $i . " ESCAPE '!'";
         $wizardParams[':wizard_' . $i] = $needle;
     }
+    [$botsazLike, $botsazLikeParams] = panelDeleteHideLikeClause($panelName, 'botsaz_needle');
+    [$productLike, $productLikeParams] = panelDeleteHideLikeClause($panelName, 'product_needle');
     return [
         'invoices' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM invoice WHERE Service_location = :panel_name', [':panel_name' => $panelName]),
         'payment_pending' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM Payment_report WHERE LOWER(COALESCE(payment_Status, '')) IN ('unpaid','waiting') AND id_order IN (SELECT id_payment FROM invoice WHERE Service_location = :panel_name AND id_payment <> '')", [':panel_name' => $panelName]),
@@ -289,8 +334,8 @@ function panelDeleteReferenceInventory($pdo, string $panelName): array
         'service_other_pending' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM service_other s WHERE LOWER(COALESCE(s.status, \'\')) NOT IN (' . implode(',', $terminalPlaceholders) . ') AND (s.id_payment IN (SELECT id_payment FROM invoice WHERE Service_location = :panel_name_a AND id_payment <> \'\') OR EXISTS (SELECT 1 FROM invoice i WHERE i.Service_location = :panel_name_b AND i.username = s.username AND i.id_user = s.id_user))', array_merge($terminalParams, [':panel_name_a' => $panelName, ':panel_name_b' => $panelName])),
         'migrate_claims_active' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM invoice WHERE Service_location = :panel_name AND migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= :stale_claim', [':panel_name' => $panelName, ':stale_claim' => $staleClaim]),
         'migrate_target_active' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM invoice WHERE migrate_target = :panel_name AND migrate_state IS NOT NULL AND migrate_claimed_at IS NOT NULL AND migrate_claimed_at >= :stale_claim', [':panel_name' => $panelName, ':stale_claim' => $staleClaim]),
-        'botsaz_hidden' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM botsaz WHERE hide_panel LIKE :needle ESCAPE '!'", [':needle' => $needle]),
-        'product_hidden' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM product WHERE hide_panel LIKE :needle ESCAPE '!'", [':needle' => $needle]),
+        'botsaz_hidden' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM botsaz WHERE ' . $botsazLike, $botsazLikeParams),
+        'product_hidden' => panelDeleteCount($pdo, 'SELECT COUNT(*) FROM product WHERE ' . $productLike, $productLikeParams),
         'manualsell' => $panelCode === '' ? 0 : panelDeleteCount($pdo, 'SELECT COUNT(*) FROM manualsell WHERE codepanel = :code_panel', [':code_panel' => $panelCode]),
         'discount_sell' => $panelCode === '' ? 0 : panelDeleteCount($pdo, 'SELECT COUNT(*) FROM DiscountSell WHERE code_panel = :code_panel', [':code_panel' => $panelCode]),
         'import_pending' => panelDeleteCount($pdo, "SELECT COUNT(*) FROM import_request WHERE panel_name = :panel_name AND status = 'pending'", [':panel_name' => $panelName]),
@@ -419,15 +464,16 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
                 $serviceOther = [];
             }
         }
-        $needle = '%' . panelDeleteEscapeLike($panelName) . '%';
-        $stmt = $pdo->prepare("SELECT id, hide_panel FROM botsaz WHERE hide_panel LIKE :needle ESCAPE '!'");
-        $stmt->execute([':needle' => $needle]);
+        [$botsazLike, $botsazLikeParams] = panelDeleteHideLikeClause($panelName, 'botsaz_needle');
+        $stmt = $pdo->prepare('SELECT id, hide_panel FROM botsaz WHERE ' . $botsazLike);
+        $stmt->execute($botsazLikeParams);
         $botRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if (!is_array($botRows)) {
             $botRows = [];
         }
-        $stmt = $pdo->prepare("SELECT id, Location, status_product, hide_panel FROM product WHERE Location = :panel_name OR hide_panel LIKE :needle ESCAPE '!'");
-        $stmt->execute([':panel_name' => $panelName, ':needle' => $needle]);
+        [$productLike, $productLikeParams] = panelDeleteHideLikeClause($panelName, 'product_needle');
+        $stmt = $pdo->prepare('SELECT id, Location, status_product, hide_panel FROM product WHERE Location = :panel_name OR (' . $productLike . ')');
+        $stmt->execute([':panel_name' => $panelName] + $productLikeParams);
         $productRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if (!is_array($productRows)) {
             $productRows = [];
@@ -482,8 +528,11 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
             foreach ($chunk as $i => $id) {
                 $params[':service_other_id_' . $i] = $id;
             }
-            $stmt = $pdo->prepare('DELETE FROM service_other WHERE id IN (' . implode(',', array_keys($params)) . ')');
-            panelDeleteBindParams($stmt, $params);
+            // Re-check the terminal status in the delete itself: a row that
+            // became pending after the guard is left in place and the row-count
+            // mismatch rolls the transaction back.
+            $stmt = $pdo->prepare('DELETE FROM service_other WHERE id IN (' . implode(',', array_keys($params)) . ') AND LOWER(COALESCE(status, \'\')) IN (' . implode(',', array_keys($terminalParams)) . ')');
+            panelDeleteBindParams($stmt, $params + $terminalParams);
             $stmt->execute();
             if ((int) $stmt->rowCount() !== count($chunk)) {
                 throw new RuntimeException('service_other delete row-count mismatch');
@@ -509,7 +558,7 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
                 error_log('panel delete: skipped undecodable botsaz hide_panel (id ' . (string) $id . ')');
                 continue;
             }
-            $remaining = array_values(array_filter($decoded, static fn($value) => (string) $value !== $panelName));
+            $remaining = array_values(array_filter($decoded, static fn($value) => !panelDeleteHideEntryMatches($value, $panelName)));
             $encoded = json_encode($remaining, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if (count($remaining) === count($decoded) || $encoded === false) {
                 continue;
@@ -530,7 +579,7 @@ function panelDeleteExecute($pdo, int $panelId, string $confirmName, string $act
                 error_log('panel delete: skipped undecodable product hide_panel (id ' . (string) $id . ')');
                 continue;
             }
-            $remaining = array_values(array_filter($decoded, static fn($value) => (string) $value !== $panelName));
+            $remaining = array_values(array_filter($decoded, static fn($value) => !panelDeleteHideEntryMatches($value, $panelName)));
             $encoded = json_encode($remaining, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if (count($remaining) === count($decoded) || $encoded === false) {
                 continue;

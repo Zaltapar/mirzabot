@@ -269,5 +269,49 @@ $res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
 check('a pending payment linked only by id_invoice blocks the delete', $res['code'] === 'pending_payments' && ($res['obj']['payments'] ?? 0) >= 1);
 check('the invoice read locks its rows before the claim check is trusted', preg_match('/FROM invoice WHERE Service_location = :panel_name[^;]*FOR UPDATE/', $pdExecuteSrc) === 1);
 
+// --- hardening: hide_panel variants and terminal-only service_other deletes ---
+function pdtExecParams(string $needle): array {
+    $out = [];
+    foreach ($GLOBALS['PDT']['exec'] as $entry) {
+        if (strpos((string) $entry[0], $needle) !== false) {
+            $out[] = (array) $entry[1];
+        }
+    }
+    return $out;
+}
+pdtReset();
+$GLOBALS['PDT']['panel']['name_panel'] = 'DE/2';
+$GLOBALS['PDT']['botsaz'] = [['id' => 3, 'hide_panel' => '["DE\/2","Panel B"]']];
+$GLOBALS['PDT']['delete_count'] = ['DELETE FROM invoice' => 2, 'DELETE FROM service_other' => 1];
+$res = panelDeleteExecute($fake, 1, 'DE/2', '9001', false, $backupTmp);
+$botsazSelectParams = pdtExecParams('SELECT id, hide_panel FROM botsaz');
+$botsazBound = $botsazSelectParams === [] ? [] : array_merge(...array_map('array_values', $botsazSelectParams));
+check('escaped hide entries are fetched by their JSON-escaped form', in_array('%DE\/2%', $botsazBound, true));
+$botsazUpdates = array_values(array_filter($GLOBALS['PDT']['exec'], static fn($e) => strpos((string) $e[0], 'UPDATE botsaz SET hide_panel') !== false));
+check('escaped hide entries are cleared and re-encoded', count($botsazUpdates) === 1 && ($botsazUpdates[0][1][':hide_panel'] ?? '') === '["Panel B"]');
+$variantManifest = json_decode((string) file_get_contents($backupTmp . '/' . $res['backup']['manifest_file']), true);
+check('escaped hide rows are backed up before clearing', is_array($variantManifest) && ($variantManifest['tables']['botsaz']['rows'] ?? 0) === 1);
+
+pdtReset();
+$GLOBALS['PDT']['products_location'] = [];
+$GLOBALS['PDT']['products_hide'] = [['id' => 9, 'hide_panel' => '["panel a","Panel B"]']];
+$GLOBALS['PDT']['delete_count'] = ['DELETE FROM invoice' => 2, 'DELETE FROM service_other' => 1];
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', false, $backupTmp);
+$productUpdates = array_values(array_filter($GLOBALS['PDT']['exec'], static fn($e) => strpos((string) $e[0], 'UPDATE product SET hide_panel') !== false));
+check('hide entries are cleared case-insensitively', count($productUpdates) === 1 && ($productUpdates[0][1][':hide_panel'] ?? '') === '["Panel B"]');
+
+pdtReset();
+$GLOBALS['PDT']['row_count'] = static function (string $sql) {
+    if (strpos($sql, 'DELETE FROM service_other') !== false) {
+        return strpos($sql, "LOWER(COALESCE(status, '')) IN (") !== false ? 0 : 1;
+    }
+    if (strpos($sql, 'DELETE FROM invoice') !== false) return 2;
+    return 1;
+};
+$res = panelDeleteExecute($fake, 1, 'Panel A', '9001', true, $backupTmp);
+$serviceOtherDeletes = array_values(array_filter($GLOBALS['PDT']['exec'], static fn($e) => strpos((string) $e[0], 'DELETE FROM service_other') !== false));
+check('the service_other delete re-checks the terminal status', count($serviceOtherDeletes) === 1 && strpos((string) $serviceOtherDeletes[0][0], "LOWER(COALESCE(status, '')) IN (") !== false);
+check('a service_other that stopped being terminal rolls back', $res['code'] === 'error' && $GLOBALS['PDT']['tx'] === ['begin', 'rollback']);
+
 echo $fail === 0 ? "\nALL PANEL DELETE CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
