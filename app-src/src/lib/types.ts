@@ -78,6 +78,12 @@ export interface InvoiceSummary {
   product_name?: string
   /** True when this invoice came from an accepted URL import. */
   is_imported?: boolean
+  /** Resolved panel username for imported URL subscriptions (may be null). */
+  real_username?: string | null
+  /** Whether exact traffic metadata is available for this imported invoice. */
+  traffic_available?: boolean | null
+  /** True when the imported subscription has unlimited traffic. */
+  unlimited_traffic?: boolean | null
 }
 
 export type ServiceConfigType = 'link' | 'config' | 'file' | 'password'
@@ -106,6 +112,14 @@ export interface ServiceDetail {
   pending_remove_request: boolean
   auto_renew: AutoRenewState
   is_imported?: boolean
+  /** Resolved panel username for imported URL subscriptions (may be null). */
+  real_username?: string | null
+  /** Whether exact traffic metadata is available. */
+  traffic_available?: boolean
+  /** True when the imported subscription has unlimited traffic. */
+  unlimited_traffic?: boolean
+  /** True when cached metadata is available. */
+  cached?: boolean
 }
 
 export interface FeatureStatus {

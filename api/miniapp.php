@@ -365,12 +365,28 @@ function mini_invoices(array $data, string $method): void
             $isImported = mini_is_url_import_invoice($invoice);
             $loc = (string) $invoice['Service_location'];
             $u = (string) $invoice['username'];
+            $realUsername = null;
+            $trafficAvailable = false;
+            $unlimitedTraffic = false;
             if ($isImported) {
-                // URL imports have no live panel user; never attempt a panel
-                // lookup, which would otherwise fail and surface as an error.
-                $hasSnapshot = false;
-                $expire = $textbotlang['common']['labels']['unknown'];
-                $status = mini_invoice_db_status($invoice);
+                // URL imports have no live panel user; read stored metadata only.
+                $importedRow = importSubForInvoice($invoice);
+                $meta = is_array($importedRow) ? mirzaImportSubExtractMeta($importedRow) : null;
+                $hasSnapshot = is_array($meta) && !empty($meta['ok']);
+                if (!$hasSnapshot) {
+                    $expire = $textbotlang['common']['labels']['unknown'];
+                    $status = mini_invoice_db_status($invoice);
+                    $realUsername = null;
+                    $trafficAvailable = false;
+                    $unlimitedTraffic = false;
+                } else {
+                    $expireTs = (int) ($meta['expire'] ?? 0);
+                    $expire = $expireTs > 0 ? jdate('Y/m/d', $expireTs) : ($textbotlang['common']['labels']['unlimited'] ?? 'unlimited');
+                    $status = !empty($meta['status']) ? (string) $meta['status'] : mini_invoice_db_status($invoice);
+                    $realUsername = isset($meta['username']) && is_string($meta['username']) ? $meta['username'] : null;
+                    $trafficAvailable = !empty($meta['traffic_available']);
+                    $unlimitedTraffic = !empty($meta['unlimited_traffic']);
+                }
             } else {
                 // List endpoint: only read the existing cache, never the panel.
                 // A live lookup costs 1-5s per row, so on a cold cache we fall
@@ -400,6 +416,9 @@ function mini_invoices(array $data, string $method): void
                 'cached' => $hasSnapshot,
                 'product_name' => $productName,
                 'is_imported' => $isImported,
+                'real_username' => $isImported ? ($realUsername ?? null) : null,
+                'traffic_available' => $isImported ? $trafficAvailable : null,
+                'unlimited_traffic' => $isImported ? $unlimitedTraffic : null,
             ];
         }
     }
@@ -513,23 +532,96 @@ function mini_service(array $data, string $method): void
                 'type' => 'imported',
                 'status_extend' => 'off_extend',
             ];
+
+            // Resolve/refresh stored metadata (short TTL), never crash on failure.
+            $meta = mirzaImportSubExtractMeta($importedRow);
+            $staleMeta = $meta;
+            $rowId = (int) ($importedRow['id'] ?? 0);
+            if (mirzaImportSubMetadataStale($meta)) {
+                $fresh = null;
+                try {
+                    $fresh = mirzaFetchSubscriptionMetadata($importedLink);
+                } catch (Throwable $e) {
+                    $fresh = null;
+                }
+                if (is_array($fresh)) {
+                    $freshHasData = !empty($fresh['traffic_available']) || !empty($fresh['username']);
+                    $shouldStore = false;
+                    if (!empty($fresh['ok']) && ($freshHasData || $staleMeta === null)) {
+                        $shouldStore = true;
+                    } elseif (empty($fresh['ok']) && $staleMeta === null) {
+                        $shouldStore = true; // record safe error info when no stale metadata
+                    }
+                    if ($shouldStore) {
+                        $existingOutput = mirzaImportSubReadOutput($importedRow['output'] ?? null);
+                        $merged = mirzaMergeImportSubOutput($existingOutput, $fresh);
+                        if ($rowId > 0) {
+                            mirzaImportSubUpdateOutput($rowId, $merged);
+                        }
+                        $meta = $fresh;
+                    } else {
+                        // Keep stale metadata; do not clobber with empty/failed fetch.
+                        $meta = $staleMeta;
+                    }
+                }
+            }
+
+            $hasMeta = is_array($meta) && !empty($meta['ok']);
+            $trafficAvailable = $hasMeta && !empty($meta['traffic_available']);
+            $unlimitedTraffic = $hasMeta && !empty($meta['unlimited_traffic']);
+            $realUsername = $hasMeta && isset($meta['username']) && is_string($meta['username']) ? $meta['username'] : null;
+
+            if ($trafficAvailable) {
+                $totalGb = round(((int) ($meta['data_limit'] ?? 0)) / pow(1024, 3), 2);
+                $usedGb = round(((int) ($meta['used_traffic'] ?? 0)) / pow(1024, 3), 2);
+                $remainingGb = round(((int) ($meta['remaining_traffic'] ?? 0)) / pow(1024, 3), 2);
+            } else {
+                $totalGb = 0;
+                $usedGb = 0;
+                $remainingGb = 0;
+            }
+
+            $expireTs = $hasMeta ? (int) ($meta['expire'] ?? 0) : 0;
+            if ($expireTs > 0) {
+                $expirationDate = jdate('Y/m/d', $expireTs);
+            } else {
+                $expirationDate = $hasMeta
+                    ? ($textbotlang['common']['labels']['unlimited'] ?? 'unlimited')
+                    : ($textbotlang['common']['labels']['unknown'] ?? 'unknown');
+            }
+
+            if ($hasMeta && !empty($meta['status'])) {
+                $importedStatus = (string) $meta['status'];
+            } else {
+                $importedStatus = mini_invoice_db_status($invoice);
+            }
+
+            $lastUpdate = null;
+            if ($hasMeta && !empty($meta['fetched_at'])) {
+                $lastUpdate = jdate('Y/m/d H:i:s', (int) $meta['fetched_at']);
+            }
+
             echo json_encode([
                 'status' => true,
                 'msg' => "Successful",
                 'obj' => array(
-                    'status' => mini_invoice_db_status($invoice),
+                    'status' => $importedStatus,
                     'username' => $invoice['username'],
+                    'real_username' => $realUsername,
                     'id_invoice' => $invoice['id_invoice'],
                     'product_name' => $importedName,
-                    'total_traffic_gb' => 0,
-                    'used_traffic_gb' => 0,
-                    'remaining_traffic_gb' => 0,
-                    'expiration_time' => $textbotlang['common']['labels']['unknown'],
-                    'last_subscription_update' => null,
+                    'total_traffic_gb' => $totalGb,
+                    'used_traffic_gb' => $usedGb,
+                    'remaining_traffic_gb' => $remainingGb,
+                    'expiration_time' => $expirationDate,
+                    'last_subscription_update' => $lastUpdate,
                     'online_at' => $textbotlang['common']['labels']['unknown'],
                     'panel_id' => '',
                     'pending_remove_request' => false,
                     'is_imported' => true,
+                    'traffic_available' => $trafficAvailable,
+                    'unlimited_traffic' => $unlimitedTraffic,
+                    'cached' => $hasMeta,
                     'auto_renew' => mini_auto_renew_dto($invoice, $autoRenewPanel, $usercheck, (string) $data['user_id'], $features, $textbotlang),
                     'service_output' => $config
                 ),

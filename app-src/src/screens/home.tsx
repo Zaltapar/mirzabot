@@ -149,10 +149,14 @@ export function HomeScreen() {
   const firstName = telegramUser?.first_name?.trim()
   const balance = userInfo.data ? Number(userInfo.data.balance) : null
 
-  const daysInfo = primary ? daysLeftFromExpire(primary.expire) : null
+  const primaryExpire =
+    primary?.is_imported === true && service.data?.expiration_time
+      ? service.data.expiration_time
+      : (primary?.expire ?? '')
+  const daysInfo = primary ? daysLeftFromExpire(primaryExpire) : null
   const expiryText = (() => {
     if (!primary) return ''
-    if (!daysInfo) return localizeDigits(primary.expire, lang)
+    if (!daysInfo) return localizeDigits(primaryExpire, lang)
     if (daysInfo.unlimited) return t('home.noExpiry')
     if (daysInfo.days > 0) {
       return t('home.daysLeft', { days: formatNumber(daysInfo.days, lang) })
@@ -165,9 +169,10 @@ export function HomeScreen() {
   const usedGb = service.data?.used_traffic_gb ?? 0
   const remainingGb = service.data?.remaining_traffic_gb ?? 0
   const importedService = service.data?.is_imported === true
-  const unlimitedTraffic = !importedService && totalGb <= 0
+  const trafficAvailable = importedService ? service.data?.traffic_available === true : true
+  const unlimitedTraffic = trafficAvailable && totalGb <= 0
   const percent =
-    !unlimitedTraffic && totalGb > 0 ? Math.min(100, Math.round((usedGb / totalGb) * 100)) : 0
+    trafficAvailable && !unlimitedTraffic && totalGb > 0 ? Math.min(100, Math.round((usedGb / totalGb) * 100)) : 0
 
   const copySubLink = async () => {
     if (!subLink) {
@@ -281,7 +286,7 @@ export function HomeScreen() {
                   />
                   <div className="min-w-0 flex-1">
                     <bdi dir="ltr" className="block truncate font-mono text-base font-bold">
-                      {primary.product_name || (primary.is_imported ? t('service.importedService') : primary.username)}
+                      {service.data?.real_username || primary.real_username || primary.product_name || (primary.is_imported ? t('service.importedService') : primary.username)}
                     </bdi>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
@@ -297,7 +302,7 @@ export function HomeScreen() {
                       </p>
                     ) : (
                       <p className="mt-2 truncate text-[11px] text-muted-foreground">
-                        {importedService
+                        {!trafficAvailable
                           ? t('common.unknown')
                           : unlimitedTraffic
                             ? t('service.unlimitedTraffic')
@@ -305,7 +310,7 @@ export function HomeScreen() {
                                 used: formatTraffic(usedGb, lang),
                                 total: formatTraffic(totalGb, lang),
                               })}
-                        {!importedService && !unlimitedTraffic ? ` · ${t('service.remaining')}: ${formatTraffic(remainingGb, lang)}` : ''}
+                        {trafficAvailable && !unlimitedTraffic ? ` · ${t('service.remaining')}: ${formatTraffic(remainingGb, lang)}` : ''}
                       </p>
                     )}
                   </div>
