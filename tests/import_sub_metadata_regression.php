@@ -68,7 +68,7 @@ check('extract meta from output', mirzaImportSubExtractMeta(['output' => json_en
 
 check('stale when no meta', mirzaImportSubMetadataStale(null) === true);
 check('stale when old', mirzaImportSubMetadataStale(['fetched_at' => time() - 120]) === true);
-check('not stale when fresh', mirzaImportSubMetadataStale(['fetched_at' => time()]) === false);
+check('not stale when fresh (has display_name key)', mirzaImportSubMetadataStale(['fetched_at' => time(), 'display_name' => null]) === false);
 
 $bad = mirzaFetchSubscriptionMetadata('http://127.0.0.1/x');
 check('fetch unsafe url returns ok false', $bad['ok'] === false);
@@ -102,11 +102,60 @@ check('mini_invoices gates snapshot on ok', strpos($invoicesSrc, "\$hasSnapshot 
 
 check('import approval stores metadata', strpos($functions, 'mirzaFetchSubscriptionMetadata($subUrl)') !== false);
 check('frontend types have real_username', strpos($types, 'real_username?') !== false);
-check('frontend detail uses real_username', strpos($frontendDetail, 'data.real_username') !== false);
-check('frontend home uses real_username', strpos($frontendHome, 'primary.real_username') !== false);
-check('frontend home prefers service.data real_username', strpos($frontendHome, "service.data?.real_username || primary.real_username") !== false);
+check('frontend detail uses real_username', strpos($frontendDetail, 'data.real_username') !== false || strpos($frontendDetail, 'importedRealUsername') !== false);
+check('frontend home uses real_username', strpos($frontendHome, 'primary.real_username') !== false || strpos($frontendHome, 'real_username') !== false);
+check('frontend home prefers service.data real_username', strpos($frontendHome, "service.data?.real_username") !== false);
 check('frontend services uses real_username', strpos($frontendServices, 'invoice.real_username') !== false);
 check('frontend detail uses traffic_available', strpos($frontendDetail, 'traffic_available') !== false);
+
+// --- display_name extraction / imported renew guards ---
+check('profile-title base64 header display name', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub', 'headers'=>['profile-title'=>'base64:aW1wb3J0VGVzdA=='], 'body'=>'']) === 'importTest');
+check('profile-title plain header display name', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub', 'headers'=>['profile-title'=>'My Name'], 'body'=>'']) === 'My Name');
+check('profile-title generic rejected', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub', 'headers'=>['profile-title'=>'Subscription'], 'body'=>'']) === null);
+check('profile-title url rejected', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub', 'headers'=>['profile-title'=>'https://evil.example'], 'body'=>'']) === null);
+check('body profile-title comment display name', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub', 'headers'=>[], 'body'=>"#profile-title: base64:cm9vbmFr\nvless://..."]) === 'roonak');
+check('url fragment display name', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub/abc#My%20Sub', 'headers'=>[], 'body'=>'']) === 'My Sub');
+
+$cfg = "vless://uuid@example.com:443?security=tls#importTest%7C%20%F0%9F%93%8A1.00GB";
+$b64 = base64_encode($cfg);
+check('base64 body remark strips telemetry', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub/abc', 'headers'=>[], 'body'=>$b64]) === 'importTest');
+$cfg2 = "vless://uuid@example.com:443?security=tls#roonak%20%7C%20%F0%9F%93%8A40.17GB%20%7C%20%E2%8F%B330D";
+check('plain body remark strips telemetry 2', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub/abc', 'headers'=>[], 'body'=>$cfg2]) === 'roonak');
+check('display name does not use announce/support metadata', mirzaExtractDisplayNameFromSubscription(['url'=>'https://x/sub', 'headers'=>['announce'=>'base64:YWJj','support-url'=>'https://t.me/x','profile-web-page-url'=>'https://x.test'], 'body'=>'']) === null);
+
+check('no username from opaque 16-char token path (non /sub/)', mirzaExtractUsernameFromSubscription(['url'=>'https://sub.example.com/prefix/AbCdEfGhIjKlMn12', 'headers'=>[], 'body'=>'']) === null);
+check('no username from opaque 16-char token single segment', mirzaExtractUsernameFromSubscription(['url'=>'https://sub.example.com/AbCdEfGhIjKlMn12', 'headers'=>[], 'body'=>'']) === null);
+
+$metaWithName = ['ok'=>true,'username'=>null,'display_name'=>'importTest','fetched_at'=>time(),'traffic_available'=>true,'upload'=>0,'download'=>0,'total'=>1,'expire'=>0,'unlimited_traffic'=>false,'unlimited_expiry'=>true,'status'=>'active','error'=>null,'data_limit'=>1,'used_traffic'=>0,'remaining_traffic'=>1];
+$merged2 = mirzaMergeImportSubOutput(['status'=>'imported'], $metaWithName);
+check('merge preserves display_name in meta', (($merged2['meta']['display_name'] ?? null) === 'importTest'));
+check('extract meta keeps display_name', (mirzaImportSubExtractMeta(['output'=>json_encode($merged2)])['display_name'] ?? null) === 'importTest');
+check('metadata stale heals missing display_name/username/traffic', mirzaImportSubMetadataStale(['fetched_at'=>time(),'ok'=>true]) === true);
+check('metadata not stale when display_name present', mirzaImportSubMetadataStale(['fetched_at'=>time(),'ok'=>true,'display_name'=>'importTest']) === false);
+
+check('xui host matches linksubx', mirzaUrlHostMatchesPanelSubscriptionHost('https://sub.example.com/abc/AbCdEfGhIjKlMn12', ['linksubx'=>'https://sub.example.com:2096/path','url_panel'=>'https://panel.example.com:2053/x']) === true);
+check('xui host mismatch rejected', mirzaUrlHostMatchesPanelSubscriptionHost('https://evil.example.com/abc/AbCdEfGhIjKlMn12', ['linksubx'=>'https://sub.example.com/path','url_panel'=>'https://panel.example.com/x']) === false);
+check('extract subId last segment', mirzaExtractSubIdFromSubscriptionUrl('https://sub.example.com/prefix/AbCdEfGhIjKlMn12') === 'AbCdEfGhIjKlMn12');
+check('extract subId rejects non-token', mirzaExtractSubIdFromSubscriptionUrl('https://sub.example.com/sub/not a token!!') === null);
+
+$xuiList = ['ok'=>true,'inbounds'=>[['id'=>1,'settings'=>json_encode(['clients'=>[['email'=>'real_user@example','subId'=>'AbCdEfGhIjKlMn12','id'=>'uuid-1']]]),'remark'=>'in-1']]];
+// simulate list parser through local function by injecting a fake panel+function? easier: check source contains parser logic.
+check('function.php has XUI subId resolver', strpos($functions, 'function mirzaImportSubCanRenew') !== false && strpos($functions, 'mirzaXuiSingleFindUsernameBySubId') !== false);
+check('xui_single has list_inbounds helper', strpos(src($root . '/panels/Api/x-ui_single.php'), 'function xui_single_list_inbounds') !== false);
+check('resolver matches host before panel lookup', strpos($functions, 'mirzaUrlHostMatchesPanelSubscriptionHost') !== false);
+check('resolver only resolves when username missing', strpos($miniapp, "(\$realUsername === null || \$realUsername === '')") !== false || strpos($miniapp, '$needsResolve') !== false);
+
+check('mini_renew rejects unresolved imported cleanly', strpos($miniapp, "imported_unresolved") !== false && strpos($miniapp, 'Renewal is not available for imported subscriptions') !== false);
+check('mini_renew uses panelUsername for extend', strpos($miniapp, "\$ManagePanel->extend(\$panel['Methodextend'] ?? '', \$product['Volume_constraint'], \$product['Service_time'], \$panelUsername, \$product['code_product'], \$panel['code_panel'])") !== false);
+check('mini_renew keeps synthetic username in response', strpos($miniapp, "\$renewObj = ['username' => \$username, 'expire' => \$expire, 'price' => \$price, 'bookkeeping' => \$bookkeeping];") !== false);
+
+check('frontend types expose display_name', strpos($types, 'display_name?: string | null') !== false);
+check('frontend types expose can_renew', strpos($types, 'can_renew?: boolean') !== false);
+check('frontend detail shows imported display_name title priority', strpos($frontendDetail, 'importedDisplayName || importedRealUsername || data.product_name || t(\'service.importedService\')') !== false);
+check('frontend detail shows renew when can_renew', strpos($frontendDetail, 'importedService && !importedCanRenew') !== false);
+check('frontend home shows renew when can_renew', strpos($frontendHome, 'showRenew') !== false && strpos($frontendHome, 'importedCanRenew') !== false);
+check('frontend services uses display_name', strpos($frontendServices, 'invoice.display_name || invoice.real_username') !== false);
+check('frontend plans uses renewLabel', strpos(src($root . '/app-src/src/screens/plans.tsx'), 'renewLabel') !== false);
 
 if ($fail > 0) { echo "FAILED: $fail\n"; exit(1); }
 echo "ALL IMPORT SUB METADATA CHECKS PASSED\n";

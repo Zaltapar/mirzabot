@@ -228,6 +228,9 @@ export function ServiceDetailScreen() {
 
   const data: ServiceDetail | undefined = service.data
   const importedService = data?.is_imported === true
+  const importedDisplayName = importedService ? ((data?.display_name ?? '').trim()) : ''
+  const importedRealUsername = importedService ? ((data?.real_username ?? '').trim()) : ''
+  const importedCanRenew = importedService && data?.can_renew === true
   const liveLink =
     (data?.service_output ?? []).find(
       (config) => config && config.type === 'link' && config.value,
@@ -538,15 +541,21 @@ export function ServiceDetailScreen() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold">
-                    {data.product_name || t('service.title')}
+                    {importedService
+                      ? (importedDisplayName || importedRealUsername || data.product_name || t('service.importedService'))
+                      : (data.product_name || t('service.title'))}
                   </p>
                   <bdi
                     dir="ltr"
                     className="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
                   >
-                    {importedService
-                      ? (data.real_username || t('service.importedService'))
-                      : (data.username || username)}
+                    {(() => {
+                      if (!importedService) return data.username || username
+                      const title = importedDisplayName || importedRealUsername || data.product_name || t('service.importedService')
+                      if (importedRealUsername && importedRealUsername !== title) return importedRealUsername
+                      if (data.product_name && data.product_name !== title) return data.product_name
+                      return importedRealUsername || t('service.importedService')
+                    })()}
                   </bdi>
                 </div>
                 <Badge variant={statusBadgeVariant(normalizedStatus)} className="shrink-0">
@@ -893,13 +902,16 @@ export function ServiceDetailScreen() {
               <CardTitle className="text-sm">{t('service.dangerZone')}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-              {importedService ? (
+              {importedService && !importedCanRenew ? (
                 <p className="rounded-xl border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
                   {t('service.importedNoRenew')}
                 </p>
               ) : (
                 <Link
-                  to={`/plans?renew=${encodeURIComponent(username)}`}
+                  to={`/plans?renew=${encodeURIComponent(username)}${(() => {
+                    const label = importedDisplayName || importedRealUsername || ''
+                    return label ? `&renewLabel=${encodeURIComponent(label)}` : ''
+                  })()}`}
                   onClick={() => haptic.selection()}
                   className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
                 >

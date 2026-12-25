@@ -169,10 +169,15 @@ export function HomeScreen() {
   const usedGb = service.data?.used_traffic_gb ?? 0
   const remainingGb = service.data?.remaining_traffic_gb ?? 0
   const importedService = service.data?.is_imported === true
+  const importedCanRenew = importedService && service.data?.can_renew === true
+  const showRenew = !importedService || importedCanRenew
   const trafficAvailable = importedService ? service.data?.traffic_available === true : true
   const unlimitedTraffic = trafficAvailable && totalGb <= 0
   const percent =
     trafficAvailable && !unlimitedTraffic && totalGb > 0 ? Math.min(100, Math.round((usedGb / totalGb) * 100)) : 0
+  const primaryTitle = service.data?.display_name || primary?.display_name || service.data?.real_username || primary?.real_username || primary?.product_name || (primary?.is_imported ? t('service.importedService') : (primary?.username ?? ''))
+  const renewLabel = service.data?.display_name || primary?.display_name || service.data?.real_username || primary?.real_username || ''
+  const renewUrl = `/plans?renew=${encodeURIComponent(primary?.username ?? '')}${renewLabel ? `&renewLabel=${encodeURIComponent(renewLabel)}` : ''}`
 
   const copySubLink = async () => {
     if (!subLink) {
@@ -286,7 +291,7 @@ export function HomeScreen() {
                   />
                   <div className="min-w-0 flex-1">
                     <bdi dir="ltr" className="block truncate font-mono text-base font-bold">
-                      {service.data?.real_username || primary.real_username || primary.product_name || (primary.is_imported ? t('service.importedService') : primary.username)}
+                      {primaryTitle}
                     </bdi>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
@@ -316,12 +321,12 @@ export function HomeScreen() {
                   </div>
                 </div>
 
-                <div className={`relative z-10 mt-4 grid gap-2 ${importedService ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                  {!importedService ? (
+                <div className={`relative z-10 mt-4 grid gap-2 ${showRenew ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {showRenew ? (
                     <Button
                       onClick={() => {
                         haptic.selection()
-                        navigate(`/plans?renew=${encodeURIComponent(primary.username)}`)
+                        navigate(renewUrl)
                       }}
                     >
                       <Plus className="size-4" aria-hidden />

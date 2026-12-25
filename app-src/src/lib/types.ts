@@ -80,6 +80,8 @@ export interface InvoiceSummary {
   is_imported?: boolean
   /** Resolved panel username for imported URL subscriptions (may be null). */
   real_username?: string | null
+  /** Original human label from imported subscription metadata (may be null). */
+  display_name?: string | null
   /** Whether exact traffic metadata is available for this imported invoice. */
   traffic_available?: boolean | null
   /** True when the imported subscription has unlimited traffic. */
@@ -114,6 +116,10 @@ export interface ServiceDetail {
   is_imported?: boolean
   /** Resolved panel username for imported URL subscriptions (may be null). */
   real_username?: string | null
+  /** Original human label from imported subscription metadata (may be null). */
+  display_name?: string | null
+  /** True when imported URL subscription can be renewed via linked panel client. */
+  can_renew?: boolean
   /** Whether exact traffic metadata is available. */
   traffic_available?: boolean
   /** True when the imported subscription has unlimited traffic. */
