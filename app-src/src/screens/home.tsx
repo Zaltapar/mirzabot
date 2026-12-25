@@ -164,7 +164,8 @@ export function HomeScreen() {
   const totalGb = service.data?.total_traffic_gb ?? 0
   const usedGb = service.data?.used_traffic_gb ?? 0
   const remainingGb = service.data?.remaining_traffic_gb ?? 0
-  const unlimitedTraffic = totalGb <= 0
+  const importedService = service.data?.is_imported === true
+  const unlimitedTraffic = !importedService && totalGb <= 0
   const percent =
     !unlimitedTraffic && totalGb > 0 ? Math.min(100, Math.round((usedGb / totalGb) * 100)) : 0
 
@@ -258,11 +259,13 @@ export function HomeScreen() {
                       : t(statusLabelKey(primary.status))}
                   </span>
                   <Badge variant="muted">
-                    {unlimitedTraffic
-                      ? t('home.unlimited')
-                      : t('home.percentUsed', {
-                          percent: localizeDigits(String(percent), lang),
-                        })}
+                    {importedService
+                      ? t('service.importedService')
+                      : unlimitedTraffic
+                        ? t('home.unlimited')
+                        : t('home.percentUsed', {
+                            percent: localizeDigits(String(percent), lang),
+                          })}
                   </Badge>
                 </div>
 
@@ -278,7 +281,7 @@ export function HomeScreen() {
                   />
                   <div className="min-w-0 flex-1">
                     <bdi dir="ltr" className="block truncate font-mono text-base font-bold">
-                      {primary.username}
+                      {primary.product_name || (primary.is_imported ? t('service.importedService') : primary.username)}
                     </bdi>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
@@ -294,28 +297,32 @@ export function HomeScreen() {
                       </p>
                     ) : (
                       <p className="mt-2 truncate text-[11px] text-muted-foreground">
-                        {unlimitedTraffic
-                          ? t('service.unlimitedTraffic')
-                          : t('home.trafficOf', {
-                              used: formatTraffic(usedGb, lang),
-                              total: formatTraffic(totalGb, lang),
-                            })}
-                        {!unlimitedTraffic ? ` · ${t('service.remaining')}: ${formatTraffic(remainingGb, lang)}` : ''}
+                        {importedService
+                          ? t('common.unknown')
+                          : unlimitedTraffic
+                            ? t('service.unlimitedTraffic')
+                            : t('home.trafficOf', {
+                                used: formatTraffic(usedGb, lang),
+                                total: formatTraffic(totalGb, lang),
+                              })}
+                        {!importedService && !unlimitedTraffic ? ` · ${t('service.remaining')}: ${formatTraffic(remainingGb, lang)}` : ''}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div className="relative z-10 mt-4 grid grid-cols-2 gap-2">
-                  <Button
-                    onClick={() => {
-                      haptic.selection()
-                      navigate(`/plans?renew=${encodeURIComponent(primary.username)}`)
-                    }}
-                  >
-                    <Plus className="size-4" aria-hidden />
-                    {t('home.renew')}
-                  </Button>
+                <div className={`relative z-10 mt-4 grid gap-2 ${importedService ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                  {!importedService ? (
+                    <Button
+                      onClick={() => {
+                        haptic.selection()
+                        navigate(`/plans?renew=${encodeURIComponent(primary.username)}`)
+                      }}
+                    >
+                      <Plus className="size-4" aria-hidden />
+                      {t('home.renew')}
+                    </Button>
+                  ) : null}
                   <Button
                     variant="secondary"
                     disabled={service.isPending && !subLink}
@@ -415,28 +422,21 @@ export function HomeScreen() {
                 {t('home.importSub')}
               </Link>
             ) : null}
+            <Link
+              to="/support"
+              data-testid="home-support-entry"
+              onClick={() => haptic.selection()}
+              title={t('home.supportHint')}
+              className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card p-3 text-[11px] font-medium shadow-sm transition-colors hover:bg-muted active:opacity-80"
+            >
+              <LifeBuoy className="size-4 text-brand" aria-hidden />
+              {t('home.quickSupport')}
+            </Link>
           </div>
 
           {userInfo.data?.is_agent === true ? <AgentEntry className="mt-3" /> : null}
 
           {userInfo.data?.is_admin === true ? <AdminEntry className="mt-3" /> : null}
-
-          <Link
-            to="/support"
-            onClick={() => haptic.selection()}
-            className="mt-3 flex items-center gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted"
-          >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-tint text-brand">
-              <LifeBuoy className="size-4" aria-hidden />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">{t('home.supportTitle')}</span>
-              <span className="block truncate text-[11px] text-muted-foreground">
-                {t('home.supportHint')}
-              </span>
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
-          </Link>
         </>
       )}
 

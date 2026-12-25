@@ -6554,11 +6554,29 @@ async function run() {
     // then deny the next pending request.
     // ------------------------------------------------------------------
     await step('import approvals decide with a retried key and refresh the queue', async () => {
-      await openAdminTab('Users')
-      const imports = en.locator('[data-testid="admin-imports"]')
+      await openAdminTab('Notifications')
+      const notifications = en.locator('[data-testid="admin-notifications"]')
+      await notifications.waitFor()
+      const imports = notifications.locator('[data-testid="admin-imports"]')
       await imports.waitFor()
       const importReads = state.requests.filter((request) => request.action === 'admin_import_requests' && request.method === 'GET')
       assert.ok(importReads.length > 0, 'admin_import_requests GET not called')
+
+      // Combined notification badge: 2 import requests + 7 pending receipts.
+      const badge = en.locator('[data-testid="admin-notifications-badge"]')
+      await badge.waitFor()
+      assert.equal((await badge.textContent()).trim(), '9', 'notifications badge must show the combined pending count')
+
+      // Compact pending-receipts card renders the mocked count and switches tabs.
+      const receiptsCard = notifications.locator('[data-testid="admin-notifications-receipts"]')
+      await receiptsCard.waitFor()
+      await receiptsCard.getByText('7', { exact: true }).waitFor()
+      await receiptsCard.locator('[data-testid="admin-notifications-open-payments"]').click()
+      await en.locator('[data-testid="admin-receipts"]').waitFor()
+      await openAdminTab('Notifications')
+      await notifications.waitFor()
+
+      await snap(en, 'notifications-tab')
 
       const approveRow = imports.locator('li', { hasText: '#41' })
       await approveRow.locator('[data-testid="admin-import-approve"]').click()
@@ -6590,7 +6608,15 @@ async function run() {
       const deniedPayload = payloadOf(await waitForPost('admin_import_decide', { import_id: 42 }))
       assert.equal(deniedPayload.decision, 'deny')
       assert.deepEqual(state.importDecisions.map((row) => [row.import_id, row.status]), [[41, 'approved'], [42, 'denied']])
+      await en.getByText('No pending import requests.', { exact: true }).waitFor()
       await snap(en, 'task-6-admin-imports')
+    })
+
+    await step('notifications tab owns import approvals; users tab does not', async () => {
+      await openAdminTab('Users')
+      assert.equal(await en.locator('[data-testid="admin-imports"]').count(), 0, 'AdminImports must not render in the Users tab')
+      await openAdminTab('Notifications')
+      await en.locator('[data-testid="admin-notifications"]').waitFor()
     })
 
     // ------------------------------------------------------------------

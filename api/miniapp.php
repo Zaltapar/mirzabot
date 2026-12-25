@@ -349,7 +349,7 @@ function mini_invoices(array $data, string $method): void
     $countStmt->execute();
     $totalItems = $countStmt->fetchColumn();
     $totalPages = ceil($totalItems / $limit);
-    $stmt = $pdo->prepare("SELECT id_invoice,username,note,Service_location,Status FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') $querywhere  ORDER BY time_sell DESC LIMIT :limit OFFSET :offset ");
+    $stmt = $pdo->prepare("SELECT id_invoice,username,note,name_product,Service_location,Status FROM invoice WHERE id_user = :user_id AND (status = 'active' OR status = 'end_of_time'  OR status = 'end_of_volume' OR status = 'sendedwarn' OR Status = 'send_on_hold') $querywhere  ORDER BY time_sell DESC LIMIT :limit OFFSET :offset ");
     $stmt->bindValue(':user_id', $user_id, PDO::PARAM_INT);
     $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
@@ -362,20 +362,34 @@ function mini_invoices(array $data, string $method): void
     $datauser = [];
     if (is_array($invoices)) {
         foreach ($invoices as $invoice) {
+            $isImported = mini_is_url_import_invoice($invoice);
             $loc = (string) $invoice['Service_location'];
             $u = (string) $invoice['username'];
-            // List endpoint: only read the existing cache, never the panel.
-            // A live lookup costs 1-5s per row, so on a cold cache we fall back
-            // to the invoice status instead. The detail endpoint (mini_service)
-            // is where live panel data is fetched for a single service.
-            $DataUserOut = panelUserStale($loc, $u);
-            $hasSnapshot = is_array($DataUserOut) && ($DataUserOut['status'] ?? '') != "Unsuccessful";
-            if (!$hasSnapshot) {
+            if ($isImported) {
+                // URL imports have no live panel user; never attempt a panel
+                // lookup, which would otherwise fail and surface as an error.
+                $hasSnapshot = false;
                 $expire = $textbotlang['common']['labels']['unknown'];
                 $status = mini_invoice_db_status($invoice);
             } else {
-                $expire = $DataUserOut['expire'] ? jdate('Y/m/d', $DataUserOut['expire']) : $textbotlang['common']['labels']['unlimited'];
-                $status = $DataUserOut['status'];
+                // List endpoint: only read the existing cache, never the panel.
+                // A live lookup costs 1-5s per row, so on a cold cache we fall
+                // back to the invoice status instead. The detail endpoint
+                // (mini_service) is where live panel data is fetched for a
+                // single service.
+                $DataUserOut = panelUserStale($loc, $u);
+                $hasSnapshot = is_array($DataUserOut) && ($DataUserOut['status'] ?? '') != "Unsuccessful";
+                if (!$hasSnapshot) {
+                    $expire = $textbotlang['common']['labels']['unknown'];
+                    $status = mini_invoice_db_status($invoice);
+                } else {
+                    $expire = $DataUserOut['expire'] ? jdate('Y/m/d', $DataUserOut['expire']) : $textbotlang['common']['labels']['unlimited'];
+                    $status = $DataUserOut['status'];
+                }
+            }
+            $productName = trim((string) ($invoice['name_product'] ?? ''));
+            if ($productName === '' && $isImported) {
+                $productName = $textbotlang['users']['importSub']['importedName'] ?? 'Imported subscription';
             }
             $datauser[] = [
                 'id_invoice' => $invoice['id_invoice'],
@@ -384,6 +398,8 @@ function mini_invoices(array $data, string $method): void
                 'expire' => $expire,
                 'note' => $invoice['note'],
                 'cached' => $hasSnapshot,
+                'product_name' => $productName,
+                'is_imported' => $isImported,
             ];
         }
     }
@@ -478,6 +494,48 @@ function mini_service(array $data, string $method): void
     $stmt->execute();
     $invoice = $stmt->fetch(PDO::FETCH_ASSOC);
     if ($invoice) {
+        $importedRow = importSubForInvoice($invoice);
+        if (is_array($importedRow)) {
+            $importedName = trim((string) ($invoice['name_product'] ?? ''));
+            if ($importedName === '') {
+                $importedName = $textbotlang['users']['importSub']['importedName'] ?? 'Imported subscription';
+            }
+            $importedLink = trim((string) ($importedRow['value'] ?? ''));
+            $config = [];
+            if ($importedLink !== '') {
+                $config[] = [
+                    'type' => "link",
+                    'value' => $importedLink
+                ];
+            }
+            $autoRenewPanel = [
+                'name_panel' => '',
+                'type' => 'imported',
+                'status_extend' => 'off_extend',
+            ];
+            echo json_encode([
+                'status' => true,
+                'msg' => "Successful",
+                'obj' => array(
+                    'status' => mini_invoice_db_status($invoice),
+                    'username' => $invoice['username'],
+                    'id_invoice' => $invoice['id_invoice'],
+                    'product_name' => $importedName,
+                    'total_traffic_gb' => 0,
+                    'used_traffic_gb' => 0,
+                    'remaining_traffic_gb' => 0,
+                    'expiration_time' => $textbotlang['common']['labels']['unknown'],
+                    'last_subscription_update' => null,
+                    'online_at' => $textbotlang['common']['labels']['unknown'],
+                    'panel_id' => '',
+                    'pending_remove_request' => false,
+                    'is_imported' => true,
+                    'auto_renew' => mini_auto_renew_dto($invoice, $autoRenewPanel, $usercheck, (string) $data['user_id'], $features, $textbotlang),
+                    'service_output' => $config
+                ),
+            ]);
+            return;
+        }
         $panel = select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
         if (!$panel) {
             http_response_code(404);
@@ -572,6 +630,7 @@ function mini_service(array $data, string $method): void
                 'online_at' => $lastonline,
                 'panel_id' => (string) $panel['code_panel'],
                 'pending_remove_request' => ($pendingRemoveRequest ?? 0) > 0,
+                'is_imported' => false,
                 'auto_renew' => mini_auto_renew_dto($invoice, $panel, $usercheck, (string) $data['user_id'], $features, $textbotlang),
                 'service_output' => $config
             ),
@@ -1893,6 +1952,11 @@ function mini_extra_options(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
         return;
     }
+    if (importSubForInvoice($invoice)) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Extra options are not available for imported subscriptions", 'obj' => []]);
+        return;
+    }
     $panel = select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
     if (!$panel) {
         http_response_code(404);
@@ -1967,6 +2031,11 @@ function mini_extra_purchase(array $data, string $method): void
     if (!$invoice) {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    if (importSubForInvoice($invoice)) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Extra purchase is not available for imported subscriptions", 'obj' => []]);
         return;
     }
     if (!mini_extra_service_state((string) ($invoice['Status'] ?? ''))) {
@@ -2201,6 +2270,11 @@ function mini_renew(array $data, string $method): void
     if (!$invoice) {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    if (importSubForInvoice($invoice)) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Renewal is not available for imported subscriptions", 'obj' => []]);
         return;
     }
     if (!in_array((string) ($invoice['Status'] ?? ''), ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true)) {
@@ -2742,6 +2816,11 @@ function mini_service_toggle(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
         return;
     }
+    if (importSubForInvoice($invoice)) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Toggle is not available for imported subscriptions", 'obj' => []]);
+        return;
+    }
     // Only user-owned active/disabled services may be toggled. Anything else
     // (admin suspension, removal, failed or unpaid orders) is rejected here.
     $invoiceStatus = strtolower(trim((string) ($invoice['Status'] ?? '')));
@@ -2813,8 +2892,13 @@ function mini_edit_note(array $data, string $method): void
     }
     $stmt = $pdo->prepare("UPDATE invoice SET note = ? WHERE id_invoice = ?");
     $stmt->execute([$note, $invoice['id_invoice']]);
-    // Best-effort mirror to the panel (not all panels accept notes).
-    $res = $ManagePanel->Modifyuser($username, (string) $invoice['Service_location'], ['note' => $note]);
+    // Best-effort mirror to the panel (not all panels accept notes). URL imports
+    // have no panel user, so skip the panel call entirely.
+    if (importSubForInvoice($invoice)) {
+        $res = false;
+    } else {
+        $res = $ManagePanel->Modifyuser($username, (string) $invoice['Service_location'], ['note' => $note]);
+    }
     echo json_encode([
         'status' => true,
         'msg' => "Successful",
@@ -2888,6 +2972,15 @@ function mini_delete_expired(array $data, string $method): void
     $norm = strtolower(trim((string) ($invoice['Status'] ?? '')));
     if (!in_array($norm, ['end_of_time', 'end_of_volume'], true)) {
         echo json_encode(['status' => false, 'msg' => "Only expired services can be deleted", 'obj' => []]);
+        return;
+    }
+    if (importSubForInvoice($invoice)) {
+        if (!importSubDeleteService((string) $data['user_id'], (string) $invoice['id_invoice'], $username)) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'Service changed; try again', 'obj' => []]);
+            return;
+        }
+        echo '{"status":true,"msg":"Successful","obj":{"panel_removed":false}}';
         return;
     }
     $panelName = (string) $invoice['Service_location'];
@@ -2982,6 +3075,16 @@ function mini_delete_service(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => 'Unpaid service cannot be deleted', 'obj' => []]);
         return;
     }
+    if (importSubForInvoice($invoice)) {
+        // URL imports are DB-only: no panel user exists to remove.
+        if (!importSubDeleteService((string) $data['user_id'], $idInvoice, $username)) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'msg' => 'Service changed; try again', 'obj' => []]);
+            return;
+        }
+        echo '{"status":true,"msg":"Successful","obj":{"panel_removed":false}}';
+        return;
+    }
     $liveStmt = $pdo->prepare("SELECT id_invoice FROM invoice WHERE id_invoice = ? LIMIT 1");
     $liveStmt->execute([$idInvoice]);
     if ($liveStmt->fetchColumn() === false) {
@@ -3046,6 +3149,11 @@ function mini_change_link(array $data, string $method): void
     if (!$invoice) {
         http_response_code(404);
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
+        return;
+    }
+    if (importSubForInvoice($invoice)) {
+        http_response_code(400);
+        echo json_encode(['status' => false, 'msg' => "Link rotation is not available for imported subscriptions", 'obj' => []]);
         return;
     }
     $panelName = (string) $invoice['Service_location'];

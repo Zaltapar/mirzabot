@@ -6329,6 +6329,60 @@ function importSubNotifyReport(int $rid, string $panelName, string $subLabel, st
  * Create a pending import_request row (panel-username flow, threshold already
  * passed at submit time) and notify the report topic.
  */
+/**
+ * Notify each (non-support) admin's private chat about a new import request,
+ * mirroring the payment-receipt notification loop. Best-effort: never fails
+ * the originating import submission. All user/import-supplied values are
+ * HTML-escaped before being interpolated into the Telegram message.
+ */
+function importSubNotifyAdmins(int $rid, string $panelName, string $subLabel, string $traffic, string $days, ?string $url, array $textbotlang, array $setting): void
+{
+    global $pdo, $admin_ids;
+    try {
+        if (!is_array($admin_ids) || $admin_ids === []) {
+            $fetched = select("admin", "id_admin", null, null, "FETCH_COLUMN");
+            $admin_ids = is_array($fetched) ? $fetched : [];
+        }
+        $row = select('import_request', 'id, id_user, username, panel_name, sub_username, sub_url, remaining_traffic, remaining_days, created_at', 'id', $rid, 'select');
+        $username = is_array($row) ? (string) ($row['username'] ?? '') : '';
+        $panel = is_array($row) ? (string) ($row['panel_name'] ?? $panelName) : $panelName;
+        if ($panel === '') {
+            $panel = $panelName;
+        }
+        $esc = static function (string $value): string {
+            return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        };
+        $base = $url !== null
+            ? ($textbotlang['Admin']['reportgroup']['importRequestUrl'] ?? "📥 Import request #{rid} — user {user} pasted a sub URL on panel {panel}. Verify then approve/deny.")
+            : ($textbotlang['Admin']['reportgroup']['importRequest'] ?? "📥 Import request #{rid} — user {user} wants to import sub «{sub}» on panel {panel} (traffic {traffic}, {days} days).");
+        $body = strtr($base, [
+            '{rid}' => (string) $rid,
+            '{user}' => $esc($username),
+            '{sub}' => $esc($subLabel),
+            '{panel}' => $esc($panel),
+            '{traffic}' => $esc($traffic),
+            '{days}' => $esc($days),
+        ]);
+        $kb = json_encode(['inline_keyboard' => [[
+            ['text' => '✅ Approve', 'callback_data' => 'importapprove_' . $rid],
+            ['text' => '❌ Deny', 'callback_data' => 'importdeny_' . $rid],
+        ]]]);
+        foreach ($admin_ids as $notifyAdmin) {
+            try {
+                $notifyAdminRule = select("admin", "*", "id_admin", $notifyAdmin, "select");
+                if (($notifyAdminRule['rule'] ?? '') == "support") {
+                    continue;
+                }
+                sendmessage($notifyAdmin, $body, $kb, 'HTML');
+            } catch (Throwable $e) {
+                error_log("importSubNotifyAdmins send failed: " . $e->getMessage());
+            }
+        }
+    } catch (Throwable $e) {
+        error_log("importSubNotifyAdmins failed: " . $e->getMessage());
+    }
+}
+
 function importSubSubmitPending(int $fromId, string $panelName, string $subUsername, array $threshold, array $textbotlang, array $setting): void
 {
     global $pdo;
@@ -6349,6 +6403,7 @@ function importSubSubmitPending(int $fromId, string $panelName, string $subUsern
     clearSelectCache('import_request');
     $rid = (int) $pdo->lastInsertId();
     importSubNotifyReport($rid, $panelName, $subUsername, $trafficGB !== null ? $trafficGB . 'GB' : 'unlimited', $days !== null ? (string) $days : 'unlimited', null, $textbotlang, $setting);
+    importSubNotifyAdmins($rid, $panelName, $subUsername, $trafficGB !== null ? $trafficGB . 'GB' : 'unlimited', $days !== null ? (string) $days : 'unlimited', null, $textbotlang, $setting);
 }
 
 /**
@@ -6371,6 +6426,7 @@ function importSubSubmitUrl(int $fromId, string $panelName, string $subUrl, arra
     clearSelectCache('import_request');
     $rid = (int) $pdo->lastInsertId();
     importSubNotifyReport($rid, $panelName, substr($subUrl, 0, 60), 'n/a', 'n/a', $subUrl, $textbotlang, $setting);
+    importSubNotifyAdmins($rid, $panelName, 'URL', 'n/a', 'n/a', $subUrl, $textbotlang, $setting);
     return $textbotlang['users']['importSub']['submittedUrl'] ?? '✅ Submitted for approval. An admin will verify the URL and you will be notified.';
 }
 
@@ -6453,6 +6509,66 @@ function importSubApprove(int $rid, int $decidedBy): string
 /**
  * Admin deny: flip the row and notify the user with an optional reason.
  */
+/**
+ * Resolve helpers for accepted URL imports.
+ */
+function mini_is_url_import_invoice(array $invoice): bool
+{
+    $username = trim((string) ($invoice['username'] ?? ''));
+    $idInvoice = trim((string) ($invoice['id_invoice'] ?? ''));
+    if ($username === '' || $username !== $idInvoice) {
+        return false;
+    }
+    if (strlen($username) !== 32 || ctype_xdigit($username) === false) {
+        return false;
+    }
+    return true;
+}
+
+function importSubForInvoice(array $invoice): ?array
+{
+    global $pdo;
+    if (!mini_is_url_import_invoice($invoice)) {
+        return null;
+    }
+    $stmt = $pdo->prepare("SELECT * FROM service_other WHERE id_user = :id_user AND username = :username AND type = 'import_sub' AND status IN ('paid', 'active') ORDER BY id DESC LIMIT 1");
+    $stmt->bindValue(':id_user', (string) ($invoice['id_user'] ?? ''), PDO::PARAM_STR);
+    $stmt->bindValue(':username', (string) ($invoice['username'] ?? ''), PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        return null;
+    }
+    if (trim((string) ($row['value'] ?? '')) === '') {
+        return null;
+    }
+    return $row;
+}
+
+function importSubDeleteService(string $userId, string $idInvoice, string $username): bool
+{
+    global $pdo;
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare("DELETE FROM service_other WHERE id_user = ? AND username = ? AND type = 'import_sub'");
+        $stmt->execute([$userId, $username]);
+        $stmt = $pdo->prepare("DELETE FROM invoice WHERE id_invoice = ? AND id_user = ?");
+        $stmt->execute([$idInvoice, $userId]);
+        if ($stmt->rowCount() !== 1) {
+            $pdo->rollBack();
+            return false;
+        }
+        $pdo->commit();
+        return true;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log("importSubDeleteService failed: " . $e->getMessage());
+        return false;
+    }
+}
+
 function importSubDeny(int $rid, int $decidedBy, string $reason = ''): string
 {
     global $textbotlang;

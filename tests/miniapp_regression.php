@@ -3267,8 +3267,8 @@ $t17TablistPos = strpos($adminScreen17, 'role="tablist"');
 check('Task17 not-admin branch precedes tablist so direct navigation never renders admin sections or their data',
     $t17GatePos !== false && $t17TablistPos !== false && $t17GatePos < $t17TablistPos
 );
-check('Task17 admin.tsx tabs are overview|users|orders|payments with admin.* label keys and per-tab mount points',
-    strpos($adminScreen17, "type AdminTab = 'overview' | 'users' | 'orders' | 'payments'") !== false
+check('Task17 admin.tsx tabs include notifications with admin.* label keys and per-tab mount points',
+    strpos($adminScreen17, "type AdminTab = 'overview' | 'notifications' | 'users' | 'orders' | 'payments'") !== false
     && strpos($adminScreen17, "'admin.tabOverview'") !== false
     && strpos($adminScreen17, "'admin.tabUsers'") !== false
     && strpos($adminScreen17, "'admin.tabOrders'") !== false
@@ -5638,7 +5638,7 @@ check('2C shop component: explicit key list, per-row mutation state, percent sav
 $depositSrc2c = $componentSources2c['admin-deposit-settings.tsx'];
 check('2C deposit component: toggle/scalar/exclusion/limit controls wired', $depositSrc2c !== '' && strpos($depositSrc2c, 'useAdminDepositSettings(true)') !== false && strpos($depositSrc2c, 'adminDepositSettingsSet(') !== false && strpos($depositSrc2c, 'data-testid="admin-deposit-setting-autoconfirm_cart"') !== false && strpos($depositSrc2c, 'id="admin-deposit-autoconfirm-max"') !== false && strpos($depositSrc2c, 'id="admin-deposit-minutes"') !== false && strpos($depositSrc2c, 'id="admin-deposit-exclusion-id"') !== false && strpos($depositSrc2c, 'id="admin-deposit-limit-key"') !== false && strpos($depositSrc2c, 'id="admin-deposit-limit-role"') !== false && strpos($depositSrc2c, 'id="admin-deposit-limit-value"') !== false && strpos($depositSrc2c, 'data-testid="admin-deposit-limit-save"') !== false);
 $adminScreen2c = src($root . '/app-src/src/screens/admin.tsx');
-check('2C admin screen: Settings composes shop/deposit; Accounts tab wired', $adminScreen2c !== '' && strpos($adminScreen2c, "id: 'accounts'") !== false && strpos($adminScreen2c, '<AdminAccounts') !== false && strpos($adminScreen2c, '<AdminShopSettings') !== false && strpos($adminScreen2c, '<AdminDepositSettings') !== false && strpos($adminScreen2c, "'admin.tabAccounts'") !== false && strpos($adminScreen2c, "tab === 'accounts'") !== false && strpos($adminScreen2c, "type AdminTab = 'overview' | 'users' | 'orders' | 'payments'") !== false);
+check('2C admin screen: Settings composes shop/deposit; Accounts tab wired', $adminScreen2c !== '' && strpos($adminScreen2c, "id: 'accounts'") !== false && strpos($adminScreen2c, '<AdminAccounts') !== false && strpos($adminScreen2c, '<AdminShopSettings') !== false && strpos($adminScreen2c, '<AdminDepositSettings') !== false && strpos($adminScreen2c, "'admin.tabAccounts'") !== false && strpos($adminScreen2c, "tab === 'accounts'") !== false && strpos($adminScreen2c, "type AdminTab = 'overview' | 'notifications' | 'users' | 'orders' | 'payments'") !== false);
 $i18nSrc2c = src($root . '/app-src/src/lib/i18n.tsx');
 $i18nRequired2c = [
     'admin.tabAccounts', 'admin.accountsTitle', 'admin.shopSettingsTitle', 'admin.depositSettingsTitle',
@@ -6521,7 +6521,8 @@ $adminScreen2d4 = src($root . '/app-src/src/screens/admin.tsx');
 $i18n2d4 = src($root . '/app-src/src/lib/i18n.tsx');
 check('2D4 imports UI: list rows, decision buttons and confirm sheet', $importsUi2d4 !== '' && strpos($importsUi2d4, 'data-testid="admin-imports"') !== false && strpos($importsUi2d4, 'data-testid="admin-import-row"') !== false && strpos($importsUi2d4, 'data-testid="admin-import-approve"') !== false && strpos($importsUi2d4, 'data-testid="admin-import-deny"') !== false && strpos($importsUi2d4, 'ConfirmSheet') !== false && strpos($importsUi2d4, 'formatUnixDate(item.created_at, lang)') !== false && strpos($importsUi2d4, 'break-all') !== false && strpos($importsUi2d4, 'href=') === false);
 check('2D4 imports UI: read hook, persistent keyed attempt, error mapping, no raw key minting', $importsUi2d4 !== '' && strpos($importsUi2d4, 'useAdminImportRequests(true)') !== false && strpos($importsUi2d4, 'persistentIdempotencyKey(') !== false && strpos($importsUi2d4, 'clearIdempotencyKey(') !== false && strpos($importsUi2d4, "'conflict'") !== false && strpos($importsUi2d4, "'not_found'") !== false && strpos($importsUi2d4, 'crypto.randomUUID') === false && strpos($importsUi2d4, 'newIdempotencyKey(') === false);
-check('2D4 imports mounted under Users before the users list', strpos($adminScreen2d4, "import { AdminImports } from '../components/admin/admin-imports'") !== false && strpos($adminScreen2d4, '<AdminImports />') !== false && strpos($adminScreen2d4, '<AdminImports />') < strpos($adminScreen2d4, '<AdminUsers />'));
+$adminNotifications2d4 = src($root . '/app-src/src/components/admin/admin-notifications.tsx');
+check('2D4 imports mounted in the notifications surface', strpos($adminNotifications2d4, "AdminImports") !== false && strpos($adminScreen2d4, "import { AdminNotifications } from '../components/admin/admin-notifications'") !== false && strpos($adminScreen2d4, '<AdminNotifications') !== false);
 $usedKeys2d4 = [];
 if (preg_match_all("/'(admin\\.[A-Za-z0-9._]+)'/", $importsUi2d4, $used2d4)) { $usedKeys2d4 = array_values(array_unique($used2d4[1])); }
 $missingKeys2d4 = [];
@@ -11255,6 +11256,15 @@ check(
     substr_count($gfActions, 'idempotency_key:') === 58
     && substr_count($gfActions, 'return response.obj') === 103
 );
+
+// --- Imported URL subscription regression guards ---
+check('imported URL helper exists in function.php', strpos($functions, 'function importSubForInvoice') !== false && strpos($functions, 'function mini_is_url_import_invoice') !== false);
+check('imported URL delete helper uses a transaction', strpos($functions, 'beginTransaction()') !== false && strpos($functions, 'function importSubDeleteService') !== false);
+check('mini_service returns an imported payload without panel lookup', strpos($miniapp, "'is_imported' => true") !== false && strpos($miniapp, "importSubForInvoice(\$invoice)") !== false);
+check('mini_invoices marks imported rows', strpos($invoicesSrc, "'is_imported' => \$isImported") !== false);
+check('mini_renew rejects URL imports cleanly', strpos($renewSrc, 'Renewal is not available for imported subscriptions') !== false);
+check('mini_delete_service uses DB-only helper for URL imports', strpos($deleteServiceSrc, 'importSubDeleteService(') !== false);
+check('frontend types expose is_imported', strpos(src($root . '/app-src/src/lib/types.ts'), 'is_imported?: boolean') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
