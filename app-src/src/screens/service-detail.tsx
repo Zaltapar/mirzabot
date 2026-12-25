@@ -191,7 +191,7 @@ export function ServiceDetailScreen() {
   const features = useFeatureStatus(ready)
   const userInfo = useUserInfo(ready)
   const invoices = useInvoicesInfinite(ready, '')
-  const extraOptions = useExtraOptions(username, ready)
+  const extraOptions = useExtraOptions(username, ready && service.data !== undefined && service.data.is_imported !== true)
 
   const invoiceRow = useMemo(() => {
     if (!username) return undefined
@@ -227,6 +227,7 @@ export function ServiceDetailScreen() {
   const [revealedPasswords, setRevealedPasswords] = useState<Record<number, boolean>>({})
 
   const data: ServiceDetail | undefined = service.data
+  const importedService = data?.is_imported === true
   const liveLink =
     (data?.service_output ?? []).find(
       (config) => config && config.type === 'link' && config.value,
@@ -253,7 +254,7 @@ export function ServiceDetailScreen() {
   const totalGb = finite(data?.total_traffic_gb)
   const usedGb = finite(data?.used_traffic_gb)
   const remainingGb = finite(data?.remaining_traffic_gb)
-  const unlimitedTraffic = totalGb <= 0
+  const unlimitedTraffic = !importedService && totalGb <= 0
   const percent = unlimitedTraffic ? 0 : Math.min(100, Math.round((usedGb / totalGb) * 100))
   const percentText = localizeDigits(String(percent), lang)
 
@@ -263,12 +264,13 @@ export function ServiceDetailScreen() {
     : ''
 
   const canToggle =
+    !importedService &&
     (normalizedStatus === 'active' || normalizedStatus === 'disabled') &&
     features.data?.toggle_service !== false
   const checked = normalizedStatus === 'active'
 
   const allowNote = features.data?.edit_note !== false
-  const allowRotate = features.data?.change_link !== false
+  const allowRotate = !importedService && features.data?.change_link !== false
   const allowReport = features.data?.report_issue !== false
   const invoiceAllowsDelete = invoiceStatus === 'end_of_time' || invoiceStatus === 'end_of_volume'
   const panelAllowsDelete = ['expired', 'end_of_time', 'end_of_volume', 'limited'].includes(
@@ -541,7 +543,7 @@ export function ServiceDetailScreen() {
                     dir="ltr"
                     className="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
                   >
-                    {data.username || username}
+                    {importedService ? t('service.importedService') : (data.username || username)}
                   </bdi>
                 </div>
                 <Badge variant={statusBadgeVariant(normalizedStatus)} className="shrink-0">
@@ -587,9 +589,11 @@ export function ServiceDetailScreen() {
                 {t('service.usage')}
               </CardTitle>
               <span className="text-[11px] font-medium text-muted-foreground">
-                {unlimitedTraffic
-                  ? t('service.unlimitedTraffic')
-                  : t('service.percentUsed', { percent: percentText })}
+                {importedService
+                  ? t('common.unknown')
+                  : unlimitedTraffic
+                    ? t('service.unlimitedTraffic')
+                    : t('service.percentUsed', { percent: percentText })}
               </span>
             </CardHeader>
             <CardContent>
@@ -608,14 +612,14 @@ export function ServiceDetailScreen() {
               </div>
 
               <div className="mt-3 grid grid-cols-3 gap-2">
-                <TrafficStat label={t('service.used')} value={formatTraffic(usedGb, lang)} />
+                <TrafficStat label={t('service.used')} value={importedService ? t('common.unknown') : formatTraffic(usedGb, lang)} />
                 <TrafficStat
                   label={t('service.remaining')}
-                  value={unlimitedTraffic ? '∞' : formatTraffic(remainingGb, lang)}
+                  value={importedService ? t('common.unknown') : (unlimitedTraffic ? '∞' : formatTraffic(remainingGb, lang))}
                 />
                 <TrafficStat
                   label={t('service.total')}
-                  value={unlimitedTraffic ? '∞' : formatTraffic(totalGb, lang)}
+                  value={importedService ? t('common.unknown') : (unlimitedTraffic ? '∞' : formatTraffic(totalGb, lang))}
                 />
               </div>
 
@@ -649,7 +653,7 @@ export function ServiceDetailScreen() {
             </CardContent>
           </Card>
 
-          {extraOptions.data &&
+          {!importedService && extraOptions.data &&
           (extraOptions.data.volume.enabled || extraOptions.data.time.enabled) ? (
             <Card>
               <CardHeader>
@@ -723,7 +727,7 @@ export function ServiceDetailScreen() {
             </Card>
           ) : null}
 
-          {extraOptions.isError && !extraOptions.data ? (
+          {!importedService && extraOptions.isError && !extraOptions.data ? (
             <Card>
               <CardContent className="flex items-center justify-between gap-3 pt-4">
                 <span className="flex min-w-0 items-center gap-2 text-[11px] leading-5 text-muted-foreground">
@@ -768,7 +772,7 @@ export function ServiceDetailScreen() {
             </CardContent>
           </Card>
 
-          {data.auto_renew?.enabled || (data.auto_renew?.flag && data.auto_renew?.eligible) ? (
+          {!importedService && (data.auto_renew?.enabled || (data.auto_renew?.flag && data.auto_renew?.eligible)) ? (
             <AutoRenewCard
               state={data.auto_renew}
               balance={Number(userInfo.data?.balance ?? 0) || 0}
@@ -886,17 +890,23 @@ export function ServiceDetailScreen() {
               <CardTitle className="text-sm">{t('service.dangerZone')}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-              <Link
-                to={`/plans?renew=${encodeURIComponent(username)}`}
-                onClick={() => haptic.selection()}
-                className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
-              >
-                <span className="flex items-center gap-2">
-                  <Gift className="size-4 text-brand" aria-hidden />
-                  {t('service.renew')}
-                </span>
-                <ChevronRight className="size-4 text-muted-foreground rtl:rotate-180" aria-hidden />
-              </Link>
+              {importedService ? (
+                <p className="rounded-xl border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+                  {t('service.importedNoRenew')}
+                </p>
+              ) : (
+                <Link
+                  to={`/plans?renew=${encodeURIComponent(username)}`}
+                  onClick={() => haptic.selection()}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-muted"
+                >
+                  <span className="flex items-center gap-2">
+                    <Gift className="size-4 text-brand" aria-hidden />
+                    {t('service.renew')}
+                  </span>
+                  <ChevronRight className="size-4 text-muted-foreground rtl:rotate-180" aria-hidden />
+                </Link>
+              )}
 
               {allowReport ? (
                 <button

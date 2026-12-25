@@ -74,6 +74,10 @@ export interface InvoiceSummary {
   expire: string
   note: string | null
   cached: boolean
+  /** Display name for imported URL services (may be empty for panel rows). */
+  product_name?: string
+  /** True when this invoice came from an accepted URL import. */
+  is_imported?: boolean
 }
 
 export type ServiceConfigType = 'link' | 'config' | 'file' | 'password'
@@ -101,6 +105,7 @@ export interface ServiceDetail {
   /** A waiting cancel_service request blocks a second delete of this service. */
   pending_remove_request: boolean
   auto_renew: AutoRenewState
+  is_imported?: boolean
 }
 
 export interface FeatureStatus {

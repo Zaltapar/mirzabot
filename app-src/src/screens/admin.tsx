@@ -1,4 +1,5 @@
 import {
+  Bell,
   BookOpen,
   Bot,
   CreditCard,
@@ -36,11 +37,11 @@ import { AdminPanelMigrate } from '../components/admin/admin-panel-migrate'
 import { AdminGatewayCredentials } from '../components/admin/admin-gateway-credentials'
 import { AdminGatewaySettings } from '../components/admin/admin-gateway-settings'
 import { AdminGiftCodes } from '../components/admin/admin-giftcodes'
-import { AdminImports } from '../components/admin/admin-imports'
 import { AdminLimitSettings } from '../components/admin/admin-limit-settings'
 import { AdminManualConfigs } from '../components/admin/admin-manual-configs'
 import { AdminManualOrder } from '../components/admin/admin-manual-order'
 import { AdminMassBalance } from '../components/admin/admin-mass-balance'
+import { AdminNotifications } from '../components/admin/admin-notifications'
 import { AdminOverview } from '../components/admin/admin-overview'
 import { AdminPanels } from '../components/admin/admin-panels'
 import { AdminProducts } from '../components/admin/admin-products'
@@ -59,16 +60,18 @@ import { Page } from '../components/layout/page'
 import { SessionNotice } from '../components/layout/session-notice'
 import { EmptyState, ErrorState, ListSkeleton } from '../components/ui/state'
 import { cn } from '../lib/cn'
+import { formatNumber } from '../lib/format'
 import { apiErrorMessage } from '../lib/error-message'
 import { useI18n, type TranslationKey } from '../lib/i18n'
-import { useUserInfo } from '../lib/queries'
+import { useAdminImportRequests, useAdminStats, useUserInfo } from '../lib/queries'
 import { useSession } from '../lib/session'
 import { haptic } from '../lib/telegram'
 
-type AdminTab = 'overview' | 'users' | 'orders' | 'payments' | 'catalog' | 'gateways' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'system' | 'agents'
+type AdminTab = 'overview' | 'notifications' | 'users' | 'orders' | 'payments' | 'catalog' | 'gateways' | 'support' | 'settings' | 'content' | 'accounts' | 'panels' | 'system' | 'agents'
 
 const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> = [
   { id: 'overview', labelKey: 'admin.tabOverview', icon: LayoutDashboard },
+  { id: 'notifications', labelKey: 'admin.tabNotifications', icon: Bell },
   { id: 'users', labelKey: 'admin.tabUsers', icon: Users },
   { id: 'agents', labelKey: 'admin.tabAgents', icon: Bot },
   { id: 'orders', labelKey: 'admin.tabOrders', icon: Package },
@@ -91,13 +94,17 @@ const TABS: Array<{ id: AdminTab; labelKey: TranslationKey; icon: LucideIcon }> 
  * tab sections (filled by Task 18) are never mounted for them.
  */
 export function AdminScreen() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const session = useSession()
   const ready = session.status === 'ready'
   const userInfo = useUserInfo(ready)
   const [tab, setTab] = useState<AdminTab>('overview')
 
   const isAdmin = userInfo.data?.is_admin === true
+  const importRequests = useAdminImportRequests(isAdmin)
+  const adminStats = useAdminStats(isAdmin)
+  const notificationCount =
+    (importRequests.data?.count ?? 0) + (adminStats.data?.pending_receipts ?? 0)
 
   return (
     <Page title={t('admin.title')} subtitle={t('admin.subtitle')}>
@@ -144,6 +151,15 @@ export function AdminScreen() {
               >
                 <Icon className="size-3.5" aria-hidden />
                 {t(labelKey)}
+                {id === 'notifications' && notificationCount > 0 ? (
+                  <span
+                    data-testid="admin-notifications-badge"
+                    aria-hidden="true"
+                    className="ms-1 inline-flex min-w-4 items-center justify-center rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-bold text-destructive-foreground"
+                  >
+                    {formatNumber(notificationCount, lang)}
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
@@ -151,10 +167,11 @@ export function AdminScreen() {
           <div role="tabpanel" className="mt-3">
             {tab === 'overview' ? (
               <AdminOverview onOpenPayments={() => setTab('payments')} />
+            ) : tab === 'notifications' ? (
+              <AdminNotifications onOpenPayments={() => setTab('payments')} />
             ) : tab === 'users' ? (
               <div className="space-y-6">
                 <AdminMassBalance />
-                <AdminImports />
                 <AdminUsers />
               </div>
             ) : tab === 'agents' ? (
