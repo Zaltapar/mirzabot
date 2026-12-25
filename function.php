@@ -6498,6 +6498,17 @@ function importSubApprove(int $rid, int $decidedBy): string
         $so = $pdo->prepare("INSERT IGNORE INTO service_other (id_user, username, value, type, time, price, status, output) VALUES (?, ?, ?, 'import_sub', ?, '0', 'paid', ?)");
         $so->execute([$fromId, $subUsername !== '' ? $subUsername : $randomString, $subUrl, date('Y/m/d H:i:s'), json_encode(['status' => 'imported'])]);
         clearSelectCache('service_other');
+        $soId = (int) $pdo->lastInsertId();
+        // Best-effort metadata fetch; never break approval on failure.
+        try {
+            $meta = mirzaFetchSubscriptionMetadata($subUrl);
+            $merged = mirzaMergeImportSubOutput(['status' => 'imported'], $meta);
+            if ($soId > 0) {
+                mirzaImportSubUpdateOutput($soId, $merged);
+            }
+        } catch (Throwable $e) {
+            error_log('importSubApprove metadata fetch failed');
+        }
     }
 
     $markDecided('approved');
@@ -6543,6 +6554,495 @@ function importSubForInvoice(array $invoice): ?array
         return null;
     }
     return $row;
+}
+
+if (!defined('IMPORT_SUB_META_TTL')) {
+    define('IMPORT_SUB_META_TTL', 60);
+}
+
+/**
+ * Pure helpers for imported subscription metadata (subscription-userinfo + username).
+ * All functions are side-effect free except the fetch/store helpers, which are
+ * guarded and never throw.
+ */
+
+function mirzaBase64UrlDecode(string $input): ?string
+{
+    $s = strtr($input, '-_', '+/');
+    $pad = strlen($s) % 4;
+    if ($pad !== 0) {
+        $s .= str_repeat('=', 4 - $pad);
+    }
+    $out = base64_decode($s, true);
+    return $out === false ? null : $out;
+}
+
+function mirzaIsPlausibleSubscriptionUsername($value): bool
+{
+    if (!is_scalar($value)) {
+        return false;
+    }
+    $value = trim((string) $value);
+    if ($value === '') {
+        return false;
+    }
+    if (strlen($value) > 48) {
+        return false;
+    }
+    if (preg_match('/^[A-Za-z0-9._-]+$/', $value) !== 1) {
+        return false;
+    }
+    if (preg_match('/[._-]{2,}/', $value) === 1) {
+        return false;
+    }
+    if (preg_match('/^[._-]|[._-]$/', $value) === 1) {
+        return false;
+    }
+    $lower = strtolower($value);
+    $generic = [
+        'subscription', 'sub', 'config', 'profile', 'clash', 'singbox', 'sing-box',
+        'v2ray', 'v2rayn', 'v2rayng', 'outline', 'shadowsocks', 'ss', 'vmess',
+        'trojan', 'hysteria', 'hysteria2', 'hy2', 'tuic', 'wireguard', 'wg',
+        'xray', 'x-ui', '3x-ui', 'hiddify', 'marzban', 'marzneshin', 'user',
+        'username', 'client', 'node', 'nodes', 'proxy', 'proxies',
+    ];
+    if (in_array($lower, $generic, true)) {
+        return false;
+    }
+    if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $value) === 1) {
+        return false;
+    }
+    if (strlen($value) === 32 && ctype_xdigit($value)) {
+        return false;
+    }
+    if (strlen($value) >= 24 && preg_match('/^[A-Za-z0-9]+$/', $value) === 1) {
+        return false;
+    }
+    if (strlen($value) >= 24 && preg_match('/[aeiou]/i', $value) === 0) {
+        return false;
+    }
+    if (substr_count($value, '.') === 2) {
+        return false;
+    }
+    return true;
+}
+
+function mirzaParseContentDispositionFilename(string $cd): ?string
+{
+    $cd = trim($cd);
+    if ($cd === '') {
+        return null;
+    }
+    $candidate = null;
+    if (preg_match("/filename\\*\\s*=\\s*(?:UTF-8|utf-8)''([^;]+)/i", $cd, $m) === 1) {
+        $candidate = trim($m[1]);
+    } elseif (preg_match("/filename\\*\\s*=\\s*([^;]+)/i", $cd, $m) === 1) {
+        $candidate = trim($m[1]);
+    }
+    if ($candidate === null) {
+        if (preg_match('/filename\s*=\s*"([^"]+)"/i', $cd, $m) === 1) {
+            $candidate = $m[1];
+        } elseif (preg_match('/filename\s*=\s*([^;]+)/i', $cd, $m) === 1) {
+            $candidate = trim($m[1]);
+        }
+    }
+    if ($candidate === null) {
+        return null;
+    }
+    $candidate = trim($candidate, " \t\"'");
+    if (strpos($candidate, '%') !== false) {
+        $decoded = rawurldecode($candidate);
+        if ($decoded !== $candidate) {
+            $candidate = $decoded;
+        }
+    }
+    if (preg_match('/\.(txt|yaml|yml|json)$/i', $candidate, $m) === 1) {
+        $candidate = substr($candidate, 0, -strlen($m[0]));
+    }
+    $candidate = trim($candidate, " \t\"'");
+    return $candidate !== '' ? $candidate : null;
+}
+
+function mirzaJwtSubClaim(string $jwt): ?string
+{
+    $parts = explode('.', $jwt);
+    if (count($parts) !== 3) {
+        return null;
+    }
+    $payload = mirzaBase64UrlDecode($parts[1]);
+    if ($payload === null) {
+        return null;
+    }
+    $data = json_decode($payload, true);
+    if (!is_array($data)) {
+        return null;
+    }
+    $sub = $data['sub'] ?? null;
+    if (is_string($sub)) {
+        return $sub;
+    }
+    if (is_scalar($sub)) {
+        return (string) $sub;
+    }
+    return null;
+}
+
+function mirzaExtractUsernameFromSubscription(array $ctx): ?string
+{
+    $url = (string) ($ctx['url'] ?? '');
+    $headers = $ctx['headers'] ?? [];
+    $h = [];
+    if (is_array($headers)) {
+        foreach ($headers as $k => $v) {
+            $h[strtolower((string) $k)] = (string) $v;
+        }
+    } else {
+        foreach (explode("\n", (string) $headers) as $line) {
+            $pos = strpos($line, ':');
+            if ($pos !== false) {
+                $h[strtolower(trim(substr($line, 0, $pos)))] = trim(substr($line, $pos + 1));
+            }
+        }
+    }
+
+    $cd = $h['content-disposition'] ?? '';
+    if ($cd !== '') {
+        $candidate = mirzaParseContentDispositionFilename($cd);
+        if (is_string($candidate) && mirzaIsPlausibleSubscriptionUsername($candidate)) {
+            return $candidate;
+        }
+    }
+
+    $path = (string) (parse_url($url, PHP_URL_PATH) ?? '');
+    $segments = array_values(array_filter(explode('/', trim($path, '/')), 'strlen'));
+    $subIndex = null;
+    foreach ($segments as $i => $seg) {
+        if (strtolower($seg) === 'sub') {
+            $subIndex = $i;
+            break;
+        }
+    }
+    if ($subIndex !== null) {
+        $after = array_slice($segments, $subIndex + 1);
+        if (count($after) >= 1) {
+            $first = rawurldecode((string) $after[0]);
+            if (count($after) === 1 && substr_count($first, '.') === 2) {
+                $sub = mirzaJwtSubClaim($first);
+                if (is_string($sub) && mirzaIsPlausibleSubscriptionUsername($sub)) {
+                    return $sub;
+                }
+            }
+            if (count($after) >= 2) {
+                $candidate = rawurldecode((string) $after[0]);
+                if (mirzaIsPlausibleSubscriptionUsername($candidate)) {
+                    return $candidate;
+                }
+            }
+            if (count($after) === 1) {
+                if (mirzaIsPlausibleSubscriptionUsername($first)) {
+                    return $first;
+                }
+            }
+        }
+    }
+
+    return null;
+}
+
+function mirzaParseSubscriptionUserinfoString(string $raw): array
+{
+    $result = ['upload' => 0, 'download' => 0, 'total' => 0, 'expire' => 0, 'found' => false];
+    $raw = trim($raw);
+    if ($raw === '') {
+        return $result;
+    }
+    $result['found'] = true;
+    $parts = preg_split('/[;,]/', $raw);
+    if (!is_array($parts)) {
+        return $result;
+    }
+    foreach ($parts as $part) {
+        $part = trim((string) $part);
+        if ($part === '' || strpos($part, '=') === false) {
+            continue;
+        }
+        $kv = explode('=', $part, 2);
+        $key = strtolower(trim($kv[0]));
+        $val = trim($kv[1], " \t\"'");
+        if (!in_array($key, ['upload', 'download', 'total', 'expire'], true)) {
+            continue;
+        }
+        if (!is_numeric($val)) {
+            continue;
+        }
+        $num = (float) $val;
+        if ($key === 'expire') {
+            $int = (int) round($num);
+            if ($int > 1000000000000) {
+                $int = (int) floor($int / 1000);
+            }
+            if ($int < 0) {
+                $int = 0;
+            }
+            $result['expire'] = $int;
+        } else {
+            $int = (int) round($num);
+            if ($int < 0) {
+                $int = 0;
+            }
+            $result[$key] = $int;
+        }
+    }
+    if ($result['total'] < 0) {
+        $result['total'] = 0;
+    }
+    return $result;
+}
+
+function mirzaExtractSubscriptionUserinfoRaw($headers, string $body = ''): string
+{
+    if (is_array($headers)) {
+        foreach ($headers as $k => $v) {
+            if (strtolower((string) $k) === 'subscription-userinfo') {
+                return trim((string) $v);
+            }
+        }
+    } else {
+        $headerStr = (string) $headers;
+        if (preg_match('/subscription-userinfo\s*:\s*(.+)/i', $headerStr, $m) === 1) {
+            return trim($m[1]);
+        }
+    }
+    if (preg_match('/#\s*subscription-userinfo\s*:\s*(.+)/i', $body, $m) === 1) {
+        return trim($m[1]);
+    }
+    if (preg_match('/subscription-userinfo\s*:\s*(.+)/i', $body, $m) === 1) {
+        return trim($m[1]);
+    }
+    return '';
+}
+
+function mirzaImportSubReadOutput($output): array
+{
+    if (is_array($output)) {
+        return $output;
+    }
+    if (!is_string($output) || trim($output) === '') {
+        return [];
+    }
+    $decoded = json_decode($output, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+function mirzaImportSubExtractMeta($rowOrOutput): ?array
+{
+    $output = $rowOrOutput;
+    if (is_array($rowOrOutput) && isset($rowOrOutput['output'])) {
+        $output = $rowOrOutput['output'];
+    }
+    $arr = mirzaImportSubReadOutput($output);
+    if (!isset($arr['meta']) || !is_array($arr['meta'])) {
+        return null;
+    }
+    return $arr['meta'];
+}
+
+function mirzaMergeImportSubOutput(array $existing, array $metadata): array
+{
+    $out = $existing;
+    if (!isset($out['status']) || $out['status'] === '') {
+        $out['status'] = 'imported';
+    }
+    $out['status'] = 'imported';
+    $out['meta'] = $metadata;
+    return $out;
+}
+
+function mirzaImportSubMetadataStale(?array $meta): bool
+{
+    if (!is_array($meta)) {
+        return true;
+    }
+    $fetchedAt = (int) ($meta['fetched_at'] ?? 0);
+    if ($fetchedAt <= 0) {
+        return true;
+    }
+    return (time() - $fetchedAt) >= IMPORT_SUB_META_TTL;
+}
+
+function mirzaImportSubUpdateOutput(int $rowId, array $output): bool
+{
+    global $pdo;
+    if ($rowId <= 0) {
+        return false;
+    }
+    try {
+        $stmt = $pdo->prepare("UPDATE service_other SET output = :output WHERE id = :id");
+        $stmt->bindValue(':output', json_encode($output, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $stmt->bindValue(':id', $rowId, PDO::PARAM_INT);
+        $stmt->execute();
+        clearSelectCache('service_other');
+        return true;
+    } catch (Throwable $e) {
+        error_log('mirzaImportSubUpdateOutput failed');
+        return false;
+    }
+}
+
+function mirzaFetchSubscriptionMetadata(string $url): array
+{
+    $allowPrivate = !empty($GLOBALS['mirza_allow_private_subscription_urls']);
+    if (!mirzaUrlIsSafeForSubscriptionFetch($url, $allowPrivate)) {
+        return [
+            'ok' => false,
+            'username' => null,
+            'upload' => 0,
+            'download' => 0,
+            'total' => 0,
+            'data_limit' => 0,
+            'used_traffic' => 0,
+            'remaining_traffic' => 0,
+            'expire' => 0,
+            'unlimited_traffic' => false,
+            'unlimited_expiry' => true,
+            'traffic_available' => false,
+            'status' => null,
+            'fetched_at' => time(),
+            'error' => 'unsafe_url',
+        ];
+    }
+
+    $headers = [];
+    $body = '';
+    $ch = curl_init();
+    $sslVerify = $GLOBALS['request_ssl_verify'] ?? true;
+    $userAgent = 'v2rayN/6.40 (Windows NT 10.0; Win64; x64)';
+    curl_setopt_array($ch, panel_proxy_options([
+        CURLOPT_URL => $url,
+        CURLOPT_RETURNTRANSFER => false,
+        CURLOPT_TIMEOUT => 5,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+        CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+        CURLOPT_SSL_VERIFYPEER => $sslVerify,
+        CURLOPT_SSL_VERIFYHOST => $sslVerify ? 2 : 0,
+        CURLOPT_USERAGENT => $userAgent,
+        CURLOPT_HEADERFUNCTION => static function ($curl, $header) use (&$headers, $allowPrivate) {
+            $line = rtrim($header, "\r\n");
+            if ($line === '') {
+                return strlen($header);
+            }
+            if (preg_match('#^HTTP/#i', $line) === 1) {
+                $headers = [];
+                return strlen($header);
+            }
+            if (stripos($line, 'Location:') === 0) {
+                $location = trim(substr($line, strlen('Location:')));
+                if ($location !== '' && !mirzaUrlIsSafeForSubscriptionFetch($location, $allowPrivate, true)) {
+                    return 0;
+                }
+            }
+            $pos = strpos($line, ':');
+            if ($pos !== false) {
+                $key = strtolower(trim(substr($line, 0, $pos)));
+                $val = trim(substr($line, $pos + 1));
+                $headers[$key] = $val;
+            }
+            return strlen($header);
+        },
+        CURLOPT_WRITEFUNCTION => static function ($curl, $chunk) use (&$body) {
+            if (strlen($body) < 65536) {
+                $body .= substr($chunk, 0, 65536 - strlen($body));
+            }
+            return strlen($chunk);
+        },
+    ]));
+    $response = curl_exec($ch);
+    $errno = curl_errno($ch);
+    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($errno !== 0 || $response === false) {
+        return [
+            'ok' => false,
+            'username' => null,
+            'upload' => 0,
+            'download' => 0,
+            'total' => 0,
+            'data_limit' => 0,
+            'used_traffic' => 0,
+            'remaining_traffic' => 0,
+            'expire' => 0,
+            'unlimited_traffic' => false,
+            'unlimited_expiry' => true,
+            'traffic_available' => false,
+            'status' => null,
+            'fetched_at' => time(),
+            'error' => 'fetch_failed',
+        ];
+    }
+    if ($httpCode < 200 || $httpCode >= 300) {
+        return [
+            'ok' => false,
+            'username' => null,
+            'upload' => 0,
+            'download' => 0,
+            'total' => 0,
+            'data_limit' => 0,
+            'used_traffic' => 0,
+            'remaining_traffic' => 0,
+            'expire' => 0,
+            'unlimited_traffic' => false,
+            'unlimited_expiry' => true,
+            'traffic_available' => false,
+            'status' => null,
+            'fetched_at' => time(),
+            'error' => 'http_' . $httpCode,
+        ];
+    }
+
+    $rawUserinfo = mirzaExtractSubscriptionUserinfoRaw($headers, $body);
+    $parsed = mirzaParseSubscriptionUserinfoString($rawUserinfo);
+    $trafficAvailable = ($rawUserinfo !== '' && $parsed['found']);
+    $username = mirzaExtractUsernameFromSubscription(['url' => $url, 'headers' => $headers, 'body' => $body]);
+
+    $upload = (int) $parsed['upload'];
+    $download = (int) $parsed['download'];
+    $total = (int) $parsed['total'];
+    $expire = (int) $parsed['expire'];
+    $used = $upload + $download;
+    $remaining = $total > 0 ? max(0, $total - $used) : 0;
+    $unlimitedTraffic = ($total <= 0) && $trafficAvailable;
+    $unlimitedExpiry = ($expire <= 0);
+
+    $status = null;
+    if ($trafficAvailable) {
+        if ($expire > 0 && $expire < time()) {
+            $status = 'expired';
+        } elseif ($total > 0 && $used >= $total) {
+            $status = 'limited';
+        } else {
+            $status = 'active';
+        }
+    }
+
+    return [
+        'ok' => true,
+        'username' => $username,
+        'upload' => $upload,
+        'download' => $download,
+        'total' => $total,
+        'data_limit' => $total,
+        'used_traffic' => $used,
+        'remaining_traffic' => $remaining,
+        'expire' => $expire,
+        'unlimited_traffic' => $unlimitedTraffic,
+        'unlimited_expiry' => $unlimitedExpiry,
+        'traffic_available' => $trafficAvailable,
+        'status' => $status,
+        'fetched_at' => time(),
+        'error' => null,
+    ];
 }
 
 function importSubDeleteService(string $userId, string $idInvoice, string $username): bool

@@ -254,8 +254,9 @@ export function ServiceDetailScreen() {
   const totalGb = finite(data?.total_traffic_gb)
   const usedGb = finite(data?.used_traffic_gb)
   const remainingGb = finite(data?.remaining_traffic_gb)
-  const unlimitedTraffic = !importedService && totalGb <= 0
-  const percent = unlimitedTraffic ? 0 : Math.min(100, Math.round((usedGb / totalGb) * 100))
+  const trafficAvailable = importedService ? data?.traffic_available === true : true
+  const unlimitedTraffic = trafficAvailable && totalGb <= 0
+  const percent = unlimitedTraffic || !trafficAvailable ? 0 : Math.min(100, Math.round((usedGb / totalGb) * 100))
   const percentText = localizeDigits(String(percent), lang)
 
   const daysInfo = data ? daysLeftFromExpire(data.expiration_time) : null
@@ -543,7 +544,9 @@ export function ServiceDetailScreen() {
                     dir="ltr"
                     className="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
                   >
-                    {importedService ? t('service.importedService') : (data.username || username)}
+                    {importedService
+                      ? (data.real_username || t('service.importedService'))
+                      : (data.username || username)}
                   </bdi>
                 </div>
                 <Badge variant={statusBadgeVariant(normalizedStatus)} className="shrink-0">
@@ -589,7 +592,7 @@ export function ServiceDetailScreen() {
                 {t('service.usage')}
               </CardTitle>
               <span className="text-[11px] font-medium text-muted-foreground">
-                {importedService
+                {!trafficAvailable
                   ? t('common.unknown')
                   : unlimitedTraffic
                     ? t('service.unlimitedTraffic')
@@ -612,14 +615,14 @@ export function ServiceDetailScreen() {
               </div>
 
               <div className="mt-3 grid grid-cols-3 gap-2">
-                <TrafficStat label={t('service.used')} value={importedService ? t('common.unknown') : formatTraffic(usedGb, lang)} />
+                <TrafficStat label={t('service.used')} value={!trafficAvailable ? t('common.unknown') : formatTraffic(usedGb, lang)} />
                 <TrafficStat
                   label={t('service.remaining')}
-                  value={importedService ? t('common.unknown') : (unlimitedTraffic ? '∞' : formatTraffic(remainingGb, lang))}
+                  value={!trafficAvailable ? t('common.unknown') : (unlimitedTraffic ? '∞' : formatTraffic(remainingGb, lang))}
                 />
                 <TrafficStat
                   label={t('service.total')}
-                  value={importedService ? t('common.unknown') : (unlimitedTraffic ? '∞' : formatTraffic(totalGb, lang))}
+                  value={!trafficAvailable ? t('common.unknown') : (unlimitedTraffic ? '∞' : formatTraffic(totalGb, lang))}
                 />
               </div>
 
