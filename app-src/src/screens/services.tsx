@@ -67,7 +67,7 @@ function ServiceCard({ invoice }: { invoice: InvoiceSummary }) {
           <div className="flex min-w-0 items-center gap-2">
             <StatusDot status={invoice.status} />
             <bdi dir="ltr" className="truncate font-mono text-sm font-semibold">
-              {invoice.real_username || invoice.product_name || (invoice.is_imported ? t('service.importedService') : invoice.username)}
+              {invoice.display_name || invoice.real_username || invoice.product_name || (invoice.is_imported ? t('service.importedService') : invoice.username)}
             </bdi>
             <Badge variant={statusBadgeVariant(invoice.status)} className="shrink-0">
               {t(statusLabelKey(invoice.status))}

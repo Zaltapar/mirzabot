@@ -6556,6 +6556,238 @@ function importSubForInvoice(array $invoice): ?array
     return $row;
 }
 
+function mirzaNormalizeHostForCompare(?string $host): string
+{
+    $host = strtolower(trim((string) $host));
+    if ($host === '') {
+        return '';
+    }
+    // strip brackets for IPv6 literals
+    if (strlen($host) >= 2 && $host[0] === '[' && substr($host, -1) === ']') {
+        $host = substr($host, 1, -1);
+    }
+    // strip optional :port for bare host:port values
+    if ($host !== '' && strpos($host, ':') !== false && substr_count($host, ':') === 1) {
+        $parts = explode(':', $host, 2);
+        if ($parts[0] !== '' && ctype_digit($parts[1])) {
+            $host = $parts[0];
+        }
+    }
+    return $host;
+}
+
+function mirzaUrlHostMatchesPanelSubscriptionHost(string $url, array $panel): bool
+{
+    $urlHost = mirzaNormalizeHostForCompare(parse_url($url, PHP_URL_HOST));
+    if ($urlHost === '') {
+        return false;
+    }
+    $candidates = [];
+    foreach (['linksubx', 'url_panel'] as $key) {
+        $val = trim((string) ($panel[$key] ?? ''));
+        if ($val === '') {
+            continue;
+        }
+        $host = mirzaNormalizeHostForCompare(parse_url($val, PHP_URL_HOST));
+        if ($host === '') {
+            // allow bare host values
+            $host = mirzaNormalizeHostForCompare($val);
+        }
+        if ($host !== '') {
+            $candidates[$host] = true;
+        }
+    }
+    return isset($candidates[$urlHost]);
+}
+
+function mirzaExtractSubIdFromSubscriptionUrl(string $url): ?string
+{
+    $path = (string) (parse_url($url, PHP_URL_PATH) ?? '');
+    $segments = array_values(array_filter(explode('/', trim($path, '/')), 'strlen'));
+    if (empty($segments)) {
+        return null;
+    }
+    // Prefer last segment (actual case: [prefix]/[16-char subId]).
+    $candidate = rawurldecode((string) end($segments));
+    if (preg_match('/^[A-Za-z0-9_-]{8,64}$/', $candidate) !== 1) {
+        return null;
+    }
+    // Skip known non-subId segments.
+    $lower = strtolower($candidate);
+    if (in_array($lower, ['sub', 'subscribe', 'subscription', 'panel', 'api'], true)) {
+        return null;
+    }
+    // Avoid obvious JWT/usernames with dots (dots not allowed by regex anyway) and very generic names.
+    if (mirzaIsPlausibleSubscriptionUsername($candidate) && strlen($candidate) > 20) {
+        // could be a username-like token; still allow as subId candidate? better not.
+    }
+    // Do not treat as subId if it looks like a real username with separators typical for usernames.
+    // XUI subIds are opaque alnum tokens (commonly 16 chars). We allow 8-64 but caller verifies via panel.
+    return $candidate;
+}
+
+function mirzaXuiSingleFindUsernameBySubId(array $panel, string $subId): ?string
+{
+    if (!function_exists('xui_single_list_inbounds')) {
+        $apiFile = __DIR__ . '/panels/Api/x-ui_single.php';
+        if (is_file($apiFile)) {
+            require_once $apiFile;
+        }
+    }
+    if (!function_exists('xui_single_list_inbounds')) {
+        return null;
+    }
+    $subIdNorm = trim($subId);
+    if ($subIdNorm === '' || preg_match('/^[A-Za-z0-9_-]{8,64}$/', $subIdNorm) !== 1) {
+        return null;
+    }
+    $resp = xui_single_list_inbounds($panel);
+    if (!is_array($resp) || empty($resp['ok']) || !isset($resp['inbounds']) || !is_array($resp['inbounds'])) {
+        return null;
+    }
+    $wantedInboundIds = [];
+    $rawInbounds = $panel['inbounds'] ?? '';
+    if (is_string($rawInbounds) && trim($rawInbounds) !== '') {
+        $decoded = json_decode($rawInbounds, true);
+        if (is_array($decoded)) {
+            foreach ($decoded as $id) {
+                if (is_scalar($id)) {
+                    $wantedInboundIds[(string) $id] = true;
+                }
+            }
+        }
+    }
+
+    $matchClient = static function ($client) use ($subIdNorm): ?string {
+        if (!is_array($client)) {
+            return null;
+        }
+        $clientSubId = $client['subId'] ?? $client['sub_id'] ?? $client['subid'] ?? null;
+        if (!is_string($clientSubId) && !is_numeric($clientSubId)) {
+            return null;
+        }
+        $clientSubId = trim((string) $clientSubId);
+        if ($clientSubId === '' || strcasecmp($clientSubId, $subIdNorm) !== 0) {
+            return null;
+        }
+        $email = $client['email'] ?? $client['username'] ?? null;
+        if (!is_string($email) && !is_numeric($email)) {
+            return null;
+        }
+        $email = trim((string) $email);
+        if ($email === '' || strlen($email) > 128) {
+            return null;
+        }
+        // basic sanity: avoid returning secrets/tokens/urls
+        if (preg_match('/[\x00-\x1F\x7F]/', $email) === 1) {
+            return null;
+        }
+        return $email;
+    };
+
+    $scanInbounds = static function (array $inbounds, bool $onlyWanted) use (&$wantedInboundIds, $matchClient): ?string {
+        foreach ($inbounds as $inbound) {
+            if (!is_array($inbound)) {
+                continue;
+            }
+            if ($onlyWanted && !empty($wantedInboundIds)) {
+                $inboundId = $inbound['id'] ?? null;
+                if (!is_scalar($inboundId) || !isset($wantedInboundIds[(string) $inboundId])) {
+                    continue;
+                }
+            }
+            $settings = $inbound['settings'] ?? null;
+            if (is_string($settings)) {
+                $settings = json_decode($settings, true);
+            }
+            if (!is_array($settings)) {
+                continue;
+            }
+            $clients = $settings['clients'] ?? null;
+            if (!is_array($clients)) {
+                continue;
+            }
+            foreach ($clients as $client) {
+                $email = $matchClient($client);
+                if ($email !== null) {
+                    return $email;
+                }
+            }
+        }
+        return null;
+    };
+
+    // Prefer configured inbound IDs first.
+    if (!empty($wantedInboundIds)) {
+        $found = $scanInbounds($resp['inbounds'], true);
+        if ($found !== null) {
+            return $found;
+        }
+    }
+    // Fallback: scan all inbounds.
+    $found = $scanInbounds($resp['inbounds'], false);
+    return $found;
+}
+
+function mirzaImportSubCanRenew(array $invoice, array $importRow, ?array $meta = null): array
+{
+    $result = ['username' => null, 'display_name' => null, 'can_renew' => false, 'reason' => 'unresolved'];
+    $meta = is_array($meta) ? $meta : mirzaImportSubExtractMeta($importRow);
+    $displayName = null;
+    if (is_array($meta) && isset($meta['display_name']) && is_string($meta['display_name']) && trim($meta['display_name']) !== '') {
+        $displayName = mirzaSanitizeSubscriptionDisplayName($meta['display_name']);
+    }
+    $result['display_name'] = $displayName;
+
+    $username = null;
+    if (is_array($meta) && isset($meta['username']) && is_string($meta['username']) && trim($meta['username']) !== '') {
+        $candidate = trim((string) $meta['username']);
+        if (mirzaIsPlausibleSubscriptionUsername($candidate)) {
+            $username = $candidate;
+        }
+    }
+
+    $panelName = trim((string) ($invoice['Service_location'] ?? ''));
+    $panel = $panelName !== '' ? select('marzban_panel', '*', 'name_panel', $panelName, 'select') : null;
+    if (!is_array($panel) || empty($panel['name_panel'])) {
+        $result['username'] = $username;
+        $result['reason'] = 'panel_missing';
+        return $result;
+    }
+    if (($panel['status_extend'] ?? '') == 'off_extend') {
+        $result['username'] = $username;
+        $result['reason'] = 'extend_off';
+        return $result;
+    }
+
+    $subUrl = trim((string) ($importRow['value'] ?? ''));
+    if ($username === null && $subUrl !== '' && (string) ($panel['type'] ?? '') === 'x-ui_single') {
+        if (mirzaUrlHostMatchesPanelSubscriptionHost($subUrl, $panel)) {
+            $subId = mirzaExtractSubIdFromSubscriptionUrl($subUrl);
+            if ($subId !== null) {
+                $resolved = null;
+                try {
+                    $resolved = mirzaXuiSingleFindUsernameBySubId($panel, $subId);
+                } catch (Throwable $e) {
+                    $resolved = null;
+                }
+                if (is_string($resolved) && trim($resolved) !== '') {
+                    $username = trim($resolved);
+                }
+            }
+        }
+    }
+
+    $result['username'] = $username;
+    if ($username === null || $username === '') {
+        $result['reason'] = 'username_unresolved';
+        return $result;
+    }
+    $result['can_renew'] = true;
+    $result['reason'] = null;
+    return $result;
+}
+
 if (!defined('IMPORT_SUB_META_TTL')) {
     define('IMPORT_SUB_META_TTL', 60);
 }
@@ -6663,6 +6895,256 @@ function mirzaParseContentDispositionFilename(string $cd): ?string
     return $candidate !== '' ? $candidate : null;
 }
 
+function mirzaSanitizeSubscriptionDisplayName(?string $value): ?string
+{
+    if (!is_string($value)) {
+        return null;
+    }
+    $candidate = trim($value);
+    if ($candidate === '') {
+        return null;
+    }
+    // Strip control chars (keep normal unicode letters/numbers/punctuation/spaces).
+    $candidate = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $candidate);
+    if (!is_string($candidate)) {
+        return null;
+    }
+    $candidate = trim(preg_replace('/\s+/u', ' ', $candidate) ?? $candidate);
+    if ($candidate === '') {
+        return null;
+    }
+    $len = function_exists('mb_strlen') ? mb_strlen($candidate, 'UTF-8') : strlen($candidate);
+    if ($len > 80) {
+        $candidate = function_exists('mb_substr') ? mb_substr($candidate, 0, 80, 'UTF-8') : substr($candidate, 0, 80);
+        $candidate = trim((string) $candidate);
+    }
+    if ($candidate === '') {
+        return null;
+    }
+    $lower = strtolower($candidate);
+    $generic = [
+        'subscription', 'profile', 'imported subscription', 'imported', 'sub', 'default',
+        'اشتراک واردشده', 'اشتراک', 'پروفایل',
+    ];
+    if (in_array($lower, $generic, true)) {
+        return null;
+    }
+    // Reject URLs / obvious secrets/tokens.
+    if (preg_match('#^https?://#i', $candidate) === 1) {
+        return null;
+    }
+    if (preg_match('/^(vless|vmess|trojan|ss|hysteria2?|hy2|tuic|wg):\/\//i', $candidate) === 1) {
+        return null;
+    }
+    if (preg_match('/^[A-Za-z0-9_\-]+=*$/', $candidate) === 1 && strlen($candidate) >= 24) {
+        return null;
+    }
+    if (preg_match('/^[0-9a-f]{16,128}$/i', $candidate) === 1) {
+        return null;
+    }
+    return $candidate;
+}
+
+function mirzaDecodeSubscriptionProfileTitleValue(string $value): string
+{
+    $decoded = trim($value);
+    if ($decoded === '') {
+        return '';
+    }
+    if (stripos($decoded, 'base64:') === 0) {
+        $b64 = substr($decoded, strlen('base64:'));
+        $b64 = strtr(trim($b64), '-_', '+/');
+        $pad = strlen($b64) % 4;
+        if ($pad !== 0) {
+            $b64 .= str_repeat('=', 4 - $pad);
+        }
+        $raw = base64_decode($b64, true);
+        if (is_string($raw) && $raw !== '') {
+            $decoded = $raw;
+        } else {
+            $decoded = substr($decoded, strlen('base64:'));
+        }
+    }
+    if (strpos($decoded, '%') !== false) {
+        $urld = rawurldecode($decoded);
+        if ($urld !== '') {
+            $decoded = $urld;
+        }
+    }
+    return trim($decoded);
+}
+
+function mirzaLooksLikeBase64SubscriptionBody(string $body): bool
+{
+    $trim = preg_replace('/\s+/', '', trim($body)) ?? '';
+    if ($trim === '' || strlen($trim) < 16) {
+        return false;
+    }
+    if (preg_match('/^[A-Za-z0-9+\/=_-]+$/', $trim) !== 1) {
+        return false;
+    }
+    // Common subscription bodies are base64/base64url.
+    $decoded = mirzaBase64UrlDecode($trim);
+    if ($decoded === null) {
+        $pad = strlen($trim) % 4;
+        $padded = $pad === 0 ? $trim : ($trim . str_repeat('=', 4 - $pad));
+        $decoded = base64_decode(strtr($padded, '-_', '+/'), true);
+    }
+    if (!is_string($decoded) || trim($decoded) === '') {
+        return false;
+    }
+    return preg_match('/(vless|vmess|trojan|ss|hysteria2?|hy2|tuic|wg):\/\//i', $decoded) === 1
+        || strpos($decoded, '#') !== false;
+}
+
+function mirzaDecodeSubscriptionBodyLines(string $body): array
+{
+    $trim = trim($body);
+    if ($trim === '') {
+        return [];
+    }
+    $candidates = [$trim];
+    if (mirzaLooksLikeBase64SubscriptionBody($trim)) {
+        $compact = preg_replace('/\s+/', '', $trim) ?? $trim;
+        $decoded = mirzaBase64UrlDecode($compact);
+        if ($decoded === null) {
+            $pad = strlen($compact) % 4;
+            $padded = $pad === 0 ? $compact : ($compact . str_repeat('=', 4 - $pad));
+            $decoded = base64_decode(strtr($padded, '-_', '+/'), true);
+        }
+        if (is_string($decoded) && trim($decoded) !== '') {
+            $candidates[] = $decoded;
+        }
+    }
+    $lines = [];
+    foreach ($candidates as $candidate) {
+        foreach (preg_split('/\r\n|\n|\r/', $candidate) as $line) {
+            $line = trim((string) $line);
+            if ($line !== '') {
+                $lines[] = $line;
+            }
+        }
+    }
+    return array_values(array_unique($lines));
+}
+
+function mirzaExtractDisplayNameFromRemark(string $remark): ?string
+{
+    $remark = trim($remark);
+    if ($remark === '') {
+        return null;
+    }
+    if (strpos($remark, '%') !== false) {
+        $decoded = rawurldecode($remark);
+        if ($decoded !== '') {
+            $remark = $decoded;
+        }
+    }
+    $remark = trim(str_replace(["\r", "\n", "\t"], ' ', $remark));
+    if ($remark === '') {
+        return null;
+    }
+    // Split telemetry suffixes: "name | 📊1.00GB | ⏳30D"
+    $parts = preg_split('/\s*[|｜]\s*/u', $remark) ?: [$remark];
+    $name = '';
+    foreach ($parts as $part) {
+        $part = trim((string) $part);
+        if ($part === '') {
+            continue;
+        }
+        // Skip telemetry-like segments.
+        if (preg_match('/[📊⏳📅]/u', $part) === 1) {
+            continue;
+        }
+        if (preg_match('/^(\d+(?:\.\d+)?\s*(?:GB|MB|TB|KB|B|day|days|d|h|m)|unlimited|∞)$/iu', $part) === 1) {
+            continue;
+        }
+        $name = $part;
+        break;
+    }
+    if ($name === '') {
+        // Fallback: take text before first telemetry marker.
+        $name = preg_split('/\s*[|｜]\s*/u', $remark, 2)[0] ?? $remark;
+        $name = trim((string) $name);
+    }
+    return mirzaSanitizeSubscriptionDisplayName($name);
+}
+
+function mirzaNormalizeSubscriptionHeaders($headers): array
+{
+    $h = [];
+    if (is_array($headers)) {
+        foreach ($headers as $k => $v) {
+            $h[strtolower((string) $k)] = (string) $v;
+        }
+    } else {
+        foreach (explode("\n", (string) $headers) as $line) {
+            $pos = strpos($line, ':');
+            if ($pos !== false) {
+                $h[strtolower(trim(substr($line, 0, $pos)))] = trim(substr($line, $pos + 1));
+            }
+        }
+    }
+    return $h;
+}
+
+function mirzaExtractDisplayNameFromSubscription(array $ctx): ?string
+{
+    $url = (string) ($ctx['url'] ?? '');
+    $headers = $ctx['headers'] ?? [];
+    $body = (string) ($ctx['body'] ?? '');
+    $h = mirzaNormalizeSubscriptionHeaders($headers);
+
+    // 1) profile-title header
+    $profileTitle = $h['profile-title'] ?? '';
+    if ($profileTitle !== '') {
+        $name = mirzaSanitizeSubscriptionDisplayName(mirzaDecodeSubscriptionProfileTitleValue($profileTitle));
+        if ($name !== null) {
+            return $name;
+        }
+    }
+
+    // 2) body #profile-title: comment
+    if ($body !== '' && preg_match('/^#\s*profile-title\s*:\s*(.+)$/mi', $body, $m) === 1) {
+        $name = mirzaSanitizeSubscriptionDisplayName(mirzaDecodeSubscriptionProfileTitleValue(trim($m[1])));
+        if ($name !== null) {
+            return $name;
+        }
+    }
+
+    // 3) URL fragment (human label only)
+    $fragment = (string) (parse_url($url, PHP_URL_FRAGMENT) ?? '');
+    if ($fragment !== '') {
+        $decoded = rawurldecode($fragment);
+        $name = mirzaSanitizeSubscriptionDisplayName($decoded);
+        if ($name !== null) {
+            return $name;
+        }
+    }
+
+    // 4) First config link remark from body (base64 subscription payload supported).
+    foreach (mirzaDecodeSubscriptionBodyLines($body) as $line) {
+        if (strpos($line, '#') === false) {
+            continue;
+        }
+        // Skip metadata comments
+        if (preg_match('/^#\s*[a-z0-9_-]+\s*:/i', $line) === 1) {
+            continue;
+        }
+        $pos = strrpos($line, '#');
+        if ($pos === false || $pos === strlen($line) - 1) {
+            continue;
+        }
+        $remark = substr($line, $pos + 1);
+        $name = mirzaExtractDisplayNameFromRemark($remark);
+        if ($name !== null) {
+            return $name;
+        }
+    }
+
+    return null;
+}
+
 function mirzaJwtSubClaim(string $jwt): ?string
 {
     $parts = explode('.', $jwt);
@@ -6691,19 +7173,7 @@ function mirzaExtractUsernameFromSubscription(array $ctx): ?string
 {
     $url = (string) ($ctx['url'] ?? '');
     $headers = $ctx['headers'] ?? [];
-    $h = [];
-    if (is_array($headers)) {
-        foreach ($headers as $k => $v) {
-            $h[strtolower((string) $k)] = (string) $v;
-        }
-    } else {
-        foreach (explode("\n", (string) $headers) as $line) {
-            $pos = strpos($line, ':');
-            if ($pos !== false) {
-                $h[strtolower(trim(substr($line, 0, $pos)))] = trim(substr($line, $pos + 1));
-            }
-        }
-    }
+    $h = mirzaNormalizeSubscriptionHeaders($headers);
 
     $cd = $h['content-disposition'] ?? '';
     if ($cd !== '') {
@@ -6867,6 +7337,13 @@ function mirzaImportSubMetadataStale(?array $meta): bool
     if ($fetchedAt <= 0) {
         return true;
     }
+    // Heal old rows that predate display_name support (key absent). Once refreshed,
+    // display_name key is stored (possibly null) so we don't loop.
+    if (!array_key_exists('display_name', $meta)) {
+        return true;
+    }
+    // If we still have no username, keep trying on normal TTL; missing display_name
+    // alone is not a reason to loop when key exists.
     return (time() - $fetchedAt) >= IMPORT_SUB_META_TTL;
 }
 
@@ -6896,6 +7373,7 @@ function mirzaFetchSubscriptionMetadata(string $url): array
         return [
             'ok' => false,
             'username' => null,
+            'display_name' => null,
             'upload' => 0,
             'download' => 0,
             'total' => 0,
@@ -6966,6 +7444,7 @@ function mirzaFetchSubscriptionMetadata(string $url): array
         return [
             'ok' => false,
             'username' => null,
+            'display_name' => null,
             'upload' => 0,
             'download' => 0,
             'total' => 0,
@@ -6985,6 +7464,7 @@ function mirzaFetchSubscriptionMetadata(string $url): array
         return [
             'ok' => false,
             'username' => null,
+            'display_name' => null,
             'upload' => 0,
             'download' => 0,
             'total' => 0,
@@ -7005,6 +7485,7 @@ function mirzaFetchSubscriptionMetadata(string $url): array
     $parsed = mirzaParseSubscriptionUserinfoString($rawUserinfo);
     $trafficAvailable = ($rawUserinfo !== '' && $parsed['found']);
     $username = mirzaExtractUsernameFromSubscription(['url' => $url, 'headers' => $headers, 'body' => $body]);
+    $displayName = mirzaExtractDisplayNameFromSubscription(['url' => $url, 'headers' => $headers, 'body' => $body]);
 
     $upload = (int) $parsed['upload'];
     $download = (int) $parsed['download'];
@@ -7029,6 +7510,7 @@ function mirzaFetchSubscriptionMetadata(string $url): array
     return [
         'ok' => true,
         'username' => $username,
+        'display_name' => $displayName,
         'upload' => $upload,
         'download' => $download,
         'total' => $total,

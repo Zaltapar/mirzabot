@@ -377,13 +377,15 @@ function mini_invoices(array $data, string $method): void
                     $expire = $textbotlang['common']['labels']['unknown'];
                     $status = mini_invoice_db_status($invoice);
                     $realUsername = null;
+                    $displayName = null;
                     $trafficAvailable = false;
                     $unlimitedTraffic = false;
                 } else {
                     $expireTs = (int) ($meta['expire'] ?? 0);
                     $expire = $expireTs > 0 ? jdate('Y/m/d', $expireTs) : ($textbotlang['common']['labels']['unlimited'] ?? 'unlimited');
                     $status = !empty($meta['status']) ? (string) $meta['status'] : mini_invoice_db_status($invoice);
-                    $realUsername = isset($meta['username']) && is_string($meta['username']) ? $meta['username'] : null;
+                    $realUsername = isset($meta['username']) && is_string($meta['username']) && trim($meta['username']) !== '' ? trim($meta['username']) : null;
+                    $displayName = isset($meta['display_name']) && is_string($meta['display_name']) && trim($meta['display_name']) !== '' ? trim($meta['display_name']) : null;
                     $trafficAvailable = !empty($meta['traffic_available']);
                     $unlimitedTraffic = !empty($meta['unlimited_traffic']);
                 }
@@ -417,6 +419,7 @@ function mini_invoices(array $data, string $method): void
                 'product_name' => $productName,
                 'is_imported' => $isImported,
                 'real_username' => $isImported ? ($realUsername ?? null) : null,
+                'display_name' => $isImported ? ($displayName ?? null) : null,
                 'traffic_available' => $isImported ? $trafficAvailable : null,
                 'unlimited_traffic' => $isImported ? $unlimitedTraffic : null,
             ];
@@ -545,9 +548,21 @@ function mini_service(array $data, string $method): void
                     $fresh = null;
                 }
                 if (is_array($fresh)) {
-                    $freshHasData = !empty($fresh['traffic_available']) || !empty($fresh['username']);
+                    $freshHasData = !empty($fresh['traffic_available']) || !empty($fresh['username'])
+                        || (isset($fresh['display_name']) && is_string($fresh['display_name']) && trim($fresh['display_name']) !== '');
+                    $staleHasDisplayName = is_array($staleMeta) && isset($staleMeta['display_name']) && is_string($staleMeta['display_name']) && trim($staleMeta['display_name']) !== '';
+                    $staleHasUsername = is_array($staleMeta) && isset($staleMeta['username']) && is_string($staleMeta['username']) && trim($staleMeta['username']) !== '';
+                    // Preserve previously resolved identity fields when fresh fetch lacks them.
+                    if (is_array($staleMeta)) {
+                        if ((!isset($fresh['username']) || !is_string($fresh['username']) || trim($fresh['username']) === '') && $staleHasUsername) {
+                            $fresh['username'] = $staleMeta['username'];
+                        }
+                        if ((!isset($fresh['display_name']) || !is_string($fresh['display_name']) || trim($fresh['display_name']) === '') && $staleHasDisplayName) {
+                            $fresh['display_name'] = $staleMeta['display_name'];
+                        }
+                    }
                     $shouldStore = false;
-                    if (!empty($fresh['ok']) && ($freshHasData || $staleMeta === null)) {
+                    if (!empty($fresh['ok']) && ($freshHasData || $staleMeta === null || $staleHasDisplayName || $staleHasUsername)) {
                         $shouldStore = true;
                     } elseif (empty($fresh['ok']) && $staleMeta === null) {
                         $shouldStore = true; // record safe error info when no stale metadata
@@ -569,7 +584,47 @@ function mini_service(array $data, string $method): void
             $hasMeta = is_array($meta) && !empty($meta['ok']);
             $trafficAvailable = $hasMeta && !empty($meta['traffic_available']);
             $unlimitedTraffic = $hasMeta && !empty($meta['unlimited_traffic']);
-            $realUsername = $hasMeta && isset($meta['username']) && is_string($meta['username']) ? $meta['username'] : null;
+            $realUsername = $hasMeta && isset($meta['username']) && is_string($meta['username']) ? trim($meta['username']) : null;
+            $displayName = $hasMeta && isset($meta['display_name']) && is_string($meta['display_name']) ? trim($meta['display_name']) : null;
+            $canRenew = false;
+
+            // Resolve real panel username for XUI URL imports when missing (read-only, cached).
+            $resolveMeta = is_array($meta) ? $meta : [];
+            $needsResolve = ($realUsername === null || $realUsername === '');
+            if ($needsResolve) {
+                $resolved = mirzaImportSubCanRenew($invoice, $importedRow, $resolveMeta);
+                $canRenew = !empty($resolved['can_renew']);
+                if (!empty($resolved['display_name']) && $displayName === null) {
+                    $displayName = (string) $resolved['display_name'];
+                }
+                if (!empty($resolved['username']) && is_string($resolved['username'])) {
+                    $realUsername = trim((string) $resolved['username']);
+                    // Cache resolved identity in metadata without clobbering traffic fields.
+                    $storeMeta = is_array($meta) ? $meta : ['ok' => false, 'fetched_at' => time(), 'error' => 'username_resolved'];
+                    $storeMeta['username'] = $realUsername;
+                    if (!array_key_exists('display_name', $storeMeta) || ($displayName !== null && $displayName !== '')) {
+                        $storeMeta['display_name'] = ($displayName !== null && $displayName !== '') ? $displayName : ($storeMeta['display_name'] ?? null);
+                    }
+                    if (empty($storeMeta['fetched_at'])) {
+                        $storeMeta['fetched_at'] = time();
+                    }
+                    $existingOutput = mirzaImportSubReadOutput($importedRow['output'] ?? null);
+                    $merged = mirzaMergeImportSubOutput($existingOutput, $storeMeta);
+                    if ($rowId > 0) {
+                        mirzaImportSubUpdateOutput($rowId, $merged);
+                    }
+                    $meta = $storeMeta;
+                    $hasMeta = !empty($meta['ok']) || $realUsername !== null;
+                }
+            } else {
+                $resolved = mirzaImportSubCanRenew($invoice, $importedRow, $resolveMeta);
+                $canRenew = !empty($resolved['can_renew']);
+                if (!empty($resolved['display_name']) && $displayName === null) {
+                    $displayName = (string) $resolved['display_name'];
+                }
+                // keep resolved username from meta
+                $realUsername = $realUsername !== '' ? $realUsername : null;
+            }
 
             if ($trafficAvailable) {
                 $totalGb = round(((int) ($meta['data_limit'] ?? 0)) / pow(1024, 3), 2);
@@ -608,6 +663,7 @@ function mini_service(array $data, string $method): void
                     'status' => $importedStatus,
                     'username' => $invoice['username'],
                     'real_username' => $realUsername,
+                    'display_name' => ($displayName !== null && $displayName !== '') ? $displayName : null,
                     'id_invoice' => $invoice['id_invoice'],
                     'product_name' => $importedName,
                     'total_traffic_gb' => $totalGb,
@@ -619,6 +675,7 @@ function mini_service(array $data, string $method): void
                     'panel_id' => '',
                     'pending_remove_request' => false,
                     'is_imported' => true,
+                    'can_renew' => $canRenew,
                     'traffic_available' => $trafficAvailable,
                     'unlimited_traffic' => $unlimitedTraffic,
                     'cached' => $hasMeta,
@@ -2364,15 +2421,42 @@ function mini_renew(array $data, string $method): void
         echo json_encode(['status' => false, 'msg' => "Service Not Found", 'obj' => []]);
         return;
     }
-    if (importSubForInvoice($invoice)) {
-        http_response_code(400);
-        echo json_encode(['status' => false, 'msg' => "Renewal is not available for imported subscriptions", 'obj' => []]);
-        return;
-    }
     if (!in_array((string) ($invoice['Status'] ?? ''), ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'], true)) {
         http_response_code(409);
         echo json_encode(['status' => false, 'msg' => "Service cannot be renewed in its current state", 'obj' => []]);
         return;
+    }
+    $importedRow = importSubForInvoice($invoice);
+    $panelUsername = $username;
+    $isImportedRenewal = is_array($importedRow);
+    if ($isImportedRenewal) {
+        $resolved = mirzaImportSubCanRenew($invoice, $importedRow, mirzaImportSubExtractMeta($importedRow));
+        $panelUsername = is_string($resolved['username'] ?? null) ? trim((string) $resolved['username']) : '';
+        if ($panelUsername === '' || empty($resolved['can_renew'])) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => "Renewal is not available for imported subscriptions", 'obj' => ['code' => 'imported_unresolved']]);
+            return;
+        }
+        // Cache resolved username for future refreshes.
+        $meta = mirzaImportSubExtractMeta($importedRow);
+        $meta = is_array($meta) ? $meta : ['ok' => false, 'fetched_at' => time(), 'error' => 'username_resolved'];
+        $changed = false;
+        if (($meta['username'] ?? null) !== $panelUsername) {
+            $meta['username'] = $panelUsername;
+            $changed = true;
+        }
+        if (!empty($resolved['display_name']) && empty($meta['display_name'])) {
+            $meta['display_name'] = $resolved['display_name'];
+            $changed = true;
+        }
+        if ($changed) {
+            $rowId = (int) ($importedRow['id'] ?? 0);
+            $existingOutput = mirzaImportSubReadOutput($importedRow['output'] ?? null);
+            $merged = mirzaMergeImportSubOutput($existingOutput, $meta);
+            if ($rowId > 0) {
+                mirzaImportSubUpdateOutput($rowId, $merged);
+            }
+        }
     }
     $panelName = (string) $invoice['Service_location'];
     $panel = select("marzban_panel", "*", "name_panel", $panelName, "select");
@@ -2457,7 +2541,7 @@ function mini_renew(array $data, string $method): void
         $price = max(0, $price - ($price * (float) $usercheck['pricediscount']) / 100);
     }
 
-    $panelUser = panelUserCached($panelName, $username, 30);
+    $panelUser = panelUserCached($panelName, $panelUsername, 30);
     if (!is_array($panelUser) || ($panelUser['status'] ?? '') === 'Unsuccessful') {
         http_response_code(502);
         echo json_encode(['status' => false, 'msg' => "Service data unavailable", 'obj' => []]);
@@ -2476,10 +2560,10 @@ function mini_renew(array $data, string $method): void
     }
 
     try {
-        $extend = $ManagePanel->extend($panel['Methodextend'] ?? '', $product['Volume_constraint'], $product['Service_time'], $username, $product['code_product'], $panel['code_panel']);
+        $extend = $ManagePanel->extend($panel['Methodextend'] ?? '', $product['Volume_constraint'], $product['Service_time'], $panelUsername, $product['code_product'], $panel['code_panel']);
     } catch (Throwable $e) {
         addBalance($usercheck['id'], $price);
-        error_log("mini renew extend failed for {$username}: " . $e->getMessage());
+        error_log("mini renew extend failed for {$username} ({$panelUsername}): " . $e->getMessage());
         http_response_code(502);
         echo json_encode(['status' => false, 'msg' => "Renewal failed", 'obj' => ['username' => $username, 'refunded' => true]]);
         return;
@@ -2493,13 +2577,13 @@ function mini_renew(array $data, string $method): void
         if ($panelMsg === '') {
             $panelMsg = 'operation failed';
         }
-        error_log("mini renew panel failure for {$username}: {$panelMsg}");
+        error_log("mini renew panel failure for {$username} ({$panelUsername}): {$panelMsg}");
         http_response_code(502);
         echo json_encode(['status' => false, 'msg' => mb_substr($panelMsg, 0, 300), 'obj' => ['username' => $username, 'refunded' => true]]);
         return;
     }
 
-    bustPanelDataCache($panelName, $username);
+    bustPanelDataCache($panelName, $panelUsername);
     // Persist the renewed period on the invoice so expiry checks (including
     // mini_service_toggle) see the new period, exactly like the bot extend
     // flows in cronbot/autoextend.php and admin.php. Service_time is finalized
@@ -2511,13 +2595,14 @@ function mini_renew(array $data, string $method): void
         $stmt = $pdo->prepare("INSERT INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (:id_user, :username, :value, :type, :time, :price, :output, :status)");
         $stmt->execute([
             ':id_user' => $usercheck['id'],
-            ':username' => $username,
+            ':username' => $panelUsername,
             ':value' => json_encode([
                 'volumebuy' => $product['Volume_constraint'],
                 'Service_time' => $product['Service_time'],
                 'oldvolume' => $panelUser['data_limit'] ?? 0,
                 'oldtime' => $panelUser['expire'] ?? 0,
                 'code_product' => $product['code_product'],
+                'invoice_username' => $username,
             ]),
             ':type' => 'extend_user',
             ':time' => date('Y/m/d H:i:s'),
@@ -2535,7 +2620,7 @@ function mini_renew(array $data, string $method): void
     if (!$bookkeeping) {
         // The extension itself succeeded and is not refunded; only the paid
         // bookkeeping record is missing, so surface it loudly and in the reply.
-        error_log("CRITICAL: mini renew extended {$username} for user {$usercheck['id']} but the paid service_other record was not written (invoice {$invoice['id_invoice']}, price {$price})");
+        error_log("CRITICAL: mini renew extended {$username} ({$panelUsername}) for user {$usercheck['id']} but the paid service_other record was not written (invoice {$invoice['id_invoice']}, price {$price})");
     }
     update("invoice", "Status", "active", "id_invoice", $invoice['id_invoice']);
     resetAutoExtendRetryBudget($invoice['id_invoice'], $invoice);
@@ -2544,7 +2629,7 @@ function mini_renew(array $data, string $method): void
         update("invoice", "price_product", $product['price_product'], "id_invoice", $invoice['id_invoice']);
     }
 
-    $fresh = panelUserCached($panelName, $username, 30, true);
+    $fresh = panelUserCached($panelName, $panelUsername, 30, true);
     $expire = 0;
     if (is_array($fresh) && is_numeric($fresh['expire'] ?? null)) {
         $expire = (int) $fresh['expire'];
@@ -2561,6 +2646,47 @@ function mini_renew(array $data, string $method): void
         $serviceTime = max($serviceTime, (int) ceil(($expire - $timeSell) / 86400));
     }
     update("invoice", "Service_time", (string) $serviceTime, "id_invoice", $invoice['id_invoice']);
+
+    if ($isImportedRenewal && is_array($importedRow)) {
+        try {
+            $importedLink = trim((string) ($importedRow['value'] ?? ''));
+            $freshMeta = $importedLink !== '' ? mirzaFetchSubscriptionMetadata($importedLink) : null;
+            $meta = mirzaImportSubExtractMeta($importedRow);
+            $meta = is_array($meta) ? $meta : [];
+            $rowId = (int) ($importedRow['id'] ?? 0);
+            if (is_array($freshMeta) && !empty($freshMeta['ok'])) {
+                if ((!isset($freshMeta['username']) || !is_string($freshMeta['username']) || trim($freshMeta['username']) === '') && $panelUsername !== '') {
+                    $freshMeta['username'] = $panelUsername;
+                }
+                if ((!isset($freshMeta['display_name']) || !is_string($freshMeta['display_name']) || trim($freshMeta['display_name']) === '') && !empty($meta['display_name'])) {
+                    $freshMeta['display_name'] = $meta['display_name'];
+                }
+                $existingOutput = mirzaImportSubReadOutput($importedRow['output'] ?? null);
+                $merged = mirzaMergeImportSubOutput($existingOutput, $freshMeta);
+                if ($rowId > 0) {
+                    mirzaImportSubUpdateOutput($rowId, $merged);
+                }
+            } elseif ($panelUsername !== '') {
+                // At least persist resolved username; do not clobber good traffic/expiry on failed fetch.
+                $changed = false;
+                if (($meta['username'] ?? null) !== $panelUsername) {
+                    $meta['username'] = $panelUsername;
+                    $changed = true;
+                }
+                if (!array_key_exists('display_name', $meta)) {
+                    $meta['display_name'] = null;
+                    $changed = true;
+                }
+                if ($changed && $rowId > 0) {
+                    $existingOutput = mirzaImportSubReadOutput($importedRow['output'] ?? null);
+                    $merged = mirzaMergeImportSubOutput($existingOutput, $meta);
+                    mirzaImportSubUpdateOutput($rowId, $merged);
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('mini renew imported metadata refresh failed');
+        }
+    }
 
     $renewObj = ['username' => $username, 'expire' => $expire, 'price' => $price, 'bookkeeping' => $bookkeeping];
     if (!$bookkeeping) {

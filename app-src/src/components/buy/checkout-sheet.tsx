@@ -38,6 +38,8 @@ export interface CheckoutItem {
   timeDays: number
   /** When set, the checkout renews this existing service instead of buying. */
   renewUsername?: string
+  /** Friendly label for the renew target (avoids showing synthetic hashes). */
+  renewLabel?: string
 }
 
 const USERNAME_PATTERN = /^[a-z][a-z0-9_]{2,32}$/i
@@ -216,7 +218,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               ? t('checkout.renew')
               : t('checkout.title')
         }
-        description={isRenew ? item.renewUsername : item.title}
+        description={isRenew ? (item.renewLabel || item.renewUsername) : item.title}
         footer={
           outcome ? undefined : (
             <div className="space-y-2">
@@ -277,7 +279,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               <div className="rounded-2xl border border-border bg-background/60 p-3 text-start">
                 <SummaryRow label={t('checkout.username')}>
                   <bdi dir="ltr" className="font-mono">
-                    {outcome.result.username || item.renewUsername}
+                    {item.renewLabel || outcome.result.username || item.renewUsername}
                   </bdi>
                 </SummaryRow>
                 <SummaryRow label={t('checkout.newExpiry')}>
@@ -360,7 +362,7 @@ export function CheckoutSheet({ item, onClose }: { item: CheckoutItem; onClose: 
               {isRenew ? (
                 <SummaryRow label={t('checkout.renewFor')}>
                   <bdi dir="ltr" className="font-mono">
-                    {item.renewUsername}
+                    {item.renewLabel || item.renewUsername}
                   </bdi>
                 </SummaryRow>
               ) : null}

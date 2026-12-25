@@ -293,6 +293,7 @@ export function PlansScreen() {
   const catalogReady = ready || guest
   const [searchParams, setSearchParams] = useSearchParams()
   const renewUsername = (searchParams.get('renew') ?? '').trim()
+  const renewLabel = (searchParams.get('renewLabel') ?? '').trim() || renewUsername
 
   const countries = useCountries(catalogReady)
   const [country, setCountry] = useState<Country | null>(null)
@@ -338,6 +339,7 @@ export function PlansScreen() {
       trafficGb: Number(plan.traffic_gb),
       timeDays: Number(plan.time_days),
       renewUsername: renewUsername || undefined,
+      renewLabel: renewUsername ? (renewLabel || renewUsername) : undefined,
     })
   }
 
@@ -356,6 +358,7 @@ export function PlansScreen() {
       trafficGb: selection.trafficGb,
       timeDays: selection.timeDays,
       renewUsername: renewUsername || undefined,
+      renewLabel: renewUsername ? (renewLabel || renewUsername) : undefined,
     })
   }
 
@@ -365,7 +368,7 @@ export function PlansScreen() {
         <div className="mb-3 rounded-2xl border border-brand/30 bg-brand-tint p-3">
           <p className="flex items-center gap-2 text-sm font-semibold">
             <RefreshCw className="size-4 shrink-0 text-brand" aria-hidden />
-            {t('plans.renewBanner', { username: renewUsername })}
+            {t('plans.renewBanner', { username: renewLabel })}
           </p>
           <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
             {t('plans.renewHint')}

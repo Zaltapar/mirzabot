@@ -150,3 +150,62 @@ function used_data_3xui($panel, $username)
     $response = $req->get();
     return $response;
 }
+
+function xui_single_list_inbounds($panel)
+{
+    $base = rtrim((string) ($panel['url_panel'] ?? ''), '/');
+    if ($base === '') {
+        return ['error' => 'missing_panel_url'];
+    }
+    $endpoints = [
+        '/panel/api/inbounds/list',
+        '/panel/api/inbounds',
+    ];
+    $last = null;
+    foreach ($endpoints as $path) {
+        $url = $base . $path;
+        $headers = array(
+            'Accept: application/json',
+            'Content-Type: application/json',
+        );
+        $req = new CurlRequest($url);
+        $req->setHeaders($headers);
+        $req->setBearerToken($panel['password_panel']);
+        $response = $req->get();
+        $last = $response;
+        if (!empty($response['error'])) {
+            continue;
+        }
+        $status = (int) ($response['status'] ?? 0);
+        if ($status === 404 || $status === 405) {
+            continue;
+        }
+        if ($status < 200 || $status >= 300) {
+            continue;
+        }
+        $body = json_decode((string) ($response['body'] ?? ''), true);
+        if (!is_array($body)) {
+            continue;
+        }
+        if (isset($body['success']) && $body['success'] === false) {
+            continue;
+        }
+        // Normalize to list of inbound objects.
+        $obj = $body['obj'] ?? null;
+        if (is_array($obj)) {
+            // Some APIs return {"obj":{"inbounds":[...]}}; most return list.
+            if (isset($obj['inbounds']) && is_array($obj['inbounds'])) {
+                $obj = $obj['inbounds'];
+            }
+            if (array_keys($obj) !== range(0, count($obj) - 1) && isset($obj['settings'])) {
+                $obj = [$obj];
+            }
+            return ['ok' => true, 'inbounds' => array_values($obj), 'endpoint' => $path];
+        }
+        // Some forks return list at top-level.
+        if (array_is_list($body) && !empty($body) && is_array($body[0])) {
+            return ['ok' => true, 'inbounds' => $body, 'endpoint' => $path];
+        }
+    }
+    return is_array($last) ? $last : ['error' => 'list_inbounds_failed'];
+}

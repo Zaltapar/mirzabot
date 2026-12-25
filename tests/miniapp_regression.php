@@ -11262,9 +11262,12 @@ check('imported URL helper exists in function.php', strpos($functions, 'function
 check('imported URL delete helper uses a transaction', strpos($functions, 'beginTransaction()') !== false && strpos($functions, 'function importSubDeleteService') !== false);
 check('mini_service returns an imported payload without panel lookup', strpos($miniapp, "'is_imported' => true") !== false && strpos($miniapp, "importSubForInvoice(\$invoice)") !== false);
 check('mini_invoices marks imported rows', strpos($invoicesSrc, "'is_imported' => \$isImported") !== false);
-check('mini_renew rejects URL imports cleanly', strpos($renewSrc, 'Renewal is not available for imported subscriptions') !== false);
+check('mini_renew resolves imported URL renewals conditionally', strpos($renewSrc, 'mirzaImportSubCanRenew(') !== false && strpos($renewSrc, 'Renewal is not available for imported subscriptions') !== false && strpos($renewSrc, '$panelUsername') !== false && strpos($renewSrc, "imported_unresolved") !== false);
+check('mini_service exposes imported display_name and can_renew', strpos($miniapp, "'display_name' =>") !== false && strpos($miniapp, "'can_renew' => \$canRenew") !== false);
+check('mini_invoices exposes imported display_name', strpos($invoicesSrc, "'display_name' => \$isImported ? (\$displayName ?? null) : null") !== false);
 check('mini_delete_service uses DB-only helper for URL imports', strpos($deleteServiceSrc, 'importSubDeleteService(') !== false);
 check('frontend types expose is_imported', strpos(src($root . '/app-src/src/lib/types.ts'), 'is_imported?: boolean') !== false);
+check('frontend types expose display_name/can_renew', strpos(src($root . '/app-src/src/lib/types.ts'), 'display_name?: string | null') !== false && strpos(src($root . '/app-src/src/lib/types.ts'), 'can_renew?: boolean') !== false);
 
 echo $fail === 0 ? "\nALL MINIAPP CHECKS PASSED\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
