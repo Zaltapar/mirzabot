@@ -74,11 +74,23 @@ function agent_sale_limits_get(string $repId, ?PDO $pdo = null): array
 }
 
 /**
- * Sum the representative's invoices between two Unix timestamps (inclusive).
+ * Sum the representative's paid sales between two Unix timestamps (inclusive).
  *
- * invoice.time_sell is a VARCHAR; new rows store a numeric 10-digit timestamp.
- * Bounds are bound as strings and compared with a plain BETWEEN so MySQL can
- * use the (bottype, time_sell) index. Do not add CAST here.
+ * Sources (summed once, no double counting):
+ *  - invoice rows for the rep's sales bot (bottype = botsaz.bot_token). This
+ *    keeps the existing new-purchase turnover (including custom traffic/days)
+ *    intact. invoice.time_sell is a VARCHAR; new rows store a numeric 10-digit
+ *    timestamp. Bounds are bound as strings and compared with a plain BETWEEN
+ *    so MySQL can use the (bottype, time_sell) index. Do not add CAST here.
+ *  - service_other extension rows (type='extend_user') written by the rep bot
+ *    (vpnbot). Extensions do NOT create a new rep-bot invoice, so they must be
+ *    counted here. service_other.time is stored as 'Y/m/d H:i:s' (Asia/Tehran);
+ *    the Unix bounds are converted to that exact format for a DB-portable
+ *    lexical BETWEEN. Status defaults to '' on successful vpnbot extensions;
+ *    unpaid/failed rows are excluded. Attribution is scoped to this rep bot via
+ *    an EXISTS against invoice on (bottype, id_user, username) so main-bot/
+ *    miniapp extensions are never counted and multiple matching invoices cannot
+ *    multiply the sum. No JSON SQL functions (portability).
  */
 function agent_sale_total_between(string $repId, int $start, int $end, ?PDO $pdo = null): int
 {
@@ -95,6 +107,8 @@ function agent_sale_total_between(string $repId, int $start, int $end, ?PDO $pdo
         return 0;
     }
 
+    $botToken = (string) $botToken;
+
     $stmt = $pdo->prepare(
         "SELECT COALESCE(SUM(price_product), 0)
          FROM invoice
@@ -102,12 +116,37 @@ function agent_sale_total_between(string $repId, int $start, int $end, ?PDO $pdo
            AND Status IN ('active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold')
            AND time_sell BETWEEN :start AND :end"
     );
-    $stmt->bindValue(':bot_token', (string) $botToken, PDO::PARAM_STR);
+    $stmt->bindValue(':bot_token', $botToken, PDO::PARAM_STR);
     $stmt->bindValue(':start', (string) $start, PDO::PARAM_STR);
     $stmt->bindValue(':end', (string) $end, PDO::PARAM_STR);
     $stmt->execute();
 
-    return (int) $stmt->fetchColumn();
+    $invoiceTotal = (int) $stmt->fetchColumn();
+
+    $tz = new DateTimeZone('Asia/Tehran');
+    $startDt = (new DateTimeImmutable('@' . $start))->setTimezone($tz)->format('Y/m/d H:i:s');
+    $endDt = (new DateTimeImmutable('@' . $end))->setTimezone($tz)->format('Y/m/d H:i:s');
+
+    $stmt = $pdo->prepare(
+        "SELECT COALESCE(SUM(so.price + 0), 0)
+         FROM service_other so
+         WHERE so.type = 'extend_user'
+           AND COALESCE(so.status, '') NOT IN ('unpaid', 'failed')
+           AND so.time BETWEEN :start_dt AND :end_dt
+           AND EXISTS (
+             SELECT 1
+             FROM invoice i
+             WHERE i.bottype = :bot_token
+               AND i.id_user = so.id_user
+               AND i.username = so.username
+           )"
+    );
+    $stmt->bindValue(':bot_token', $botToken, PDO::PARAM_STR);
+    $stmt->bindValue(':start_dt', $startDt, PDO::PARAM_STR);
+    $stmt->bindValue(':end_dt', $endDt, PDO::PARAM_STR);
+    $stmt->execute();
+
+    return $invoiceTotal + (int) $stmt->fetchColumn();
 }
 
 /**
