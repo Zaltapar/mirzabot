@@ -76,6 +76,10 @@ class AgentFloorFakeStmt
         if (strpos($this->sql, 'SUM(price_product)') !== false) {
             return $GLOBALS['floor_test']['totals'][$this->bound[':start']] ?? 0;
         }
+        if (strpos($this->sql, 'FROM service_other') !== false) {
+            $key = $this->bound[':start_dt'] ?? '';
+            return $GLOBALS['floor_test']['extension_totals'][$key] ?? 0;
+        }
 
         return false;
     }
@@ -197,6 +201,7 @@ function floor_defaults(): array
 {
     return [
         'totals' => [],
+        'extension_totals' => [],
         'claim_wins' => true,
         'check_wins' => 1,
         'warn_wins' => 1,
@@ -450,6 +455,35 @@ check(
     'a failed notice still leaves the demotion and sends the report',
     ($summary['demoted'] ?? null) === true
     && count($GLOBALS['floor_test']['telegram']) === 1
+);
+
+// Extension-only sales (no invoice turnover) must count toward the floor so a
+// rep is not wrongfully demoted or warned. service_other stores Y/m/d H:i:s.
+$previousStartDt = (new DateTimeImmutable('@' . $previousStart))->setTimezone($tz)->format('Y/m/d H:i:s');
+$currentStartDt = (new DateTimeImmutable('@' . $currentStart))->setTimezone($tz)->format('Y/m/d H:i:s');
+floor_scenario([
+    'totals' => [$previousStart => 0, $currentStart => 0],
+    'extension_totals' => [$previousStartDt => 150000, $currentStartDt => 150000],
+]);
+$summary = agentfloor_apply_rep(floor_row(), $now, $GLOBALS['pdo'], 'report-chat', '42');
+check(
+    'extension-only previous-period sales prevent wrongful demotion (floor met)',
+    ($summary['demoted'] ?? null) === false
+    && $summary['previous'] === 150000
+    && count(floor_sql('UPDATE user SET minperiodcheck')) === 1
+    && count(floor_sql('DELETE FROM Requestagent')) === 0
+);
+
+floor_scenario([
+    'totals' => [$previousStart => 150000, $currentStart => 0],
+    'extension_totals' => [$previousStartDt => 0, $currentStartDt => 120000],
+]);
+$summary = agentfloor_apply_rep(floor_row(), $now, $GLOBALS['pdo'], 'report-chat', '42');
+check(
+    'extension-only current-period sales prevent wrongful floor warning',
+    ($summary['warned'] ?? null) === false
+    && $summary['current'] === 120000
+    && count($GLOBALS['floor_test']['notices']) === 0
 );
 
 // A period-less rep inherits the global floor as a monthly window.
